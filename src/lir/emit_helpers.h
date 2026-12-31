@@ -965,6 +965,8 @@ const char *iron_int_check_suffix(const Iron_Type *t, const char **name);
 #endif /* IRON_EMIT_HELPERS_H */
 
 bool emit_list_has_columns(EmitCtx *ctx, const Iron_Type *t);
+/* The number of its columns (`Iron_List_<T>_col0` and on, emit_structs.c). */
+int  emit_soa_column_count(EmitCtx *ctx, Iron_ObjectDecl *od);
 
 /* Looks for a pinned view of bytes that lie in the `count` rows at `base`
  * themselves (IRON_VIEW_ROWS_CHECK, #3081); defined in emit_c.c. */

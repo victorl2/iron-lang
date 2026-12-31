@@ -572,6 +572,14 @@ static SoaMember *soa_members(EmitCtx *ctx, Iron_ObjectDecl *od, const char *bar
     return ms;
 }
 
+/* The number of columns a list of `od` has when it is kept in columns. */
+int emit_soa_column_count(EmitCtx *ctx, Iron_ObjectDecl *od) {
+    SoaMember *ms = soa_members(ctx, od, od->name);
+    int n = (int)arrlen(ms);
+    arrfree(ms);
+    return n;
+}
+
 /* Appends `text` with @ replaced by the list type and $ by the element. */
 static void soa_template(Iron_StrBuf *sb, const char *text, const char *elem) {
     for (const char *p = text; *p; p++) {
@@ -617,13 +625,6 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  return (__typeof__(((%s *)0)->%s) *)((char *)self->items +"
         " (size_t)self->capacity * Iron_List_%s_K%d);\n}\n",
         m, ms[f].name, m, f, m, m, ms[f].name, m, f);
-
-    /* What a sort_by moves: the rows, or each column (iron_sort_by). */
-    SOA("static inline size_t @_parts(const @ *self, void **bases, size_t *strides) {\n"
-        "  if (!self->soa) { bases[0] = self->items; strides[0] = sizeof(*self->items); return 1; }\n");
-    EACH iron_strbuf_appendf(sb,
-        "  bases[%d] = Iron_List_%s_col%d(self); strides[%d] = Iron_List_%s_S%d;\n", f, m, f, f, m, f);
-    iron_strbuf_appendf(sb, "  return %d;\n}\n", n);
 
     /* Element access. */
     SOA("static inline $ @_read(@ self, int64_t i) {\n"

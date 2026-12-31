@@ -10999,6 +10999,16 @@ of the thread and those a call has handed to a task it started (#3176). A
 bounded vector asks the same with the message of its own (#3160, "The
 element has to keep its slot").
 
+`sort_by` (#1819) asks for the same pins with the order it is about to make
+(`iron_list_row_leaves`), so the call that has an element which keeps its
+place goes on. It does not swap elements one pair at a time, so it owes
+for any order what `IRON_LIST_REVERSING` does for that of a reverse
+(#4113): `iron_list_permuting` stops for the receiver of a running method,
+ends the pointers into the payloads that move, and takes the holds and the
+guards of lent values along (`match_permuted`, which the reverse uses too).
+A list kept in columns has it asked, and is sorted, column by column:
+`iron_sort_by` is given the start and the element size of each.
+
 Left open: #3177, the checked modes, which accept the change; and an
 element reached through a view (#3081).
 
@@ -11006,7 +11016,10 @@ Evidence: `tests/integration/list_reorder_lent/matrix.py`
 (`test_list_reorder_lent`; 1,701 runs: what has the element, by kind of
 list and where it is kept, as one program and against a library). The
 compiler before the change lets all 583 go on that must stop, and agrees on
-the others.
+the others. `sort_by` is one of the changes there since #4113;
+`tests/integration/sort_by_reorders.py` (`test_sort_by_reorders`) has what
+it owes to the holds, for every order of three elements in rows and in
+columns.
 
 **A pointer made from the view** (`emit_place_gen`) refers to what the
 view is at when the pointer is made, and its generation says how long

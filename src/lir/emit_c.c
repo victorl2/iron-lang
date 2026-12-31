@@ -5720,14 +5720,25 @@ static bool emit_list_contains_or_sort(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_expr_to_buf(sb, keys, fn, ctx, ctx->current_block_id, 0);
         iron_strbuf_appendf(sb, ";\n");
         emit_indent(sb, ind + 1);
-        if (emit_list_has_columns(ctx, lt))
-            iron_strbuf_appendf(sb,
-                "void *_at[%s_NCOL + 1]; size_t _by[%s_NCOL + 1]; size_t _parts = %s_parts(_ls, _at, _by);\n",
-                list_c, list_c, list_c);
-        else
-            iron_strbuf_appendf(sb,
-                "void *_at[1] = { _ls->%s }; size_t _by[1] = { sizeof(*_ls->%s) }; size_t _parts = 1;\n",
-                rows, rows);
+        /* What moves: the rows, or each column of a list kept in columns
+         * (#4113). */
+        int columns = emit_list_has_columns(ctx, lt) ? emit_soa_column_count(ctx, et->object.decl) : 0;
+        iron_strbuf_appendf(sb,
+            "void *_at[%d] = { _ls->%s }; size_t _by[%d] = { sizeof(*_ls->%s) }; size_t _parts = 1;\n",
+            columns > 1 ? columns : 1, rows, columns > 1 ? columns : 1, rows);
+        if (columns > 0) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "if (_ls->soa) {\n");
+            for (int f = 0; f < columns; f++) {
+                emit_indent(sb, ind + 2);
+                iron_strbuf_appendf(sb, "_at[%d] = %s_col%d(_ls); _by[%d] = %s_S%d;\n",
+                                    f, list_c, f, f, list_c, f);
+            }
+            emit_indent(sb, ind + 2);
+            iron_strbuf_appendf(sb, "_parts = %d;\n", columns);
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "}\n");
+        }
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb,
             "iron_sort_by(_at, _by, _parts, _ls->%s, _ls->%s, "
