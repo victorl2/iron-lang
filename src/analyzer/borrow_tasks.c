@@ -54,6 +54,7 @@ typedef struct {
     const Iron_Node **values;
     size_t bytes;
     unsigned char *reaching;
+    bool found;     /* the flow came to `use` */
 } Definitions;
 
 static const Iron_Node *definition(Definitions *d, Iron_Node *n) {
@@ -108,7 +109,10 @@ static void defs_declare(Iron_Flow *f, void *state, Iron_FlowBinding binding, co
 
 static void defs_node(Iron_Flow *f, void *state, Iron_Node *n) {
     Definitions *d = iron_flow_ctx(f);
-    if (n == d->use && iron_flow_final(f)) defs_join(f, d->reaching, state);
+    if (n == d->use && iron_flow_final(f)) {
+        defs_join(f, d->reaching, state);
+        d->found = true;
+    }
     const Iron_Node *value = definition(d, n);
     if (value && n->kind == IRON_NODE_ASSIGN) defs_store(d, state, value);
 }
@@ -119,9 +123,8 @@ static Iron_FlowClosureAction defs_closure(Iron_Flow *f, void *state, Iron_Node 
     return kind == IRON_FLOW_CLOSURE_PARALLEL_FOR ? IRON_FLOW_CLOSURE_INLINE : IRON_FLOW_CLOSURE_SKIP;
 }
 
-/* An stb_ds array owned by the caller. */
-static const Iron_Node **reaching_values(const Iron_Node *root, const Iron_Node *binding,
-                                         const Iron_Node *use) {
+const Iron_Node **iron_borrow_reaching_values(const Iron_Node *root, const Iron_Node *binding,
+                                              const Iron_Node *use, bool *found) {
     Definitions d = { .binding = binding, .use = use };
     Iron_Visitor collect = { &d, collect_definitions, NULL };
     iron_ast_walk((Iron_Node *)root, &collect);
@@ -141,6 +144,7 @@ static const Iron_Node **reaching_values(const Iron_Node *root, const Iron_Node 
         iron_arena_free(&scratch);
     }
     arrfree(d.values);
+    if (found) *found = d.found;
     return out;
 }
 
@@ -171,7 +175,7 @@ static void given_binding(TaskWalk *w, const Iron_Symbol *sym, const Iron_Node *
     }
     task_type(w, sym->type, at);
     if (d->kind == IRON_NODE_VAR_DECL) {
-        const Iron_Node **values = reaching_values(w->decl, d, use);
+        const Iron_Node **values = iron_borrow_reaching_values(w->decl, d, use, NULL);
         for (ptrdiff_t i = 0; i < arrlen(values); i++) given_value(w, values[i], at, depth + 1);
         arrfree(values);
         return;
@@ -226,7 +230,7 @@ static bool unsafe_argument(TaskWalk *w, const Iron_Node *arg, char *why, size_t
                 return unsafe_argument(w, ((const Iron_ValDecl *)d)->init, why, size, depth + 1);
             if (d->kind == IRON_NODE_VAR_DECL) {
                 bool bad = false;
-                const Iron_Node **values = reaching_values(w->decl, d, arg);
+                const Iron_Node **values = iron_borrow_reaching_values(w->decl, d, arg, NULL);
                 for (ptrdiff_t i = 0; i < arrlen(values) && !bad; i++)
                     bad = unsafe_argument(w, values[i], why, size, depth + 1);
                 arrfree(values);

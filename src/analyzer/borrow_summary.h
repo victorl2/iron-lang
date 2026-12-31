@@ -734,6 +734,12 @@ void iron_borrow_replaces_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
  * as stated. */
 bool iron_borrow_task_infer(const Iron_Node *decl, Iron_Node *body, Iron_BorrowSummaries *table,
                             Iron_Arena *arena, bool symbolic);
+/* The values that the `var` declared by `binding` may have where `use` is
+ * read in the body of `root`, as an stb_ds array owned by the caller. What a
+ * lambda or a task assigns is not among them. `*found` (may be NULL): the
+ * body comes to `use`; false for one inside a lambda or a task. */
+const Iron_Node **iron_borrow_reaching_values(const Iron_Node *root, const Iron_Node *binding,
+                                              const Iron_Node *use, bool *found);
 /* Is the task `spawn` starts, held by the `val` declared by `handle`,
  * awaited on every way out of `root` (the function, lambda or task body
  * the spawn is written in)? False when unsure: `detaches` (6.9.9). */
