@@ -4174,7 +4174,7 @@ A `copy` block with a loop that is too long to be followed is passed over
 (`passed_over`): its first rounds say what it writes, and what it leaves there is not
 known. A place that none of these rounds wrote ends the turn.
 
-What is not told: a number that changed before the loop (`var most`), what a function
+What is not told (#4187): a number that changed before the loop (`var most`), what a function
 gave (`val n = limit()`), and a list that the function of the loop filled itself, where
 `main` is not known.
 

@@ -150,7 +150,7 @@ WHOLE["ids, through a function"] = ("func count(m: [Int], b: W) {\n    " + ASK +
 WHOLE["ids, in a method"] = ("object Farm {\n    val k: Int\n    func work(m: [Int], b: W) {\n    " + ASK + "    }\n}\n" + MAIN % (IDS + "    var f = Farm(1)\n    f.work(m, W(shared Page()))\n"), False)
 WHOLE["ids, of objects in main"] = (ITEM % ("Int", "Int") + "func load(n: Int) -> [Item] {\n    var l: [Item] = []\n    for i in range(n) { l.push(Item(i)) }\n    return l\n}\n" +
                                     MAIN % ("    val b = W(shared Page())\n    val m = load(5)\n    " + ASK.replace("x ==", "x.at ==")), False)
-GAPS = {"a number that changed"}
+GAPS = {"a number that changed"}  # #4187
 
 
 def cases():
