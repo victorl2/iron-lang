@@ -24,66 +24,68 @@ func fail(e: MlError) {
 
 func main() {
     match Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()) {
-        MlResult.Ok(x) -> {
+        Result.Ok(x) -> {
             match x.requires_grad_() {
-                MlResult.Ok(leaf) -> println("leaf requires grad: {leaf.requires_grad()}")
-                MlResult.Err(e1) -> fail(e1)
+                Result.Ok(leaf) -> println("leaf requires grad: {leaf.requires_grad()}")
+                Result.Err(e1) -> fail(e1)
             }
             match x.mul_tensor(x) {
-                MlResult.Ok(squares) -> {
+                Result.Ok(squares) -> {
                     match squares.sum() {
-                        MlResult.Ok(total) -> {
+                        Result.Ok(total) -> {
                             match total.item() {
-                                MlResult.Ok(v) -> println("sum of squares: {v.to_float()}")
-                                MlResult.Err(e2) -> fail(e2)
+                                Result.Ok(v) -> println("sum of squares: {v.to_float()}")
+                                Result.Err(e2) -> fail(e2)
                             }
                             println("sum dim: {total.dim()}")
-                            val err = total.backward()
-                            if err != null {
-                                fail(err)
+                            match total.backward() {
+                                Result.Ok(_) -> {}
+                                Result.Err(err) -> {
+                                    fail(err)
+                                }
                             }
                         }
-                        MlResult.Err(e3) -> fail(e3)
+                        Result.Err(e3) -> fail(e3)
                     }
                 }
-                MlResult.Err(e4) -> fail(e4)
+                Result.Err(e4) -> fail(e4)
             }
             val g = x.grad()
             if g == null {
                 println("no gradient")
             } else {
                 match g.to_floats() {
-                    MlResult.Ok(values) -> println("grad: {floats(values)}")
-                    MlResult.Err(e5) -> fail(e5)
+                    Result.Ok(values) -> println("grad: {floats(values)}")
+                    Result.Err(e5) -> fail(e5)
                 }
             }
             // The same through pow_tensor_scalar and square.
             match x.pow_tensor_scalar(MlScalar.float(2.0)) {
-                MlResult.Ok(p) -> {
+                Result.Ok(p) -> {
                     match p.sum() {
-                        MlResult.Ok(s) -> {
+                        Result.Ok(s) -> {
                             match s.item() {
-                                MlResult.Ok(v2) -> println("pow sum: {v2.to_float()}")
-                                MlResult.Err(e6) -> fail(e6)
+                                Result.Ok(v2) -> println("pow sum: {v2.to_float()}")
+                                Result.Err(e6) -> fail(e6)
                             }
                         }
-                        MlResult.Err(e7) -> fail(e7)
+                        Result.Err(e7) -> fail(e7)
                     }
                 }
-                MlResult.Err(e8) -> fail(e8)
+                Result.Err(e8) -> fail(e8)
             }
             match x.square() {
-                MlResult.Ok(q) -> {
+                Result.Ok(q) -> {
                     match q.to_floats() {
-                        MlResult.Ok(qs) -> println("square: {floats(qs)}")
-                        MlResult.Err(e9) -> fail(e9)
+                        Result.Ok(qs) -> println("square: {floats(qs)}")
+                        Result.Err(e9) -> fail(e9)
                     }
                 }
-                MlResult.Err(e10) -> fail(e10)
+                Result.Err(e10) -> fail(e10)
             }
             println("dtype {x.dtype_name()} device {x.device().to_string()} sizes {ints(x.sizes())}")
         }
-        MlResult.Err(e) -> fail(e)
+        Result.Err(e) -> fail(e)
     }
     println("bridge abi {Ml.abi_version()}")
     println("live tensors at exit: {Ml.live_tensors()}")

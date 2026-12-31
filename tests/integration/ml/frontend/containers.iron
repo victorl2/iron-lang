@@ -20,10 +20,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -31,10 +31,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("unexpected error: {e.to_string()}")
-        OS.exit(2)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
     }
 }
 
@@ -55,26 +58,26 @@ func show(label: String, t: Tensor) {
     }
     var bits: [String] = []
     match t.to_floats() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             for v in vs {
                 bits.push("{v.to_bits()}")
             }
         }
-        MlResult.Err(e) -> {
+        Result.Err(e) -> {
             // A sparse gradient (EmbeddingBag with sparse) has no flat
             // storage: print it as the dense tensor it stands for.
             match t.to_dense() {
-                MlResult.Ok(d) -> {
+                Result.Ok(d) -> {
                     match d.to_floats() {
-                        MlResult.Ok(vs) -> {
+                        Result.Ok(vs) -> {
                             for v in vs {
                                 bits.push("{v.to_bits()}")
                             }
                         }
-                        MlResult.Err(e2) -> bits.push("error")
+                        Result.Err(e2) -> bits.push("error")
                     }
                 }
-                MlResult.Err(e2) -> bits.push("error")
+                Result.Err(e2) -> bits.push("error")
             }
         }
     }
@@ -93,27 +96,27 @@ func f32() -> MlTensorOptions {
 // comes from the file.
 func made(read: Bool, seed: Int) {
     if read {
-        Ml.manual_seed(seed + 1000)
+        expect_ok(Ml.manual_seed(seed + 1000))
     } else {
-        Ml.manual_seed(seed)
+        expect_ok(Ml.manual_seed(seed))
     }
 }
 
 // A normal input drawn right after seed, with a gradient.
 func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
-    Ml.manual_seed(seed)
+    expect_ok(Ml.manual_seed(seed))
     return must(must(must(Ml.randn_with(sizes, f32())).to(dev)).requires_grad_())
 }
 
 // Values in [0, 1) drawn right after seed, with a gradient.
 func unit(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
-    Ml.manual_seed(seed)
+    expect_ok(Ml.manual_seed(seed))
     return must(must(must(Ml.rand_with(sizes, f32())).to(dev)).requires_grad_())
 }
 
 // Values in [0, 1) drawn right after seed, without a gradient.
 func plain(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
-    Ml.manual_seed(seed)
+    expect_ok(Ml.manual_seed(seed))
     return must(must(Ml.rand_with(sizes, f32())).to(dev))
 }
 
@@ -201,25 +204,25 @@ object Stack impl MlLayer {
         return self.core
     }
 
-    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+    readonly func forward(x: Tensor) -> Result[Tensor, MlError] {
         var y = x
         for layer in self.blocks.layers {
             match layer.forward(y) {
-                MlResult.Ok(t) -> {
+                Result.Ok(t) -> {
                     y = t
                 }
-                MlResult.Err(e) -> {
-                    val err: MlResult[Tensor] = MlResult.Err(e)
+                Result.Err(e) -> {
+                    val err: Result[Tensor, MlError] = Result.Err(e)
                     return err
                 }
             }
         }
-        val ok: MlResult[Tensor] = MlResult.Ok(y)
+        val ok: Result[Tensor, MlError] = Result.Ok(y)
         return ok
     }
 }
 
-func halve(x: Tensor) -> MlResult[Tensor] {
+func halve(x: Tensor) -> Result[Tensor, MlError] {
     return x.mul_scalar(MlScalar.float(0.5))
 }
 
@@ -251,7 +254,7 @@ func module_dict(read: Bool, path: String, dev: MlDevice) {
     expect_ok(heads.insert("act", must(MlReLU6.new()).layer()))
     expect_ok(heads.insert("down", must(MlLinear.new(5, 2))))
     val again = heads.insert("up", must(MlLinear.new(3, 5)))
-    println("module dict: {heads.len()} {heads.is_empty()} {heads.contains("act")} {heads.contains("none")} {",".join(heads.keys())} {again != null}")
+    println("module dict: {heads.len()} {heads.is_empty()} {heads.contains("act")} {heads.contains("none")} {",".join(heads.keys())} {again.is_err()}")
     names("module dict", heads.module())
     ready(heads.module(), "module_dict", read, path, dev)
     val x = input(201, [4, 3], dev)
@@ -296,9 +299,9 @@ func parameter_dict(read: Bool, path: String, dev: MlDevice) {
     val b = must(ps.insert("bias", must(Ml.rand_with([2], f32()))))
     var dup = false
     match ps.insert("bias", must(Ml.rand_with([2], f32()))) {
-        MlResult.Ok(t) -> {
+        Result.Ok(t) -> {
         }
-        MlResult.Err(e) -> {
+        Result.Err(e) -> {
             dup = true
         }
     }
@@ -315,7 +318,7 @@ func parameter_dict(read: Bool, path: String, dev: MlDevice) {
 }
 
 func functional(read: Bool, path: String, dev: MlDevice) {
-    val relu = must(MlFunctional.new(func(x: Tensor) -> MlResult[Tensor] {
+    val relu = must(MlFunctional.new(func(x: Tensor) -> Result[Tensor, MlError] {
         return x.relu()
     }))
     val half = must(MlFunctional.new(halve))

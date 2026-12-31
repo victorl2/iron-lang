@@ -27,10 +27,10 @@ func first_line(s: String) -> String {
     return lines[0]
 }
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -42,23 +42,23 @@ func ints(values: [Int], sizes: [Int]) -> Tensor {
     return must(Ml.from_ints(values, sizes, MlDevice.cpu()))
 }
 
-func report(what: String, r: MlResult[Tensor]) {
+func report(what: String, r: Result[Tensor, MlError]) {
     match r {
-        MlResult.Ok(t) -> println("{what}: ok")
-        MlResult.Err(e) -> println("{what}: {e.op} failed ({kind_name(e.kind)}): {first_line(e.message)}")
+        Result.Ok(t) -> println("{what}: ok")
+        Result.Err(e) -> println("{what}: {e.op} failed ({kind_name(e.kind)}): {first_line(e.message)}")
     }
 }
 
-func loss(r: MlResult[Tensor]) -> Float {
+func loss(r: Result[Tensor, MlError]) -> Float {
     match must(r).to_floats() {
-        MlResult.Ok(values) -> return values[0]
-        MlResult.Err(e) -> println("unexpected error: {e.to_string()}")
+        Result.Ok(values) -> return values[0]
+        Result.Err(e) -> println("unexpected error: {e.to_string()}")
     }
     return 0.0
 }
 
 func main() {
-    Ml.manual_seed(1)
+    val _ = Ml.manual_seed(1)
     // Time 6, batch 2, classes 4 (blank 0).
     val lp = must(must(Ml.randn([6, 2, 4])).log_softmax_int(2))
     val lengths = ints([6, 5], [2])

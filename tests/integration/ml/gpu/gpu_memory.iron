@@ -6,10 +6,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -17,10 +17,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("FAIL {e.to_string()}")
-        OS.exit(1)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
     }
 }
 
@@ -45,17 +48,20 @@ func max_reserved() -> Int {
 }
 
 // The kind of the error of a result, or "Ok".
-func kind_of(r: MlResult[Int]) -> String {
+func kind_of(r: Result[Int, MlError]) -> String {
     match r {
-        MlResult.Ok(v) -> return "Ok"
-        MlResult.Err(e) -> return "{e.kind}"
+        Result.Ok(v) -> return "Ok"
+        Result.Err(e) -> return "{e.kind}"
     }
     return "?"
 }
 
-func error_kind(e: MlError?) -> String {
-    if e != null {
-        return "{e.kind}"
+func error_kind(r: Result[Void, MlError]) -> String {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            return "{e.kind}"
+        }
     }
     return "Ok"
 }
@@ -124,7 +130,7 @@ func step(net: MlSequential, opt: MlOptimizer, x: Tensor, y: Tensor) {
 // A training loop holds the same memory at step 100 and at the last step,
 // and never more in between.
 func training(steps: Int) {
-    Ml.manual_seed(7)
+    expect_ok(Ml.manual_seed(7))
     val net = model()
     expect_ok(net.to(gpu()))
     val opt = must(MlOptimizer.adam(net.parameters(), MlAdamOptions.defaults()))

@@ -13,10 +13,11 @@ Tensors, automatic differentiation, layers and optimizers on LibTorch, the libra
 
 ## Every operation can fail
 
+<!-- released:
 - An operation gives `MlResult[T]`: `MlResult.Ok(value)` or `MlResult.Err(error)`. One without a value (`backward`, `step`, `zero_grad`) gives `MlError?`, `null` when it worked.
 - `MlResult` is not `Result`, so `try` does not take it. Two small functions convert, and the rest of the program reads top to bottom:
 
-```iron
+```released iron
 import ml
 
 func up[T](r: MlResult[T]) -> Result[T, MlError] {
@@ -59,6 +60,42 @@ func main() {
     }
 }
 ```
+-->
+<!-- unreleased -->
+- An operation gives `Result[T, MlError]`, and one without a value (`backward`, `step`, `zero_grad`) `Result[Void, MlError]`. `try` passes the error on, and the program reads top to bottom:
+
+```iron
+import ml
+
+func fit(steps: Int, device: MlDevice) -> Result[Float, MlError] {
+    try Ml.manual_seed(1)
+    val inputs: [Float32] = [0.0, 1.0, 2.0, 3.0]
+    val wanted: [Float32] = [1.0, 3.0, 5.0, 7.0]
+    val x = try Ml.from_float32s(inputs, [4, 1], device)
+    val y = try Ml.from_float32s(wanted, [4, 1], device)
+    val model = try MlLinear.new(1, 1)
+    try model.module().to(device)
+    val optimizer = try MlOptimizer.sgd(model.parameters(), MlSGDOptions.of(0.1))
+    var last = 0.0
+    for i in range(steps) {
+        try optimizer.zero_grad()
+        val guess = try model.forward(x)
+        val loss = try Ml.mse_loss(guess, y)
+        try loss.backward()
+        try optimizer.step()
+        last = (try loss.item()).to_float()
+    }
+    return Result.Ok(last)
+}
+
+func main() {
+    match fit(200, MlDevice.cpu()) {
+        Result.Ok(loss) -> println("trained: {loss < 0.01}")
+        Result.Err(e) -> println(e.to_string())
+    }
+}
+```
+<!-- /unreleased -->
 
 ```output
 trained: true
@@ -71,7 +108,8 @@ trained: true
 - `t.sizes()` is a `[Int]`. `t.item()` gives the number of a one-element tensor, `t.to_floats()` a list.
 - A `Tensor` is a handle: copying it copies no data. It is freed with its last handle.
 
-```iron
+<!-- released:
+```released iron
 import ml
 
 func shape_of(a: Tensor, b: Tensor) -> String {
@@ -93,6 +131,31 @@ func main() {
     }
 }
 ```
+-->
+<!-- unreleased -->
+```iron
+import ml
+
+func shape_of(a: Tensor, b: Tensor) -> String {
+    match a.matmul(b) {
+        Result.Ok(c) -> return "{c.sizes()[0]} x {c.sizes()[1]}"
+        Result.Err(e) -> return e.to_string()
+    }
+}
+
+func main() {
+    match Ml.from_floats([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [2, 3], MlDevice.cpu()) {
+        Result.Ok(a) -> {
+            match a.transpose_int(0, 1) {
+                Result.Ok(b) -> println("{shape_of(a, b)}")
+                Result.Err(e) -> println(e.to_string())
+            }
+        }
+        Result.Err(e) -> println(e.to_string())
+    }
+}
+```
+<!-- /unreleased -->
 
 ```output
 2 x 2
@@ -111,10 +174,16 @@ func main() {
 
 ## The three most common mistakes
 
+<!-- unreleased -->
+`try` on a call that cannot fail, such as `t.sizes()`. And `t.grad()` is a `Tensor?`, null while there is no gradient: test it with `if`.
+<!-- /unreleased -->
+<!-- released:
 `try` on an `MlResult`: convert it first, as `up` does.
+-->
 
 <!-- doctest-expect-error: E0340 -->
-```iron
+<!-- released:
+```released iron
 import ml
 
 func twice(t: Tensor) -> Result[Tensor, MlError] {
@@ -123,6 +192,19 @@ func twice(t: Tensor) -> Result[Tensor, MlError] {
 
 func main() { println("x") }
 ```
+-->
+<!-- unreleased -->
+<!-- doctest-expect-error: E0340 -->
+```iron
+import ml
+
+func rows(t: Tensor) -> Result[Int, MlError] {
+    return Result.Ok((try t.sizes())[0])
+}
+
+func main() { println("x") }
+```
+<!-- /unreleased -->
 
 An operator between tensors: call the method.
 

@@ -210,33 +210,33 @@ object MlOptimizer {
     val owner: shared MlOptimizerOwner
     val kind: Int
 
-    static func sgd(params: [Tensor], options: MlSGDOptions) -> MlResult[MlOptimizer] {
+    static func sgd(params: [Tensor], options: MlSGDOptions) -> Result[MlOptimizer, MlError] {
         return MlOptimSupport.make(params, MlSGDOptions.pack(options), "MlOptimizer.sgd")
     }
 
-    static func adam(params: [Tensor], options: MlAdamOptions) -> MlResult[MlOptimizer] {
+    static func adam(params: [Tensor], options: MlAdamOptions) -> Result[MlOptimizer, MlError] {
         return MlOptimSupport.make(params, MlAdamOptions.pack_kind(options, 1), "MlOptimizer.adam")
     }
 
-    static func adamw(params: [Tensor], options: MlAdamOptions) -> MlResult[MlOptimizer] {
+    static func adamw(params: [Tensor], options: MlAdamOptions) -> Result[MlOptimizer, MlError] {
         return MlOptimSupport.make(params, MlAdamOptions.pack_kind(options, 2), "MlOptimizer.adamw")
     }
 
-    static func adagrad(params: [Tensor], options: MlAdagradOptions) -> MlResult[MlOptimizer] {
+    static func adagrad(params: [Tensor], options: MlAdagradOptions) -> Result[MlOptimizer, MlError] {
         return MlOptimSupport.make(params, MlAdagradOptions.pack(options), "MlOptimizer.adagrad")
     }
 
-    static func rmsprop(params: [Tensor], options: MlRMSpropOptions) -> MlResult[MlOptimizer] {
+    static func rmsprop(params: [Tensor], options: MlRMSpropOptions) -> Result[MlOptimizer, MlError] {
         return MlOptimSupport.make(params, MlRMSpropOptions.pack(options), "MlOptimizer.rmsprop")
     }
 
-    static func lbfgs(params: [Tensor], options: MlLBFGSOptions) -> MlResult[MlOptimizer] {
+    static func lbfgs(params: [Tensor], options: MlLBFGSOptions) -> Result[MlOptimizer, MlError] {
         return MlOptimSupport.make(params, MlLBFGSOptions.pack(options), "MlOptimizer.lbfgs")
     }
 
     // One step from the gradients the parameters hold. LBFGS needs
     // step_with.
-    readonly func step() -> MlError? {
+    readonly func step() -> Result[Void, MlError] {
         val (code, message) = MlNative.optimizer_step(self.owner.raw)
         return MlSupport.status(code, message, "MlOptimizer.step")
     }
@@ -246,36 +246,36 @@ object MlOptimizer {
     // LBFGS calls it several times. The closure runs on this thread,
     // during the call; an error it returns ends the step and is the
     // result. The result is the loss of the first evaluation.
-    readonly func step_with(closure: func() -> MlResult[Tensor]) -> MlResult[Float] {
+    readonly func step_with(closure: func() -> Result[Tensor, MlError]) -> Result[Float, MlError] {
         return MlOptimSupport.step_closure(self.owner.raw, closure)
     }
 
-    readonly func zero_grad() -> MlError? {
+    readonly func zero_grad() -> Result[Void, MlError] {
         val (code, message) = MlNative.optimizer_zero_grad(self.owner.raw, true)
         return MlSupport.status(code, message, "MlOptimizer.zero_grad")
     }
 
     // Add a parameter group with the optimizer's default options.
-    readonly func add_param_group(params: [Tensor]) -> MlError? {
+    readonly func add_param_group(params: [Tensor]) -> Result[Void, MlError] {
         val (code, message) = MlNative.optimizer_add_param_group(self.owner.raw, MlSupport.handles(params), false, [], [])
         return MlSupport.status(code, message, "MlOptimizer.add_param_group")
     }
 
     // Add a parameter group with its own options, of the optimizer's kind
     // (MlSGDOptions for SGD, ...).
-    readonly func add_param_group_sgd(params: [Tensor], options: MlSGDOptions) -> MlError? {
+    readonly func add_param_group_sgd(params: [Tensor], options: MlSGDOptions) -> Result[Void, MlError] {
         return MlOptimSupport.group(self, params, MlSGDOptions.pack(options), "MlOptimizer.add_param_group_sgd")
     }
 
-    readonly func add_param_group_adam(params: [Tensor], options: MlAdamOptions) -> MlError? {
+    readonly func add_param_group_adam(params: [Tensor], options: MlAdamOptions) -> Result[Void, MlError] {
         return MlOptimSupport.group(self, params, MlAdamOptions.pack_kind(options, self.kind), "MlOptimizer.add_param_group_adam")
     }
 
-    readonly func add_param_group_adagrad(params: [Tensor], options: MlAdagradOptions) -> MlError? {
+    readonly func add_param_group_adagrad(params: [Tensor], options: MlAdagradOptions) -> Result[Void, MlError] {
         return MlOptimSupport.group(self, params, MlAdagradOptions.pack(options), "MlOptimizer.add_param_group_adagrad")
     }
 
-    readonly func add_param_group_rmsprop(params: [Tensor], options: MlRMSpropOptions) -> MlError? {
+    readonly func add_param_group_rmsprop(params: [Tensor], options: MlRMSpropOptions) -> Result[Void, MlError] {
         return MlOptimSupport.group(self, params, MlRMSpropOptions.pack(options), "MlOptimizer.add_param_group_rmsprop")
     }
 
@@ -283,49 +283,46 @@ object MlOptimizer {
         return MlNative.optimizer_group_count(self.owner.raw)
     }
 
-    readonly func lr(group: Int) -> MlResult[Float] {
+    readonly func lr(group: Int) -> Result[Float, MlError] {
         val (v, code, message) = MlNative.optimizer_group_lr(self.owner.raw, group)
         return MlSupport.float_result(v, code, message, "MlOptimizer.lr")
     }
 
-    readonly func set_lr(group: Int, lr: Float) -> MlError? {
+    readonly func set_lr(group: Int, lr: Float) -> Result[Void, MlError] {
         val (code, message) = MlNative.optimizer_set_group_lr(self.owner.raw, group, lr)
         return MlSupport.status(code, message, "MlOptimizer.set_lr")
     }
 
-    readonly func group_params(group: Int) -> MlResult[[Tensor]] {
+    readonly func group_params(group: Int) -> Result[[Tensor], MlError] {
         val (hs, code, message) = MlNative.optimizer_group_params(self.owner.raw, group)
         return MlSupport.tensor_list(hs, code, message, "MlOptimizer.group_params")
     }
 
     // Write the optimizer's state and options into archive (upstream
     // Optimizer::save), as a checkpoint.
-    readonly func save(archive: MlOutputArchive) -> MlError? {
+    readonly func save(archive: MlOutputArchive) -> Result[Void, MlError] {
         val (code, message) = MlNative.optimizer_save(self.owner.raw, archive.owner.raw)
         return MlSupport.status(code, message, "MlOptimizer.save")
     }
 
-    readonly func load(archive: MlInputArchive) -> MlError? {
+    readonly func load(archive: MlInputArchive) -> Result[Void, MlError] {
         val (code, message) = MlNative.optimizer_load(self.owner.raw, archive.owner.raw)
         return MlSupport.status(code, message, "MlOptimizer.load")
     }
 
-    readonly func save_to(path: String) -> MlError? {
+    readonly func save_to(path: String) -> Result[Void, MlError] {
         val a = MlOutputArchive.new()
-        val e = self.save(a)
-        if e != null {
-            return e
-        }
+        try self.save(a)
         return a.save_to(path)
     }
 
-    readonly func load_from(path: String) -> MlError? {
+    readonly func load_from(path: String) -> Result[Void, MlError] {
         match MlInputArchive.load_from(path) {
-            MlResult.Ok(a) -> {
+            Result.Ok(a) -> {
                 return self.load(a)
             }
-            MlResult.Err(e) -> {
-                return e
+            Result.Err(e) -> {
+                return Result.Err(e)
             }
         }
     }
@@ -338,14 +335,14 @@ object MlScheduler {
     val plateau: Bool
 
     // Multiply each group's learning rate by gamma every step_size steps.
-    static func step_lr(optimizer: MlOptimizer, step_size: Int, gamma: Float) -> MlResult[MlScheduler] {
+    static func step_lr(optimizer: MlOptimizer, step_size: Int, gamma: Float) -> Result[MlScheduler, MlError] {
         val (h, code, message) = MlNative.step_lr_new(optimizer.owner.raw, step_size, gamma)
         return MlOptimSupport.scheduler(h, false, code, message, "MlScheduler.step_lr")
     }
 
     // Multiply the learning rates by factor when the metric has not
     // improved for patience steps (upstream ReduceLROnPlateauScheduler).
-    static func reduce_on_plateau(optimizer: MlOptimizer, options: MlPlateauOptions) -> MlResult[MlScheduler] {
+    static func reduce_on_plateau(optimizer: MlOptimizer, options: MlPlateauOptions) -> Result[MlScheduler, MlError] {
         var max_mode = false
         if options.mode == MlPlateauMode.Max {
             max_mode = true
@@ -355,13 +352,13 @@ object MlScheduler {
     }
 
     // One step of a StepLR schedule.
-    readonly func step() -> MlError? {
+    readonly func step() -> Result[Void, MlError] {
         val (code, message) = MlNative.scheduler_step(self.owner.raw, false, 0.0)
         return MlSupport.status(code, message, "MlScheduler.step")
     }
 
     // One step of a plateau schedule, on the epoch's metric.
-    readonly func step_on(metric: Float) -> MlError? {
+    readonly func step_on(metric: Float) -> Result[Void, MlError] {
         val (code, message) = MlNative.scheduler_step(self.owner.raw, true, metric)
         return MlSupport.status(code, message, "MlScheduler.step_on")
     }
@@ -406,26 +403,26 @@ object MlGradScaler {
 
     // A scaler with PyTorch's defaults for device's type. An enabled CUDA
     // scaler needs CUDA (DeviceUnavailable).
-    static func new(device: MlDevice) -> MlResult[MlGradScaler] {
+    static func new(device: MlDevice) -> Result[MlGradScaler, MlError] {
         return MlGradScaler.new_with(device, MlGradScalerOptions.defaults())
     }
 
     // InvalidArgument when enabled with a growth factor not above 1 or a
     // backoff factor not below 1.
-    static func new_with(device: MlDevice, options: MlGradScalerOptions) -> MlResult[MlGradScaler] {
+    static func new_with(device: MlDevice, options: MlGradScalerOptions) -> Result[MlGradScaler, MlError] {
         val (h, code, message) = MlNative.grad_scaler_new(MlSupport.device_type(device), device.index, options.init_scale, options.growth_factor, options.backoff_factor, options.growth_interval, options.enabled)
         if code != 0 {
-            val err: MlResult[MlGradScaler] = MlResult.Err(MlSupport.error(code, "MlGradScaler.new", message))
+            val err: Result[MlGradScaler, MlError] = Result.Err(MlSupport.error(code, "MlGradScaler.new", message))
             return err
         }
-        val ok: MlResult[MlGradScaler] = MlResult.Ok(MlGradScaler(shared MlGradScalerOwner(h)))
+        val ok: Result[MlGradScaler, MlError] = Result.Ok(MlGradScaler(shared MlGradScalerOwner(h)))
         return ok
     }
 
     // outputs times the scale; backward of the result makes scaled
     // gradients. The first call makes the scale on outputs' device. A
     // disabled scaler returns outputs.
-    readonly func scale(outputs: Tensor) -> MlResult[Tensor] {
+    readonly func scale(outputs: Tensor) -> Result[Tensor, MlError] {
         val (h, code, message) = MlNative.grad_scaler_scale(self.owner.raw, outputs.owner.raw)
         return MlSupport.tensor(h, code, message, "MlGradScaler.scale")
     }
@@ -436,7 +433,7 @@ object MlGradScaler {
     // between two updates, and not after step: both are errors (Torch), as
     // is a call before any scale (InvalidArgument) or a Float16 gradient
     // (Value).
-    readonly func unscale(optimizer: MlOptimizer) -> MlError? {
+    readonly func unscale(optimizer: MlOptimizer) -> Result[Void, MlError] {
         val (code, message) = MlNative.grad_scaler_unscale(self.owner.raw, optimizer.owner.raw)
         return MlSupport.status(code, message, "MlGradScaler.unscale")
     }
@@ -445,7 +442,7 @@ object MlGradScaler {
     // none of them is inf or NaN. True when the optimizer stepped, false
     // when the step was skipped. A second step before update is an error
     // (Torch). A disabled scaler steps the optimizer.
-    readonly func step(optimizer: MlOptimizer) -> MlResult[Bool] {
+    readonly func step(optimizer: MlOptimizer) -> Result[Bool, MlError] {
         val (stepped, code, message) = MlNative.grad_scaler_step(self.owner.raw, optimizer.owner.raw)
         return MlSupport.bool_result(stepped, code, message, "MlGradScaler.step")
     }
@@ -455,27 +452,27 @@ object MlGradScaler {
     // or NaN, times growth_factor after growth_interval clean steps in a
     // row (unless that is not finite), else unchanged. Call it once per
     // iteration, after step of every optimizer.
-    readonly func update() -> MlError? {
+    readonly func update() -> Result[Void, MlError] {
         val (code, message) = MlNative.grad_scaler_update(self.owner.raw, false, 0.0)
         return MlSupport.status(code, message, "MlGradScaler.update")
     }
 
     // update with the scale set to new_scale (upstream update(new_scale)).
-    readonly func update_to(new_scale: Float) -> MlError? {
+    readonly func update_to(new_scale: Float) -> Result[Void, MlError] {
         val (code, message) = MlNative.grad_scaler_update(self.owner.raw, true, new_scale)
         return MlSupport.status(code, message, "MlGradScaler.update_to")
     }
 
     // The current scale (the initial one before the first scale, 1.0 when
     // disabled). Waits for the device.
-    readonly func get_scale() -> MlResult[Float] {
+    readonly func get_scale() -> Result[Float, MlError] {
         val (_, _, f, code, message) = MlNative.grad_scaler_get(self.owner.raw, 0)
         return MlSupport.float_result(f, code, message, "MlGradScaler.get_scale")
     }
 
     // Clean steps in a row since the scale last changed (0 when
     // disabled). Waits for the device.
-    readonly func get_growth_tracker() -> MlResult[Int] {
+    readonly func get_growth_tracker() -> Result[Int, MlError] {
         val (_, i, _, code, message) = MlNative.grad_scaler_get(self.owner.raw, 1)
         return MlSupport.int_result(i, code, message, "MlGradScaler.get_growth_tracker")
     }
@@ -516,96 +513,56 @@ object MlGradScaler {
     // ("scale", "growth_factor", "backoff_factor", "growth_interval",
     // "_growth_tracker"); a disabled scaler writes nothing. Save after
     // update.
-    readonly func save(archive: MlOutputArchive) -> MlError? {
+    readonly func save(archive: MlOutputArchive) -> Result[Void, MlError] {
         if not self.is_enabled() {
-            return null
+            return Result.Ok()
         }
-        var scale = 0.0
-        match self.get_scale() {
-            MlResult.Ok(v) -> scale = v
-            MlResult.Err(e) -> return e
-        }
-        var tracker = 0
-        match self.get_growth_tracker() {
-            MlResult.Ok(v) -> tracker = v
-            MlResult.Err(e) -> return e
-        }
-        var e = archive.write_float("scale", scale)
-        if e == null {
-            e = archive.write_float("growth_factor", self.get_growth_factor())
-        }
-        if e == null {
-            e = archive.write_float("backoff_factor", self.get_backoff_factor())
-        }
-        if e == null {
-            e = archive.write_int("growth_interval", self.get_growth_interval())
-        }
-        if e == null {
-            e = archive.write_int("_growth_tracker", tracker)
-        }
-        return e
+        val scale = try self.get_scale()
+        val tracker = try self.get_growth_tracker()
+        try archive.write_float("scale", scale)
+        try archive.write_float("growth_factor", self.get_growth_factor())
+        try archive.write_float("backoff_factor", self.get_backoff_factor())
+        try archive.write_int("growth_interval", self.get_growth_interval())
+        return archive.write_int("_growth_tracker", tracker)
     }
 
     // Takes the state save wrote (upstream load_state_dict). An archive
     // with no keys, as a disabled scaler saves, is an error (Torch); a
     // disabled scaler loads nothing.
-    readonly func load(archive: MlInputArchive) -> MlError? {
+    readonly func load(archive: MlInputArchive) -> Result[Void, MlError] {
         if not self.is_enabled() {
-            return null
+            return Result.Ok()
         }
         match archive.keys() {
-            MlResult.Ok(ks) -> {
+            Result.Ok(ks) -> {
                 if ks.len() == 0 {
-                    return MlError(MlErrorKind.Torch, "MlGradScaler.load", "The source state is empty, possibly because it was saved from a disabled MlGradScaler.")
+                    return Result.Err(MlError(MlErrorKind.Torch, "MlGradScaler.load", "The source state is empty, possibly because it was saved from a disabled MlGradScaler."))
                 }
             }
-            MlResult.Err(e) -> return e
+            Result.Err(e) -> return Result.Err(e)
         }
-        var scale = 0.0
-        var growth = 0.0
-        var backoff = 0.0
-        var interval = 0
-        var tracker = 0
-        match archive.read_float("scale") {
-            MlResult.Ok(v) -> scale = v
-            MlResult.Err(e) -> return e
-        }
-        match archive.read_float("growth_factor") {
-            MlResult.Ok(v) -> growth = v
-            MlResult.Err(e) -> return e
-        }
-        match archive.read_float("backoff_factor") {
-            MlResult.Ok(v) -> backoff = v
-            MlResult.Err(e) -> return e
-        }
-        match archive.read_int("growth_interval") {
-            MlResult.Ok(v) -> interval = v
-            MlResult.Err(e) -> return e
-        }
-        match archive.read_int("_growth_tracker") {
-            MlResult.Ok(v) -> tracker = v
-            MlResult.Err(e) -> return e
-        }
+        val scale = try archive.read_float("scale")
+        val growth = try archive.read_float("growth_factor")
+        val backoff = try archive.read_float("backoff_factor")
+        val interval = try archive.read_int("growth_interval")
+        val tracker = try archive.read_int("_growth_tracker")
         val (code, message) = MlNative.grad_scaler_load_state(self.owner.raw, scale, growth, backoff, interval, tracker)
         return MlSupport.status(code, message, "MlGradScaler.load")
     }
 
-    readonly func save_to(path: String) -> MlError? {
+    readonly func save_to(path: String) -> Result[Void, MlError] {
         val a = MlOutputArchive.new()
-        val e = self.save(a)
-        if e != null {
-            return e
-        }
+        try self.save(a)
         return a.save_to(path)
     }
 
-    readonly func load_from(path: String) -> MlError? {
+    readonly func load_from(path: String) -> Result[Void, MlError] {
         match MlInputArchive.load_from(path) {
-            MlResult.Ok(a) -> {
+            Result.Ok(a) -> {
                 return self.load(a)
             }
-            MlResult.Err(e) -> {
-                return e
+            Result.Err(e) -> {
+                return Result.Err(e)
             }
         }
     }
@@ -682,12 +639,12 @@ object MlOptimPack {
 object MlOptimSupport {
     // MlOptimizer.step_with: the closure's error is kept here and becomes
     // the step's result (the bridge sees only that the evaluation failed).
-    static func step_closure(raw: Int, closure: func() -> MlResult[Tensor]) -> MlResult[Float] {
+    static func step_closure(raw: Int, closure: func() -> Result[Tensor, MlError]) -> Result[Float, MlError] {
         var failed: MlError? = null
         val call = func() -> Int {
             match closure() {
-                MlResult.Ok(t) -> return MlNative.tensor_retain(t.owner.raw)
-                MlResult.Err(e) -> {
+                Result.Ok(t) -> return MlNative.tensor_retain(t.owner.raw)
+                Result.Err(e) -> {
                     failed = e
                     return 0
                 }
@@ -697,36 +654,36 @@ object MlOptimSupport {
         // Bound first: a closure assigns `failed`.
         val error = failed
         if error != null {
-            val err: MlResult[Float] = MlResult.Err(error)
+            val err: Result[Float, MlError] = Result.Err(error)
             return err
         }
         return MlSupport.float_result(loss, code, message, "MlOptimizer.step_with")
     }
 
-    static func make(params: [Tensor], p: MlOptimPack, op: String) -> MlResult[MlOptimizer] {
+    static func make(params: [Tensor], p: MlOptimPack, op: String) -> Result[MlOptimizer, MlError] {
         val (h, code, message) = MlNative.optimizer_new(p.kind, MlSupport.handles(params), p.nums, p.ints)
         if code != 0 {
-            val err: MlResult[MlOptimizer] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[MlOptimizer, MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
-        val ok: MlResult[MlOptimizer] = MlResult.Ok(MlOptimizer(shared MlOptimizerOwner(h), p.kind))
+        val ok: Result[MlOptimizer, MlError] = Result.Ok(MlOptimizer(shared MlOptimizerOwner(h), p.kind))
         return ok
     }
 
-    static func group(o: MlOptimizer, params: [Tensor], p: MlOptimPack, op: String) -> MlError? {
+    static func group(o: MlOptimizer, params: [Tensor], p: MlOptimPack, op: String) -> Result[Void, MlError] {
         if p.kind != o.kind {
-            return MlError(MlErrorKind.InvalidArgument, op, "the options are not of the optimizer's kind")
+            return Result.Err(MlError(MlErrorKind.InvalidArgument, op, "the options are not of the optimizer's kind"))
         }
         val (code, message) = MlNative.optimizer_add_param_group(o.owner.raw, MlSupport.handles(params), true, p.nums, p.ints)
         return MlSupport.status(code, message, op)
     }
 
-    static func scheduler(h: Int, plateau: Bool, code: Int, message: String, op: String) -> MlResult[MlScheduler] {
+    static func scheduler(h: Int, plateau: Bool, code: Int, message: String, op: String) -> Result[MlScheduler, MlError] {
         if code != 0 {
-            val err: MlResult[MlScheduler] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[MlScheduler, MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
-        val ok: MlResult[MlScheduler] = MlResult.Ok(MlScheduler(shared MlSchedulerOwner(h), plateau))
+        val ok: Result[MlScheduler, MlError] = Result.Ok(MlScheduler(shared MlSchedulerOwner(h), plateau))
         return ok
     }
 }
@@ -742,6 +699,7 @@ patch object MlNative {
     static func optimizer_group_params(o: Int, group: Int) -> ([Int], Int, String) {}
     static func optimizer_zero_grad(o: Int, set_to_none: Bool) -> (Int, String) {}
     static func optimizer_step(o: Int) -> (Int, String) {}
+    //iron:summary calls(closure)
     static func optimizer_step_closure(o: Int, closure: func() -> Int) -> (Float, Int, String) {}
     static func optimizer_save(o: Int, a: Int) -> (Int, String) {}
     static func optimizer_load(o: Int, a: Int) -> (Int, String) {}

@@ -742,17 +742,17 @@ class Result:
     @property
     def iron_type(self) -> str:
         return {
-            "tensor": "MlResult[Tensor]",
-            "tensors": "MlResult[(" + ", ".join(["Tensor"] * self.count) + ")]",
-            "tensor_list": "MlResult[[Tensor]]",
-            "void": "MlError?",
-            "bool": "MlResult[Bool]",
-            "int": "MlResult[Int]",
-            "float": "MlResult[Float]",
-            "scalar": "MlResult[MlScalar]",
-            "dtype": "MlResult[MlDtype]",
-            "qscheme": "MlResult[MlQScheme]",
-            "mixed": "MlResult[" + self.mixed_type + "]",
+            "tensor": "Result[Tensor, MlError]",
+            "tensors": "Result[(" + ", ".join(["Tensor"] * self.count) + "), MlError]",
+            "tensor_list": "Result[[Tensor], MlError]",
+            "void": "Result[Void, MlError]",
+            "bool": "Result[Bool, MlError]",
+            "int": "Result[Int, MlError]",
+            "float": "Result[Float, MlError]",
+            "scalar": "Result[MlScalar, MlError]",
+            "dtype": "Result[MlDtype, MlError]",
+            "qscheme": "Result[MlQScheme, MlError]",
+            "mixed": "Result[" + self.mixed_type + ", MlError]",
         }[self.kind]
 
     @property
@@ -1253,12 +1253,12 @@ def emit_iron(ops: List[Op]) -> str:
         out.append("patch object MlSupport {")
         for n in counts:
             tup = "(" + ", ".join(["Tensor"] * n) + ")"
-            out.append("    static func tensors%d(hs: [Int], code: Int, message: String, op: String) -> MlResult[%s] {" % (n, tup))
+            out.append("    static func tensors%d(hs: [Int], code: Int, message: String, op: String) -> Result[%s, MlError] {" % (n, tup))
             out.append("        if code != 0 {")
-            out.append("            val err: MlResult[%s] = MlResult.Err(MlSupport.error(code, op, message))" % tup)
+            out.append("            val err: Result[%s, MlError] = Result.Err(MlSupport.error(code, op, message))" % tup)
             out.append("            return err")
             out.append("        }")
-            out.append("        val ok: MlResult[%s] = MlResult.Ok((%s))" % (tup, ", ".join("MlSupport.adopt(hs[%d])" % i for i in range(n))))
+            out.append("        val ok: Result[%s, MlError] = Result.Ok((%s))" % (tup, ", ".join("MlSupport.adopt(hs[%d])" % i for i in range(n))))
             out.append("        return ok")
             out.append("    }")
             out.append("")
@@ -1267,7 +1267,7 @@ def emit_iron(ops: List[Op]) -> str:
         out.append("")
     def mixed_body(r, tup):
         body = ["        if code != 0 {",
-                "            val err: MlResult[%s] = MlResult.Err(MlSupport.error(code, op, message))" % tup,
+                "            val err: Result[%s, MlError] = Result.Err(MlSupport.error(code, op, message))" % tup,
                 "            return err",
                 "        }",
                 "        var at = 0"]
@@ -1293,7 +1293,7 @@ def emit_iron(ops: List[Op]) -> str:
             made = "%s(%s)" % (r.object_name, ", ".join(elems))
         else:
             made = "(%s)" % ", ".join(elems)
-        body.append("        val ok: MlResult[%s] = MlResult.Ok(%s)" % (tup, made))
+        body.append("        val ok: Result[%s, MlError] = Result.Ok(%s)" % (tup, made))
         body.append("        return ok")
         return body
 
@@ -1319,7 +1319,7 @@ def emit_iron(ops: List[Op]) -> str:
             out.append("        self.%s = %s%s" % (fname, fname, ".copy()" if c == "L" else ""))
         out.append("    }")
         out.append("")
-        out.append("    static func from_native(%s) -> MlResult[%s] {" % (native_params, name))
+        out.append("    static func from_native(%s) -> Result[%s, MlError] {" % (native_params, name))
         out.extend(mixed_body(r, name))
         out.append("    }")
         out.append("}")
@@ -1332,7 +1332,7 @@ def emit_iron(ops: List[Op]) -> str:
         for shape in shapes:
             r = Result("mixed", len(shape), shape)
             tup = r.mixed_type
-            out.append("    static func mixed_%s(%s) -> MlResult[%s] {" % (shape.lower(), native_params, tup))
+            out.append("    static func mixed_%s(%s) -> Result[%s, MlError] {" % (shape.lower(), native_params, tup))
             out.extend(mixed_body(r, tup))
             out.append("    }")
             out.append("")

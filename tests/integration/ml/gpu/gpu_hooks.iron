@@ -8,10 +8,10 @@ import ml
 import os
 
 object T {
-    static func ok(r: MlResult[Tensor]) -> Tensor {
+    static func ok(r: Result[Tensor, MlError]) -> Tensor {
         match r {
-            MlResult.Ok(t) -> return t
-            MlResult.Err(e) -> {
+            Result.Ok(t) -> return t
+            Result.Err(e) -> {
                 println("FAIL: {e.to_string()}")
                 OS.exit(1)
             }
@@ -19,10 +19,13 @@ object T {
         return T.ok(r)
     }
 
-    static func must(e: MlError?) {
-        if e != null {
-            println("FAIL: {e.to_string()}")
-            OS.exit(1)
+    static func must(r: Result[Void, MlError]) {
+        match r {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> {
+                println("FAIL: {e.to_string()}")
+                OS.exit(1)
+            }
         }
     }
 
@@ -31,8 +34,8 @@ object T {
             return []
         }
         match T.ok(t.to(MlDevice.cpu())).to_floats() {
-            MlResult.Ok(vs) -> return vs.copy()
-            MlResult.Err(e) -> {
+            Result.Ok(vs) -> return vs.copy()
+            Result.Err(e) -> {
                 println("FAIL: {e.to_string()}")
                 OS.exit(1)
             }
@@ -44,39 +47,39 @@ object T {
 threadsafe object Tripled impl MlFunction {
     val calls: shared Mutex[Int]
 
-    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> Result[[Tensor], MlError] {
         match inputs[0].mul_scalar(MlScalar.int(3)) {
-            MlResult.Ok(y) -> {
-                val ok: MlResult[[Tensor]] = MlResult.Ok([y])
+            Result.Ok(y) -> {
+                val ok: Result[[Tensor], MlError] = Result.Ok([y])
                 return ok
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[[Tensor]] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[[Tensor], MlError] = Result.Err(e)
                 return err
             }
         }
     }
 
-    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> Result[[Tensor?], MlError] {
         val c = self.calls.lock()
         c.set(c.get() + 1)
         val g = grads[0]
         if g == null {
-            val none: MlResult[[Tensor?]] = MlResult.Ok([null])
+            val none: Result[[Tensor?], MlError] = Result.Ok([null])
             return none
         }
         val device_ok = g.device().kind == MlDeviceKind.Cuda
         match g.mul_scalar(MlScalar.int(3)) {
-            MlResult.Ok(r) -> {
+            Result.Ok(r) -> {
                 if not device_ok {
-                    val err: MlResult[[Tensor?]] = MlResult.Err(MlError(MlErrorKind.Backend, "Tripled", "gradient not on cuda"))
+                    val err: Result[[Tensor?], MlError] = Result.Err(MlError(MlErrorKind.Backend, "Tripled", "gradient not on cuda"))
                     return err
                 }
-                val ok: MlResult[[Tensor?]] = MlResult.Ok([r])
+                val ok: Result[[Tensor?], MlError] = Result.Ok([r])
                 return ok
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[[Tensor?]] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[[Tensor?], MlError] = Result.Err(e)
                 return err
             }
         }
@@ -104,14 +107,14 @@ func main() {
     var doubled = true
     for i in range(50) {
         val y = T.ok(x.mul_tensor(x))
-        match y.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+        match y.register_hook(func(g: Tensor) -> Result[Tensor?, MlError] {
             val c = counter.lock()
             c.set(c.get() + 1)
-            val r: MlResult[Tensor?] = MlResult.Ok(T.ok(g.mul_scalar(MlScalar.int(2))))
+            val r: Result[Tensor?, MlError] = Result.Ok(T.ok(g.mul_scalar(MlScalar.int(2))))
             return r
         }) {
-            MlResult.Ok(id) -> {}
-            MlResult.Err(e) -> {
+            Result.Ok(id) -> {}
+            Result.Err(e) -> {
                 println("FAIL: {e.to_string()}")
                 OS.exit(1)
             }
@@ -131,11 +134,11 @@ func main() {
     val calls = shared Mutex(0)
     T.must(x.set_grad(null))
     match Ml.apply(Tripled(calls), [x]) {
-        MlResult.Ok(ys) -> {
+        Result.Ok(ys) -> {
             println("custom output on cuda: {ys[0].device().kind == MlDeviceKind.Cuda}")
             T.must(T.ok(ys[0].sum()).backward())
         }
-        MlResult.Err(e) -> {
+        Result.Err(e) -> {
             println("FAIL: {e.to_string()}")
             OS.exit(1)
         }
@@ -145,13 +148,15 @@ func main() {
 
     // A hook's error on the device thread is backward's error here.
     val z = T.ok(x.mul_scalar(MlScalar.int(2)))
-    match z.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
-        val err: MlResult[Tensor?] = MlResult.Err(MlError(MlErrorKind.Value, "gpu_hook", "refused on cuda"))
+    match z.register_hook(func(g: Tensor) -> Result[Tensor?, MlError] {
+        val err: Result[Tensor?, MlError] = Result.Err(MlError(MlErrorKind.Value, "gpu_hook", "refused on cuda"))
         return err
     }) {
-        MlResult.Ok(id) -> {}
-        MlResult.Err(e) -> println("FAIL: {e.to_string()}")
+        Result.Ok(id) -> {}
+        Result.Err(e) -> println("FAIL: {e.to_string()}")
     }
-    val e = T.ok(z.sum()).backward()
-    println("hook error on cuda reaches the caller: {e != null and e.kind == MlErrorKind.Value and e.message.contains("refused on cuda")}")
+    match T.ok(z.sum()).backward() {
+        Result.Ok(_) -> println("hook error on cuda reaches the caller: false")
+        Result.Err(e) -> println("hook error on cuda reaches the caller: {e.kind == MlErrorKind.Value and e.message.contains("refused on cuda")}")
+    }
 }

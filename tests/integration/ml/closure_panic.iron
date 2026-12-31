@@ -8,24 +8,24 @@ import ml
 func main() {
     println("before the step")
     match Ml.from_floats([0.0, 0.0], [2], MlDevice.cpu()) {
-        MlResult.Ok(w0) -> {
+        Result.Ok(w0) -> {
             match w0.requires_grad_() {
-                MlResult.Ok(w) -> {
+                Result.Ok(w) -> {
                     match MlOptimizer.lbfgs([w], MlLBFGSOptions.defaults()) {
-                        MlResult.Ok(opt) -> {
-                            val r = opt.step_with(func() -> MlResult[Tensor] {
+                        Result.Ok(opt) -> {
+                            val r = opt.step_with(func() -> Result[Tensor, MlError] {
                                 println("in the closure")
                                 assert(false, "the loss closure panics")
                                 return w.sum()
                             })
-                            println("after the step: {r != null}")
+                            println("after the step: {r.is_err()}")
                         }
-                        MlResult.Err(e) -> println(e.to_string())
+                        Result.Err(e) -> println(e.to_string())
                     }
                 }
-                MlResult.Err(e) -> println(e.to_string())
+                Result.Err(e) -> println(e.to_string())
             }
         }
-        MlResult.Err(e) -> println(e.to_string())
+        Result.Err(e) -> println(e.to_string())
     }
 }

@@ -520,19 +520,19 @@ def emit_case(c: Case):
             back_i.append('P.grad("%s", %s)' % (l, i))
             back_c.append('show_grad("%s", %s);' % (l, cv))
     if k == "void":
-        I.append("    val err = %s" % call)
-        I.append("    if err != null {")
-        I.append("        P.error(err)")
-        I.append("    } else {")
-        I.append('        println("  ok")')
-        I += ["        " + x for x in after_i]
+        I.append("    match %s {" % call)
+        I.append("        Result.Ok(_) -> {")
+        I.append('            println("  ok")')
+        I += ["            " + x for x in after_i]
+        I.append("        }")
+        I.append("        Result.Err(err) -> P.error(err)")
         I.append("    }")
         C.append("        %s;" % cpp_call)
         C.append('        std::printf("  ok\\n");')
         C += ["        " + x for x in after_c]
     else:
         I.append("    match %s {" % call)
-        I.append("        MlResult.Ok(v) -> {")
+        I.append("        Result.Ok(v) -> {")
         body_i = []
         body_c = []
         if k == "tensor":
@@ -600,7 +600,7 @@ def emit_case(c: Case):
         body_c += after_c + back_c
         I += ["            " + x for x in body_i if x]
         I.append("        }")
-        I.append("        MlResult.Err(err) -> P.error(err)")
+        I.append("        Result.Err(err) -> P.error(err)")
         I.append("    }")
         C += ["        " + x for x in body_c]
     C.append("    } catch (...) {")
@@ -669,7 +669,7 @@ object P {
 
     static func begin(index: Int, name: String, id: String) {
         println("case {name} {id}")
-        Ml.manual_seed(index)
+        val _ = Ml.manual_seed(index)
     }
 
     // The value of element k of a test tensor of the given kind.
@@ -737,10 +737,10 @@ object P {
     // The tensor of a successful input step; a failed one ends the program
     // (the recursive return only satisfies the result check: OS.exit does
     // not return).
-    static func ok(r: MlResult[Tensor]) -> Tensor {
+    static func ok(r: Result[Tensor, MlError]) -> Tensor {
         match r {
-            MlResult.Ok(t) -> return t
-            MlResult.Err(e) -> {
+            Result.Ok(t) -> return t
+            Result.Err(e) -> {
                 println("input failed: {e.to_string()}")
                 OS.exit(2)
             }
@@ -750,8 +750,8 @@ object P {
 
     static func gen(seed: Int, dev: MlDevice) -> MlGenerator {
         match MlGenerator.new(dev, seed) {
-            MlResult.Ok(g) -> return g
-            MlResult.Err(e) -> {
+            Result.Ok(g) -> return g
+            Result.Err(e) -> {
                 println("generator failed: {e.to_string()}")
                 OS.exit(2)
             }
@@ -784,14 +784,14 @@ object P {
         }
         var line = "  {label} sizes={P.ints(t.sizes())} strides={P.ints(t.strides())} offset={t.storage_offset()} dtype={t.dtype_name()} device={t.device().to_string()} grad={grad} alias=[{",".join(aliases)}] values="
         match t.to_floats() {
-            MlResult.Ok(vs) -> {
+            Result.Ok(vs) -> {
                 var bits: [String] = []
                 for v in vs {
                     bits.push("{v.to_bits()}")
                 }
                 line = line + "[" + " ".join(bits) + "]"
             }
-            MlResult.Err(e) -> line = line + "error"
+            Result.Err(e) -> line = line + "error"
         }
         println(line)
     }
@@ -855,13 +855,13 @@ object P {
 
     static func backward(r: Tensor) {
         match r.sum() {
-            MlResult.Ok(s) -> {
-                val err = s.backward()
-                if err != null {
-                    P.error(err)
+            Result.Ok(s) -> {
+                match s.backward() {
+                    Result.Ok(_) -> {}
+                    Result.Err(err) -> P.error(err)
                 }
             }
-            MlResult.Err(e) -> P.error(e)
+            Result.Err(e) -> P.error(e)
         }
     }
 

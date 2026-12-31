@@ -20,10 +20,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -31,10 +31,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("unexpected error: {e.to_string()}")
-        OS.exit(2)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
     }
 }
 
@@ -55,26 +58,26 @@ func show(label: String, t: Tensor) {
     }
     var bits: [String] = []
     match t.to_floats() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             for v in vs {
                 bits.push("{v.to_bits()}")
             }
         }
-        MlResult.Err(e) -> {
+        Result.Err(e) -> {
             // A sparse gradient (EmbeddingBag with sparse) has no flat
             // storage: print it as the dense tensor it stands for.
             match t.to_dense() {
-                MlResult.Ok(d) -> {
+                Result.Ok(d) -> {
                     match d.to_floats() {
-                        MlResult.Ok(vs) -> {
+                        Result.Ok(vs) -> {
                             for v in vs {
                                 bits.push("{v.to_bits()}")
                             }
                         }
-                        MlResult.Err(e2) -> bits.push("error")
+                        Result.Err(e2) -> bits.push("error")
                     }
                 }
-                MlResult.Err(e2) -> bits.push("error")
+                Result.Err(e2) -> bits.push("error")
             }
         }
     }
@@ -93,27 +96,27 @@ func f32() -> MlTensorOptions {
 // comes from the file.
 func made(read: Bool, seed: Int) {
     if read {
-        Ml.manual_seed(seed + 1000)
+        expect_ok(Ml.manual_seed(seed + 1000))
     } else {
-        Ml.manual_seed(seed)
+        expect_ok(Ml.manual_seed(seed))
     }
 }
 
 // A normal input drawn right after seed, with a gradient.
 func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
-    Ml.manual_seed(seed)
+    expect_ok(Ml.manual_seed(seed))
     return must(must(must(Ml.randn_with(sizes, f32())).to(dev)).requires_grad_())
 }
 
 // Values in [0, 1) drawn right after seed, with a gradient.
 func unit(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
-    Ml.manual_seed(seed)
+    expect_ok(Ml.manual_seed(seed))
     return must(must(must(Ml.rand_with(sizes, f32())).to(dev)).requires_grad_())
 }
 
 // Values in [0, 1) drawn right after seed, without a gradient.
 func plain(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
-    Ml.manual_seed(seed)
+    expect_ok(Ml.manual_seed(seed))
     return must(must(Ml.rand_with(sizes, f32())).to(dev))
 }
 
@@ -184,12 +187,12 @@ func case_rnn(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlRNN.new(4, 3))
     ready(m.module(), "rnn", read, path, dev)
     val a = input(110, [5, 2, 4], dev)
-    Ml.manual_seed(119)
+    expect_ok(Ml.manual_seed(119))
     val r = must(m.forward(a))
     check("rnn", m.module(), [a], [r.output, r.h])
     expect_ok(m.module().eval())
     val a2 = input(120, [5, 2, 4], dev)
-    Ml.manual_seed(129)
+    expect_ok(Ml.manual_seed(129))
     val r2 = must(m.forward(a2))
     show("rnn eval out0", r2.output)
     show("rnn eval out1", r2.h)
@@ -201,13 +204,13 @@ func case_rnn_relu(read: Bool, path: String, dev: MlDevice) {
     ready(m.module(), "rnn_relu", read, path, dev)
     val a = input(210, [2, 5, 4], dev)
     val b = input(211, [4, 2, 3], dev)
-    Ml.manual_seed(219)
+    expect_ok(Ml.manual_seed(219))
     val r = must(m.forward_from(a, b))
     check("rnn relu", m.module(), [a, b], [r.output, r.h])
     expect_ok(m.module().eval())
     val a2 = input(220, [2, 5, 4], dev)
     val b2 = input(221, [4, 2, 3], dev)
-    Ml.manual_seed(229)
+    expect_ok(Ml.manual_seed(229))
     val r2 = must(m.forward_from(a2, b2))
     show("rnn relu eval out0", r2.output)
     show("rnn relu eval out1", r2.h)
@@ -218,12 +221,12 @@ func case_rnn_no_bias(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlRNN.new_with(MlRNNOptions(4, 3, 1, MlRNNNonlinearity.Tanh, false, false, 0.0, false)))
     ready(m.module(), "rnn_no_bias", read, path, dev)
     val a = input(310, [5, 2, 4], dev)
-    Ml.manual_seed(319)
+    expect_ok(Ml.manual_seed(319))
     val r = must(m.forward(a))
     check("rnn no bias", m.module(), [a], [r.output, r.h])
     expect_ok(m.module().eval())
     val a2 = input(320, [5, 2, 4], dev)
-    Ml.manual_seed(329)
+    expect_ok(Ml.manual_seed(329))
     val r2 = must(m.forward(a2))
     show("rnn no bias eval out0", r2.output)
     show("rnn no bias eval out1", r2.h)
@@ -234,11 +237,11 @@ func case_rnn_cell(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlRNNCell.new(4, 3))
     ready(m.module(), "rnn_cell", read, path, dev)
     val a = input(410, [2, 4], dev)
-    Ml.manual_seed(419)
+    expect_ok(Ml.manual_seed(419))
     check("rnn cell", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(420, [2, 4], dev)
-    Ml.manual_seed(429)
+    expect_ok(Ml.manual_seed(429))
     show("rnn cell eval out0", must(m.forward(a2)))
 }
 
@@ -248,12 +251,12 @@ func case_rnn_cell_relu(read: Bool, path: String, dev: MlDevice) {
     ready(m.module(), "rnn_cell_relu", read, path, dev)
     val a = input(510, [2, 4], dev)
     val b = input(511, [2, 3], dev)
-    Ml.manual_seed(519)
+    expect_ok(Ml.manual_seed(519))
     check("rnn cell relu", m.module(), [a, b], [must(m.forward_from(a, b))])
     expect_ok(m.module().eval())
     val a2 = input(520, [2, 4], dev)
     val b2 = input(521, [2, 3], dev)
-    Ml.manual_seed(529)
+    expect_ok(Ml.manual_seed(529))
     show("rnn cell relu eval out0", must(m.forward_from(a2, b2)))
 }
 
@@ -262,12 +265,12 @@ func case_lstm_cell(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlLSTMCell.new(4, 3))
     ready(m.module(), "lstm_cell", read, path, dev)
     val a = input(610, [2, 4], dev)
-    Ml.manual_seed(619)
+    expect_ok(Ml.manual_seed(619))
     val r = must(m.forward(a))
     check("lstm cell", m.module(), [a], [r.h, r.c])
     expect_ok(m.module().eval())
     val a2 = input(620, [2, 4], dev)
-    Ml.manual_seed(629)
+    expect_ok(Ml.manual_seed(629))
     val r2 = must(m.forward(a2))
     show("lstm cell eval out0", r2.h)
     show("lstm cell eval out1", r2.c)
@@ -280,14 +283,14 @@ func case_lstm_cell_from(read: Bool, path: String, dev: MlDevice) {
     val a = input(710, [2, 4], dev)
     val b = input(711, [2, 3], dev)
     val c = input(712, [2, 3], dev)
-    Ml.manual_seed(719)
+    expect_ok(Ml.manual_seed(719))
     val r = must(m.forward_from(a, b, c))
     check("lstm cell from", m.module(), [a, b, c], [r.h, r.c])
     expect_ok(m.module().eval())
     val a2 = input(720, [2, 4], dev)
     val b2 = input(721, [2, 3], dev)
     val c2 = input(722, [2, 3], dev)
-    Ml.manual_seed(729)
+    expect_ok(Ml.manual_seed(729))
     val r2 = must(m.forward_from(a2, b2, c2))
     show("lstm cell from eval out0", r2.h)
     show("lstm cell from eval out1", r2.c)
@@ -298,11 +301,11 @@ func case_gru_cell(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlGRUCell.new(4, 3))
     ready(m.module(), "gru_cell", read, path, dev)
     val a = input(810, [2, 4], dev)
-    Ml.manual_seed(819)
+    expect_ok(Ml.manual_seed(819))
     check("gru cell", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(820, [2, 4], dev)
-    Ml.manual_seed(829)
+    expect_ok(Ml.manual_seed(829))
     show("gru cell eval out0", must(m.forward(a2)))
 }
 
@@ -312,12 +315,12 @@ func case_gru_cell_from(read: Bool, path: String, dev: MlDevice) {
     ready(m.module(), "gru_cell_from", read, path, dev)
     val a = input(910, [2, 4], dev)
     val b = input(911, [2, 3], dev)
-    Ml.manual_seed(919)
+    expect_ok(Ml.manual_seed(919))
     check("gru cell from", m.module(), [a, b], [must(m.forward_from(a, b))])
     expect_ok(m.module().eval())
     val a2 = input(920, [2, 4], dev)
     val b2 = input(921, [2, 3], dev)
-    Ml.manual_seed(929)
+    expect_ok(Ml.manual_seed(929))
     show("gru cell from eval out0", must(m.forward_from(a2, b2)))
 }
 
@@ -337,8 +340,8 @@ func unrolled(read: Bool, path: String, dev: MlDevice) {
     }
     check("unrolled", cell.module(), [xs], [h, c])
     match cell.forward(input(5004, [2, 5], dev)) {
-        MlResult.Ok(r) -> println("wrong input size: ok")
-        MlResult.Err(e) -> println("wrong input size: error")
+        Result.Ok(r) -> println("wrong input size: ok")
+        Result.Err(e) -> println("wrong input size: error")
     }
 }
 

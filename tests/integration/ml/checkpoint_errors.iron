@@ -14,10 +14,10 @@ import io
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -25,10 +25,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("FAIL {e.to_string()}")
-        OS.exit(1)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
     }
 }
 
@@ -40,7 +43,7 @@ func device_of(name: String) -> MlDevice {
 }
 
 func model(seed: Int, device: MlDevice) -> MlLinear {
-    Ml.manual_seed(seed)
+    expect_ok(Ml.manual_seed(seed))
     val m = must(MlLinear.new(256, 256))
     expect_ok(m.to(device))
     return m
@@ -61,14 +64,17 @@ func is_saved_model(m: MlLinear, device: MlDevice) -> Bool {
 
 // "ok", or "error" for the error this test is about: a file that cannot be
 // written. Anything else is printed whole.
-func outcome(e: MlError?) -> String {
-    if e == null {
-        return "ok"
+func outcome(r: Result[Void, MlError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> {
+            if e.message.contains("cannot write") {
+                return "error"
+            }
+            return e.to_string()
+        }
     }
-    if e.message.contains("cannot write") {
-        return "error"
-    }
-    return e.to_string()
+    return ""
 }
 
 func main(args: [String]) {
@@ -118,8 +124,8 @@ func main(args: [String]) {
         expect_ok(m.load_from(model_path))
         println("the model file holds the saved model: {is_saved_model(m, device)}")
         match Ml.load_tensors(list_path) {
-            MlResult.Ok(ts) -> println("tensor list of {ts.len()}")
-            MlResult.Err(x) -> println("FAIL {x.to_string()}")
+            Result.Ok(ts) -> println("tensor list of {ts.len()}")
+            Result.Err(x) -> println("FAIL {x.to_string()}")
         }
         println("still running")
     } elif mode == "protected" {
@@ -132,19 +138,21 @@ func main(args: [String]) {
         println("the protected file holds the saved model: {is_saved_model(m, device)}")
     } elif mode == "load" {
         val m = model(3, device)
-        val e = m.load_from(args[1])
-        if e == null {
-            println("loaded the saved model: {is_saved_model(m, device)}")
-        } elif e.message.contains("is damaged: the record") {
-            val rest = e.message.split("the record ")
-            val name = rest[1].split(" has the checksum")
-            println("{e.op}: damaged, the record {name[0]}")
-        } else {
-            println(e.to_string())
+        match m.load_from(args[1]) {
+            Result.Ok(_) -> println("loaded the saved model: {is_saved_model(m, device)}")
+            Result.Err(e) -> {
+                if e.message.contains("is damaged: the record") {
+                    val rest = e.message.split("the record ")
+                    val name = rest[1].split(" has the checksum")
+                    println("{e.op}: damaged, the record {name[0]}")
+                } else {
+                    println(e.to_string())
+                }
+            }
         }
         match Ml.load_tensors(args[1]) {
-            MlResult.Ok(ts) -> println("tensor list of {ts.len()}")
-            MlResult.Err(x) -> {
+            Result.Ok(ts) -> println("tensor list of {ts.len()}")
+            Result.Err(x) -> {
                 if x.message.contains("is damaged: the record") {
                     println("{x.op}: damaged")
                 } else {

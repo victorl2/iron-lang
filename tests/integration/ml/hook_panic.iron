@@ -16,30 +16,30 @@ import ml
 import os
 
 threadsafe object Panics impl MlFunction {
-    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> Result[[Tensor], MlError] {
         match inputs[0].mul_scalar(MlScalar.int(2)) {
-            MlResult.Ok(y) -> {
-                val ok: MlResult[[Tensor]] = MlResult.Ok([y])
+            Result.Ok(y) -> {
+                val ok: Result[[Tensor], MlError] = Result.Ok([y])
                 return ok
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[[Tensor]] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[[Tensor], MlError] = Result.Err(e)
                 return err
             }
         }
     }
 
-    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> Result[[Tensor?], MlError] {
         assert(false, "the custom backward panics")
-        val ok: MlResult[[Tensor?]] = MlResult.Ok([grads[0]])
+        val ok: Result[[Tensor?], MlError] = Result.Ok([grads[0]])
         return ok
     }
 }
 
-func ok(r: MlResult[Tensor]) -> Tensor {
+func ok(r: Result[Tensor, MlError]) -> Tensor {
     match r {
-        MlResult.Ok(t) -> return t
-        MlResult.Err(e) -> {
+        Result.Ok(t) -> return t
+        Result.Err(e) -> {
             println(e.to_string())
             OS.exit(2)
         }
@@ -63,11 +63,11 @@ func main(args: [String]) {
     var y = ok(x.mul_scalar(MlScalar.int(3)))
     if what == "function" {
         match Ml.apply(Panics(), [x]) {
-            MlResult.Ok(ys) -> y = ys[0]
-            MlResult.Err(e) -> println(e.to_string())
+            Result.Ok(ys) -> y = ys[0]
+            Result.Err(e) -> println(e.to_string())
         }
     } else {
-        val hook = func(g: Tensor) -> MlResult[Tensor?] {
+        val hook = func(g: Tensor) -> Result[Tensor?, MlError] {
             if what == "check" {
                 val small = [1, 2, 3]
                 val i = small.len() + 5
@@ -78,22 +78,22 @@ func main(args: [String]) {
             } else {
                 assert(false, "the hook panics")
             }
-            val r: MlResult[Tensor?] = MlResult.Ok(null)
+            val r: Result[Tensor?, MlError] = Result.Ok(null)
             return r
         }
         match y.register_hook(hook) {
-            MlResult.Ok(id) -> {}
-            MlResult.Err(e) -> println(e.to_string())
+            Result.Ok(id) -> {}
+            Result.Err(e) -> println(e.to_string())
         }
     }
     println("before backward")
     if what == "lock" {
         val h = held.lock()
         val e = ok(y.sum()).backward()
-        println("after backward: {e != null}")
+        println("after backward: {e.is_err()}")
         h.set(2)
     } else {
         val e = ok(y.sum()).backward()
-        println("after backward: {e != null}")
+        println("after backward: {e.is_err()}")
     }
 }

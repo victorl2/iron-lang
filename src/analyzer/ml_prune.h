@@ -82,7 +82,7 @@ void iron_ml_pruned_reset(void);
 const Iron_PrunedDecl *iron_ml_pruned(int *count);
 
 /* The line declaring `d` as written ("static func abs_out(self_arg: Tensor,
- * out: Tensor) -> MlResult[Tensor]"), without its indentation and opening
+ * out: Tensor) -> Result[Tensor, MlError]"), without its indentation and opening
  * brace, into buf. The file is read once per process. False when it cannot
  * be read. */
 bool iron_ml_pruned_signature(const Iron_PrunedDecl *d, char *buf, size_t n);

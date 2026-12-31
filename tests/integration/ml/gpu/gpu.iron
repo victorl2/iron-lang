@@ -16,15 +16,15 @@ func fail(e: MlError) {
     println("FAIL {e.to_string()}")
 }
 
-func scalar(r: MlResult[Tensor]) -> Float {
+func scalar(r: Result[Tensor, MlError]) -> Float {
     match r {
-        MlResult.Ok(t) -> {
+        Result.Ok(t) -> {
             match t.item() {
-                MlResult.Ok(v) -> return v.to_float()
-                MlResult.Err(e) -> fail(e)
+                Result.Ok(v) -> return v.to_float()
+                Result.Err(e) -> fail(e)
             }
         }
-        MlResult.Err(e2) -> fail(e2)
+        Result.Err(e2) -> fail(e2)
     }
     return -1.0
 }
@@ -32,42 +32,42 @@ func scalar(r: MlResult[Tensor]) -> Float {
 // The largest |a - b| of two tensors on the CPU.
 func max_abs_diff(a: Tensor, b: Tensor) -> Float {
     match a.sub_tensor(b) {
-        MlResult.Ok(d) -> {
+        Result.Ok(d) -> {
             match d.abs() {
-                MlResult.Ok(ad) -> return scalar(ad.max())
-                MlResult.Err(e) -> fail(e)
+                Result.Ok(ad) -> return scalar(ad.max())
+                Result.Err(e) -> fail(e)
             }
         }
-        MlResult.Err(e2) -> fail(e2)
+        Result.Err(e2) -> fail(e2)
     }
     return -1.0
 }
 
 func close(a: Tensor, b: Tensor, rtol: Float, atol: Float) -> Bool {
     match a.allclose_with(b, MlAllcloseOpOptions(rtol, atol, false)) {
-        MlResult.Ok(same) -> return same
-        MlResult.Err(e) -> fail(e)
+        Result.Ok(same) -> return same
+        Result.Err(e) -> fail(e)
     }
     return false
 }
 
-func on(r: MlResult[Tensor], device: MlDevice) -> Tensor? {
+func on(r: Result[Tensor, MlError], device: MlDevice) -> Tensor? {
     match r {
-        MlResult.Ok(t) -> {
+        Result.Ok(t) -> {
             match t.to(device) {
-                MlResult.Ok(moved) -> return moved
-                MlResult.Err(e) -> fail(e)
+                Result.Ok(moved) -> return moved
+                Result.Err(e) -> fail(e)
             }
         }
-        MlResult.Err(e2) -> fail(e2)
+        Result.Err(e2) -> fail(e2)
     }
     return null
 }
 
-func ok(r: MlResult[Tensor]) -> Tensor? {
+func ok(r: Result[Tensor, MlError]) -> Tensor? {
     match r {
-        MlResult.Ok(t) -> return t
-        MlResult.Err(e) -> fail(e)
+        Result.Ok(t) -> return t
+        Result.Err(e) -> fail(e)
     }
     return null
 }
@@ -77,8 +77,8 @@ func device_check() {
     println("cuda available: {Ml.cuda_is_available()}")
     println("cuda devices: {Ml.cuda_device_count()}")
     match Ml.cuda_device_name(0) {
-        MlResult.Ok(name) -> println("device 0: {name}")
-        MlResult.Err(e) -> fail(e)
+        Result.Ok(name) -> println("device 0: {name}")
+        Result.Err(e) -> fail(e)
     }
     println("backend {Ml.backend_kind()} {Ml.backend_version()}")
 }
@@ -87,7 +87,7 @@ func device_check() {
 func autograd_on_gpu() {
     val gpu = MlDevice.cuda(0)
     match Ml.from_floats([1.0, 2.0, 3.0], [3], gpu) {
-        MlResult.Ok(x) -> {
+        Result.Ok(x) -> {
             println("x on {x.device().to_string()}")
             val leaf = ok(x.requires_grad_())
             val sq = ok(x.mul_tensor(x))
@@ -95,12 +95,14 @@ func autograd_on_gpu() {
                 val total = ok(sq.sum())
                 if total != null {
                     match total.item() {
-                        MlResult.Ok(v) -> println("gpu sum of squares: {v.to_float()}")
-                        MlResult.Err(e) -> fail(e)
+                        Result.Ok(v) -> println("gpu sum of squares: {v.to_float()}")
+                        Result.Err(e) -> fail(e)
                     }
-                    val err = total.backward()
-                    if err != null {
-                        fail(err)
+                    match total.backward() {
+                        Result.Ok(_) -> {}
+                        Result.Err(err) -> {
+                            fail(err)
+                        }
                     }
                 }
             }
@@ -108,12 +110,12 @@ func autograd_on_gpu() {
             if g != null {
                 println("gpu grad on {g.device().to_string()}")
                 match g.to_floats() {
-                    MlResult.Ok(vs) -> println("gpu grad: {floats(vs)}")
-                    MlResult.Err(e2) -> fail(e2)
+                    Result.Ok(vs) -> println("gpu grad: {floats(vs)}")
+                    Result.Err(e2) -> fail(e2)
                 }
             }
         }
-        MlResult.Err(e) -> fail(e)
+        Result.Err(e) -> fail(e)
     }
 }
 
@@ -121,7 +123,7 @@ func autograd_on_gpu() {
 func compare_cpu_gpu() {
     val cpu = MlDevice.cpu()
     val gpu = MlDevice.cuda(0)
-    Ml.manual_seed(1100)
+    val _ = Ml.manual_seed(1100)
     val n = 2048
     val a = ok(Ml.rand_with([n, n], MlTensorOptions.of(MlDtype.Float32, cpu)))
     val b = ok(Ml.rand_with([n, n], MlTensorOptions.of(MlDtype.Float32, cpu)))
@@ -164,9 +166,11 @@ func compare_cpu_gpu() {
             if y != null {
                 val s = ok(y.sum())
                 if s != null {
-                    val err = s.backward()
-                    if err != null {
-                        fail(err)
+                    match s.backward() {
+                        Result.Ok(_) -> {}
+                        Result.Err(err) -> {
+                            fail(err)
+                        }
                     }
                 }
             }
@@ -209,15 +213,17 @@ func timing() {
         return
     }
     val gwarm = ok(ga.matmul(gb))
-    Ml.synchronize(gpu)
+    val _ = Ml.synchronize(gpu)
     val greps = 20
     t0 = Time.now_ns()
     for i in range(greps) {
         val gc = ok(ga.matmul(gb))
     }
-    val err = Ml.synchronize(gpu)
-    if err != null {
-        fail(err)
+    match Ml.synchronize(gpu) {
+        Result.Ok(_) -> {}
+        Result.Err(err) -> {
+            fail(err)
+        }
     }
     val gpu_ms = Float(Time.now_ns() - t0) / 1000000.0 / Float(greps)
     println("TIMING matmul {n}x{n} float32: cpu {cpu_ms} ms, gpu {gpu_ms} ms, speedup {cpu_ms / gpu_ms}")
@@ -236,8 +242,8 @@ func copy_back() {
     if host != null {
         println("host copy on {host.device().to_string()}")
         match host.to_floats() {
-            MlResult.Ok(vs) -> println("host copy after the gpu owner is dropped: {floats(vs)}")
-            MlResult.Err(e) -> fail(e)
+            Result.Ok(vs) -> println("host copy after the gpu owner is dropped: {floats(vs)}")
+            Result.Err(e) -> fail(e)
         }
     }
 }
@@ -246,21 +252,21 @@ func copy_back() {
 func bad_index() {
     val count = Ml.cuda_device_count()
     match Ml.from_floats([1.0], [1], MlDevice.cuda(count)) {
-        MlResult.Ok(t) -> println("FAIL made a tensor on a missing device")
-        MlResult.Err(e) -> println("missing device: {e.kind == MlErrorKind.DeviceUnavailable} {e.op}")
+        Result.Ok(t) -> println("FAIL made a tensor on a missing device")
+        Result.Err(e) -> println("missing device: {e.kind == MlErrorKind.DeviceUnavailable} {e.op}")
     }
     match Ml.from_floats([1.0], [1], MlDevice.cpu()) {
-        MlResult.Ok(t2) -> {
+        Result.Ok(t2) -> {
             match t2.to(MlDevice.cuda(count + 5)) {
-                MlResult.Ok(t3) -> println("FAIL moved a tensor to a missing device")
-                MlResult.Err(e2) -> println("to missing device: {e2.kind == MlErrorKind.DeviceUnavailable} {e2.message}")
+                Result.Ok(t3) -> println("FAIL moved a tensor to a missing device")
+                Result.Err(e2) -> println("to missing device: {e2.kind == MlErrorKind.DeviceUnavailable} {e2.message}")
             }
         }
-        MlResult.Err(e3) -> fail(e3)
+        Result.Err(e3) -> fail(e3)
     }
     match Ml.cuda_device_name(count) {
-        MlResult.Ok(name) -> println("FAIL named a missing device")
-        MlResult.Err(e4) -> println("name of missing device: {e4.kind == MlErrorKind.DeviceUnavailable}")
+        Result.Ok(name) -> println("FAIL named a missing device")
+        Result.Err(e4) -> println("name of missing device: {e4.kind == MlErrorKind.DeviceUnavailable}")
     }
 }
 

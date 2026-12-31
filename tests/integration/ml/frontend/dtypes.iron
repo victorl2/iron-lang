@@ -15,10 +15,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -53,12 +53,12 @@ func show(label: String, t: Tensor) {
     }
     var bits: [String] = []
     match source.to_floats() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             for v in vs {
                 bits.push("{v.to_bits()}")
             }
         }
-        MlResult.Err(e) -> bits.push("error")
+        Result.Err(e) -> bits.push("error")
     }
     var g = 0
     if t.requires_grad() {
@@ -68,10 +68,10 @@ func show(label: String, t: Tensor) {
 }
 
 // The result of an operation, or `error` where the element type has none.
-func step(label: String, r: MlResult[Tensor]) {
+func step(label: String, r: Result[Tensor, MlError]) {
     match r {
-        MlResult.Ok(t) -> show(label, t)
-        MlResult.Err(e) -> println("{label}: error")
+        Result.Ok(t) -> show(label, t)
+        Result.Err(e) -> println("{label}: error")
     }
 }
 
@@ -180,14 +180,14 @@ func element_type(name: String, d: MlDtype, dev: MlDevice) {
     if floating(d) or complex(d) {
         val w = must(from_host(d, dev).requires_grad_())
         match w.mul_tensor(w) {
-            MlResult.Ok(sq) -> {
+            Result.Ok(sq) -> {
                 var total = must(sq.sum())
                 if complex(d) {
                     total = must(must(Ml.view_as_real(total)).sum())
                 }
                 val failed = total.backward()
                 val g = w.grad()
-                if failed != null {
+                if failed.is_err() {
                     println("{name} grad: error")
                 } elif g != null {
                     show("{name} grad", g)
@@ -195,7 +195,7 @@ func element_type(name: String, d: MlDtype, dev: MlDevice) {
                     println("{name} grad: none")
                 }
             }
-            MlResult.Err(e) -> println("{name} grad: error")
+            Result.Err(e) -> println("{name} grad: error")
         }
     }
 
@@ -205,8 +205,8 @@ func element_type(name: String, d: MlDtype, dev: MlDevice) {
     val back = must(host.to(dev))
     show("{name} back", back)
     match back.equal(x) {
-        MlResult.Ok(same) -> println("{name} round trip equal: {same}")
-        MlResult.Err(e) -> println("{name} round trip equal: error")
+        Result.Ok(same) -> println("{name} round trip equal: {same}")
+        Result.Err(e) -> println("{name} round trip equal: error")
     }
     val wide = must(x.to_dtype(MlDtype.Float64))
     show("{name} as Float64", wide)
@@ -217,27 +217,27 @@ func element_type(name: String, d: MlDtype, dev: MlDevice) {
 
     // The host lists, read from the device.
     match x.to_ints() {
-        MlResult.Ok(vs) -> println("{name} to_ints: {ints(vs)}")
-        MlResult.Err(e) -> println("{name} to_ints: error")
+        Result.Ok(vs) -> println("{name} to_ints: {ints(vs)}")
+        Result.Err(e) -> println("{name} to_ints: error")
     }
     match x.to_bools() {
-        MlResult.Ok(vs) -> println("{name} to_bools: {bools(vs)}")
-        MlResult.Err(e) -> println("{name} to_bools: error")
+        Result.Ok(vs) -> println("{name} to_bools: {bools(vs)}")
+        Result.Err(e) -> println("{name} to_bools: error")
     }
     match x.to_float32s() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             var parts: [String] = []
             for v in vs {
                 parts.push("{Float(v).to_bits()}")
             }
             println("{name} to_float32s: {" ".join(parts)}")
         }
-        MlResult.Err(e) -> println("{name} to_float32s: error")
+        Result.Err(e) -> println("{name} to_float32s: error")
     }
     if not complex(d) {
         match must(x.sum()).item() {
-            MlResult.Ok(v) -> println("{name} item: kind {v.kind} int {v.to_int()} float {v.to_float().to_bits()}")
-            MlResult.Err(e) -> println("{name} item: error")
+            Result.Ok(v) -> println("{name} item: kind {v.kind} int {v.to_int()} float {v.to_float().to_bits()}")
+            Result.Err(e) -> println("{name} item: error")
         }
     }
 }

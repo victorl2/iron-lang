@@ -13,10 +13,10 @@ import ml
 import os
 
 object T {
-    static func ok(r: MlResult[Tensor]) -> Tensor {
+    static func ok(r: Result[Tensor, MlError]) -> Tensor {
         match r {
-            MlResult.Ok(t) -> return t
-            MlResult.Err(e) -> {
+            Result.Ok(t) -> return t
+            Result.Err(e) -> {
                 println("unexpected error: {e.to_string()}")
                 OS.exit(2)
             }
@@ -24,10 +24,10 @@ object T {
         return T.ok(r)
     }
 
-    static func all(r: MlResult[[Tensor]]) -> [Tensor] {
+    static func all(r: Result[[Tensor], MlError]) -> [Tensor] {
         match r {
-            MlResult.Ok(ts) -> return ts.copy()
-            MlResult.Err(e) -> {
+            Result.Ok(ts) -> return ts.copy()
+            Result.Err(e) -> {
                 println("unexpected error: {e.to_string()}")
                 OS.exit(2)
             }
@@ -35,10 +35,10 @@ object T {
         return T.all(r)
     }
 
-    static func id(r: MlResult[Int]) -> Int {
+    static func id(r: Result[Int, MlError]) -> Int {
         match r {
-            MlResult.Ok(i) -> return i
-            MlResult.Err(e) -> {
+            Result.Ok(i) -> return i
+            Result.Err(e) -> {
                 println("unexpected error: {e.to_string()}")
                 OS.exit(2)
             }
@@ -46,10 +46,13 @@ object T {
         return T.id(r)
     }
 
-    static func must(e: MlError?) {
-        if e != null {
-            println("unexpected error: {e.to_string()}")
-            OS.exit(2)
+    static func must(r: Result[Void, MlError]) {
+        match r {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
         }
     }
 
@@ -75,12 +78,12 @@ object T {
         }
         var bits: [String] = []
         match t.to_floats() {
-            MlResult.Ok(vs) -> {
+            Result.Ok(vs) -> {
                 for v in vs {
                     bits.push("{v.to_bits()}")
                 }
             }
-            MlResult.Err(e) -> bits.push("error")
+            Result.Err(e) -> bits.push("error")
         }
         var g = 0
         if t.requires_grad() {
@@ -93,41 +96,44 @@ object T {
 // Inside forward and backward, which are readonly (no I/O): an
 // unexpected error stops the program through assert.
 object V {
-    static func ok(r: MlResult[Tensor]) -> Tensor {
+    static func ok(r: Result[Tensor, MlError]) -> Tensor {
         match r {
-            MlResult.Ok(t) -> return t
-            MlResult.Err(e) -> assert(false, e.to_string())
+            Result.Ok(t) -> return t
+            Result.Err(e) -> assert(false, e.to_string())
         }
         return V.ok(r)
     }
 
-    static func all(r: MlResult[[Tensor]]) -> [Tensor] {
+    static func all(r: Result[[Tensor], MlError]) -> [Tensor] {
         match r {
-            MlResult.Ok(ts) -> return ts.copy()
-            MlResult.Err(e) -> assert(false, e.to_string())
+            Result.Ok(ts) -> return ts.copy()
+            Result.Err(e) -> assert(false, e.to_string())
         }
         return V.all(r)
     }
 
-    static func must(e: MlError?) {
-        if e != null {
-            assert(false, e.to_string())
+    static func must(r: Result[Void, MlError]) {
+        match r {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> {
+                assert(false, e.to_string())
+            }
         }
     }
 }
 
 // The cube, with x saved for backward and the exponent in saved_data.
 threadsafe object MlCube impl MlFunction {
-    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> Result[[Tensor], MlError] {
         val x = inputs[0]
         V.must(ctx.save_for_backward([x]))
         V.must(ctx.set_float("k", 3.0))
         val y = V.ok(x.pow_tensor_scalar(MlScalar.int(3)))
-        val ok: MlResult[[Tensor]] = MlResult.Ok([y])
+        val ok: Result[[Tensor], MlError] = Result.Ok([y])
         return ok
     }
 
-    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> Result[[Tensor?], MlError] {
         val saved = V.all(ctx.saved())
         var k = 0.0
         val kk = ctx.float("k")
@@ -140,7 +146,7 @@ threadsafe object MlCube impl MlFunction {
         if g != null {
             out = [V.ok(V.ok(x2.mul_scalar(MlScalar.float(k))).mul_tensor(g))]
         }
-        val ok: MlResult[[Tensor?]] = MlResult.Ok(out.take())
+        val ok: Result[[Tensor?], MlError] = Result.Ok(out.take())
         return ok
     }
 }
@@ -149,13 +155,13 @@ threadsafe object MlCube impl MlFunction {
 threadsafe object MlScaleAdd impl MlFunction {
     val a: Float
 
-    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> Result[[Tensor], MlError] {
         val ax = V.ok(inputs[0].mul_scalar(MlScalar.float(self.a)))
-        val ok: MlResult[[Tensor]] = MlResult.Ok([V.ok(ax.add_tensor(inputs[1]))])
+        val ok: Result[[Tensor], MlError] = Result.Ok([V.ok(ax.add_tensor(inputs[1]))])
         return ok
     }
 
-    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> Result[[Tensor?], MlError] {
         val g = grads[0]
         var gx: Tensor? = null
         var gy: Tensor? = null
@@ -167,14 +173,14 @@ threadsafe object MlScaleAdd impl MlFunction {
                 gy = g
             }
         }
-        val ok: MlResult[[Tensor?]] = MlResult.Ok([gx, gy])
+        val ok: Result[[Tensor?], MlError] = Result.Ok([gx, gy])
         return ok
     }
 
     static func needs(ctx: MlAutogradContext, i: Int) -> Bool {
         match ctx.needs_input_grad(i) {
-            MlResult.Ok(b) -> return b
-            MlResult.Err(e) -> return false
+            Result.Ok(b) -> return b
+            Result.Err(e) -> return false
         }
     }
 }
@@ -182,15 +188,15 @@ threadsafe object MlScaleAdd impl MlFunction {
 // Two outputs, 2x and 3x, with gradients not materialized: an unused
 // output's gradient arrives as null, which shows as 100 added (or not).
 threadsafe object MlTwoOut impl MlFunction {
-    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> Result[[Tensor], MlError] {
         V.must(ctx.set_materialize_grads(false))
         val a = V.ok(inputs[0].mul_scalar(MlScalar.int(2)))
         val b = V.ok(inputs[0].mul_scalar(MlScalar.int(3)))
-        val ok: MlResult[[Tensor]] = MlResult.Ok([a, b])
+        val ok: Result[[Tensor], MlError] = Result.Ok([a, b])
         return ok
     }
 
-    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> Result[[Tensor?], MlError] {
         val g0 = grads[0]
         val g1 = grads[1]
         var marker = 100.0
@@ -201,49 +207,49 @@ threadsafe object MlTwoOut impl MlFunction {
         if g0 != null {
             out = [V.ok(V.ok(g0.mul_scalar(MlScalar.int(2))).add_scalar(MlScalar.float(marker)))]
         }
-        val ok: MlResult[[Tensor?]] = MlResult.Ok(out.take())
+        val ok: Result[[Tensor?], MlError] = Result.Ok(out.take())
         return ok
     }
 }
 
 // 2x and the mask x > 0, the mask marked non-differentiable.
 threadsafe object MlMasked impl MlFunction {
-    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> Result[[Tensor], MlError] {
         val y = V.ok(inputs[0].mul_scalar(MlScalar.int(2)))
         val m = V.ok(V.ok(inputs[0].gt_scalar(MlScalar.int(0))).to_dtype(MlDtype.Float64))
         V.must(ctx.mark_non_differentiable([m]))
-        val ok: MlResult[[Tensor]] = MlResult.Ok([y, m])
+        val ok: Result[[Tensor], MlError] = Result.Ok([y, m])
         return ok
     }
 
-    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> Result[[Tensor?], MlError] {
         val g = grads[0]
         var out: [Tensor?] = [null]
         if g != null {
             out = [V.ok(g.mul_scalar(MlScalar.int(2)))]
         }
-        val ok: MlResult[[Tensor?]] = MlResult.Ok(out.take())
+        val ok: Result[[Tensor?], MlError] = Result.Ok(out.take())
         return ok
     }
 }
 
 // Doubles its input in place (mark_dirty) and returns it.
 threadsafe object MlDoubleInPlace impl MlFunction {
-    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> Result[[Tensor], MlError] {
         val x = inputs[0]
         val r = V.ok(x.mul_scalar_(MlScalar.int(2)))
         V.must(ctx.mark_dirty([x]))
-        val ok: MlResult[[Tensor]] = MlResult.Ok([x])
+        val ok: Result[[Tensor], MlError] = Result.Ok([x])
         return ok
     }
 
-    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> Result[[Tensor?], MlError] {
         val g = grads[0]
         var out: [Tensor?] = [null]
         if g != null {
             out = [V.ok(g.mul_scalar(MlScalar.int(2)))]
         }
-        val ok: MlResult[[Tensor?]] = MlResult.Ok(out.take())
+        val ok: Result[[Tensor?], MlError] = Result.Ok(out.take())
         return ok
     }
 }
@@ -252,8 +258,8 @@ func hooks(dev: MlDevice) {
     println("-- hooks")
     val x = T.leaf([1.0, 2.0, 3.0], dev)
     val y = T.ok(x.mul_tensor(x))
-    val h = T.id(y.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
-        val r: MlResult[Tensor?] = MlResult.Ok(T.ok(g.mul_scalar(MlScalar.int(2))))
+    val h = T.id(y.register_hook(func(g: Tensor) -> Result[Tensor?, MlError] {
+        val r: Result[Tensor?, MlError] = Result.Ok(T.ok(g.mul_scalar(MlScalar.int(2))))
         return r
     }))
     println("hook id: {h}")
@@ -261,8 +267,8 @@ func hooks(dev: MlDevice) {
     T.show("doubled", x.grad())
 
     val z = T.leaf([1.0, 2.0], dev)
-    val k = T.id(z.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
-        val r: MlResult[Tensor?] = MlResult.Ok(T.ok(g.add_scalar(MlScalar.int(1))))
+    val k = T.id(z.register_hook(func(g: Tensor) -> Result[Tensor?, MlError] {
+        val r: Result[Tensor?, MlError] = Result.Ok(T.ok(g.add_scalar(MlScalar.int(1))))
         return r
     }))
     T.must(T.ok(T.ok(z.mul_scalar(MlScalar.int(5))).sum()).backward())
@@ -273,8 +279,8 @@ func hooks(dev: MlDevice) {
     T.show("removed", z.grad())
 
     val w = T.leaf([4.0], dev)
-    val keep = T.id(w.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
-        val r: MlResult[Tensor?] = MlResult.Ok(null)
+    val keep = T.id(w.register_hook(func(g: Tensor) -> Result[Tensor?, MlError] {
+        val r: Result[Tensor?, MlError] = Result.Ok(null)
         return r
     }))
     T.must(T.ok(T.ok(w.mul_scalar(MlScalar.int(7))).sum()).backward())

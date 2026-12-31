@@ -5,7 +5,7 @@ import ml
 
 func main() {
     match Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()) {
-        MlResult.Ok(x) -> {
+        Result.Ok(x) -> {
             val a = x.add_tensr(x)
             val b = x.absolut()
             val c = x.zzqqxxyy()
@@ -17,6 +17,6 @@ func main() {
             val h = Ml.save_tensor("x.pt", [x])
             val j = MlLinea.new(2, 3)
         }
-        MlResult.Err(e) -> println(e.to_string())
+        Result.Err(e) -> println(e.to_string())
     }
 }

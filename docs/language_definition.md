@@ -15549,8 +15549,11 @@ private `_` operators and seven that take a `Storage` or `Stream`, which
 Iron does not have); a program compiles only the ones it calls. A result
 tuple that holds a tensor list is a generated object with a field per
 element (`MlHistogramddResult` with `hist` and `bin_edges`). Every operation that
-LibTorch can reject returns `MlResult[T]` (`Ok(T)` or `Err(MlError)`), or
-`MlError?` when it has no value; an `MlError` has a `kind` (`MlErrorKind`),
+LibTorch can reject returns <!-- unreleased -->`Result[T, MlError]`, or
+`Result[Void, MlError]` when it has no value. That holds for a shape that does not
+match as well, which the caller could have checked: shapes depend on data, so `ml` is an
+exception to the first rule of the [failure convention](failure-convention.md)<!-- /unreleased --><!-- released: `MlResult[T]` (`Ok(T)` or `Err(MlError)`), or
+`MlError?` when it has no value -->; an `MlError` has a `kind` (`MlErrorKind`),
 the operation and LibTorch's <!-- unreleased -->message. The calls that have
 no error in their type and panic instead (`MlModule.new`, `Tensor.grad`, the
 mode guards and a few more) are listed in `docs/ml.md`<!-- /unreleased --><!-- released: message, and nothing panics -->. `MlDevice.cpu()`

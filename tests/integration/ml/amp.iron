@@ -12,10 +12,10 @@ import io
 import ml
 import os
 
-func ok[T](r: MlResult[T]) -> T {
+func ok[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.kind} {e.to_string()}")
             OS.exit(2)
         }
@@ -23,18 +23,24 @@ func ok[T](r: MlResult[T]) -> T {
     return ok(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("unexpected error: {e.kind} {e.to_string()}")
-        OS.exit(2)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("unexpected error: {e.kind} {e.to_string()}")
+            OS.exit(2)
+        }
     }
 }
 
-func status(label: String, e: MlError?) {
-    if e == null {
-        println("{label}: ok")
-    } else {
-        println("{label}: {e.kind} {e.to_string()}")
+func status(label: String, r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {
+            println("{label}: ok")
+        }
+        Result.Err(e) -> {
+            println("{label}: {e.kind} {e.to_string()}")
+        }
     }
 }
 
@@ -44,8 +50,8 @@ func bits(v: Float) -> String {
 
 func floats(t: Tensor) -> [Float] {
     match t.to_floats() {
-        MlResult.Ok(vs) -> return vs.copy()
-        MlResult.Err(e) -> {
+        Result.Ok(vs) -> return vs.copy()
+        Result.Err(e) -> {
             println("unexpected error: {e.kind} {e.to_string()}")
             OS.exit(2)
         }
@@ -104,11 +110,11 @@ func t_of(kind: String, device: MlDevice) -> Tensor {
 func forward(x: Tensor, t: Tensor, w: Tensor, b: Tensor, device: MlDevice, dtype: MlDtype?) -> (Tensor, Tensor) {
     if dtype != null {
         match MlAutocastGuard.new(device, dtype) {
-            MlResult.Ok(region) -> {
+            Result.Ok(region) -> {
                 val y = ok(Ml.linear_with(x, w, MlLinearOpOptions(b)))
                 return (y, ok(Ml.mse_loss(y, t)))
             }
-            MlResult.Err(e) -> {
+            Result.Err(e) -> {
                 println("unexpected error: {e.kind} {e.to_string()}")
                 OS.exit(2)
             }
@@ -163,8 +169,8 @@ func scenario(name: String, device: MlDevice, dtype: MlDtype?, options: MlGradSc
     expect_ok(scaler.save_to(path))
     var nkeys = 0
     match ok(MlInputArchive.load_from(path)).keys() {
-        MlResult.Ok(ks) -> nkeys = ks.len()
-        MlResult.Err(e) -> println("unexpected error: {e.kind} {e.to_string()}")
+        Result.Ok(ks) -> nkeys = ks.len()
+        Result.Err(e) -> println("unexpected error: {e.kind} {e.to_string()}")
     }
     if nkeys == 0 {
         println("{name} state: empty")
@@ -201,18 +207,21 @@ func pytorch(device: MlDevice, dir: String) {
 // ── The rules of amp_pytorch.py: errors by kind, setters, several
 // optimizers, checkpoints, autocast state in nested regions ─────────────
 
-func attempt(label: String, e: MlError?) {
-    if e == null {
-        println("{label}: ok")
-    } else {
-        println("{label}: {e.kind}")
+func attempt(label: String, r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {
+            println("{label}: ok")
+        }
+        Result.Err(e) -> {
+            println("{label}: {e.kind}")
+        }
     }
 }
 
 func step(label: String, s: MlGradScaler, opt: MlOptimizer) {
     match s.step(opt) {
-        MlResult.Ok(v) -> println("{label}: stepped {v}")
-        MlResult.Err(e) -> println("{label}: {e.kind}")
+        Result.Ok(v) -> println("{label}: stepped {v}")
+        Result.Err(e) -> println("{label}: {e.kind}")
     }
 }
 
@@ -305,17 +314,17 @@ func show_region(label: String, device: MlDevice) {
 func regions(device: MlDevice) {
     show_region("outside", device)
     match MlAutocastGuard.new_with(device, MlAutocastOptions.defaults()) {
-        MlResult.Ok(outer) -> {
+        Result.Ok(outer) -> {
             show_region("default region", device)
             var off = MlAutocastOptions.defaults()
             off.enabled = false
             match MlAutocastGuard.new_with(device, off) {
-                MlResult.Ok(inner) -> show_region("  disabled region inside", device)
-                MlResult.Err(e) -> println("FAIL {e.to_string()}")
+                Result.Ok(inner) -> show_region("  disabled region inside", device)
+                Result.Err(e) -> println("FAIL {e.to_string()}")
             }
             show_region("  back", device)
         }
-        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+        Result.Err(e) -> println("FAIL {e.to_string()}")
     }
     // An inner region without a dtype takes the outer one's.
     var other = MlDtype.Float16
@@ -323,20 +332,20 @@ func regions(device: MlDevice) {
         other = MlDtype.BFloat16
     }
     match MlAutocastGuard.new(device, other) {
-        MlResult.Ok(outer) -> {
+        Result.Ok(outer) -> {
             match MlAutocastGuard.new_with(device, MlAutocastOptions.defaults()) {
-                MlResult.Ok(inner) -> show_region("inner region without a dtype", device)
-                MlResult.Err(e) -> println("FAIL {e.to_string()}")
+                Result.Ok(inner) -> show_region("inner region without a dtype", device)
+                Result.Err(e) -> println("FAIL {e.to_string()}")
             }
             show_region("  outer", device)
         }
-        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+        Result.Err(e) -> println("FAIL {e.to_string()}")
     }
     var nocache = MlAutocastOptions.defaults()
     nocache.cache_enabled = false
     match MlAutocastGuard.new_with(device, nocache) {
-        MlResult.Ok(g) -> show_region("cache off", device)
-        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+        Result.Ok(g) -> show_region("cache off", device)
+        Result.Err(e) -> println("FAIL {e.to_string()}")
     }
     show_region("after the regions", device)
 }
@@ -367,8 +376,8 @@ func scaler_errors(device: MlDevice) {
     println("defaults: enabled {s.is_enabled()} scale {ok(s.get_scale())} tracker {ok(s.get_growth_tracker())} growth {s.get_growth_factor()} backoff {s.get_backoff_factor()} interval {s.get_growth_interval()}")
     status("unscale before scale", s.unscale(opt))
     match s.step(opt) {
-        MlResult.Ok(v) -> println("step before scale: {v}")
-        MlResult.Err(e) -> println("step before scale: {e.kind} {e.to_string()}")
+        Result.Ok(v) -> println("step before scale: {v}")
+        Result.Err(e) -> println("step before scale: {e.kind} {e.to_string()}")
     }
     status("update before scale", s.update())
     scaled_backward(s, opt, w, b, "clean", device)
@@ -378,8 +387,8 @@ func scaler_errors(device: MlDevice) {
     println("step after unscale: {ok(s.step(opt))}")
     status("unscale after step", s.unscale(opt))
     match s.step(opt) {
-        MlResult.Ok(v) -> println("step again: {v}")
-        MlResult.Err(e) -> println("step again: {e.kind} {e.to_string()}")
+        Result.Ok(v) -> println("step again: {v}")
+        Result.Err(e) -> println("step again: {e.kind} {e.to_string()}")
     }
     status("update", s.update())
     println("  scale {ok(s.get_scale())} tracker {ok(s.get_growth_tracker())}")
@@ -387,8 +396,8 @@ func scaler_errors(device: MlDevice) {
     // An optimizer whose parameters have no gradients records no check.
     val idle = ok(MlOptimizer.sgd([ok(tensor([1.0], [1], device).requires_grad_())], MlSGDOptions.of(0.1)))
     match s.step(idle) {
-        MlResult.Ok(v) -> println("step without gradients: {v}")
-        MlResult.Err(e) -> println("step without gradients: {e.kind} {e.to_string()}")
+        Result.Ok(v) -> println("step without gradients: {v}")
+        Result.Err(e) -> println("step without gradients: {e.kind} {e.to_string()}")
     }
     status("update after it", s.update())
 
@@ -398,8 +407,8 @@ func scaler_errors(device: MlDevice) {
     expect_ok(ok(s.scale(ok(ok(h.sum()).to_dtype(MlDtype.Float32)))).backward())
     status("unscale float16 gradients", s.unscale(hopt))
     match s.step(hopt) {
-        MlResult.Ok(v) -> println("step float16 gradients: {v}")
-        MlResult.Err(e) -> println("step float16 gradients: {e.kind} {e.to_string()}")
+        Result.Ok(v) -> println("step float16 gradients: {v}")
+        Result.Err(e) -> println("step float16 gradients: {e.kind} {e.to_string()}")
     }
     println("  float16 parameter unchanged: {vals(h)}")
 
@@ -407,35 +416,35 @@ func scaler_errors(device: MlDevice) {
     val lb = ok(MlOptimizer.lbfgs([w, b], MlLBFGSOptions.defaults()))
     scaled_backward(s, lb, w, b, "clean", device)
     match s.step(lb) {
-        MlResult.Ok(v) -> println("step lbfgs: {v}")
-        MlResult.Err(e) -> println("step lbfgs: {e.kind} {e.to_string()}")
+        Result.Ok(v) -> println("step lbfgs: {v}")
+        Result.Err(e) -> println("step lbfgs: {e.kind} {e.to_string()}")
     }
     expect_ok(s.update_to(65536.0))
 
     match MlGradScaler.new_with(device, MlGradScalerOptions(1024.0, 1.0, 0.5, 10, true)) {
-        MlResult.Ok(v) -> println("growth factor 1: made")
-        MlResult.Err(e) -> println("growth factor 1: {e.kind} {e.to_string()}")
+        Result.Ok(v) -> println("growth factor 1: made")
+        Result.Err(e) -> println("growth factor 1: {e.kind} {e.to_string()}")
     }
     match MlGradScaler.new_with(device, MlGradScalerOptions(1024.0, 2.0, 1.0, 10, true)) {
-        MlResult.Ok(v) -> println("backoff factor 1: made")
-        MlResult.Err(e) -> println("backoff factor 1: {e.kind} {e.to_string()}")
+        Result.Ok(v) -> println("backoff factor 1: made")
+        Result.Err(e) -> println("backoff factor 1: {e.kind} {e.to_string()}")
     }
     match MlGradScaler.new_with(device, MlGradScalerOptions(1024.0, 1.0, 1.0, 10, false)) {
-        MlResult.Ok(v) -> println("bad factors, disabled: made, enabled {v.is_enabled()} scale {ok(v.get_scale())}")
-        MlResult.Err(e) -> println("bad factors, disabled: {e.kind} {e.to_string()}")
+        Result.Ok(v) -> println("bad factors, disabled: made, enabled {v.is_enabled()} scale {ok(v.get_scale())}")
+        Result.Err(e) -> println("bad factors, disabled: {e.kind} {e.to_string()}")
     }
     // An enabled CUDA scaler needs a device; a disabled one is made
     // anywhere. Printed the same with the cpu and a CUDA package.
     val cuda = Ml.cuda_is_available()
     match MlGradScaler.new(MlDevice.cuda(0)) {
-        MlResult.Ok(v) -> println("cuda scaler: {as_reported(cuda, "made")}")
-        MlResult.Err(e) -> println("cuda scaler: {as_reported(not cuda, "{e.kind}")}")
+        Result.Ok(v) -> println("cuda scaler: {as_reported(cuda, "made")}")
+        Result.Err(e) -> println("cuda scaler: {as_reported(not cuda, "{e.kind}")}")
     }
     var off = MlGradScalerOptions.defaults()
     off.enabled = false
     match MlGradScaler.new_with(MlDevice.cuda(0), off) {
-        MlResult.Ok(v) -> println("disabled cuda scaler: made, enabled {v.is_enabled()}")
-        MlResult.Err(e) -> println("disabled cuda scaler: {e.kind}")
+        Result.Ok(v) -> println("disabled cuda scaler: made, enabled {v.is_enabled()}")
+        Result.Err(e) -> println("disabled cuda scaler: {e.kind}")
     }
 }
 
@@ -477,13 +486,13 @@ func early_return(device: MlDevice) -> Int {
     var n = 0
     while n < 10 {
         match MlAutocastGuard.new(device, MlDtype.Float16) {
-            MlResult.Ok(region) -> {
+            Result.Ok(region) -> {
                 if n == 2 {
                     show_region("  returning from the region", device)
                     return n
                 }
             }
-            MlResult.Err(e) -> println("FAIL {e.to_string()}")
+            Result.Err(e) -> println("FAIL {e.to_string()}")
         }
         n += 1
     }
@@ -491,23 +500,23 @@ func early_return(device: MlDevice) -> Int {
 }
 
 // A region left by an error passed up to the caller.
-func failing(device: MlDevice) -> MlResult[Tensor] {
+func failing(device: MlDevice) -> Result[Tensor, MlError] {
     match MlAutocastGuard.new(device, MlDtype.Float16) {
-        MlResult.Ok(region) -> {
+        Result.Ok(region) -> {
             val a = tensor([1.0, 2.0], [2], device)
             match a.matmul(tensor([1.0, 2.0, 3.0], [3], device)) {
-                MlResult.Ok(t) -> {
-                    val r: MlResult[Tensor] = MlResult.Ok(t)
+                Result.Ok(t) -> {
+                    val r: Result[Tensor, MlError] = Result.Ok(t)
                     return r
                 }
-                MlResult.Err(e) -> {
-                    val r: MlResult[Tensor] = MlResult.Err(e)
+                Result.Err(e) -> {
+                    val r: Result[Tensor, MlError] = Result.Err(e)
                     return r
                 }
             }
         }
-        MlResult.Err(e) -> {
-            val r: MlResult[Tensor] = MlResult.Err(e)
+        Result.Err(e) -> {
+            val r: Result[Tensor, MlError] = Result.Err(e)
             return r
         }
     }
@@ -518,42 +527,42 @@ func autocast(device: MlDevice) {
     println("early return: {early_return(device)}")
     show_region("  after it", device)
     match failing(device) {
-        MlResult.Ok(t) -> println("FAIL no error")
-        MlResult.Err(e) -> println("error from the region: {e.kind}")
+        Result.Ok(t) -> println("FAIL no error")
+        Result.Err(e) -> println("error from the region: {e.kind}")
     }
     show_region("  after it", device)
     for i in [0, 1, 2] {
         match MlAutocastGuard.new(device, MlDtype.Float16) {
-            MlResult.Ok(region) -> {
+            Result.Ok(region) -> {
                 if i == 1 {
                     break
                 }
             }
-            MlResult.Err(e) -> println("FAIL {e.to_string()}")
+            Result.Err(e) -> println("FAIL {e.to_string()}")
         }
     }
     show_region("after a break out of a region", device)
     match MlAutocastGuard.new(device, MlDtype.Float64) {
-        MlResult.Ok(g) -> println("float64: no error")
-        MlResult.Err(e) -> println("float64: {e.kind} {e.to_string()}")
+        Result.Ok(g) -> println("float64: no error")
+        Result.Err(e) -> println("float64: {e.kind} {e.to_string()}")
     }
     var f32 = MlAutocastOptions.defaults()
     f32.dtype = MlDtype.Float32
     f32.enabled = false
     match MlAutocastGuard.new_with(device, f32) {
-        MlResult.Ok(g) -> println("float32, disabled: no error")
-        MlResult.Err(e) -> println("float32, disabled: {e.kind} {e.to_string()}")
+        Result.Ok(g) -> println("float32, disabled: no error")
+        Result.Err(e) -> println("float32, disabled: {e.kind} {e.to_string()}")
     }
     val cuda = Ml.cuda_is_available()
     match MlAutocastGuard.new(MlDevice.cuda(0), MlDtype.Float16) {
-        MlResult.Ok(g) -> println("cuda region: {as_reported(cuda, "made")}")
-        MlResult.Err(e) -> println("cuda region: {as_reported(not cuda, "{e.kind}")}")
+        Result.Ok(g) -> println("cuda region: {as_reported(cuda, "made")}")
+        Result.Err(e) -> println("cuda region: {as_reported(not cuda, "{e.kind}")}")
     }
     var cuda_off = MlAutocastOptions.defaults()
     cuda_off.enabled = false
     match MlAutocastGuard.new_with(MlDevice.cuda(0), cuda_off) {
-        MlResult.Ok(g) -> println("disabled cuda region: enabled {Ml.is_autocast_enabled(MlDevice.cuda(0))}")
-        MlResult.Err(e) -> println("disabled cuda region: {e.kind}")
+        Result.Ok(g) -> println("disabled cuda region: enabled {Ml.is_autocast_enabled(MlDevice.cuda(0))}")
+        Result.Err(e) -> println("disabled cuda region: {e.kind}")
     }
 }
 

@@ -16,10 +16,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -27,10 +27,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("unexpected error: {e.to_string()}")
-        OS.exit(2)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
     }
 }
 
@@ -51,12 +54,12 @@ func show(label: String, t: Tensor) {
     }
     var bits: [String] = []
     match t.to_floats() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             for v in vs {
                 bits.push("{v.to_bits()}")
             }
         }
-        MlResult.Err(e) -> bits.push("error")
+        Result.Err(e) -> bits.push("error")
     }
     var g = 0
     if t.requires_grad() {
@@ -106,16 +109,16 @@ object Net impl MlLayer {
         return self.core
     }
 
-    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+    readonly func forward(x: Tensor) -> Result[Tensor, MlError] {
         val layers: [MlLayer] = [self.fc1, self.act, self.dropout, self.fc2]
         var y = x
         for layer in layers {
             match layer.forward(y) {
-                MlResult.Ok(t) -> {
+                Result.Ok(t) -> {
                     y = t
                 }
-                MlResult.Err(e) -> {
-                    val err: MlResult[Tensor] = MlResult.Err(e)
+                Result.Err(e) -> {
+                    val err: Result[Tensor, MlError] = Result.Err(e)
                     return err
                 }
             }
@@ -153,7 +156,7 @@ func show_net(net: Net, dev: MlDevice) {
 }
 
 func write_mode(path: String, dev: MlDevice) {
-    Ml.manual_seed(0)
+    expect_ok(Ml.manual_seed(0))
     val net = Net.new()
     expect_ok(net.to(dev))
     show_net(net, dev)
@@ -203,14 +206,16 @@ func write_mode(path: String, dev: MlDevice) {
 }
 
 func read_mode(path: String, dev: MlDevice) {
-    Ml.manual_seed(1)
+    expect_ok(Ml.manual_seed(1))
     val net = Net.new()
     expect_ok(net.to(dev))
     expect_ok(net.load_from(path))
     show_net(net, dev)
-    val bad = net.load_from("{path}.missing")
-    if bad != null {
-        println("missing file: error")
+    match net.load_from("{path}.missing") {
+        Result.Ok(_) -> {}
+        Result.Err(_) -> {
+            println("missing file: error")
+        }
     }
 }
 

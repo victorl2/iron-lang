@@ -4379,38 +4379,39 @@ tls_add('wss_upgrade_of_plain_request', '''
 # scenario the count of live native tensors, which must be zero, is added
 # to `made`: a handle that outlives its last Tensor shows as made != dropped.
 ML_DECLS = TMP_DECLS + r'''
-func must[T](r: MlResult[T]) -> T? {
+func must[T](r: Result[T, MlError]) -> T? {
     match r {
-        MlResult.Ok(x) -> return x
-        MlResult.Err(e) -> return null
+        Result.Ok(x) -> return x
+        Result.Err(e) -> return null
     }
     return null
 }
 
 -- The value of a one-element tensor, as an Int.
-func num(r: MlResult[Tensor]) -> Int {
+func num(r: Result[Tensor, MlError]) -> Int {
     match r {
-        MlResult.Ok(x) -> {
+        Result.Ok(x) -> {
             match x.item() {
-                MlResult.Ok(s) -> return Int(s.to_float())
-                MlResult.Err(e) -> return -1000 - e.message.len()
+                Result.Ok(s) -> return Int(s.to_float())
+                Result.Err(e) -> return -1000 - e.message.len()
             }
         }
-        MlResult.Err(e) -> return -2000 - e.message.len()
+        Result.Err(e) -> return -2000 - e.message.len()
     }
     return 0
 }
 
 -- 0 for success, the size of the message for an error.
-func fail(e: MlError?) -> Int {
-    if e != null {
-        return e.to_string().len()
+func fail(r: Result[Void, MlError]) -> Int {
+    match r {
+        Result.Ok(_) -> return 0
+        Result.Err(e) -> return e.to_string().len()
     }
     return 0
 }
 
 -- An n by n Float64 tensor that differs with i.
-func square(i: Int, n: Int) -> MlResult[Tensor] {
+func square(i: Int, n: Int) -> Result[Tensor, MlError] {
     var values: [Float] = []
     for k in range(n * n) {
         values.push(Float((i + k) % 17) * 0.25 + 0.5)
@@ -4419,7 +4420,7 @@ func square(i: Int, n: Int) -> MlResult[Tensor] {
 }
 
 -- The same in Float32, the element type of the layers.
-func batch(i: Int, n: Int) -> MlResult[Tensor] {
+func batch(i: Int, n: Int) -> Result[Tensor, MlError] {
     var values: [Float32] = []
     for k in range(n * n) {
         values.push(Float32(Float((i + k) % 17) * 0.25 + 0.5))
@@ -4437,19 +4438,19 @@ object Net impl MlLayer {
         return self.core
     }
 
-    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+    readonly func forward(x: Tensor) -> Result[Tensor, MlError] {
         match self.fc1.forward(x) {
-            MlResult.Ok(h) -> {
+            Result.Ok(h) -> {
                 match h.relu() {
-                    MlResult.Ok(a) -> return self.fc2.forward(a)
-                    MlResult.Err(e) -> {
-                        val err: MlResult[Tensor] = MlResult.Err(e)
+                    Result.Ok(a) -> return self.fc2.forward(a)
+                    Result.Err(e) -> {
+                        val err: Result[Tensor, MlError] = Result.Err(e)
                         return err
                     }
                 }
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[Tensor] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[Tensor, MlError] = Result.Err(e)
                 return err
             }
         }
@@ -4561,20 +4562,20 @@ for label, n in (('4x4', 4), ('64x64', 64)):
     }
     var n = 0
     match x.to_floats() {
-        MlResult.Ok(values) -> n += values.len()
-        MlResult.Err(e) -> n -= 1000
+        Result.Ok(values) -> n += values.len()
+        Result.Err(e) -> n -= 1000
     }
     match x.to_ints() {
-        MlResult.Ok(values) -> n += values.len()
-        MlResult.Err(e) -> n -= 1000
+        Result.Ok(values) -> n += values.len()
+        Result.Err(e) -> n -= 1000
     }
     match x.host_floats() {
-        MlResult.Ok(view) -> n += view.len() + Int(view.get(1))
-        MlResult.Err(e) -> n -= 1000
+        Result.Ok(view) -> n += view.len() + Int(view.get(1))
+        Result.Err(e) -> n -= 1000
     }
     match x.host_ints() {
-        MlResult.Ok(view) -> n += 100000
-        MlResult.Err(e) -> n += e.message.len() %% 2
+        Result.Ok(view) -> n += 100000
+        Result.Err(e) -> n += e.message.len() %% 2
     }
     return n + x.dtype_name().len() + x.device().to_string().len()
 ''' % dict(n=n))
@@ -4603,8 +4604,8 @@ for label, n in (('4x4', 4), ('64x64', 64)):
         val x = must(square(i + k, %(n)d))
         if x != null {
             match x.host_floats() {
-                MlResult.Ok(view) -> views.push(view)
-                MlResult.Err(e) -> return -1
+                Result.Ok(view) -> views.push(view)
+                Result.Err(e) -> return -1
             }
         }
     }
@@ -4624,16 +4625,16 @@ ml.add('from_ints_bools_float32s', '''
     }
     var n = a.dtype_name().len() + b.dtype_name().len() + c.dtype_name().len()
     match b.to_bools() {
-        MlResult.Ok(values) -> n += values.len()
-        MlResult.Err(e) -> n -= 1000
+        Result.Ok(values) -> n += values.len()
+        Result.Err(e) -> n -= 1000
     }
     match c.to_float32s() {
-        MlResult.Ok(values) -> n += values.len()
-        MlResult.Err(e) -> n -= 1000
+        Result.Ok(values) -> n += values.len()
+        Result.Err(e) -> n -= 1000
     }
     match a.host_ints() {
-        MlResult.Ok(view) -> n += view.get(1)
-        MlResult.Err(e) -> n -= 1000
+        Result.Ok(view) -> n += view.get(1)
+        Result.Err(e) -> n -= 1000
     }
     return n
 ''')
@@ -4657,8 +4658,8 @@ ml.add('scalars_and_item', '''
     }
     var n = 0
     match x.item() {
-        MlResult.Ok(s) -> n += s.to_int() % 7 + s.to_string().len()
-        MlResult.Err(e) -> n -= 1000
+        Result.Ok(s) -> n += s.to_int() % 7 + s.to_string().len()
+        Result.Err(e) -> n -= 1000
     }
     return n + MlScalar.bool(true).to_string().len() + MlScalar.int(i).to_string().len()
 ''')
@@ -4670,36 +4671,36 @@ ml.add('error_shape_mismatch', '''
     }
     var n = 0
     match x.matmul(w) {
-        MlResult.Ok(bad) -> n += 100000
-        MlResult.Err(e) -> n += e.to_string().len() % 2 + e.op.len()
+        Result.Ok(bad) -> n += 100000
+        Result.Err(e) -> n += e.to_string().len() % 2 + e.op.len()
     }
     match x.add_tensor(w) {
-        MlResult.Ok(bad) -> n += 100000
-        MlResult.Err(e) -> n += e.message.len() % 2
+        Result.Ok(bad) -> n += 100000
+        Result.Err(e) -> n += e.message.len() % 2
     }
     match x.reshape([5, 5]) {
-        MlResult.Ok(bad) -> n += 100000
-        MlResult.Err(e) -> n += e.message.len() % 2
+        Result.Ok(bad) -> n += 100000
+        Result.Err(e) -> n += e.message.len() % 2
     }
     match Ml.cat([x, w]) {
-        MlResult.Ok(bad) -> n += 100000
-        MlResult.Err(e) -> n += e.message.len() % 2
+        Result.Ok(bad) -> n += 100000
+        Result.Err(e) -> n += e.message.len() % 2
     }
     return n
 ''')
 ml.add('error_bad_sizes', '''
     var n = 0
     match Ml.from_floats([1.0, 2.0, Float(i)], [2, 2], MlDevice.cpu()) {
-        MlResult.Ok(bad) -> n += 100000
-        MlResult.Err(e) -> n += e.to_string().len() % 2 + 1
+        Result.Ok(bad) -> n += 100000
+        Result.Err(e) -> n += e.to_string().len() % 2 + 1
     }
     match Ml.from_ints([1, 2, 3], [-1], MlDevice.cpu()) {
-        MlResult.Ok(bad) -> n += 100000
-        MlResult.Err(e) -> n += e.message.len() % 2 + 1
+        Result.Ok(bad) -> n += 100000
+        Result.Err(e) -> n += e.message.len() % 2 + 1
     }
     match Ml.zeros([-3, i]) {
-        MlResult.Ok(bad) -> n += 100000
-        MlResult.Err(e) -> n += e.message.len() % 2 + 1
+        Result.Ok(bad) -> n += 100000
+        Result.Err(e) -> n += e.message.len() % 2 + 1
     }
     return n
 ''')
@@ -4709,22 +4710,22 @@ ml.add('error_item_of_many', '''
         return -1
     }
     match x.item() {
-        MlResult.Ok(s) -> return 100000
-        MlResult.Err(e) -> return e.message.len() % 2 + 1
+        Result.Ok(s) -> return 100000
+        Result.Err(e) -> return e.message.len() % 2 + 1
     }
     return 0
 ''')
 ml.add('error_no_cuda_device', '''
     var n = 0
     match Ml.from_floats([1.0, Float(i)], [2], MlDevice.cuda(7)) {
-        MlResult.Ok(t) -> n += 1
-        MlResult.Err(e) -> n += e.to_string().len() % 2 + 2
+        Result.Ok(t) -> n += 1
+        Result.Err(e) -> n += e.to_string().len() % 2 + 2
     }
     val x = must(square(i, 4))
     if x != null {
         match x.to(MlDevice.cuda(7)) {
-            MlResult.Ok(t) -> n += 1
-            MlResult.Err(e) -> n += e.message.len() % 2 + 2
+            Result.Ok(t) -> n += 1
+            Result.Err(e) -> n += e.message.len() % 2 + 2
         }
     }
     return n + Ml.backend_kind().len()
@@ -4857,14 +4858,14 @@ ml.add('autograd_grad_function', '''
         return -3
     }
     match Ml.grad([total], [x]) {
-        MlResult.Ok(gs) -> {
+        Result.Ok(gs) -> {
             val g = gs[0]
             if g != null {
                 return gs.len() + num(g.sum()) % 100
             }
             return gs.len()
         }
-        MlResult.Err(e) -> return -4
+        Result.Err(e) -> return -4
     }
     return 0
 ''')
@@ -4885,7 +4886,7 @@ ml.add('autograd_second_order', '''
     var o = MlGradOptions.defaults()
     o.create_graph = true
     match Ml.grad_with([total], [x], o) {
-        MlResult.Ok(gs) -> {
+        Result.Ok(gs) -> {
             val g = gs[0]
             if g != null {
                 val again = must(g.sum())
@@ -4895,7 +4896,7 @@ ml.add('autograd_second_order', '''
             }
             return -5
         }
-        MlResult.Err(e) -> return -4
+        Result.Err(e) -> return -4
     }
     return 0
 ''')
@@ -5066,30 +5067,30 @@ ml.add('optimizer_step_with_closure', '''
     if opt == null {
         return -2
     }
-    val stepped = opt.step_with(func() -> MlResult[Tensor] {
+    val stepped = opt.step_with(func() -> Result[Tensor, MlError] {
         val cleared = opt.zero_grad()
         match model.forward(x) {
-            MlResult.Ok(y) -> {
+            Result.Ok(y) -> {
                 match Ml.mse_loss(y, target) {
-                    MlResult.Ok(loss) -> {
+                    Result.Ok(loss) -> {
                         val e = loss.backward()
                         return Ml.mse_loss(y, target)
                     }
-                    MlResult.Err(e) -> {
-                        val err: MlResult[Tensor] = MlResult.Err(e)
+                    Result.Err(e) -> {
+                        val err: Result[Tensor, MlError] = Result.Err(e)
                         return err
                     }
                 }
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[Tensor] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[Tensor, MlError] = Result.Err(e)
                 return err
             }
         }
     })
     match stepped {
-        MlResult.Ok(loss) -> return 1
-        MlResult.Err(e) -> return -3
+        Result.Ok(loss) -> return 1
+        Result.Err(e) -> return -3
     }
     return 0
 ''')
@@ -5108,16 +5109,16 @@ ml.add('optimizer_and_scheduler', '''
     }
     var n = fail(opt.step()) + fail(sched.step()) + fail(sched.step())
     match opt.lr(0) {
-        MlResult.Ok(lr) -> {
+        Result.Ok(lr) -> {
             if lr < 0.1 {
                 n += 1
             }
         }
-        MlResult.Err(e) -> n -= 1000
+        Result.Err(e) -> n -= 1000
     }
     match opt.group_params(0) {
-        MlResult.Ok(params) -> n += params.len()
-        MlResult.Err(e) -> n -= 1000
+        Result.Ok(params) -> n += params.len()
+        Result.Err(e) -> n -= 1000
     }
     n += fail(opt.set_lr(0, 0.05)) + fail(opt.set_lr(9, 0.05)) % 2
     return n
@@ -5150,8 +5151,8 @@ ml.add('clip_and_flatten_parameters', '''
     }
     var n = fail(total.backward())
     match Ml.clip_grad_norm(model.parameters(), 0.5, 2.0) {
-        MlResult.Ok(norm) -> n += 1
-        MlResult.Err(e) -> n -= 1000
+        Result.Ok(norm) -> n += 1
+        Result.Err(e) -> n -= 1000
     }
     val flat = must(Ml.parameters_to_vector(model.parameters()))
     if flat != null {
@@ -5168,8 +5169,8 @@ ml.add('save_load_tensors', '''
     }
     var n = fail(Ml.save_tensors(p, [x, w]))
     match Ml.load_tensors(p) {
-        MlResult.Ok(back) -> n += back.len() + back[0].numel()
-        MlResult.Err(e) -> n -= 1000
+        Result.Ok(back) -> n += back.len() + back[0].numel()
+        Result.Err(e) -> n -= 1000
     }
     if IO.remove(p).is_ok() {
         n += 1
@@ -5196,12 +5197,12 @@ ml.add('load_missing_file_error', '''
     }
     var n = fail(model.load_from(tmp_path("no_such_model_{i % 3}.pt"))) % 2
     match Ml.load_tensors(tmp_path("no_such_tensors.pt")) {
-        MlResult.Ok(back) -> n += 100000
-        MlResult.Err(e) -> n += e.message.len() % 2 + 1
+        Result.Ok(back) -> n += 100000
+        Result.Err(e) -> n += e.message.len() % 2 + 1
     }
     match MlInputArchive.load_from(tmp_path("no_such_archive.pt")) {
-        MlResult.Ok(a) -> n += 100000
-        MlResult.Err(e) -> n += e.message.len() % 2 + 1
+        Result.Ok(a) -> n += 100000
+        Result.Err(e) -> n += e.message.len() % 2 + 1
     }
     return n
 ''')
@@ -5214,21 +5215,21 @@ ml.add('archive_write_read', '''
     val out = MlOutputArchive.new()
     var n = fail(out.write_tensor("x", x)) + fail(out.write_int("i", i)) + fail(out.write_string("name", text(i))) + fail(out.save_to(p))
     match MlInputArchive.load_from(p) {
-        MlResult.Ok(a) -> {
+        Result.Ok(a) -> {
             val back = must(a.read_tensor("x"))
             if back != null {
                 n += back.numel()
             }
             match a.read_string("name") {
-                MlResult.Ok(s) -> n += s.len()
-                MlResult.Err(e) -> n -= 1000
+                Result.Ok(s) -> n += s.len()
+                Result.Err(e) -> n -= 1000
             }
             match a.read_tensor("absent") {
-                MlResult.Ok(t) -> n += 100000
-                MlResult.Err(e) -> n += 1
+                Result.Ok(t) -> n += 100000
+                Result.Err(e) -> n += 1
             }
         }
-        MlResult.Err(e) -> n -= 2000
+        Result.Err(e) -> n -= 2000
     }
     if IO.remove(p).is_ok() {
         n += 1
@@ -5247,14 +5248,14 @@ ml.add('data_loader_epoch', '''
     var batch = loader.next()
     while batch != null {
         match batch {
-            MlResult.Ok(examples) -> {
+            Result.Ok(examples) -> {
                 n += examples.len()
                 match MlExample.stack(examples) {
-                    MlResult.Ok(stacked) -> n += stacked.data.numel()
-                    MlResult.Err(e) -> n -= 1000
+                    Result.Ok(stacked) -> n += stacked.data.numel()
+                    Result.Err(e) -> n -= 1000
                 }
             }
-            MlResult.Err(e) -> n -= 2000
+            Result.Err(e) -> n -= 2000
         }
         batch = loader.next()
     }

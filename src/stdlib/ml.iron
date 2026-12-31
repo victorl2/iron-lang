@@ -3,8 +3,8 @@
 //   import ml
 //
 //   match Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()) {
-//       MlResult.Ok(x) -> { ... }
-//       MlResult.Err(e) -> println(e.to_string())
+//       Result.Ok(x) -> { ... }
+//       Result.Err(e) -> println(e.to_string())
 //   }
 //
 // `iron check` and the editor need nothing beyond Iron. Building or running
@@ -20,9 +20,11 @@
 // of its own that shares the storage, so it stays readable after the tensor
 // it came from is dropped.
 //
-// Operations that can fail return MlResult[T] (or, when they have no value,
-// MlError? that is null on success). The few calls that have no error to
-// return and panic instead are listed in docs/ml.md, "Results and errors". The upstream operators are generated into ml_ops.iron from the
+// Operations that can fail return Result[T, MlError], and Result[Void, MlError]
+// when they have no value. What LibTorch rejects is a value too, a shape that
+// does not match included: shapes depend on data. The few calls that have no
+// error to return and panic instead are listed in docs/ml.md, "Results and
+// errors". The upstream operators are generated into ml_ops.iron from the
 // pinned schemas (src/ml/gen/ml_ops.py). Iron has neither overloading nor
 // default parameters, so each upstream overload has its own name, derived
 // from it: mul_tensor and mul_scalar are the Tensor and Scalar overloads of
@@ -60,12 +62,6 @@ object MlError {
     readonly func to_string() -> String {
         return "{self.op}: {self.message}"
     }
-}
-
-// The outcome of an operation that produces a value.
-enum MlResult[T] {
-    Ok(T),
-    Err(MlError),
 }
 
 enum MlDeviceKind {
@@ -277,13 +273,13 @@ nocopy object MlGeneratorOwner {
 object MlGenerator {
     val owner: shared MlGeneratorOwner
 
-    static func new(device: MlDevice, seed: Int) -> MlResult[MlGenerator] {
+    static func new(device: MlDevice, seed: Int) -> Result[MlGenerator, MlError] {
         val (h, code, message) = MlNative.generator_new(MlSupport.device_type(device), device.index, seed)
         if code != 0 {
-            val err: MlResult[MlGenerator] = MlResult.Err(MlSupport.error(code, "MlGenerator.new", message))
+            val err: Result[MlGenerator, MlError] = Result.Err(MlSupport.error(code, "MlGenerator.new", message))
             return err
         }
-        val ok: MlResult[MlGenerator] = MlResult.Ok(MlGenerator(shared MlGeneratorOwner(h)))
+        val ok: Result[MlGenerator, MlError] = Result.Ok(MlGenerator(shared MlGeneratorOwner(h)))
         return ok
     }
 
@@ -727,65 +723,65 @@ object MlSupport {
 
     // ── Results of the generated operators.
 
-    static func tensor_list(hs: [Int], code: Int, message: String, op: String) -> MlResult[[Tensor]] {
+    static func tensor_list(hs: [Int], code: Int, message: String, op: String) -> Result[[Tensor], MlError] {
         if code != 0 {
-            val err: MlResult[[Tensor]] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[[Tensor], MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
         var out: [Tensor] = []
         for h in hs {
             out.push(MlSupport.adopt(h))
         }
-        val ok: MlResult[[Tensor]] = MlResult.Ok(out.take())
+        val ok: Result[[Tensor], MlError] = Result.Ok(out.take())
         return ok
     }
 
-    static func status(code: Int, message: String, op: String) -> MlError? {
+    static func status(code: Int, message: String, op: String) -> Result[Void, MlError] {
         if code != 0 {
-            return MlSupport.error(code, op, message)
+            return Result.Err(MlSupport.error(code, op, message))
         }
-        return null
+        return Result.Ok()
     }
 
-    static func bool_result(v: Bool, code: Int, message: String, op: String) -> MlResult[Bool] {
+    static func bool_result(v: Bool, code: Int, message: String, op: String) -> Result[Bool, MlError] {
         if code != 0 {
-            val err: MlResult[Bool] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[Bool, MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
-        val ok: MlResult[Bool] = MlResult.Ok(v)
+        val ok: Result[Bool, MlError] = Result.Ok(v)
         return ok
     }
 
-    static func int_result(v: Int, code: Int, message: String, op: String) -> MlResult[Int] {
+    static func int_result(v: Int, code: Int, message: String, op: String) -> Result[Int, MlError] {
         if code != 0 {
-            val err: MlResult[Int] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[Int, MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
-        val ok: MlResult[Int] = MlResult.Ok(v)
+        val ok: Result[Int, MlError] = Result.Ok(v)
         return ok
     }
 
-    static func float_result(v: Float, code: Int, message: String, op: String) -> MlResult[Float] {
+    static func float_result(v: Float, code: Int, message: String, op: String) -> Result[Float, MlError] {
         if code != 0 {
-            val err: MlResult[Float] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[Float, MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
-        val ok: MlResult[Float] = MlResult.Ok(v)
+        val ok: Result[Float, MlError] = Result.Ok(v)
         return ok
     }
 
-    static func scalar_result(kind: Int, i: Int, f: Float, code: Int, message: String, op: String) -> MlResult[MlScalar] {
+    static func scalar_result(kind: Int, i: Int, f: Float, code: Int, message: String, op: String) -> Result[MlScalar, MlError] {
         if code != 0 {
-            val err: MlResult[MlScalar] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[MlScalar, MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
-        val ok: MlResult[MlScalar] = MlResult.Ok(MlScalar(kind, i, f))
+        val ok: Result[MlScalar, MlError] = Result.Ok(MlScalar(kind, i, f))
         return ok
     }
 
-    static func qscheme_result(v: Int, code: Int, message: String, op: String) -> MlResult[MlQScheme] {
+    static func qscheme_result(v: Int, code: Int, message: String, op: String) -> Result[MlQScheme, MlError] {
         if code != 0 {
-            val err: MlResult[MlQScheme] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[MlQScheme, MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
         var q = MlQScheme.PerTensorAffine
@@ -798,34 +794,34 @@ object MlSupport {
         } elif v == 4 {
             q = MlQScheme.PerChannelAffineFloatQParams
         }
-        val ok: MlResult[MlQScheme] = MlResult.Ok(q)
+        val ok: Result[MlQScheme, MlError] = Result.Ok(q)
         return ok
     }
 
-    static func dtype_result(v: Int, code: Int, message: String, op: String) -> MlResult[MlDtype] {
+    static func dtype_result(v: Int, code: Int, message: String, op: String) -> Result[MlDtype, MlError] {
         if code != 0 {
-            val err: MlResult[MlDtype] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[MlDtype, MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
-        val ok: MlResult[MlDtype] = MlResult.Ok(MlSupport.dtype_of(v))
+        val ok: Result[MlDtype, MlError] = Result.Ok(MlSupport.dtype_of(v))
         return ok
     }
 
-    static func floats(values: [Float], code: Int, message: String, op: String) -> MlResult[[Float]] {
+    static func floats(values: [Float], code: Int, message: String, op: String) -> Result[[Float], MlError] {
         if code != 0 {
-            val err: MlResult[[Float]] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[[Float], MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
-        val ok: MlResult[[Float]] = MlResult.Ok(values.copy())
+        val ok: Result[[Float], MlError] = Result.Ok(values.copy())
         return ok
     }
 
-    static func tensor(h: Int, code: Int, message: String, op: String) -> MlResult[Tensor] {
+    static func tensor(h: Int, code: Int, message: String, op: String) -> Result[Tensor, MlError] {
         if code != 0 {
-            val err: MlResult[Tensor] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[Tensor, MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
-        val ok: MlResult[Tensor] = MlResult.Ok(MlSupport.adopt(h))
+        val ok: Result[Tensor, MlError] = Result.Ok(MlSupport.adopt(h))
         return ok
     }
 }
@@ -896,86 +892,86 @@ object Tensor {
     // from any device. host_floats and its siblings read the elements of a
     // CPU tensor of exactly that element type in place (see MlFloatView).
 
-    readonly func to_floats() -> MlResult[[Float]] {
+    readonly func to_floats() -> Result[[Float], MlError] {
         val (values, code, message) = MlNative.to_floats(self.owner.raw)
         return MlSupport.floats(values, code, message, "Tensor.to_floats")
     }
 
-    readonly func to_float32s() -> MlResult[[Float32]] {
+    readonly func to_float32s() -> Result[[Float32], MlError] {
         val (values, code, message) = MlNative.to_float32s(self.owner.raw)
         if code != 0 {
-            val err: MlResult[[Float32]] = MlResult.Err(MlSupport.error(code, "Tensor.to_float32s", message))
+            val err: Result[[Float32], MlError] = Result.Err(MlSupport.error(code, "Tensor.to_float32s", message))
             return err
         }
-        val ok: MlResult[[Float32]] = MlResult.Ok(values.copy())
+        val ok: Result[[Float32], MlError] = Result.Ok(values.copy())
         return ok
     }
 
-    readonly func to_ints() -> MlResult[[Int]] {
+    readonly func to_ints() -> Result[[Int], MlError] {
         val (values, code, message) = MlNative.to_ints(self.owner.raw)
         if code != 0 {
-            val err: MlResult[[Int]] = MlResult.Err(MlSupport.error(code, "Tensor.to_ints", message))
+            val err: Result[[Int], MlError] = Result.Err(MlSupport.error(code, "Tensor.to_ints", message))
             return err
         }
-        val ok: MlResult[[Int]] = MlResult.Ok(values.copy())
+        val ok: Result[[Int], MlError] = Result.Ok(values.copy())
         return ok
     }
 
-    readonly func to_bools() -> MlResult[[Bool]] {
+    readonly func to_bools() -> Result[[Bool], MlError] {
         val (values, code, message) = MlNative.to_bools(self.owner.raw)
         if code != 0 {
-            val err: MlResult[[Bool]] = MlResult.Err(MlSupport.error(code, "Tensor.to_bools", message))
+            val err: Result[[Bool], MlError] = Result.Err(MlSupport.error(code, "Tensor.to_bools", message))
             return err
         }
-        val ok: MlResult[[Bool]] = MlResult.Ok(values.copy())
+        val ok: Result[[Bool], MlError] = Result.Ok(values.copy())
         return ok
     }
 
     // The elements of a Float64 CPU tensor, read in place.
-    readonly func host_floats() -> MlResult[MlFloatView] {
+    readonly func host_floats() -> Result[MlFloatView, MlError] {
         val (h, data, copied, code, message) = MlNative.host_view(self.owner.raw, 1)
         if code != 0 {
-            val err: MlResult[MlFloatView] = MlResult.Err(MlSupport.error(code, "Tensor.host_floats", message))
+            val err: Result[MlFloatView, MlError] = Result.Err(MlSupport.error(code, "Tensor.host_floats", message))
             return err
         }
         val t = MlSupport.adopt(h)
-        val ok: MlResult[MlFloatView] = MlResult.Ok(MlFloatView(t, data, t.numel(), copied))
+        val ok: Result[MlFloatView, MlError] = Result.Ok(MlFloatView(t, data, t.numel(), copied))
         return ok
     }
 
     // The elements of a Float32 CPU tensor, read in place.
-    readonly func host_float32s() -> MlResult[MlFloat32View] {
+    readonly func host_float32s() -> Result[MlFloat32View, MlError] {
         val (h, data, copied, code, message) = MlNative.host_view(self.owner.raw, 0)
         if code != 0 {
-            val err: MlResult[MlFloat32View] = MlResult.Err(MlSupport.error(code, "Tensor.host_float32s", message))
+            val err: Result[MlFloat32View, MlError] = Result.Err(MlSupport.error(code, "Tensor.host_float32s", message))
             return err
         }
         val t = MlSupport.adopt(h)
-        val ok: MlResult[MlFloat32View] = MlResult.Ok(MlFloat32View(t, data, t.numel(), copied))
+        val ok: Result[MlFloat32View, MlError] = Result.Ok(MlFloat32View(t, data, t.numel(), copied))
         return ok
     }
 
     // The elements of an Int64 CPU tensor, read in place.
-    readonly func host_ints() -> MlResult[MlIntView] {
+    readonly func host_ints() -> Result[MlIntView, MlError] {
         val (h, data, copied, code, message) = MlNative.host_view(self.owner.raw, 7)
         if code != 0 {
-            val err: MlResult[MlIntView] = MlResult.Err(MlSupport.error(code, "Tensor.host_ints", message))
+            val err: Result[MlIntView, MlError] = Result.Err(MlSupport.error(code, "Tensor.host_ints", message))
             return err
         }
         val t = MlSupport.adopt(h)
-        val ok: MlResult[MlIntView] = MlResult.Ok(MlIntView(t, data, t.numel(), copied))
+        val ok: Result[MlIntView, MlError] = Result.Ok(MlIntView(t, data, t.numel(), copied))
         return ok
     }
 
     // The elements of a Bool CPU tensor, read in place.
-    readonly func host_bools() -> MlResult[MlBoolView] {
+    readonly func host_bools() -> Result[MlBoolView, MlError] {
         val (h, data, copied, code, message) = MlNative.host_view(self.owner.raw, 9)
         if code != 0 {
-            val err: MlResult[MlBoolView] = MlResult.Err(MlSupport.error(code, "Tensor.host_bools", message))
+            val err: Result[MlBoolView, MlError] = Result.Err(MlSupport.error(code, "Tensor.host_bools", message))
             return err
         }
         val t = MlSupport.adopt(h)
-        val ok: MlResult[MlBoolView] = MlResult.Ok(MlBoolView(t, data, t.numel(), copied))
+        val ok: Result[MlBoolView, MlError] = Result.Ok(MlBoolView(t, data, t.numel(), copied))
         return ok
     }
 
@@ -987,13 +983,13 @@ object Tensor {
     }
 
     // Accumulate the gradient of this one-element tensor into the leaves
-    // that require it. Null on success.
-    readonly func backward() -> MlError? {
+    // that require it.
+    readonly func backward() -> Result[Void, MlError] {
         val (code, message) = MlNative.backward(self.owner.raw)
         if code != 0 {
-            return MlSupport.error(code, "Tensor.backward", message)
+            return Result.Err(MlSupport.error(code, "Tensor.backward", message))
         }
-        return null
+        return Result.Ok()
     }
 
     // The accumulated gradient, or null while it is undefined. Null means
@@ -1013,7 +1009,7 @@ object Tensor {
     // The tensor on another device (upstream to(Device)): a copy there, or
     // this tensor when it is already there. The generated to_device,
     // to_dtype and to_dtype_layout_with cover the other overloads of to.
-    readonly func to(device: MlDevice) -> MlResult[Tensor] {
+    readonly func to(device: MlDevice) -> Result[Tensor, MlError] {
         val (h, code, message) = MlNative.to_device(self.owner.raw, MlSupport.device_type(device), device.index)
         return MlSupport.tensor(h, code, message, "Tensor.to")
     }
@@ -1025,22 +1021,22 @@ object Ml {
     // given sizes (their product must equal the number of values; [] makes
     // a zero-dimensional tensor of one value): Float64 from [Float],
     // Float32 from [Float32], Int64 from [Int] and Bool from [Bool].
-    static func from_floats(values: [Float], sizes: [Int], device: MlDevice) -> MlResult[Tensor] {
+    static func from_floats(values: [Float], sizes: [Int], device: MlDevice) -> Result[Tensor, MlError] {
         val (h, code, message) = MlNative.from_floats(values, sizes, MlSupport.device_type(device), device.index)
         return MlSupport.tensor(h, code, message, "Ml.from_floats")
     }
 
-    static func from_float32s(values: [Float32], sizes: [Int], device: MlDevice) -> MlResult[Tensor] {
+    static func from_float32s(values: [Float32], sizes: [Int], device: MlDevice) -> Result[Tensor, MlError] {
         val (h, code, message) = MlNative.from_float32s(values, sizes, MlSupport.device_type(device), device.index)
         return MlSupport.tensor(h, code, message, "Ml.from_float32s")
     }
 
-    static func from_ints(values: [Int], sizes: [Int], device: MlDevice) -> MlResult[Tensor] {
+    static func from_ints(values: [Int], sizes: [Int], device: MlDevice) -> Result[Tensor, MlError] {
         val (h, code, message) = MlNative.from_ints(values, sizes, MlSupport.device_type(device), device.index)
         return MlSupport.tensor(h, code, message, "Ml.from_ints")
     }
 
-    static func from_bools(values: [Bool], sizes: [Int], device: MlDevice) -> MlResult[Tensor] {
+    static func from_bools(values: [Bool], sizes: [Int], device: MlDevice) -> Result[Tensor, MlError] {
         val (h, code, message) = MlNative.from_bools(values, sizes, MlSupport.device_type(device), device.index)
         return MlSupport.tensor(h, code, message, "Ml.from_bools")
     }
@@ -1049,7 +1045,7 @@ object Ml {
     // error says that a generator was not seeded, for example that of a
     // CUDA device that cannot be used: the numbers that follow then do not
     // repeat from seed.
-    static func manual_seed(seed: Int) -> MlError? {
+    static func manual_seed(seed: Int) -> Result[Void, MlError] {
         val (code, message) = MlNative.manual_seed(seed)
         return MlSupport.status(code, message, "Ml.manual_seed")
     }
@@ -1063,21 +1059,21 @@ object Ml {
     // the error names the ones that could not. The thread counts are left
     // as they are: see set_num_threads.
     //iron:caps random
-    static func enable_full_determinism(seed: Int) -> MlError? {
+    static func enable_full_determinism(seed: Int) -> Result[Void, MlError] {
         var failed: [String] = []
-        val s = Ml.manual_seed(seed)
-        if s != null {
-            failed.push(s.message)
+        match Ml.manual_seed(seed) {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> failed.push(e.message)
         }
         if MlNative.cublas_workspace_config() == "" {
-            val e = Ml.set_cublas_workspace_config(":4096:8")
-            if e != null {
-                failed.push(e.message)
+            match Ml.set_cublas_workspace_config(":4096:8") {
+                Result.Ok(_) -> {}
+                Result.Err(e) -> failed.push(e.message)
             }
         }
-        val d = Ml.use_deterministic_algorithms(true, false)
-        if d != null {
-            failed.push(d.message)
+        match Ml.use_deterministic_algorithms(true, false) {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> failed.push(e.message)
         }
         for flag in range(4) {
             // cuDNN deterministic on; its benchmark and both TF32 switches off.
@@ -1087,16 +1083,16 @@ object Ml {
             }
         }
         if failed.len() > 0 {
-            return MlError(MlErrorKind.InvalidArgument, "Ml.enable_full_determinism", "not applied: " + "; ".join(failed))
+            return Result.Err(MlError(MlErrorKind.InvalidArgument, "Ml.enable_full_determinism", "not applied: " + "; ".join(failed)))
         }
-        return null
+        return Result.Ok()
     }
 
     // Deterministic algorithms (upstream torch.use_deterministic_algorithms):
     // an operation without a deterministic implementation then fails (or,
     // with warn_only, warns) instead of running. docs/ml.md lists the
     // operations that fail on CUDA.
-    static func use_deterministic_algorithms(on: Bool, warn_only: Bool) -> MlError? {
+    static func use_deterministic_algorithms(on: Bool, warn_only: Bool) -> Result[Void, MlError] {
         val (code, message) = MlNative.set_deterministic_algorithms(on, warn_only)
         return MlSupport.status(code, message, "Ml.use_deterministic_algorithms")
     }
@@ -1152,7 +1148,7 @@ object Ml {
     // The internal precision of Float32 matrix products (upstream
     // torch.set_float32_matmul_precision): Highest (the default) keeps
     // Float32; High and Medium allow TF32 or BFloat16 where supported.
-    static func set_float32_matmul_precision(precision: MlMatmulPrecision) -> MlError? {
+    static func set_float32_matmul_precision(precision: MlMatmulPrecision) -> Result[Void, MlError] {
         val (code, message) = MlNative.set_float32_matmul_precision(MlSupport.matmul_precision_code(precision))
         return MlSupport.status(code, message, "Ml.set_float32_matmul_precision")
     }
@@ -1170,7 +1166,7 @@ object Ml {
     // Threads of one operation on the CPU (upstream torch.set_num_threads).
     // Some CPU reductions split their work by this count, so results can
     // depend on it: fix it where the bits must match across machines.
-    static func set_num_threads(n: Int) -> MlError? {
+    static func set_num_threads(n: Int) -> Result[Void, MlError] {
         val (code, message) = MlNative.set_num_threads(n)
         return MlSupport.status(code, message, "Ml.set_num_threads")
     }
@@ -1182,7 +1178,7 @@ object Ml {
     // Threads running independent operations at once (upstream
     // torch.set_num_interop_threads). It can be set once, before any
     // inter-op work; later it is an error.
-    static func set_num_interop_threads(n: Int) -> MlError? {
+    static func set_num_interop_threads(n: Int) -> Result[Void, MlError] {
         val (code, message) = MlNative.set_num_interop_threads(n)
         return MlSupport.status(code, message, "Ml.set_num_interop_threads")
     }
@@ -1196,7 +1192,7 @@ object Ml {
     // as needed for bitwise reproducibility when work runs on more than one
     // stream. cuBLAS reads it at the first CUDA work, so after that a
     // different value is an error: call it first in main.
-    static func set_cublas_workspace_config(config: String) -> MlError? {
+    static func set_cublas_workspace_config(config: String) -> Result[Void, MlError] {
         val (code, message) = MlNative.set_cublas_workspace_config(config)
         return MlSupport.status(code, message, "Ml.set_cublas_workspace_config")
     }
@@ -1265,24 +1261,24 @@ object Ml {
     }
 
     // The driver's name of a CUDA device ("NVIDIA GeForce RTX 4080").
-    static func cuda_device_name(index: Int) -> MlResult[String] {
+    static func cuda_device_name(index: Int) -> Result[String, MlError] {
         val (name, code, message) = MlNative.cuda_device_name(index)
         if code != 0 {
-            val err: MlResult[String] = MlResult.Err(MlSupport.error(code, "Ml.cuda_device_name", message))
+            val err: Result[String, MlError] = Result.Err(MlSupport.error(code, "Ml.cuda_device_name", message))
             return err
         }
-        val ok: MlResult[String] = MlResult.Ok(name)
+        val ok: Result[String, MlError] = Result.Ok(name)
         return ok
     }
 
     // Wait until the work queued on the device has finished (CUDA runs
-    // operations asynchronously; a no-op on the CPU). Null on success.
-    static func synchronize(device: MlDevice) -> MlError? {
+    // operations asynchronously; a no-op on the CPU).
+    static func synchronize(device: MlDevice) -> Result[Void, MlError] {
         val (code, message) = MlNative.synchronize(MlSupport.device_type(device), device.index)
         if code != 0 {
-            return MlSupport.error(code, "Ml.synchronize", message)
+            return Result.Err(MlSupport.error(code, "Ml.synchronize", message))
         }
-        return null
+        return Result.Ok()
     }
 
     // "cpu" or "cuda": the flavor of the linked backend package.

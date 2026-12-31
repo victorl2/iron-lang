@@ -14,7 +14,7 @@
 
 # The hand-written inspection methods of Tensor (ml.iron) bind these
 # manual_cpp_binding operators: they cannot fail, so they return plain
-# values rather than MlResult.
+# values rather than Result.
 handwritten dim Tensor.dim
 handwritten numel Tensor.numel
 handwritten storage_offset Tensor.storage_offset

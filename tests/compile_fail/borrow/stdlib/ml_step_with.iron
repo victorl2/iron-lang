@@ -1,0 +1,22 @@
+-- `MlOptimizer.step_with` runs its closure during the call
+-- (`optimizer_step_closure` is `calls(closure)`, #2176): a closure that
+-- changes a list is a change of that list where the step is made, here
+-- under a loop over it.
+import ml
+
+var losses: [Float] = [0.0]
+
+func evaluate() -> Result[Tensor, MlError] {
+    losses = []
+    return Ml.ones([1])
+}
+
+//iron:borrow
+func fit(opt: MlOptimizer) {
+    for l in losses {
+        val _ = opt.step_with(evaluate)
+        println("{l}")
+    }
+}
+
+func main() {}

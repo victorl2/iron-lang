@@ -9,7 +9,38 @@ LibTorch's own schemas, with an inventory of every upstream overload (see
 behind the native boundary, the ownership model and the backend packages.
 
 <!-- doctest-skip: building installs the ml backend (LibTorch), see "Installing a backend" -->
+<!-- unreleased -->
 ```iron
+import ml
+
+func main() {
+    match Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()) {
+        Result.Ok(x) -> {
+            val leaf = x.requires_grad_()
+            match x.mul_tensor(x) {
+                Result.Ok(sq) -> {
+                    match sq.sum() {
+                        Result.Ok(total) -> {
+                            val err = total.backward()
+                            match total.item() {
+                                Result.Ok(v) -> println("sum of squares {v.to_float()}")   // 14
+                                Result.Err(e) -> println(e.to_string())
+                            }
+                        }
+                        Result.Err(e) -> println(e.to_string())
+                    }
+                }
+                Result.Err(e) -> println(e.to_string())
+            }
+            val g = x.grad()            // [2, 4, 6]
+        }
+        Result.Err(e) -> println(e.to_string())
+    }
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import ml
 
 func main() {
@@ -37,6 +68,7 @@ func main() {
     }
 }
 ```
+-->
 
 ## Installing a backend
 
@@ -49,12 +81,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 27); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 28); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi27 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi28 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -235,7 +267,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 27, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi27; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 28, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi28; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -278,9 +310,15 @@ namespace.
 
 ### Results and errors
 
-Everything LibTorch can reject returns `MlResult[T]`, which is `Ok(T)` or
+Everything LibTorch can reject returns <!-- unreleased -->`Result[T, MlError]`<!-- /unreleased --><!-- released: `MlResult[T]` -->, which is `Ok(T)` or
 `Err(MlError)`. An operation with no value (`backward`, `Ml.synchronize`)
-returns `MlError?`, null on success. <!-- unreleased -->The C++ exception is
+returns <!-- unreleased -->`Result[Void, MlError]`. These are the prelude's `Result`:
+`try`, `match`, `is_ok()`, `value_or()` and `expect("...")` work on them, and
+a result nobody looks at warns (`W0620`). A shape that does not match is an
+error too, not a panic, although the caller could have compared the sizes
+first: shapes depend on data, and a training run or an inference process
+should not end on a short last batch or a file with fewer columns. Where a
+failure is a bug, write `.expect("...")`. The C++<!-- /unreleased --><!-- released: `MlError?`, null on success. --> <!-- unreleased --> exception is
 caught in the bridge and arrives as a value; none crosses into Iron.
 <!-- /unreleased --><!-- released: Nothing in the module panics on a
 LibTorch error: the C++ exception is caught in the bridge and arrives as a
@@ -384,8 +422,8 @@ numbers, in bytes, for a CUDA device:
 | `Ml.cuda_reset_peak_memory_stats(device)` | `torch.cuda.reset_peak_memory_stats` | both peaks start again from the current values |
 | `Ml.cuda_empty_cache()` | `torch.cuda.empty_cache` | the blocks no tensor holds go back to the driver, on every device |
 
-The four counters return `MlResult[Int]`, the other two an `MlError?` that
-is null on success. All of them fail with `DeviceUnavailable` with a CPU
+The four counters return `Result[Int, MlError]`, the other two
+`Result[Void, MlError]`. All of them fail with `DeviceUnavailable` with a CPU
 package, with no visible GPU or for an index past the last device, and the
 five that take a device with `InvalidArgument` for `MlDevice.cpu()`. Before
 the first CUDA tensor of the process the counters are 0, and reading them
@@ -411,12 +449,12 @@ import ml
 func main() {
     val gpu = MlDevice.cuda(0)
     match Ml.cuda_memory_allocated(gpu) {
-        MlResult.Ok(bytes) -> println("allocated: {bytes} bytes")
-        MlResult.Err(e) -> println(e.to_string())
+        Result.Ok(bytes) -> println("allocated: {bytes} bytes")
+        Result.Err(e) -> println(e.to_string())
     }
     match Ml.cuda_memory_reserved(gpu) {
-        MlResult.Ok(bytes) -> println("reserved: {bytes} bytes")
-        MlResult.Err(e) -> println(e.to_string())
+        Result.Ok(bytes) -> println("reserved: {bytes} bytes")
+        Result.Err(e) -> println(e.to_string())
     }
     val err = Ml.cuda_empty_cache()
     if err != null {
@@ -449,7 +487,7 @@ tensor a factory makes; each field null takes LibTorch's default.
 (a copy of the device's default generator, reseeded), for the operators
 that take one; `Ml.manual_seed(seed)` seeds the default generators.
 <!-- unreleased -->
-It returns `MlError?`: an error means that a generator was not seeded (a
+It returns `Result[Void, MlError]`: an error means that a generator was not seeded (a
 CUDA device that cannot be used), so what follows does not repeat from the
 seed.
 <!-- /unreleased -->
@@ -462,8 +500,8 @@ seed.
 | `Ml.from_float32s(values: [Float32], sizes, device)` | a `Float32` tensor |
 | `Ml.from_ints(values: [Int], sizes, device)` | an `Int64` tensor |
 | `Ml.from_bools(values: [Bool], sizes, device)` | a `Bool` tensor |
-| `to_floats()`, `to_float32s()`, `to_ints()`, `to_bools()` | `MlResult` of a new list, row-major, converted from any element type and copied from any device |
-| `host_floats()`, `host_float32s()`, `host_ints()`, `host_bools()` | `MlResult` of a zero-copy view |
+| `to_floats()`, `to_float32s()`, `to_ints()`, `to_bools()` | <!-- unreleased -->`Result`<!-- /unreleased --><!-- released: `MlResult` --> of a new list, row-major, converted from any element type and copied from any device |
+| `host_floats()`, `host_float32s()`, `host_ints()`, `host_bools()` | <!-- unreleased -->`Result`<!-- /unreleased --><!-- released: `MlResult` --> of a zero-copy view |
 
 A host view (`MlFloatView`, `MlFloat32View`, `MlIntView`, `MlBoolView`)
 reads a CPU tensor of exactly its element type in place: `len()` and
@@ -485,7 +523,7 @@ These are written by hand in `src/stdlib/ml.iron`:
 | `is_alias_of(other)` | whether the two share storage |
 | `device()`, `dtype()`, `dtype_name()` | placement and element type |
 | `requires_grad()` | the autograd flag (`requires_grad_()` sets it) |
-| `backward()` | `MlError?` |
+| `backward()` | <!-- unreleased -->`Result[Void, MlError]`<!-- /unreleased --><!-- released: `MlError?` --> |
 | `grad()` | `Tensor?`: the accumulated gradient, null before a backward pass |
 | `to(device)` | a copy on another device |
 
@@ -564,16 +602,16 @@ upstream adds an overload.
 | `ScalarType`, `Layout`, `MemoryFormat`, `Device` (and optionals) | `MlDtype`, `MlLayout`, `MlMemoryFormat`, `MlDevice` |
 | `Generator?` | `MlGenerator?` |
 
-Results are `MlResult[Tensor]`, a tuple of tensors (`max_dim` gives
-`MlResult[(Tensor, Tensor)]`), `MlResult[[Tensor]]`, `MlResult[Bool]`,
-`MlResult[Int]`, `MlResult[Float]`, `MlResult[MlScalar]`,
-`MlResult[MlDtype]`, `MlResult[MlQScheme]`, or `MlError?` for an overload
+Results are <!-- unreleased -->`Result[Tensor, MlError]`<!-- /unreleased --><!-- released: `MlResult[Tensor]` -->, a tuple of tensors (`max_dim` gives
+<!-- unreleased -->`Result[(Tensor, Tensor), MlError]`<!-- /unreleased --><!-- released: `MlResult[(Tensor, Tensor)]` -->), <!-- unreleased -->`Result[[Tensor], MlError]`<!-- /unreleased --><!-- released: `MlResult[[Tensor]]` -->, <!-- unreleased -->`Result[Bool, MlError]`<!-- /unreleased --><!-- released: `MlResult[Bool]` -->,
+<!-- unreleased -->`Result[Int, MlError]`<!-- /unreleased --><!-- released: `MlResult[Int]` -->, <!-- unreleased -->`Result[Float, MlError]`<!-- /unreleased --><!-- released: `MlResult[Float]` -->, <!-- unreleased -->`Result[MlScalar, MlError]`<!-- /unreleased --><!-- released: `MlResult[MlScalar]` -->,
+<!-- unreleased -->`Result[MlDtype, MlError]`<!-- /unreleased --><!-- released: `MlResult[MlDtype]` -->, <!-- unreleased -->`Result[MlQScheme, MlError]`<!-- /unreleased --><!-- released: `MlResult[MlQScheme]` -->, or <!-- unreleased -->`Result[Void, MlError]`<!-- /unreleased --><!-- released: `MlError?` --> for an overload
 with no result. A `SymBool` result is a `Bool` (an unbacked symbolic value
 is an error). A tuple that mixes tensors with numbers is an Iron tuple of
-`Tensor`, `Float` and `Int` (`MlResult[(Tensor, Tensor, Int, Int)]`); one
+`Tensor`, `Float` and `Int` (<!-- unreleased -->`Result[(Tensor, Tensor, Int, Int), MlError]`<!-- /unreleased --><!-- released: `MlResult[(Tensor, Tensor, Int, Int)]` -->); one
 that holds a tensor list is a generated object with a field per element,
 named after the schema's results (`Ml.histogramdd` returns
-`MlResult[MlHistogramddResult]` with `hist` and `bin_edges`), because a
+<!-- unreleased -->`Result[MlHistogramddResult, MlError]`<!-- /unreleased --><!-- released: `MlResult[MlHistogramddResult]` --> with `hist` and `bin_edges`), because a
 tuple holding a list can be taken apart only where it is made (manual
 2.4). An in-place or out overload returns the tensor it wrote (the same
 storage).
@@ -670,7 +708,18 @@ defaults: no supplied gradient, `retain_graph` null (it follows
 second-order derivative takes the first with `create_graph` set:
 
 <!-- doctest-skip: building installs the ml backend (LibTorch) -->
+<!-- unreleased -->
 ```iron
+var o = MlGradOptions.defaults()
+o.create_graph = true
+match Ml.grad_with([y], [x], o) {
+    Result.Ok(g) -> { /* g[0] is dy/dx, differentiable again */ }
+    Result.Err(e) -> println(e.to_string())
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 var o = MlGradOptions.defaults()
 o.create_graph = true
 match Ml.grad_with([y], [x], o) {
@@ -678,6 +727,7 @@ match Ml.grad_with([y], [x], o) {
     MlResult.Err(e) -> println(e.to_string())
 }
 ```
+-->
 
 A guard is a `nocopy` object. It sets its mode on the thread that makes it,
 and its `drop` restores the mode it found there. Guards are dropped at the
@@ -697,18 +747,34 @@ to show for it, so it is a panic.
 
 | Iron | Upstream |
 | --- | --- |
-| `t.register_hook(hook) -> MlResult[Int]`, `t.remove_hook(id)` | `Tensor::register_hook`, `Tensor::remove_hook` |
+| <!-- unreleased -->`t.register_hook(hook) -> Result[Int, MlError]`<!-- /unreleased --><!-- released: `t.register_hook(hook) -> MlResult[Int]` -->, `t.remove_hook(id)` | `Tensor::register_hook`, `Tensor::remove_hook` |
 | `threadsafe interface MlFunction`, `Ml.apply(f, inputs)` | `torch::autograd::Function<T>`, `T::apply` |
 | `MlAutogradContext` | `AutogradContext` |
 
-A hook is a `threadsafe func(Tensor) -> MlResult[Tensor?]`. It gets the
+A hook is a <!-- unreleased -->`threadsafe func(Tensor) -> Result[Tensor?, MlError]`<!-- /unreleased --><!-- released: `threadsafe func(Tensor) -> MlResult[Tensor?]` -->. It gets the
 tensor's gradient whenever one is computed, and a non-null result replaces
 that gradient. The tensor must require a gradient.
 
 A custom function is an object implementing `MlFunction`:
 
 <!-- doctest-skip: building installs the ml backend (LibTorch) -->
+<!-- unreleased -->
 ```iron
+threadsafe object Cube impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> Result[[Tensor], MlError] {
+        val e = ctx.save_for_backward([inputs[0]])
+        ...  // return Ok([x^3])
+    }
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> Result[[Tensor?], MlError] {
+        ...  // ctx.saved() is Ok([x]); return Ok([3 x^2 * grads[0]])
+    }
+}
+
+val ys = Ml.apply(Cube(), [x])
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 threadsafe object Cube impl MlFunction {
     readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
         val e = ctx.save_for_backward([inputs[0]])
@@ -721,6 +787,7 @@ threadsafe object Cube impl MlFunction {
 
 val ys = Ml.apply(Cube(), [x])
 ```
+-->
 
 - `forward` runs during `Ml.apply`, on that thread, with gradients off, as
   upstream's does.
@@ -937,13 +1004,37 @@ refuse other sizes is open (#2497). -->
 
 A model is an object that implements `MlLayer`: it holds an `MlModule`,
 registers its layers as submodules, and calls their `forward` from its own.
-`MlLayer` requires `module()` and `forward(x: Tensor) -> MlResult[Tensor]`;
+`MlLayer` requires `module()` and <!-- unreleased -->`forward(x: Tensor) -> Result[Tensor, MlError]`<!-- /unreleased --><!-- released: `forward(x: Tensor) -> MlResult[Tensor]` -->;
 `parameters`, `named_parameters`, `train`, `eval`, `is_training`, `to`,
 `zero_grad`, `save_to` and `load_from` have defaults that act on
 `module()`.
 
 <!-- doctest-skip: building installs the ml backend (LibTorch) -->
+<!-- unreleased -->
 ```iron
+object Net impl MlLayer {
+    val core: MlModule
+    val fc1: MlLinear
+    val fc2: MlLinear
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> Result[Tensor, MlError] {
+        match self.fc1.forward(x) {
+            Result.Ok(h) -> return self.fc2.forward(h)
+            Result.Err(e) -> {
+                val err: Result[Tensor, MlError] = Result.Err(e)
+                return err
+            }
+        }
+    }
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 object Net impl MlLayer {
     val core: MlModule
     val fc1: MlLinear
@@ -964,6 +1055,7 @@ object Net impl MlLayer {
     }
 }
 ```
+-->
 
 `MlSequential` runs any `MlLayer`s in order, registered as `"0"`, `"1"`,
 ... as upstream's `Sequential` names them.
@@ -1060,33 +1152,18 @@ import ml
 // An encoder of two layers over (sequence, batch, 16) with a padding
 // mask, and a head built from modules that are not MlLayer objects
 // themselves.
-func encode(x: Tensor, padding: Tensor) -> MlResult[Tensor] {
+func encode(x: Tensor, padding: Tensor) -> Result[Tensor, MlError] {
     val layer = MlTransformerEncoderLayerOptions.of(16, 4)
-    match MlTransformerEncoder.new(layer, 2) {
-        MlResult.Ok(encoder) -> return encoder.forward_with(x, MlTransformerEncoderMasks(null, padding))
-        MlResult.Err(e) -> {
-            val err: MlResult[Tensor] = MlResult.Err(e)
-            return err
-        }
-    }
+    val encoder = try MlTransformerEncoder.new(layer, 2)
+    return encoder.forward_with(x, MlTransformerEncoderMasks(null, padding))
 }
 
 // The caller makes the MlSequential and keeps it: it owns the list of its
 // layers, so a function fills one rather than returning it in a result.
-func head(var seq: MlSequential) -> MlError? {
-    match MlSiLU.new() {
-        MlResult.Ok(act) -> {
-            val failed = seq.push(act.layer())
-            if failed != null {
-                return failed
-            }
-        }
-        MlResult.Err(e) -> return e
-    }
-    match MlLinear.new(16, 2) {
-        MlResult.Ok(fc) -> return seq.push(fc)
-        MlResult.Err(e) -> return e
-    }
+func head(var seq: MlSequential) -> Result[Void, MlError] {
+    val act = try MlSiLU.new()
+    try seq.push(act.layer())
+    return seq.push(try MlLinear.new(16, 2))
 }
 ```
 <!-- /unreleased -->
@@ -1116,7 +1193,25 @@ as upstream. The module keeps them as buffers, so `to` moves them with it.
   of each class, broadcast along the last dimension. For a class with few
   positives, set it to negatives / positives.
 
+<!-- unreleased -->
 ```iron
+import ml
+
+// One label with nine negatives for each positive: pos_weight is [9.0].
+func imbalanced_loss() -> Result[MlBCEWithLogitsLoss, MlError] {
+    match Ml.from_floats([9.0], [1], MlDevice.cpu()) {
+        Result.Ok(pos_weight) -> return MlBCEWithLogitsLoss.new_with(
+            MlBCEWithLogitsLossOptions(MlReduction.Mean, null, pos_weight))
+        Result.Err(e) -> {
+            val err: Result[MlBCEWithLogitsLoss, MlError] = Result.Err(e)
+            return err
+        }
+    }
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import ml
 
 // One label with nine negatives for each positive: pos_weight is [9.0].
@@ -1131,6 +1226,7 @@ func imbalanced_loss() -> MlResult[MlBCEWithLogitsLoss] {
     }
 }
 ```
+-->
 
 <!-- unreleased -->
 `MlBCELossOptions.weight`, `MlMultiMarginLossOptions.weight` and
@@ -1175,6 +1271,10 @@ return an `InvalidArgument` error for a tensor that is already in a group
 of the optimizer, as PyTorch's `add_param_group` does; LibTorch's C++
 optimizers would step it once for each group.
 <!-- unreleased -->
+An LBFGS has one group, the one it was made with: `add_param_group` returns
+an `InvalidArgument` error for it, and it steps as before.
+LibTorch's C++ `add_param_group` takes the group, and no step works after it.
+
 A parameter added to an Adagrad starts with the state its constructor
 would give it, filled with the group's own `initial_accumulator_value`
 when the group has options; LibTorch's C++ `add_param_group` makes none,
@@ -1226,7 +1326,7 @@ computes its temporary coefficients again. The state of an optimizer
 over a tied model saves and loads. Its parameters hold each tensor once.
 <!-- /unreleased -->
 
-`step_with` takes a loss closure, `func() -> MlResult[Tensor]`: it zeroes
+`step_with` takes a loss closure, <!-- unreleased -->`func() -> Result[Tensor, MlError]`<!-- /unreleased --><!-- released: `func() -> MlResult[Tensor]` -->: it zeroes
 the gradients, runs the model, calls `backward` and returns the loss.
 LBFGS needs one (its `step()` is an `InvalidArgument` error) and calls it
 several times; the other optimizers call it once. The bridge calls the
@@ -1259,9 +1359,9 @@ every scale, skipped step and parameter is the one PyTorch gives
 | Iron | Upstream |
 | --- | --- |
 | `MlGradScaler.new(device)`, `new_with(device, MlGradScalerOptions)` | `GradScaler(device, init_scale, growth_factor, backoff_factor, growth_interval, enabled)` |
-| `scale(loss) -> MlResult[Tensor]` | `scale(outputs)` |
-| `unscale(optimizer) -> MlError?` | `unscale_(optimizer)` |
-| `step(optimizer) -> MlResult[Bool]` | `step(optimizer)` (true: the optimizer stepped) |
+| `scale(loss) -> Result[Tensor, MlError]` | `scale(outputs)` |
+| `unscale(optimizer) -> Result[Void, MlError]` | `unscale_(optimizer)` |
+| `step(optimizer) -> Result[Bool, MlError]` | `step(optimizer)` (true: the optimizer stepped) |
 | `update()`, `update_to(new_scale)` | `update()`, `update(new_scale)` |
 | `get_scale()`, `get_growth_tracker()` | `get_scale()`, `_get_growth_tracker()` |
 | `get_growth_factor()`, `set_growth_factor(f)`, and the same for the backoff factor and the growth interval | the same names |
@@ -1279,10 +1379,10 @@ needs the scaler, and BFloat16, which has Float32's range and needs none:
 import ml
 import os
 
-func ok[T](r: MlResult[T]) -> T {
+func ok[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println(e.to_string())
             OS.exit(1)
         }
@@ -1290,18 +1390,21 @@ func ok[T](r: MlResult[T]) -> T {
     return ok(r)
 }
 
-func check(e: MlError?) {
-    if e != null {
-        println(e.to_string())
-        OS.exit(1)
+func check(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println(e.to_string())
+            OS.exit(1)
+        }
     }
 }
 
 // The loss in an autocast region; the region ends with the function.
 func forward(net: MlSequential, x: Tensor, y: Tensor, device: MlDevice, dtype: MlDtype) -> Tensor {
     match MlAutocastGuard.new(device, dtype) {
-        MlResult.Ok(region) -> return ok(Ml.mse_loss(ok(net.forward(x)), y))
-        MlResult.Err(e) -> {
+        Result.Ok(region) -> return ok(Ml.mse_loss(ok(net.forward(x)), y))
+        Result.Err(e) -> {
             println(e.to_string())
             OS.exit(1)
         }
@@ -1317,7 +1420,7 @@ func main() {
         device = MlDevice.cuda(0)
         dtype = MlDtype.Float16
     }
-    Ml.manual_seed(0)
+    check(Ml.manual_seed(0))
     var net = MlSequential.new()
     check(net.push(ok(MlLinear.new(4, 8))))
     check(net.push(ok(MlReLU.new())))
@@ -1399,14 +1502,34 @@ set with upstream's reader; `MlMnist` is a dataset of its images and
 targets.
 
 A loader returns the batches of an epoch from `next()`, which is
-`MlResult[[MlExample]]?`, then null. The first `next()` after `new`, after
+<!-- unreleased -->`Result[[MlExample], MlError]?`<!-- /unreleased --><!-- released: `MlResult[[MlExample]]?` -->, then null. The first `next()` after `new`, after
 that null or after `reset()` starts an epoch, as upstream's `begin()` does
 at the start of each loop: it resets the sampler to the dataset's size and
 requests the first batches. A batch is a list of examples, and
 `MlExample.stack` collates it. An error from the dataset becomes the
 result of the batch it belongs to, and later batches still come:
 
+<!-- unreleased -->
 ```iron
+import ml
+
+func train_epoch(dataset: MlDataset, sampler: MlSampler, train_on: func([MlExample]) -> Void) {
+    var loader = MlDataLoader.new(dataset, sampler, MlDataLoaderOptions(32, 2, null, true, false))
+    while true {
+        val b = loader.next()
+        if b == null {
+            break
+        }
+        match b {
+            Result.Ok(examples) -> train_on(examples)
+            Result.Err(e) -> println(e.to_string())
+        }
+    }
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import ml
 
 func train_epoch(dataset: MlDataset, sampler: MlSampler, train_on: func([MlExample]) -> Void) {
@@ -1423,6 +1546,7 @@ func train_epoch(dataset: MlDataset, sampler: MlSampler, train_on: func([MlExamp
     }
 }
 ```
+-->
 
 **Workers.** With `workers` 0, `next()` calls the dataset on the calling
 thread. With `workers` > 0 the loader starts that many tasks, and they call
@@ -1436,7 +1560,7 @@ the language definition): an object that implements it must hold only
 thread-safe values, such as scalars, strings, tensors, lists of these,
 other datasets, and `threadsafe` functions. Its `get` is `readonly`, so it
 changes nothing in the dataset. A `MlMapDataset` transform is
-`threadsafe func(MlExample) -> MlResult[MlExample]`. A dataset that shares
+<!-- unreleased -->`threadsafe func(MlExample) -> Result[MlExample, MlError]`<!-- /unreleased --><!-- released: `threadsafe func(MlExample) -> MlResult[MlExample]` -->. A dataset that shares
 an object it could write is rejected where it declares `impl MlDataset`:
 
 ```text
@@ -1802,7 +1926,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->27<!-- /unreleased --><!-- released: 11 -->) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->28<!-- /unreleased --><!-- released: 11 -->) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
@@ -1825,6 +1949,16 @@ the pinned archive and installs a package, by default in `~/.iron/ml`:
 ```sh
 sh src/ml/build_backend.sh --flavor cpu --archive libtorch-shared-with-deps-2.15.0+cpu.zip --prefix DIR
 ```
+
+<!-- unreleased -->
+A package is found by its bridge ABI number, so a change of the bridge
+raises `IRON_ML_ABI_VERSION` in `src/stdlib/iron_ml_abi.h` and runs
+`sh scripts/ml/bridge_sources.sh . --record`. The manifest of a package names
+the digest of the sources it was built from (`bridge-sources`), and the ml
+tests fail on a package built from other sources than the tree's. A change
+that an installed package will do for, such as one of a comment, says so with
+`--same-abi "why"`.
+<!-- /unreleased -->
 
 Without `--archive` it downloads the archive itself. The release workflow
 builds the published bridges with `scripts/ml/release_bridge.sh`: the

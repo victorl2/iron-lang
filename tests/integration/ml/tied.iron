@@ -13,10 +13,10 @@ import io
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -24,24 +24,32 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("FAIL {e.to_string()}")
-        OS.exit(1)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
     }
 }
 
-func outcome(e: MlError?) -> String {
-    if e == null {
-        return "ok"
-    }
+func described(e: MlError) -> String {
     return "{e.kind}: {e.op}: {e.message}"
 }
 
-func made(r: MlResult[MlOptimizer]) -> String {
+func outcome(r: Result[Void, MlError]) -> String {
     match r {
-        MlResult.Ok(o) -> return "made, {o.group_count()} group"
-        MlResult.Err(e) -> return outcome(e)
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return described(e)
+    }
+    return ""
+}
+
+func made(r: Result[MlOptimizer, MlError]) -> String {
+    match r {
+        Result.Ok(o) -> return "made, {o.group_count()} group"
+        Result.Err(e) -> return described(e)
     }
     return ""
 }
@@ -156,16 +164,16 @@ func still_tied(m: MlModule) -> Bool {
 
 func keys(a: MlInputArchive) -> String {
     match a.keys() {
-        MlResult.Ok(ks) -> return " ".join(ks)
-        MlResult.Err(e) -> return "FAIL {e.to_string()}"
+        Result.Ok(ks) -> return " ".join(ks)
+        Result.Err(e) -> return "FAIL {e.to_string()}"
     }
     return ""
 }
 
 func first(t: Tensor) -> Float {
     match t.to_floats() {
-        MlResult.Ok(vs) -> return vs[0]
-        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+        Result.Ok(vs) -> return vs[0]
+        Result.Err(e) -> println("FAIL {e.to_string()}")
     }
     return 0.0
 }
@@ -177,13 +185,13 @@ object TiedNet impl MlLayer {
         return self.core
     }
 
-    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+    readonly func forward(x: Tensor) -> Result[Tensor, MlError] {
         return x.tanh()
     }
 }
 
 // An optimizer of kind over params.
-func optimizer(kind: String, params: [Tensor]) -> MlResult[MlOptimizer] {
+func optimizer(kind: String, params: [Tensor]) -> Result[MlOptimizer, MlError] {
     if kind == "SGD" {
         return MlOptimizer.sgd(params, MlSGDOptions(0.125, 0.5, 0.0, 0.0, false))
     }

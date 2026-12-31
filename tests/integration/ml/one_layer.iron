@@ -4,7 +4,7 @@ import ml
 
 func main() {
     match MlLinear.new(4, 2) {
-        MlResult.Ok(l) -> println("{l.is_training()}")
-        MlResult.Err(e) -> println(e.to_string())
+        Result.Ok(l) -> println("{l.is_training()}")
+        Result.Err(e) -> println(e.to_string())
     }
 }

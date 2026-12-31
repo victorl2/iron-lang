@@ -28,10 +28,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -39,10 +39,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("unexpected error: {e.to_string()}")
-        OS.exit(2)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
     }
 }
 
@@ -63,12 +66,12 @@ func line(label: String, t: Tensor) -> String {
     }
     var bits: [String] = []
     match t.to_floats() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             for v in vs {
                 bits.push("{v.to_bits()}")
             }
         }
-        MlResult.Err(e) -> bits.push("error")
+        Result.Err(e) -> bits.push("error")
     }
     return "{label}: dtype={t.dtype_name()}{on(t)} sizes=[{",".join(sizes)}] values=[{" ".join(bits)}]"
 }
@@ -102,10 +105,10 @@ func device_of(args: [String]) -> MlDevice {
     return MlDevice.cpu()
 }
 
-func must_keys(r: MlResult[[String]]) -> [String] {
+func must_keys(r: Result[[String], MlError]) -> [String] {
     match r {
-        MlResult.Ok(v) -> return v.copy()
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v.copy()
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -169,7 +172,7 @@ func train_step(net: MlSequential, opt: MlOptimizer, loss_fn: MlMSELoss, dev: Ml
 }
 
 func write(path: String, dev: MlDevice) {
-    Ml.manual_seed(0)
+    expect_ok(Ml.manual_seed(0))
     val net = model(dev)
     val loss_fn = must(MlMSELoss.new())
     val opt = must(MlOptimizer.adam(net.parameters(), MlAdamOptions.defaults()))
@@ -187,7 +190,7 @@ func write(path: String, dev: MlDevice) {
     show("prediction", must(net.forward(data_x(dev))))
 
     // SGD with momentum and a second parameter group of its own.
-    Ml.manual_seed(1)
+    expect_ok(Ml.manual_seed(1))
     val a = linear(3, 2, dev)
     val b = linear(2, 1, dev)
     val sgd = must(MlOptimizer.sgd(a.parameters(), MlSGDOptions(0.1, 0.9, 0.0, 0.01, true)))
@@ -258,32 +261,32 @@ func write(path: String, dev: MlDevice) {
     val w = must(w0.requires_grad_())
     val t = must(must(Ml.from_floats([3.0, -1.0], [2], cpu())).to(dev))
     val lbfgs = must(MlOptimizer.lbfgs([w], MlLBFGSOptions.defaults()))
-    val first = must(lbfgs.step_with(func() -> MlResult[Tensor] {
+    val first = must(lbfgs.step_with(func() -> Result[Tensor, MlError] {
         expect_ok(lbfgs.zero_grad())
         val d = must(w.sub_tensor(t))
         val q = must(must(d.mul_tensor(d)).sum())
         expect_ok(q.backward())
-        val ok: MlResult[Tensor] = MlResult.Ok(q)
+        val ok: Result[Tensor, MlError] = Result.Ok(q)
         return ok
     }))
     show_value("lbfgs first loss", first)
     show("lbfgs w", w)
 
     // An error in the closure is the step's result.
-    match lbfgs.step_with(func() -> MlResult[Tensor] {
+    match lbfgs.step_with(func() -> Result[Tensor, MlError] {
         return w.reshape([5])
     }) {
-        MlResult.Ok(_) -> println("closure error: none")
-        MlResult.Err(e) -> println("closure error: {e.op}")
+        Result.Ok(_) -> println("closure error: none")
+        Result.Err(e) -> println("closure error: {e.op}")
     }
     // LBFGS needs a closure.
-    if lbfgs.step() != null {
+    if lbfgs.step().is_err() {
         println("lbfgs step without closure: error")
     }
 }
 
 func read(path: String, dev: MlDevice) {
-    Ml.manual_seed(7)
+    expect_ok(Ml.manual_seed(7))
     val net = model(dev)
     val loss_fn = must(MlMSELoss.new())
     expect_ok(net.load_from(path))

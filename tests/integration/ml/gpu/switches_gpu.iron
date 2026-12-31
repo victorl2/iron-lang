@@ -11,10 +11,10 @@
 import ml
 import os
 
-func ok(r: MlResult[Tensor]) -> Tensor {
+func ok(r: Result[Tensor, MlError]) -> Tensor {
     match r {
-        MlResult.Ok(t) -> return t
-        MlResult.Err(e) -> {
+        Result.Ok(t) -> return t
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -22,11 +22,14 @@ func ok(r: MlResult[Tensor]) -> Tensor {
     return ok(r)
 }
 
-func status(label: String, e: MlError?) {
-    if e == null {
-        println("{label}: ok")
-    } else {
-        println("{label}: {e.kind} {e.message}")
+func status(label: String, r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {
+            println("{label}: ok")
+        }
+        Result.Err(e) -> {
+            println("{label}: {e.kind} {e.message}")
+        }
     }
 }
 
@@ -38,8 +41,8 @@ func cuda_work() {
 
 func gen(seed: Int) -> MlGenerator {
     match MlGenerator.new(MlDevice.cuda(0), seed) {
-        MlResult.Ok(g) -> return g
-        MlResult.Err(e) -> {
+        Result.Ok(g) -> return g
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -54,21 +57,21 @@ func generators() {
     val c = ok(Ml.randn_generator_with([1000], gen(8), opts))
     println("cuda generator on {a.device().to_string()}")
     match a.equal(b) {
-        MlResult.Ok(same) -> println("cuda generator, same seed, same numbers: {same}")
-        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+        Result.Ok(same) -> println("cuda generator, same seed, same numbers: {same}")
+        Result.Err(e) -> println("FAIL {e.to_string()}")
     }
     match a.equal(c) {
-        MlResult.Ok(same) -> println("cuda generator, another seed, same numbers: {same}")
-        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+        Result.Ok(same) -> println("cuda generator, another seed, same numbers: {same}")
+        Result.Err(e) -> println("FAIL {e.to_string()}")
     }
     // The default CUDA generator follows Ml.manual_seed.
-    Ml.manual_seed(11)
+    val _ = Ml.manual_seed(11)
     val d = ok(Ml.randn_with([1000], opts))
-    Ml.manual_seed(11)
+    val _ = Ml.manual_seed(11)
     val e = ok(Ml.randn_with([1000], opts))
     match d.equal(e) {
-        MlResult.Ok(same) -> println("manual_seed on cuda, same numbers: {same}")
-        MlResult.Err(err) -> println("FAIL {err.to_string()}")
+        Result.Ok(same) -> println("manual_seed on cuda, same numbers: {same}")
+        Result.Err(err) -> println("FAIL {err.to_string()}")
     }
 }
 
@@ -76,10 +79,10 @@ func autocast() {
     val dev = MlDevice.cuda(0)
     val a = ok(Ml.randn_with([8, 8], MlTensorOptions.of(MlDtype.Float32, dev)))
     match MlAutocastGuard.new(dev, MlDtype.Float16) {
-        MlResult.Ok(g) -> {
+        Result.Ok(g) -> {
             println("autocast on cuda:0: matmul {ok(a.matmul(a)).dtype_name()}, cpu autocast {Ml.is_autocast_enabled(MlDevice.cpu())}")
         }
-        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+        Result.Err(e) -> println("FAIL {e.to_string()}")
     }
     println("after the region: matmul {ok(a.matmul(a)).dtype_name()}, autocast {Ml.is_autocast_enabled(dev)}")
 }

@@ -12,10 +12,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -23,10 +23,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("unexpected error: {e.to_string()}")
-        OS.exit(2)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
     }
 }
 
@@ -47,12 +50,12 @@ func show(label: String, t: Tensor) {
     }
     var bits: [String] = []
     match t.to_floats() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             for v in vs {
                 bits.push("{v.to_bits()}")
             }
         }
-        MlResult.Err(e) -> bits.push("error")
+        Result.Err(e) -> bits.push("error")
     }
     var g = 0
     if t.requires_grad() {
@@ -84,7 +87,7 @@ func device_of(args: [String]) -> MlDevice {
 
 func main(args: [String]) {
     val dev = device_of(args)
-    Ml.manual_seed(0)
+    expect_ok(Ml.manual_seed(0))
 
     // Convolution, batch normalization and pooling.
     val conv = must(MlConv2d.new_with(MlConv2dOptions(1, 2, [3], [1], [1], [1], 1, true, MlPaddingMode.Zeros)))
@@ -149,7 +152,7 @@ func main(args: [String]) {
 
     // A bad layer is an error, not a crash.
     match MlConv2d.new(1, 2, [3, 3, 3]) {
-        MlResult.Ok(_) -> println("bad conv: no error")
-        MlResult.Err(e) -> println("bad conv: error")
+        Result.Ok(_) -> println("bad conv: no error")
+        Result.Err(e) -> println("bad conv: error")
     }
 }

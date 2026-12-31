@@ -2,39 +2,39 @@
 import ml
 
 threadsafe object Twice impl MlFunction {
-    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> Result[[Tensor], MlError] {
         match inputs[0].mul_scalar(MlScalar.int(2)) {
-            MlResult.Ok(y) -> {
-                val ok: MlResult[[Tensor]] = MlResult.Ok([y])
+            Result.Ok(y) -> {
+                val ok: Result[[Tensor], MlError] = Result.Ok([y])
                 return ok
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[[Tensor]] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[[Tensor], MlError] = Result.Err(e)
                 return err
             }
         }
     }
 
-    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
-        val ok: MlResult[[Tensor?]] = MlResult.Ok([grads[0]])
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> Result[[Tensor?], MlError] {
+        val ok: Result[[Tensor?], MlError] = Result.Ok([grads[0]])
         return ok
     }
 }
 
 func main() {
     match Ml.from_floats([1.0, 2.0], [2], MlDevice.cpu()) {
-        MlResult.Ok(t) -> {
+        Result.Ok(t) -> {
             match Ml.apply(Twice(), [t]) {
-                MlResult.Ok(ys) -> {
-                    val id = ys[0].register_hook(func(g: Tensor) -> MlResult[Tensor?] {
-                        val r: MlResult[Tensor?] = MlResult.Ok(null)
+                Result.Ok(ys) -> {
+                    val _ = ys[0].register_hook(func(g: Tensor) -> Result[Tensor?, MlError] {
+                        val r: Result[Tensor?, MlError] = Result.Ok(null)
                         return r
                     })
                     println("{ys.len()}")
                 }
-                MlResult.Err(e) -> println(e.to_string())
+                Result.Err(e) -> println(e.to_string())
             }
         }
-        MlResult.Err(e) -> println(e.to_string())
+        Result.Err(e) -> println(e.to_string())
     }
 }

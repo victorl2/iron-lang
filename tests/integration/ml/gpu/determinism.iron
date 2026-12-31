@@ -24,32 +24,32 @@ object Run {
         return Run(shared Mutex(""))
     }
 
-    readonly func t(r: MlResult[Tensor]) -> Tensor {
+    readonly func t(r: Result[Tensor, MlError]) -> Tensor {
         match r {
-            MlResult.Ok(v) -> return v
-            MlResult.Err(e) -> self.fail(e)
+            Result.Ok(v) -> return v
+            Result.Err(e) -> self.fail(e)
         }
         return self.placeholder()
     }
 
-    readonly func pair(r: MlResult[(Tensor, Tensor)]) -> Tensor {
+    readonly func pair(r: Result[(Tensor, Tensor), MlError]) -> Tensor {
         match r {
-            MlResult.Ok(v) -> {
+            Result.Ok(v) -> {
                 val (a, b) = v
                 return a
             }
-            MlResult.Err(e) -> self.fail(e)
+            Result.Err(e) -> self.fail(e)
         }
         return self.placeholder()
     }
 
-    readonly func pair4(r: MlResult[(Tensor, Tensor, Tensor, Tensor)]) -> Tensor {
+    readonly func pair4(r: Result[(Tensor, Tensor, Tensor, Tensor), MlError]) -> Tensor {
         match r {
-            MlResult.Ok(v) -> {
+            Result.Ok(v) -> {
                 val (a, b, c, d) = v
                 return a
             }
-            MlResult.Err(e) -> self.fail(e)
+            Result.Err(e) -> self.fail(e)
         }
         return self.placeholder()
     }
@@ -67,8 +67,8 @@ object Run {
 
     readonly func placeholder() -> Tensor {
         match Ml.zeros_with([1], MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())) {
-            MlResult.Ok(z) -> return z
-            MlResult.Err(e) -> assert(false, e.to_string())
+            Result.Ok(z) -> return z
+            Result.Err(e) -> assert(false, e.to_string())
         }
         return self.placeholder()
     }
@@ -80,7 +80,7 @@ object Run {
         }
         val s = self.t(out.sum())
         match Ml.grad([s], leaves) {
-            MlResult.Ok(gs) -> {
+            Result.Ok(gs) -> {
                 var r: [Tensor] = []
                 for g in gs {
                     if g != null {
@@ -89,7 +89,7 @@ object Run {
                 }
                 return r
             }
-            MlResult.Err(e) -> self.fail(e)
+            Result.Err(e) -> self.fail(e)
         }
         return []
     }
@@ -219,11 +219,11 @@ func cases() -> [Case] {
     cs.push(Case("max_unpool2d", func(r: Run) -> [Tensor] {
         val x = r.t(Ml.randn_with([4, 8, 32, 32], f32()))
         match Ml.max_pool2d_with_indices(x, [2]) {
-            MlResult.Ok(p) -> {
+            Result.Ok(p) -> {
                 val (values, indices) = p
                 return [r.t(Ml.max_unpool2d(values, indices, [32, 32]))]
             }
-            MlResult.Err(e) -> r.fail(e)
+            Result.Err(e) -> r.fail(e)
         }
         return []
     }))
@@ -265,21 +265,21 @@ func cases() -> [Case] {
     }))
     cs.push(Case("lstm backward", func(r: Run) -> [Tensor] {
         match MlLSTM.new(32, 64) {
-            MlResult.Ok(m) -> {
-                if m.module().to(cuda()) != null {
+            Result.Ok(m) -> {
+                if m.module().to(cuda()).is_err() {
                     return []
                 }
                 val x = leaf(r, [20, 16, 32])
                 match m.forward(x) {
-                    MlResult.Ok(o) -> {
+                    Result.Ok(o) -> {
                         var leaves = m.module().parameters()
                         leaves.push(x)
                         return r.grads(o.output, leaves)
                     }
-                    MlResult.Err(e) -> r.fail(e)
+                    Result.Err(e) -> r.fail(e)
                 }
             }
-            MlResult.Err(e) -> r.fail(e)
+            Result.Err(e) -> r.fail(e)
         }
         return []
     }))
@@ -303,17 +303,17 @@ func cases() -> [Case] {
     }))
     cs.push(Case("gru backward", func(r: Run) -> [Tensor] {
         match MlGRU.new(32, 64) {
-            MlResult.Ok(m) -> {
-                if m.module().to(cuda()) != null {
+            Result.Ok(m) -> {
+                if m.module().to(cuda()).is_err() {
                     return []
                 }
                 val x = leaf(r, [20, 16, 32])
                 match m.forward(x) {
-                    MlResult.Ok(o) -> return r.grads(o.output, [x])
-                    MlResult.Err(e) -> r.fail(e)
+                    Result.Ok(o) -> return r.grads(o.output, [x])
+                    Result.Err(e) -> r.fail(e)
                 }
             }
-            MlResult.Err(e) -> r.fail(e)
+            Result.Err(e) -> r.fail(e)
         }
         return []
     }))
@@ -323,11 +323,11 @@ func cases() -> [Case] {
     cs.push(Case("sort", func(r: Run) -> [Tensor] {
         val x = r.t(Ml.randint_with(10, [65536], MlRandintOpOptions(MlDtype.Float32, null, cuda(), null)))
         match x.sort() {
-            MlResult.Ok(p) -> {
+            Result.Ok(p) -> {
                 val (values, indices) = p
                 return [indices]
             }
-            MlResult.Err(e) -> r.fail(e)
+            Result.Err(e) -> r.fail(e)
         }
         return []
     }))
@@ -339,22 +339,22 @@ func bits(ts: [Tensor]) -> String {
     var parts: [String] = []
     for t in ts {
         match t.to(MlDevice.cpu()) {
-            MlResult.Ok(h) -> {
+            Result.Ok(h) -> {
                 match h.to_dtype(MlDtype.Float64) {
-                    MlResult.Ok(d) -> {
+                    Result.Ok(d) -> {
                         match d.to_floats() {
-                            MlResult.Ok(vs) -> {
+                            Result.Ok(vs) -> {
                                 for v in vs {
                                     parts.push("{v.to_bits()}")
                                 }
                             }
-                            MlResult.Err(e) -> parts.push("?")
+                            Result.Err(e) -> parts.push("?")
                         }
                     }
-                    MlResult.Err(e) -> parts.push("?")
+                    Result.Err(e) -> parts.push("?")
                 }
             }
-            MlResult.Err(e) -> parts.push("?")
+            Result.Err(e) -> parts.push("?")
         }
     }
     return ",".join(parts)
@@ -367,10 +367,12 @@ func main(args: [String]) {
     }
     val on = args.len() > 0 and args[0] == "on"
     if on {
-        val e = Ml.enable_full_determinism(1449)
-        if e != null {
-            println("FAIL {e.to_string()}")
-            OS.exit(1)
+        match Ml.enable_full_determinism(1449) {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> {
+                println("FAIL {e.to_string()}")
+                OS.exit(1)
+            }
         }
     }
     println("deterministic algorithms {Ml.are_deterministic_algorithms_enabled()}, cudnn {Ml.cudnn_is_available()}")
@@ -378,7 +380,7 @@ func main(args: [String]) {
         var first = ""
         var verdict = "same"
         for rep in range(3) {
-            Ml.manual_seed(1449)
+            val _ = Ml.manual_seed(1449)
             val r = Run.new()
             val out = c.body(r)
             val b = bits(out)

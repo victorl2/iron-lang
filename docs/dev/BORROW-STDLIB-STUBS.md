@@ -41,8 +41,9 @@ apply to; the rest were checked by signature.
 | `crypto` | 26 | 12 | 0 | #969, 2026-12-06 | results are new values. A hasher is an `Int` handle |
 | `mysql` | 51 | 25 | 0 | #969, 2026-12-06; #1885, 2026-12-17 | connections, statements, results and pools are `Int` handles; parameters are read during the call. The failure records (`MysqlFailure`) and the `(value, status)` pairs of the readers are new values |
 | `raylib` | 690 | 679 | 328 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 265 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. 72 stubs consume a resource: see "Handles" |
+| `ml` | not counted | 2 | 2 | #2176, 2026-12-30 | a program has the stubs of the operators it names. `function_apply` runs `forward` and `optimizer_step_closure` runs its closure during the call. The `backward` of the first and the hook of `register_hook` run later, in `Tensor.backward`, and the rest of the module has not been read |
 
-1,082 foreign functions in all; 354 declare a summary. The count of foreign
+1,082 foreign functions in all without `ml`; 354 declare a summary, and two of `ml`. The count of foreign
 functions is reported (`--report-borrow`), never driven down.
 
 `tests/integration/borrow_stdlib_summaries.sh` pins the number of stubs
@@ -93,6 +94,7 @@ check (or the memory error) the declaration stands for.
 | `[T].reduce` `self>result, init>result, f>result, calls(f)` | `list_reduce` |
 | `[T].sort_by` `calls(key)` | `list_sort_by_calls_key` |
 | `[T].forEach` `calls(f)`, and the `calls(f)` of the three above (#1763): the method runs the function it is given, so what that function changes is changed where the method is called, and a function that hands its parameter to the method calls it | `list_method_calls_function`; in a task, `../thread_unfollowed_list_method` |
+| ml `optimizer_step_closure` `calls(closure)`, reached by `MlOptimizer.step_with` (#2176) | `ml_step_with` |
 | `Channel.send` `value>self` | `channel_send` |
 | `Channel.recv` `self>result` | `channel_recv` |
 | `Channel.next` `self>result` | `channel_next` |
@@ -123,9 +125,13 @@ list pin, and the rest at the dangling pointer check. `box_new` leaves the
 dangling pointer in the box and does not read it: reading takes
 `unwrap()`, which is raw memory.
 
-Three declarations have no fixture, because no checked program can misuse
+Four declarations have no fixture, because no checked program can misuse
 them:
 
+- ml `function_apply` (`calls(forward)`, #2176) is given one function, the
+  closure `Ml.apply` makes. What it runs, the `forward` of an interface
+  value, is in the summary of `Ml.apply` with or without the declaration: a
+  task that applies a function which writes a global is `E0380` either way.
 - `Box.unwrap` (`&self>result`) and `Ptr.of` (`&x>result`) return an
   unchecked pointer. A borrow-checked function that calls either is
   rejected by the raw memory rule (`E0374`) before any loan matters, and in
