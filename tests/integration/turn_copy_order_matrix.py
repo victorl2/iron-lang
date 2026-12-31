@@ -268,6 +268,16 @@ MORE = {
     "iface in obj": "val b = Bs(msh(n))\nval z = b.s.copy()",
     "iface temp in obj": "val z = Bs(msh(n)).s.copy()",
     "iface elem match": "val xs: [Sh] = [Q(n + 1)]\nmatch xs[0] {\n    Q(x) -> { val z = x }\n    else -> { }\n}",
+    "iface elem match two": "val xs: [Sh] = [Q(n + 1), A(n + 2)]\nfor x in range(2) {\n    match xs[x] {\n        A(y) -> { val z = y }\n        Q -> { }\n        else -> { }\n    }\n}",
+    "iface elem match else": "val xs: [Sh] = [Q(n + 1)]\nmatch xs[0] {\n    A(x) -> { val z = x }\n    else -> { }\n}",
+    "iface field match": "val b = Bs(msh(n))\nmatch b.s {\n    Q(x) -> { val z = x }\n    else -> { }\n}",
+    "iface field match temp": "match Bs(msh(n)).s {\n    Q(x) -> { val z = x }\n    else -> { }\n}",
+    "iface elem match temp": "match [msh(n)][0] {\n    Q(x) -> { val z = x }\n    else -> { }\n}",
+    "iface list get match": "val xs: [Sh] = [Q(n + 1)]\nmatch xs.get(0) {\n    Q(x) -> { val z = x }\n    else -> { }\n}",
+    "iface get match": "var m: Map[Int, Sh] = Map()\nm.put(1, Q(n + 1))\nmatch m.get(1) {\n    Q(x) -> { val z = x }\n    else -> { }\n}",
+    "wr field list whole": "val y = mwl(n).xs[0]",
+    "wr field list k": "val y = mwl(n).xs[0].a.k",
+    "wr field list in list": "val y = [mwl(n).xs[0].a]",
     "iface match val": "val s: Sh = Q(n + 1)\nmatch s {\n    Q(x) -> { val z = x }\n    else -> { }\n}",
     "iface match temp": "match msh(n) {\n    Q(x) -> { val z = x }\n    else -> { }\n}",
     "arm payload arg": "val e = E.B(Cp(n + 1))\nmatch e {\n    E.B(x) -> { val z = par(x) }\n    else -> { }\n}",
@@ -357,9 +367,8 @@ MORE = {
     "s arg": "var m: Set[Ky] = Set()\nm.add(Ky(n + 1))\nval z = slen(m)",
 }
 
-# A field of an element of a list in a value with no name, and an arm that
-# binds an interface value which is no name, are not followed.
-LEFT = ("wr field list a", "iface elem match", "iface match temp")
+# Shapes that are not followed: none.
+LEFT = ()
 
 BLOCK = """copy {
         self.g += 1

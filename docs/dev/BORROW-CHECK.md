@@ -3854,8 +3854,9 @@ pass only adds findings, and what it does not follow it leaves:
   was assumed decides whether it happens and not which object it is: a search
   down a chain of unknown length says nothing.
 - A copy has the numbers and handles of the moment it was made, with the
-  objects in it, and what its `copy` blocks changed. Where only blocks that
-  change their own object may run, a field that one assigns is unknown in it.
+  objects in it, and what its `copy` blocks changed. Where it is not known
+  whether a block ran that changes only its own object, a field that one assigns
+  is unknown in it.
 - A loop whose number of turns nothing says counts as having enough of them,
   and the message says so. For at most four turns `i % 4` is `i`.
 - 4000 nodes for a turn and 60000 for a loop, then it stops. The findings are
@@ -3891,7 +3892,10 @@ that is not followed is not seen, so these are followed too:
   `len()` and `bytes()`. So `m.get("k{i}")` finds its entry.
 - *An order that nothing says*: the entries of a map or a set, an `unordered`
   list. For two or three entries each order is an answer (`order_of`), one for
-  each turn. When the loop may stop on its way (`break`, `return`), each of
+  each turn. Two turns that meet with every answer race, so one meeting for each
+  answer is looked for first (`each_world`); where that says nothing or takes too
+  many steps, the turns run once more with no order at all, as for more entries
+  (`Run.no_orders`, #4115). When the loop may stop on its way (`break`, `return`), each of
   up to eight entries is taken as the first one (`may_leave`). For more, the
   rounds are read apart (`Apart`): each starts from
   what stood before the loop, what one of them changes is unknown to the
@@ -3997,7 +4001,18 @@ copied, and when:
   the lambda has it under the name (`captured_own`);
 - the payload that `try` takes out of a result with a name, a field behind a
   handle that has none, and an element of a list that has none. A field of an
-  object with no name, and the payload of a result with none, are moved out.
+  object with no name, and the payload of a result with none, are moved out,
+  but see below.
+- `return` of a name moves it, but for a `var` that a lambda or a task shares,
+  a `var` of a type with something to drop that a `defer` still to run names,
+  and an optional, an enum or a tuple with nothing to drop: these are copied
+  (`copied_by_return`). In the same way a field is moved out of an object with
+  no name only when that has nothing to drop (`copied_out_of_new`). Both ask
+  what the lowering asks, `iron_hir_type_needs_drop`, and
+  `turn_copy_owner_matrix.py` holds them against the compiled program;
+- a field that is read out of an element of a list with
+  no name (`xs.copy()[0].g`) may be read after a copy of the element, so what
+  the block changes there is not known (`renewed_in_list`).
 
 An argument, the receiver of a method, the variable of a loop over a list and
 what is moved are not copied (`lent_copy`): the turn goes on with them. A list
@@ -4012,14 +4027,35 @@ of their own (`Obj.keys`), under the names of their entries. When the answer of
 one of the two is not known, or `hash` tells apart what `equals` does not, the
 turn is left. A table that `main` filled before the loop has its keys too, when
 what they hold is their own (`own_key`): it is one table for all turns, so the
-order of its entries is asked once and not for each turn (`may_ask`). What a
-turn puts into a table that others have too is not followed at such a key.
+order of its entries is asked once and not for each turn (`may_ask`). A key may
+have a handle to an object of a global, which has a name; with any other handle
+the table is not known. Where two turns run in one state, what one of them puts
+into a table that all have is found by the other at an equal key (#4115).
+
+*Keys that a block made equal* are one entry of the copied table (`keys_joined`).
+Which key and which value stays is up to the order, so what differs in them is
+not known. That holds only when `equals` splits the keys into groups: it is asked
+both ways for each two that hold something else, and must agree with `hash`. Both
+are `pure`, so an answer about two keys whose numbers and strings are all known
+is kept for the loop (`Run.answers`), and costs its steps once. A table of more
+than 64 object keys is not followed, nor one whose filling leaves `main` with more
+than 1024 objects and places.
+
+*A block that changes only its own object* is seen by nobody, and still says what
+the copy has: `if v.g == 1`. It runs as the others do where the value is known to
+be copied. When it cannot be followed, or the place does not say whether it ran
+(a value in something with no name, what a `match` arm hands back), the turn goes
+on and the fields it assigns are unknown. No question is asked for such a block
+(`Run.quiet`), and the elements are run in place, since their order is all the
+same. `turn_copy_count_matrix.py` holds the counts against the compiled program.
+
+*A `match` on an interface value* that lies in a list or an object copies it
+once, whichever arm it is (`matched_copy`). What a call gave is not copied.
 
 A compound assignment ends what its index was read out of with the block: the
-turn is left there. It is left too at a `match` with a `copy` block on an
-interface value that is no name, at a field of an element of a list in a value
-with no name (`LEFT` in `turn_copy_order_matrix.py`), and, where a `drop` block
-can be seen, at a `try`, after an argument that was read out of an unnamed
+turn is left there. It is left too, where a `drop` block can be seen, at a
+`match` on an interface value that is no name, at a field of an element of a list
+in a value with no name, at a `try`, after an argument that was read out of an unnamed
 value, at an unnamed list that is lent to a view (#2705), at a `nocopy` element
 read out of one (#2543), and at a lambda with two captured values that have a
 block.

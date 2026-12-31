@@ -290,6 +290,10 @@ static bool type_needs_drop(Iron_Type *t, Iron_Program *program) {
            type_lifecycle_rec(t, program, false, false, NULL);
 }
 
+bool iron_hir_type_needs_drop(const Iron_Type *t, Iron_Program *program) {
+    return type_needs_drop((Iron_Type *)t, program);
+}
+
 static bool type_needs_copy_fixup(Iron_Type *t, Iron_Program *program) {
     return type_is_counted_string(t) || type_is_closure(t) ||
            type_lifecycle_rec(t, program, true, false, NULL);

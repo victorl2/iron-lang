@@ -26,6 +26,10 @@ void iron_hir_to_lir_set_keep_move(bool on, FILE *report, bool explain);
  * marked overflow_checked. Off by default. */
 void iron_hir_to_lir_set_check_overflow(bool on);
 
+/* Does a value of the type have to be dropped? What decides that a local is
+ * moved by `return`, and that a field is copied out of a value with no name. */
+bool iron_hir_type_needs_drop(const Iron_Type *t, Iron_Program *program);
+
 IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
                                 Iron_Scope *global_scope,
                                 Iron_Arena *lir_arena, Iron_DiagList *diags);

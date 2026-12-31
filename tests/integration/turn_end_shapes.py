@@ -788,12 +788,12 @@ for k in range(3) { val a = D(c, k)|defer see(a)|if k == 1 { break } }|c.add(715
 if true { val a = D(c, 1)|defer { val b = a|c.add(b.k) }|c.add(700) }|c.add(715)
 var xs = [D(c, 1)]|defer xs.clear()|xs.push(D(c, 2))|c.add(715)
 var o: D? = null|defer { if o != null { c.add(o.k) } }|o = D(c, 3)|c.add(715)
-''',
-     r'''
-val x = r8(c)|c.add(x.len())
 val x = r9(c)|c.add(x.k)
 r9(c)|c.add(715)
 val x = r10(c)|c.add(x.k)
+''',
+     r'''
+val x = r8(c)|c.add(x.len())
 '''),
     (r'''
 object CQ { val c: shared Log
@@ -944,13 +944,13 @@ val s = "{D(c, 1).k}".len() * see(D(c, 2)) + "{see(D(c, 3))}".len()|c.add(s)
 val n = (D(c, 1).k + D(c, 2).k) * (see(D(c, 3)) - D(c, 4).k)|c.add(n)
 { val d = D(c, 1)|{ val e = D(c, 2) }|c.add(700) }|c.add(715)
 val d = D(c, 1)|{ val d2 = d|val f = func() -> Int { return d2.k }|c.add(f()) }|c.add(715)
-''',
-     r'''
 val x = CQ(c, 1)|val y = x|c.add(y.k)
 val x = [CQ(c, 1)]|val y = x[0]|c.add(y.k)
 val x = CQ(c, 1)|val y = shared x|c.add(y.k)
-val x = CQ(c, 1)|val f = func() -> Int { return x.k }|c.add(f())
 val x = [CQ(c, 1), CQ(c, 4)]|for d in x { c.add(d.k) }|c.add(715)
+''',
+     r'''
+val x = CQ(c, 1)|val f = func() -> Int { return x.k }|c.add(f())
 var m: Map[KY, Int] = Map()|m.put(KY(c, 1), 5)|c.add(715)
 var m: Map[KY, Int] = Map()|m.put(KY(c, 1), 5)|c.add(m.get(KY(c, 1)))
 var m: Map[KY, Int] = Map()|m.put(KY(c, 1), 5)|m.put(KY(c, 1), 6)|c.add(715)
@@ -2222,13 +2222,13 @@ val f = adder(D(c, 1)).copy()|c.add(f())
 val d = D(c, 1)|val f = func() -> Int { return d.k }|val g = f.copy()|c.add(g())
 val a = D(c, 1)|c.add(a.k.copy())|c.add(7)
 val o: shared D? = mksh(c, 1)|val p = o.copy()|c.add(7)
+val a = HC(CD(c, 1), 2)|val b = a.copy()|c.add(a.b)
 ''', r'''
 val a = C9(c, 1).copy()|c.add(a.k)
 val a = mc9(c).copy()|c.add(a.k)
 val n = C9(c, 1).copy().k|c.add(n)
 val a = [CD(c, 1)][0].copy()|c.add(a.k)
 val a = HC(CD(c, 1), 2).a.copy()|c.add(a.k)
-val a = HC(CD(c, 1), 2)|val b = a.copy()|c.add(a.b)
 val n = NX(U(c, 1), D(c, 2)).d.copy().k + num(c, 3)|c.add(n)
 val a = NX(U(c, 1), D(c, 2)).d.copy()|c.add(7)
 val a = K(D(c, 1)).d.me().copy()|c.add(7)
