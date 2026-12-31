@@ -4738,7 +4738,11 @@ static bool number_in(Run *r, Place p, const Iron_Type *type, Val *v) {
 }
 
 /* What is there, as such a loop has it. */
-static Iron_NumberValue for_numbers(Val v, const Iron_Type *type) {
+static Iron_NumberValue for_numbers(const Run *r, Val v, const Iron_Type *type) {
+    if (iron_turn_is_choice(type)) {
+        const int at = v.kind == V_OBJ && !r->objs[v.obj].lost ? iron_turn_variant(type, r->objs[v.obj].variant) : -1;
+        return (Iron_NumberValue){ .kind = at >= 0 ? IRON_NUMBER_KNOWN : IRON_NUMBER_UNKNOWN, .n = at };
+    }
     if ((v.kind == V_REF || v.kind == V_OBJ) && !v.may_be_null && !v.weak) return (Iron_NumberValue){ .kind = IRON_NUMBER_OBJECT, .obj = v.obj, .count = -1 };
     if (v.kind == V_VIEW) return (Iron_NumberValue){ .kind = IRON_NUMBER_OBJECT, .obj = v.obj, .first = v.n, .count = v.count };
     bool known = v.kind == (type && type->kind == IRON_TYPE_BOOL ? V_BOOL : V_INT);
@@ -4762,7 +4766,7 @@ static bool variable_for_numbers(void *run, const Iron_Symbol *sym, const Iron_T
     } else {
         long long n;
         if (is_scalar(type) && d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count == 0 && constant(((const Iron_ValDecl *)d)->init, &n, 0)) {
-            *is = for_numbers(number(n), type);
+            *is = for_numbers(r, number(n), type);
             return false;
         }
         if (!r->in_main || !is_global(d) || (d->kind != IRON_NODE_VAR_DECL && is_scalar(type))) return false;
@@ -4771,7 +4775,7 @@ static bool variable_for_numbers(void *run, const Iron_Symbol *sym, const Iron_T
         if (r->left) return false;
     }
     *to = (Iron_NumberPlace){ .local = p.local, .at = p.at, .name = p.name };
-    *is = for_numbers(v, type);
+    *is = for_numbers(r, v, type);
     return true;
 }
 
@@ -4779,7 +4783,7 @@ static bool field_for_numbers(void *run, int obj, const char *name, const Iron_T
     Run *r = run;
     Val v;
     if (r->left || !number_in(r, (Place){ .at = obj, .name = field_name(r, name) }, type, &v)) return false;
-    *is = for_numbers(v, type);
+    *is = for_numbers(r, v, type);
     return true;
 }
 
@@ -4794,7 +4798,7 @@ static bool element_for_numbers(void *run, int obj, int k, const Iron_Type *type
     if (!lists_for_numbers(r, obj)) return false;
     Val v = slot_get(r, obj, element_name(r, k), type);
     if (r->left) return false;
-    *is = for_numbers(v, type);
+    *is = for_numbers(r, v, type);
     return true;
 }
 
@@ -4840,7 +4844,7 @@ static bool ask_table(void *run, int obj, const Iron_Type *type, Iron_TableEntry
         }
         const Slot s = r->objs[obj].slots[i];
         const char *key = s.name + 1;
-        Iron_TableEntry e = { .v = value ? for_numbers(s.v, value) : (Iron_NumberValue){ .kind = IRON_NUMBER_UNKNOWN } };
+        Iron_TableEntry e = { .v = value ? for_numbers(r, s.v, value) : (Iron_NumberValue){ .kind = IRON_NUMBER_UNKNOWN } };
         e.key = *key == '#' ? (long long)strtoull(key + 1, NULL, 16) : *key == 't' ? 1 : *key == 'f' ? 0 : strtoll(key, NULL, 10);
         arrput(*in, e);
     }
@@ -4852,11 +4856,19 @@ static int by_key(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
+/* A number that such a loop left, as a value of the type. */
+static Val value_from(Run *r, long long n, const Iron_Type *type) {
+    if (!iron_turn_is_choice(type)) return type && type->kind == IRON_TYPE_BOOL ? truth_of(n != 0) : number(n);
+    const int obj = new_obj(r, false);
+    r->objs[obj].variant = ((const Iron_EnumVariant *)type->enu.decl->variants[n])->name;
+    return (Val){ .kind = V_OBJ, .obj = obj };
+}
+
 /* A value that such a loop left in a map. Two handles may lead to one object
  * that the loop made. */
 static Val from_loop(Run *r, const Iron_TurnNumbers *t, Iron_NumberValue v, const Iron_Type *type, MadeObj **made, int depth) {
     const Iron_Type *is = bare(type);
-    if (v.kind == IRON_NUMBER_KNOWN) return is && is->kind == IRON_TYPE_BOOL ? truth_of(v.n != 0) : number(v.n);
+    if (v.kind == IRON_NUMBER_KNOWN) return value_from(r, v.n, is);
     if (v.kind == IRON_NUMBER_OBJECT) return (Val){ .kind = is && is->kind == IRON_TYPE_RC ? V_REF : V_OBJ, .obj = v.obj };
     const Iron_Type *object = is && is->kind == IRON_TYPE_RC ? bare(is->rc.inner) : is;
     if (v.kind != IRON_NUMBER_MADE || !t || !object || object->kind != IRON_TYPE_OBJECT || depth > 8) return unknown(0);
@@ -5006,7 +5018,7 @@ static bool put_back(Run *r, const Iron_TurnNumbers *t, bool all) {
     for (ptrdiff_t i = 0; i < arrlen(numbers) && told && !r->left; i++) {
         const Iron_NumberLeft n = numbers[i];
         if (!n.written) continue;
-        write_place(r, (Place){ .local = n.at.local, .at = n.at.at, .name = n.at.name }, !n.known ? unknown(0) : n.truth ? truth_of(n.n != 0) : number(n.n), NULL);
+        write_place(r, (Place){ .local = n.at.local, .at = n.at.at, .name = n.at.name }, !n.known ? unknown(0) : value_from(r, n.n, bare(n.type)), NULL);
     }
     for (ptrdiff_t i = 0; i < arrlen(lists) && told && !r->left; i++)
         if (lists[i].table && lists[i].written) put_table(r, t, lists[i].obj, lists[i].entries, lists[i].known, lists[i].type, &made);

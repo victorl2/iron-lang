@@ -316,13 +316,27 @@ struct Iron_TurnNumbers {
 /* ── Reading ─────────────────────────────────────────────────────────────── */
 
 static const Iron_Type *type_of(const Iron_Node *e) {
-    return e && e->kind >= IRON_NODE_INT_LIT && e->kind <= IRON_NODE_AWAIT ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
+    return e && e->kind >= IRON_NODE_INT_LIT && e->kind <= IRON_NODE_AWAIT ? ((const Iron_ExprNode *)e)->resolved_type
+         : e && e->kind == IRON_NODE_ENUM_CONSTRUCT ? ((const Iron_EnumConstruct *)e)->resolved_type : NULL;
 }
 
 /* (One that may be null is asked for that, which is not calculated.) */
-static bool is_scalar(const Iron_Type *t) {
+static bool is_plain(const Iron_Type *t) {
     return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_STRING);
 }
+
+/* An enum without a payload: its number is that of the variant. */
+bool iron_turn_is_choice(const Iron_Type *t) { return t && t->kind == IRON_TYPE_ENUM && t->enu.decl && !t->enu.decl->has_payloads; }
+
+int iron_turn_variant(const Iron_Type *t, const char *name) {
+    for (int i = 0; name && i < t->enu.decl->variant_count; i++) {
+        const Iron_EnumVariant *v = (const Iron_EnumVariant *)t->enu.decl->variants[i];
+        if (v && v->name && strcmp(v->name, name) == 0) return i;
+    }
+    return -1;
+}
+
+static bool is_scalar(const Iron_Type *t) { return is_plain(t) || iron_turn_is_choice(t); }
 
 static int add(Iron_TurnNumbers *t, Op op) {
     op.next = -1;
@@ -424,7 +438,7 @@ static const Iron_Type *elem_of(const Iron_Type *t) {
 }
 
 /* A list of numbers (or of strings, which are not known), or a handle to one. */
-static bool is_list(const Iron_Type *t) { return is_scalar(elem_of(t)); }
+static bool is_list(const Iron_Type *t) { return is_plain(elem_of(t)); }
 
 static bool is_table(const Iron_Type *t);
 
@@ -432,7 +446,7 @@ static bool is_table(const Iron_Type *t);
  * lists. */
 static bool is_rows(const Iron_Type *t, int depth) {
     const Iron_Type *of = elem_of(t);
-    return of && depth < PATH_MAX_STEPS && (is_scalar(of) || is_object(of) || is_table(of) || is_rows(of, depth + 1));
+    return of && depth < PATH_MAX_STEPS && (is_plain(of) || is_object(of) || is_table(of) || is_rows(of, depth + 1));
 }
 
 static bool is_handle(const Iron_Type *t) { return t && t->kind == IRON_TYPE_RC; }
@@ -440,7 +454,7 @@ static bool is_handle(const Iron_Type *t) { return t && t->kind == IRON_TYPE_RC;
 /* A map or a set whose keys are numbers or strings. */
 static bool is_table(const Iron_Type *t) {
     if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
-    return t && t->kind == IRON_TYPE_OBJECT && is_scalar(t->object.elem) &&
+    return t && t->kind == IRON_TYPE_OBJECT && is_plain(t->object.elem) && !iron_turn_is_choice(t->object.elem2) &&
            (iron_builtin_receiver_use(t, "put") != IRON_RECEIVER_UNKNOWN || iron_builtin_receiver_use(t, "add") != IRON_RECEIVER_UNKNOWN);
 }
 
@@ -530,29 +544,34 @@ static bool plain_copy(const Iron_Type *t, int depth) {
     return true;
 }
 
-/* A field that is only carried along: which variant or function it has, or that
- * it is null, is not told, and nothing ends with it. */
+/* A field that is only carried along: which function it has, or that it is null,
+ * is not told, and nothing ends with it. */
 static bool is_carried(const Iron_Type *t) {
     if (!t) return false;
     if (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_FUNC) return true;
-    const Iron_EnumDecl *ed = t->kind == IRON_TYPE_ENUM ? t->enu.decl : NULL;
-    if (!ed || ed->has_payloads) return false;
-    return true;
+    return false;
 }
 
-/* What is put there: `null`, a variant or a function by its name. */
 static bool names_enum(const Iron_Node *e) {
     const Iron_Symbol *sym = e && e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
     return sym && (sym->sym_kind == IRON_SYM_ENUM || sym->sym_kind == IRON_SYM_TYPE);
 }
-static bool is_plain_carried(const Iron_Node *e) {
+
+/* The variant that `Kind.Red` names; -1. */
+static int variant_of(const Iron_Node *e) {
     const Iron_Type *type = type_of(e);
+    if (!iron_turn_is_choice(type)) return -1;
+    if (e->kind == IRON_NODE_ENUM_CONSTRUCT) return ((const Iron_EnumConstruct *)e)->arg_count ? -1 : iron_turn_variant(type, ((const Iron_EnumConstruct *)e)->variant_name);
+    const Iron_FieldAccess *f = e->kind == IRON_NODE_FIELD_ACCESS ? (const Iron_FieldAccess *)e : NULL;
+    return f && names_enum(f->object) ? iron_turn_variant(type, f->field) : -1;
+}
+
+/* What is put there: `null` or a function by its name. */
+static bool is_plain_carried(const Iron_Node *e) {
     if (!e) return false;
     if (e->kind == IRON_NODE_NULL_LIT) return true;
-    if (e->kind == IRON_NODE_ENUM_CONSTRUCT) return ((const Iron_EnumConstruct *)e)->arg_count == 0;
     const Iron_Symbol *sym = e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
-    if (sym) return sym->sym_kind == IRON_SYM_FUNCTION;
-    return type && type->kind == IRON_TYPE_ENUM && e->kind == IRON_NODE_FIELD_ACCESS && names_enum(((const Iron_FieldAccess *)e)->object);
+    return sym && sym->sym_kind == IRON_SYM_FUNCTION;
 }
 
 /* Can the loop make one? No block runs for it, and all that is in it can be
@@ -794,7 +813,7 @@ static int call(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
     const Iron_CallExpr *c = (const Iron_CallExpr *)e;
     if (c->desugared) return -1;
     if (c->is_primitive_cast) {
-        int of = c->arg_count == 1 && is_scalar(type_of(c->args[0])) ? expression(t, c->args[0], depth + 1) : -1;
+        int of = c->arg_count == 1 && is_plain(type_of(c->args[0])) ? expression(t, c->args[0], depth + 1) : -1;
         return of < 0 ? -1 : op_of(t, OP_CAST, of, -1, type_of(e));
     }
     if (named_type(c->callee)) return -1;   /* (made_of) */
@@ -1226,6 +1245,8 @@ static int expression(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
 
 static int operation(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
     const Iron_Type *type = type_of(e);
+    const int variant = variant_of(e);
+    if (variant >= 0) return add(t, (Op){ .kind = OP_CONST, .n = variant });
     switch ((int)e->kind) {
         case IRON_NODE_INT_LIT: {
             long long n;
@@ -1602,6 +1623,45 @@ static bool over_entries(Iron_TurnNumbers *t, const Iron_ForStmt *f, int *op, in
     return true;
 }
 
+/* `match k { 1 -> .., Kind.Red -> .., else -> .. }` of a number or of an enum
+ * without a payload. */
+static bool match(Iron_TurnNumbers *t, const Iron_MatchStmt *m, int *op, int depth) {
+    const Iron_Type *type = type_of(without_address(m->subject));
+    if (m->is_comptime || !(iron_turn_is_choice(type) || iron_type_is_integer(type))) return false;
+    const int is = expression(t, m->subject, depth + 1);
+    if (is < 0) return false;
+    const int slot = new_local(t, (const Iron_Node *)m, "");
+    Parts parts = NO_PARTS;
+    part(t, &parts, op_of(t, OP_SET, slot, is, NULL));
+    int last = -1;
+    for (int i = 0; i < m->case_count; i++) {
+        const Iron_MatchCase *c = m->cases[i] && m->cases[i]->kind == IRON_NODE_MATCH_CASE ? (const Iron_MatchCase *)m->cases[i] : NULL;
+        const Iron_Node *p = c ? c->pattern : NULL;
+        const Iron_Pattern *variant = p && p->kind == IRON_NODE_PATTERN ? (const Iron_Pattern *)p : NULL;
+        int one = -1;
+        if (variant && iron_turn_is_choice(type) && !variant->binding_count) {
+            const int at = iron_turn_variant(type, variant->variant_name);
+            one = at < 0 ? -1 : add(t, (Op){ .kind = OP_CONST, .n = at });
+        } else if (p && !variant) {
+            const Iron_Node *in = p->kind == IRON_NODE_UNARY ? ((const Iron_UnaryExpr *)p)->operand : p;
+            one = variant_of(p) >= 0 || (in && in->kind == IRON_NODE_INT_LIT) ? expression(t, p, depth + 1) : -1;
+        }
+        const int body = one < 0 ? -2 : statements(t, c->body, depth + 1);
+        if (body == -2) return false;
+        const int cond = add(t, (Op){ .kind = OP_BINARY, .a = op_of(t, OP_LOCAL, slot, -1, NULL), .b = one, .c = -1, .n = IRON_TOK_EQUALS });
+        const int next = op_of(t, OP_IF, cond, body, NULL);
+        if (last < 0) part(t, &parts, next);
+        else t->ops[last].c = next;
+        last = next;
+    }
+    const int other = statements(t, m->else_body, depth + 1);
+    if (other == -2) return false;
+    if (last < 0) part(t, &parts, op_of(t, OP_IF, add(t, (Op){ .kind = OP_CONST, .n = 1 }), other, NULL));
+    else t->ops[last].c = other;
+    *op = add(t, (Op){ .kind = OP_IF, .a = add(t, (Op){ .kind = OP_CONST, .n = 1 }), .b = parts.first, .c = -1 });
+    return true;
+}
+
 /* Reads the statement; false when it is none of these. `op`: -1 when there
  * is nothing to do. */
 static bool statement(Iron_TurnNumbers *t, const Iron_Node *s, int *op, int depth) {
@@ -1759,6 +1819,7 @@ static bool statement(Iron_TurnNumbers *t, const Iron_Node *s, int *op, int dept
             *op = add(t, (Op){ .kind = OP_FOR, .a = slot, .b = from, .c = to, .n = body });
             return true;
         }
+        case IRON_NODE_MATCH: return match(t, (const Iron_MatchStmt *)s, op, depth);
         case IRON_NODE_BLOCK: {
             /* (its statements in the place of one) */
             int first = statements(t, s, depth + 1);
@@ -2943,7 +3004,7 @@ void iron_turn_numbers_left(const Iron_TurnNumbers *t, Iron_NumberLeft **numbers
             const Field f = n->fields[k];
             if (f.fixed) continue;
             Iron_NumberPlace at = { .local = i == VARIABLES, .at = i == VARIABLES ? f.at : n->obj, .name = f.name };
-            arrput(*numbers, ((Iron_NumberLeft){ .at = at, .truth = f.type && f.type->kind == IRON_TYPE_BOOL, .written = f.written,
+            arrput(*numbers, ((Iron_NumberLeft){ .at = at, .type = f.type, .written = f.written,
                                                  .known = f.v.is == IS_NUMBER, .n = f.v.n }));
         }
         if (!n->list && !n->table) continue;
