@@ -1475,9 +1475,11 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
         "    return Iron_mutex_create(&value, sizeof(%s));\n"
         "}\n",
         esc, elem_c, elem_c);
-    /* (The handle is taken out of its place first: what the destroy ends
-     * may be what the place lies in, #2932.) */
     if (*drop_v) {
+        /* A function value may capture the lock: what the destroy ends may
+         * then be what the handle's place lies in, which is cleared first
+         * (#2932). */
+        bool fn = elem_type->kind == IRON_TYPE_FUNC;
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Mutex_%s_elem_drop(void *p) {\n"
             "    %s *v = (%s *)p;\n"
@@ -1485,11 +1487,11 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
             "}\n"
             "static void Iron_Mutex_%s_destroy(Iron_Mutex **m) {\n"
             "    if (m && *m) IRON_LENT_PART_CHECK(m, sizeof(*m));\n"
-            "    if (m && *m) { Iron_Mutex *_x = *m; *m = NULL; %s(_x, Iron_Mutex_%s_elem_drop); }\n"
+            "    if (m && *m) { %sIron_Mutex_%s_elem_drop);%s }\n"
             "}\n",
             esc, elem_c, elem_c, drop_v, esc,
-            /* it may capture the lock (#2932) */
-            elem_type->kind == IRON_TYPE_FUNC ? "Iron_mutex_destroy_closure" : "Iron_mutex_destroy_with", esc);
+            fn ? "Iron_Mutex *_x = *m; *m = NULL; Iron_mutex_destroy_closure(_x, " : "Iron_mutex_destroy_with(*m, ",
+            esc, fn ? "" : " *m = NULL;");
     } else {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Mutex_%s_destroy(Iron_Mutex **m) {\n"
@@ -1612,14 +1614,18 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
         /* _recv */   elem_c, esc, elem_c, esc, esc,
         /* _close */  esc);
     if (*drop_v) {
+        /* A function value may capture the channel: what the destroy ends may
+         * then be what the handle's place lies in, which is cleared first
+         * (#2932). */
+        bool fn = elem_type->kind == IRON_TYPE_FUNC;
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
             "    if (ch && *ch) IRON_LENT_PART_CHECK(ch, sizeof(*ch));\n"
-            "    if (ch && *ch) { Iron_Channel *_x = *ch; *ch = NULL; %s(_x, Iron_Channel_%s_elem_drop); }\n"
+            "    if (ch && *ch) { %sIron_Channel_%s_elem_drop);%s }\n"
             "}\n\n",
             esc,
-            /* one may capture the channel (#2932) */
-            elem_type->kind == IRON_TYPE_FUNC ? "Iron_channel_destroy_closures" : "Iron_channel_destroy_with", esc);
+            fn ? "Iron_Channel *_x = *ch; *ch = NULL; Iron_channel_destroy_closures(_x, " : "Iron_channel_destroy_with(*ch, ",
+            esc, fn ? "" : " *ch = NULL;");
     } else {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
