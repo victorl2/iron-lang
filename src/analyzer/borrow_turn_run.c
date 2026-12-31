@@ -7692,14 +7692,9 @@ static bool never_so(Run *r, const Write *a, const Write *b) {
 static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
     Claims c = { .count = 0 };
     bool extra[2][ASSUMED_MAX] = { { false } }, meet = false;
-    if (!few_enough(a, b)) return false;
+    if (!few_enough(a, b) || r->tries <= 0) return false;
+    r->tries -= 8 + (long long)a->assumed_count * b->assumed_count;
     claims_of(r, a, b, &c, extra);
-    for (int w = 0; w < 2 && c.all; w++) {
-        const Write *of = w ? b : a;
-        bool any = false;
-        for (int i = 0; i < of->assumed_count; i++) any |= extra[w][i];
-        c.all = !any || writes_anyway(r, of, w ? a : b, extra[w]);
-    }
     for (int known = 1; known >= 0 && c.all && c.count && !meet; known--) {
         Iron_TurnPinned *pinned = NULL;
         bool open = true;
@@ -7719,6 +7714,14 @@ static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
         arrfree(pinned);
         if (only) break;
     }
+    for (int w = 0; w < 2 && meet; w++) {
+        const Write *of = w ? b : a;
+        bool any = false;
+        for (int i = 0; i < of->assumed_count; i++) any |= extra[w][i];
+        if (!any) continue;
+        r->tries -= arrlen(r->followed) + arrlen(r->writes);
+        meet = writes_anyway(r, of, w ? a : b, extra[w]);
+    }
     arrfree(c.places);
     return meet;
 }
@@ -7729,8 +7732,9 @@ static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
  * another flag that the other one asked it is not told.) */
 static bool share_answers(Run *r, const Write *a, const Write *b) {
     bool first = false, second = false;
-    if (!possible(r, a, b)) return false;
-    if ((within(a, b) && within(b, a)) || (r->deep && agrees(r, a, b, &first) && agrees(r, b, a, &second) && !(first && second))) return !never_so(r, a, b);
+    if (possible(r, a, b) &&
+        ((within(a, b) && within(b, a)) || (r->deep && agrees(r, a, b, &first) && agrees(r, b, a, &second) && !(first && second))))
+        return !never_so(r, a, b);
     return r->weighs && sum_of_answers(r, a, b);
 }
 
