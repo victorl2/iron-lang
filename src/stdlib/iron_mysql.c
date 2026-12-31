@@ -820,6 +820,11 @@ typedef struct MyConn {
     int ncache;
     uint64_t cache_clock;
     int cache_mru;                 /* index of the statement used last, or -1 */
+    /* Held for each command and each look at the session. A prepared
+     * statement is a value of its own and works on the connection it was
+     * made by, so two tasks can be in here with no value in common
+     * (#4177). Taken before pend_lock and never with a pool's lock. */
+    iron_mutex_t use_lock;
     iron_mutex_t pend_lock;
     uint32_t *pend;                /* statement ids waiting for COM_STMT_CLOSE */
     int npend, pend_cap;
@@ -873,6 +878,7 @@ static void conn_destroy(MyConn *c) {
     free(c->cache);
     free(c->pend);
     iron_mutex_destroy(&c->pend_lock);
+    iron_mutex_destroy(&c->use_lock);
     if (c->pubkey) free(c->pubkey);
     buf_free(&c->test_out);
     free(c);
@@ -892,6 +898,7 @@ static MyConn *conn_new(void) {
     c->max_packet = 1073741824;
     c->cache_mru = -1;
     iron_mutex_init(&c->pend_lock);
+    iron_mutex_init(&c->use_lock);
     c->created_ms = Iron_monotonic_now_ms();
     return c;
 }
@@ -3517,6 +3524,9 @@ static MyConn *pool_take(MyPool *p, MyErr *e, int *reused) {
  * idle_timeout and the pool is above min. */
 static void pool_give_back(MyConn *c) {
     MyPool *p = c->pool;
+    /* (a statement of this connection may be running in another task: it is
+     * let finish, and finds its generation over from here on) */
+    iron_mutex_lock(&c->use_lock);
     if (c->open && !c->broken && (c->status & SERVER_STATUS_IN_TRANS)) {
         MyErr e;
         if (run_simple(c, "ROLLBACK", 8, &e)) c->broken = 1;
@@ -3530,6 +3540,7 @@ static void pool_give_back(MyConn *c) {
         }
     }
     atomic_fetch_add(&c->gen, 1);
+    iron_mutex_unlock(&c->use_lock);
     MyConn *stale = NULL;
     iron_mutex_lock(&p->lock);
     /* Read the clock under the lock: a `now` taken before it can be older
@@ -3636,38 +3647,48 @@ void Iron_mysqlnative_conn_free(int64_t h) {
     MyConn *c = AS_CONN(h);
     if (!c) return;
     if (c->pool) { pool_give_back(c); return; }
+    iron_mutex_lock(&c->use_lock);
     conn_shutdown(c, 1);
+    iron_mutex_unlock(&c->use_lock);
     conn_unref(c);
 }
 
 void Iron_mysqlnative_conn_close(int64_t h) {
     MyConn *c = AS_CONN(h);
     if (!c) return;
+    iron_mutex_lock(&c->use_lock);
     if (c->pool) {
         /* Close it now; the pool forgets it when it is released. */
         conn_shutdown(c, !c->broken);
         c->broken = 1;
-        return;
+    } else {
+        conn_shutdown(c, 1);
     }
-    conn_shutdown(c, 1);
+    iron_mutex_unlock(&c->use_lock);
 }
 
 void Iron_mysqlnative_conn_set(int64_t h, int64_t what, int64_t value) {
     MyConn *c = AS_CONN(h);
     if (!c) return;
+    iron_mutex_lock(&c->use_lock);
     if (what == 0) c->timeout_ms = value > 0 ? value : 0;
+    iron_mutex_unlock(&c->use_lock);
 }
 
 int64_t Iron_mysqlnative_conn_info(int64_t h, int64_t what) {
     MyConn *c = AS_CONN(h);
     if (!c) return 0;
+    int64_t v = 0;
+    iron_mutex_lock(&c->use_lock);
     switch (what) {
-        case 0: return c->open && !c->broken;
-        case 1: return (c->status & SERVER_STATUS_IN_TRANS) != 0;
-        case 2: return c->thread_id;
-        case 3: return c->tls != NULL;
-        default: return 0;
+        case 0: v = c->open && !c->broken; break;
+        case 1: v = (c->status & SERVER_STATUS_IN_TRANS) != 0; break;
+        case 2: v = c->thread_id; break;
+        case 3: v = c->tls != NULL; break;
+        default: break;
     }
+    iron_mutex_unlock(&c->use_lock);
+    return v;
 }
 
 Iron_String Iron_mysqlnative_server_version(int64_t h) {
@@ -3691,16 +3712,20 @@ static int64_t closed_result(int64_t code) {
 int64_t Iron_mysqlnative_query(int64_t h, Iron_String sql) {
     MyConn *c = AS_CONN(h);
     if (!c) return closed_result(IRON_ERR_MYSQL_CLOSED);
+    iron_mutex_lock(&c->use_lock);
     MyResult *res = do_query(c, iron_string_cstr(&sql), iron_string_byte_len(&sql));
     if (res && res->err.code) c->err = res->err;
+    iron_mutex_unlock(&c->use_lock);
     return HANDLE(res);
 }
 
 int64_t Iron_mysqlnative_exec(int64_t h, Iron_String sql, Iron_MysqlValueList params) {
     MyConn *c = AS_CONN(h);
     if (!c) return closed_result(IRON_ERR_MYSQL_CLOSED);
+    iron_mutex_lock(&c->use_lock);
     MyResult *res = conn_exec(c, iron_string_cstr(&sql), iron_string_byte_len(&sql), &params);
     if (res && res->err.code) c->err = res->err;
+    iron_mutex_unlock(&c->use_lock);
     return HANDLE(res);
 }
 
@@ -3709,8 +3734,10 @@ Iron_MysqlFailure Iron_mysqlnative_run(int64_t h, Iron_String sql) {
     if (!c) return iron_err_code(IRON_ERR_MYSQL_CLOSED);
     MyErr e;
     err_clear(&e);
+    iron_mutex_lock(&c->use_lock);
     run_simple(c, iron_string_cstr(&sql), iron_string_byte_len(&sql), &e);
     if (e.code) c->err = e;
+    iron_mutex_unlock(&c->use_lock);
     return err_to_iron(&e);
 }
 
@@ -3719,6 +3746,7 @@ Iron_MysqlFailure Iron_mysqlnative_command(int64_t h, int64_t what, Iron_String 
     if (!c) return iron_err_code(IRON_ERR_MYSQL_CLOSED);
     MyErr e;
     err_clear(&e);
+    iron_mutex_lock(&c->use_lock);
     switch (what) {
         case 0: simple_command(c, COM_PING, "", 0, &e); break;
         case 1:
@@ -3730,12 +3758,18 @@ Iron_MysqlFailure Iron_mysqlnative_command(int64_t h, int64_t what, Iron_String 
         default: err_set(&e, IRON_ERR_MYSQL_INVALID_ARGUMENT);
     }
     if (e.code) c->err = e;
+    iron_mutex_unlock(&c->use_lock);
     return err_to_iron(&e);
 }
 
 Iron_String Iron_mysqlnative_escape(int64_t h, Iron_String s) {
     MyConn *c = AS_CONN(h);
-    int nb = c && (c->status & SERVER_STATUS_NO_BACKSLASH_ESCAPES);
+    int nb = 0;
+    if (c) {
+        iron_mutex_lock(&c->use_lock);
+        nb = (c->status & SERVER_STATUS_NO_BACKSLASH_ESCAPES) != 0;
+        iron_mutex_unlock(&c->use_lock);
+    }
     return escape_string(s, nb);
 }
 
@@ -3763,6 +3797,7 @@ int64_t Iron_mysqlnative_prepare(int64_t h, Iron_String sql) {
     if (!st) return 0;
     st->closed = 1;
     if (!c) { err_set(&st->err, IRON_ERR_MYSQL_CLOSED); return HANDLE(st); }
+    iron_mutex_lock(&c->use_lock);
     if (prepare_stmt(c, iron_string_cstr(&sql), iron_string_byte_len(&sql), &st->prep, &st->err) == 0) {
         st->conn = c;
         st->gen = atomic_load(&c->gen);
@@ -3771,6 +3806,7 @@ int64_t Iron_mysqlnative_prepare(int64_t h, Iron_String sql) {
     } else {
         c->err = st->err;
     }
+    iron_mutex_unlock(&c->use_lock);
     return HANDLE(st);
 }
 
@@ -3780,19 +3816,27 @@ Iron_MysqlFailure Iron_mysqlnative_stmt_error(int64_t h) {
     return err_to_iron(&st->err);
 }
 
-static int stmt_usable(MyStmt *st, MyErr *e) {
-    if (!st || st->closed || !st->conn || atomic_load(&st->conn->gen) != st->gen) {
-        err_set(e, IRON_ERR_MYSQL_STMT_CLOSED);
-        return 0;
+/* The connection of a statement that can run, with its lock held, or NULL. */
+static MyConn *stmt_enter(MyStmt *st, MyErr *e) {
+    MyConn *c = st && !st->closed ? st->conn : NULL;
+    if (c) {
+        iron_mutex_lock(&c->use_lock);
+        if (atomic_load(&c->gen) == st->gen) return c;
+        iron_mutex_unlock(&c->use_lock);
     }
-    return 1;
+    err_set(e, IRON_ERR_MYSQL_STMT_CLOSED);
+    return NULL;
 }
 
 int64_t Iron_mysqlnative_stmt_exec(int64_t h, Iron_MysqlValueList params) {
     MyStmt *st = AS_STMT(h);
     MyResult *res = result_new();
     if (!res) return 0;
-    if (stmt_usable(st, &res->err)) execute_stmt(st->conn, &st->prep, &params, res);
+    MyConn *c = stmt_enter(st, &res->err);
+    if (c) {
+        execute_stmt(c, &st->prep, &params, res);
+        iron_mutex_unlock(&c->use_lock);
+    }
     if (res->nsets == 0) result_add_set(res);
     return HANDLE(res);
 }
@@ -3801,10 +3845,12 @@ Iron_MysqlFailure Iron_mysqlnative_stmt_reset(int64_t h) {
     MyStmt *st = AS_STMT(h);
     MyErr e;
     err_clear(&e);
-    if (stmt_usable(st, &e)) {
+    MyConn *c = stmt_enter(st, &e);
+    if (c) {
         uint8_t id[4] = { (uint8_t)st->prep.id, (uint8_t)(st->prep.id >> 8),
                           (uint8_t)(st->prep.id >> 16), (uint8_t)(st->prep.id >> 24) };
-        simple_command(st->conn, COM_STMT_RESET, (const char *)id, 4, &e);
+        simple_command(c, COM_STMT_RESET, (const char *)id, 4, &e);
+        iron_mutex_unlock(&c->use_lock);
     }
     return err_to_iron(&e);
 }
@@ -3813,7 +3859,9 @@ static void stmt_close(MyStmt *st) {
     if (!st || st->closed) return;
     st->closed = 1;
     if (st->conn) {
-        int valid = atomic_load(&st->conn->gen) == st->gen && st->conn->open && !st->conn->broken;
+        /* Not under use_lock: a drop does not wait for a command of another
+         * task. The id has its room, and goes nowhere on a closed session. */
+        int valid = atomic_load(&st->conn->gen) == st->gen;
         release_stmt_id(st->conn, st->prep.id, valid);
         conn_unref(st->conn);
         st->conn = NULL;
