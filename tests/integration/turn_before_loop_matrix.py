@@ -166,7 +166,7 @@ WHOLE = {
 }
 # #4187: a number that was read out of a lock or an atomic, more turns or more answers than are
 # followed, what a global is declared with, and a list with more elements than turns are followed.
-GAPS = {"a number out of a lock", "an atomic", "turns after many", "a sum of many clocks", "a global of another", "elements for q in range(Time.now_ms() % 400) { m.push(Item(q)) }; work(m, b)"}
+GAPS = {"a number out of a lock", "an atomic", "turns after many", "a global of another", "elements for q in range(Time.now_ms() % 400) { m.push(Item(q)) }; work(m, b)"}
 
 
 def lines(text):

@@ -7164,7 +7164,11 @@ static void came_to_loop(Run *r) {
         r->never = true;   /* (nothing more of this way matters) */
         (void)stop(r);
     } else {
-        turns_were_there(r, r->loop);
+        /* (Turns that take no lock leave the same in each order, or they race here.) */
+        const int events = r->events;
+        r->passed = true;
+        if (!r->passes) (void)run_loop(r, r->loop);
+        if (!r->left && (r->passes || r->events != events)) turns_were_there(r, r->loop);
     }
 }
 
