@@ -118,6 +118,9 @@ def main(body, decls=""):
 
 HUB = "object Hub {\n    var p: *World\n    var q: *World\n    init(p: *World) {\n        self.p = p\n        self.q = p\n    }\n}\n"
 GUARD = "object Guard {\n    val f: func() -> Int\n    drop { println(\"drop {self.f()}\") }\n}\n"
+KEEPER = "object Keeper {\n    var f: func() -> Int\n    init(f: func() -> Int) { self.f = f }\n    func set(g: func() -> Int) { self.f = g }\n    func go() -> Int { return self.f() }\n    func watch(a: *World, b: *World) {\n        var best = a\n        self.f = func() -> Int { return best.seed }\n        if b.seed > a.seed { best = b }\n    }\n}\n"
+PAIR = "object Pair {\n    var a: *World\n    var b: *World\n    init(a: *World, b: *World) {\n        self.a = a\n        self.b = b\n    }\n}\nfunc pair(a: *World, b: *World) -> Pair { return Pair(a, b) }\n"
+BOTH = "func both(a: func() -> Void, b: func() -> Int) -> Int {\n    a()\n    return b()\n}\nfunc other(a: func() -> Void, b: func() -> Int) -> Int {\n    val n = b()\n    a()\n    return n\n}\n"
 # name: (code or None when it is correct, what a correct run prints, the program)
 OTHER = {
     # What a closure stores in the `var` is there after it ran.
@@ -158,7 +161,24 @@ OTHER = {
     "returned, freed": ("E0376", "", main("    val f = mk()\n    println(\"{f()}\")\n", "func mk() -> func() -> Int {\n    val keep = heap World(1)\n    val world = heap World(2)\n    var p: *World = keep\n    val f = func() -> Int { return p.seed }\n    p = world\n    free world\n    return f\n}\n")),
     "returned, local": ("E0376", "", main("    val f = mk()\n    println(\"{f()}\")\n", "func mk() -> func() -> Int {\n    val keep = heap World(1)\n    var p: *World = keep\n    val f = func() -> Int { return p.seed }\n    val a = World(5)\n    p = a\n    return f\n}\n")),
     "returned, of a parameter": ("E0376", "", main("    val world = heap World(42)\n    val keep = heap World(1)\n    val f = mk(keep, world)\n    free world\n    println(\"{f()}\")\n" + END, "func mk(a: *World, b: *World) -> func() -> Int {\n    var p = a\n    val f = func() -> Int { return p.seed }\n    p = b\n    return f\n}\n")),
-    "kept by the caller": ("E0378", "", main("    val keep = heap World(1)\n    var k = Keeper(func() -> Int { return 0 })\n    give(k, keep)\n    println(\"{k.go()}\")\n" + END, "object Keeper {\n    var f: func() -> Int\n    init(f: func() -> Int) { self.f = f }\n    func go() -> Int { return self.f() }\n}\nfunc give(var k: Keeper, w: *World) {\n    var p = w\n    k.f = func() -> Int { return p.seed }\n    val a = World(5)\n    p = a\n}\n")),
+    "kept by the caller": ("E0376", "", main("    val keep = heap World(1)\n    var k = Keeper(func() -> Int { return 0 })\n    give(k, keep)\n    println(\"{k.go()}\")\n" + END, "object Keeper {\n    var f: func() -> Int\n    init(f: func() -> Int) { self.f = f }\n    func go() -> Int { return self.f() }\n}\nfunc give(var k: Keeper, w: *World) {\n    var p = w\n    k.f = func() -> Int { return p.seed }\n    val a = World(5)\n    p = a\n}\n")),
+    # A closure left in a `var` parameter is the caller's when the function returns.
+    "left by a method, local": ("E0376", "", main("    val keep = heap World(1)\n    var k = Keeper(func() -> Int { return 0 })\n    give(k, keep)\n    println(\"{k.go()}\")\n" + END, KEEPER + "func give(var k: Keeper, w: *World) {\n    val a = World(5)\n    var p: *World = a\n    k.set(func() -> Int { return p.seed })\n}\n")),
+    "left by a method, local stored later": ("E0376", "", main("    val keep = heap World(1)\n    var k = Keeper(func() -> Int { return 0 })\n    give(k, keep)\n    println(\"{k.go()}\")\n" + END, KEEPER + "func give(var k: Keeper, w: *World) {\n    var p = w\n    k.set(func() -> Int { return p.seed })\n    val a = World(5)\n    p = a\n}\n")),
+    "left in a list": ("E0376", "", main("    var fs: [func() -> Int] = []\n    give(fs)\n    for f in fs { println(\"{f()}\") }\n", "func give(var fs: [func() -> Int]) {\n    val a = World(5)\n    var p: *World = a\n    fs.push(func() -> Int { return p.seed })\n}\n")),
+    "left, and put back": (None, "1", main("    val keep = heap World(1)\n    var k = Keeper(func() -> Int { return 0 })\n    give(k, keep)\n    println(\"{k.go()}\")\n" + END, KEEPER + "func give(var k: Keeper, w: *World) {\n    var p = w\n    k.f = func() -> Int { return p.seed }\n    val a = World(5)\n    p = a\n    p = w\n}\n")),
+    "kept, then another parameter": (None, "2", main("    val a = heap World(1)\n    val b = heap World(2)\n    var k = Keeper(func() -> Int { return 0 })\n    k.watch(a, b)\n    println(\"{k.go()}\")\n    free a\n    free b\n", KEEPER)),
+    # An object that came whole: from an `init`, from a call.
+    "object of an init": ("E0376", "", main(OBJ + "    var x = Pair(keep, world)\n    val f = func() -> Int { return x.b.seed }\n    free world\n    println(\"{f()}\")\n" + END, PAIR)),
+    "object of a call": ("E0376", "", main(OBJ + "    var x = pair(keep, world)\n    val fs = [func() -> Int { return x.b.seed }]\n    free world\n    for f in fs { println(\"{f()}\") }\n" + END, PAIR)),
+    # One closure ends what the next one reads.
+    "reset by the closure before": ("E0376", "", main("    val a = Arena(4096)\n    val t = heap(in: a) World(42)\n    var p: *World = t\n    val f = func() -> Int { return p.seed }\n    val z = func() { a.reset() }\n    println(\"{both(z, f)}\")\n", BOTH)),
+    "reset by the closure after": (None, "42", main("    val a = Arena(4096)\n    val t = heap(in: a) World(42)\n    var p: *World = t\n    val f = func() -> Int { return p.seed }\n    val z = func() { a.reset() }\n    println(\"{other(z, f)}\")\n", BOTH)),
+    # A closure that only calls another one.
+    "repaired by a closure of a closure": (None, "1", main(OBJ + F + "    val fix = func() { p = good }\n    val step = func() { fix() }\n    p = world\n    free world\n    step()\n    println(\"{f()}\")\n" + END)),
+    "assigned on both paths, in a list": (None, "1", main(OBJ + "    val one = keep.seed == 1\n    val fs = [func() -> Int {\n        if one { p = good } else { p = good }\n        return p.seed\n    }]\n    p = world\n    free world\n    for f in fs { println(\"{f()}\") }\n" + END)),
+    "assigned on one path, in a list": ("E0376", "", main(OBJ + "    val one = keep.seed == 1\n    val fs = [func() -> Int {\n        if not one { p = good }\n        return p.seed\n    }]\n    p = world\n    free world\n    for f in fs { println(\"{f()}\") }\n" + END)),
+    "drop block that calls nothing": (None, "7 bye", main("    val world = heap World(42)\n    var p: *World = world\n    val g = Quiet(func() -> Int { return p.seed }, 7)\n    println(\"{g.n}\")\n    free world\n", "object Quiet {\n    val f: func() -> Int\n    val n: Int\n    drop { println(\"bye\") }\n}\n")),
 }
 
 
