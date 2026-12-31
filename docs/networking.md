@@ -252,6 +252,16 @@ connection without sending a request the error is
 `HttpError.Truncated(0, 0)`; a larger count is a head or a body that was
 cut short.
 
+<!-- unreleased -->
+A `read_request` that ends with `HttpError.TimedOut` or `HttpError.Cancelled`
+leaves the connection usable: nothing that had arrived is lost, and another
+`read_request` on it gives the same request once its rest has come. A
+connection given to `poller.park` in that state is ready again when more bytes
+arrive. What was read is kept for the connection, up to the limits of the call,
+until it is closed. After any other failure where the request ends is not known:
+answer if you want to, and close the connection.
+<!-- /unreleased -->
+
 `HttpRequest` exposes the parsed request:
 
 | Field | Meaning |
