@@ -2478,6 +2478,7 @@ static void store_outside(Loans *c, Iron_Flow *f, void *state, const uint64_t *l
     }
 }
 
+static int rest_of_field(const Loans *c, int row) { return c->rest_row ? c->rest_row[row] : -1; }
 static bool row_stale(const Loans *c, void *state, int row);
 static int stale_row(const Loans *c, void *state, int row);
 
@@ -2514,6 +2515,7 @@ static bool stale_fields_unread(Loans *c, void *state, int idx, const Iron_Node 
     if (!s) return false;
     bool some = false;
     for (int r = c->frow_first[idx]; r < c->rows && c->frows[r - c->frow_base].owner == idx; r++) {
+        if (rest_of_field(c, r) >= 0 && row_stale(c, state, rest_of_field(c, r))) return false;
         if (!test(dang_some(c, state), r) && !test(dang_all(c, state), r)) continue;
         const Iron_BorrowOwnField *f = own_field(s, slot, c->frows[r - c->frow_base].field);
         if (c->dangle[r].why != IRON_LOAN_END_PAYLOAD || (f && f->reads)) return false;
@@ -2802,6 +2804,7 @@ static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
     if (c->run_depth > 0 && c->cell_rd[idx] >= 0) idx = stale_row(c, state, idx);
     if (idx < 0 || !row_stale(c, state, idx)) return;
     if (c->kind[idx] != KIND_ARENA_VALUE && hmgeti(c->nonuse, at) >= 0) return;
+    if (stale_fields_unread(c, state, shared, at)) return;
     if (c->run_depth > 0) {
         /* A lambda read where it is called: what is its own is asked when
          * its body is read by itself, what it copied when it was made. */
@@ -2812,11 +2815,8 @@ static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
         c->run_note = outer;
         return;
     }
-    if (stale_fields_unread(c, state, idx, at)) return;
     report_use(c, state, idx, at->span, false);
 }
-
-static int rest_of_field(const Loans *c, int row) { return c->rest_row ? c->rest_row[row] : -1; }
 
 static void empty_row(Loans *c, void *state, int row) {
     memset(row_loans_mut(c, state, row), 0, sizeof(uint64_t) * (size_t)c->col_words);

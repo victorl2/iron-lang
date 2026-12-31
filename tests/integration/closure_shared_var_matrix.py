@@ -121,6 +121,25 @@ GUARD = "object Guard {\n    val f: func() -> Int\n    drop { println(\"drop {se
 KEEPER = "object Keeper {\n    var f: func() -> Int\n    init(f: func() -> Int) { self.f = f }\n    func set(g: func() -> Int) { self.f = g }\n    func go() -> Int { return self.f() }\n    func watch(a: *World, b: *World) {\n        var best = a\n        self.f = func() -> Int { return best.seed }\n        if b.seed > a.seed { best = b }\n    }\n}\n"
 PAIR = "object Pair {\n    var a: *World\n    var b: *World\n    init(a: *World, b: *World) {\n        self.a = a\n        self.b = b\n    }\n    readonly func second() -> Int { return self.b.seed }\n}\nfunc pair(a: *World, b: *World) -> Pair { return Pair(a, b) }\n"
 BOTH = "func both(a: func() -> Void, b: func() -> Int) -> Int {\n    a()\n    return b()\n}\nfunc other(a: func() -> Void, b: func() -> Int) -> Int {\n    val n = b()\n    a()\n    return n\n}\n"
+BOOK = """object Book {
+    var sh: Shape
+    var p: ?*World
+    var n: Int
+    init(n: Int) {
+        self.sh = shape(n)
+        self.p = null
+        self.n = n
+    }
+    func mark() { self.p = self.sh.cell() }
+    func turn(n: Int) { self.sh = shape(n) }
+    readonly func read() -> Int {
+        val q = self.p
+        if q != null { return q.seed }
+        return 0
+    }
+    readonly func count() -> Int { return self.n }
+}
+"""
 # name: (code or None when it is correct, what a correct run prints, the program)
 OTHER = {
     # What a closure stores in the `var` is there after it ran.
@@ -182,6 +201,12 @@ OTHER = {
     "object of an init, this field stored, in a list": (None, "1", main(OBJ + "    var x = pair(keep, world)\n    val fs = [func() -> Int { return x.b.seed }]\n    free world\n    x.b = keep\n    for f in fs { println(\"{f()}\") }\n" + END, PAIR)),
     "object of an init, replaced": (None, "1", main(OBJ + "    var x = Pair(keep, world)\n    val fs = [func() -> Int { return x.b.seed }]\n    x.a = keep\n    free world\n    x = Pair(keep, keep)\n    for f in fs { println(\"{f()}\") }\n" + END, PAIR)),
     "left in a parameter's field, and replaced": (None, "0", main("    val keep = heap World(1)\n    var k = Keeper(func() -> Int { return 0 })\n    give(k, keep)\n    println(\"{k.go()}\")\n" + END, KEEPER + "func zero() -> Int { return 0 }\nfunc give(var k: Keeper, w: *World) {\n    var p = w\n    k.f = func() -> Int { return p.seed }\n    val a = World(5)\n    p = a\n    k.f = zero\n}\n")),
+    # A method of the object leaves a pointer in it, another ends it (#2278).
+    "kept by a method": ("E0376", "", main("    var b = Book(2)\n    val f = func() -> Int { return b.read() }\n    b.mark()\n    b.turn(5)\n    println(\"{f()}\")\n", BOOK)),
+    "kept by a method, given on": ("E0376", "", main("    var b = Book(2)\n    val f = func() -> Int { return b.read() }\n    b.mark()\n    b.turn(5)\n    println(\"{apply(f)}\")\n", BOOK)),
+    "kept by a method, ended by a closure": ("E0376", "", main("    var b = Book(2)\n    val f = func() -> Int { return b.read() }\n    val t = func() { b.turn(5) }\n    b.mark()\n    t()\n    println(\"{f()}\")\n", BOOK)),
+    "kept by a method, not read": (None, "2", main("    var b = Book(2)\n    val f = func() -> Int { return b.count() }\n    b.mark()\n    b.turn(5)\n    println(\"{f()}\")\n", BOOK)),
+    "kept by a method, not read, in a list": (None, "2", main("    var b = Book(2)\n    val fs = [func() -> Int { return b.count() }]\n    b.mark()\n    b.turn(5)\n    println(\"{fs[0]()}\")\n", BOOK)),
     # One closure ends what the next one reads.
     "reset by the closure before": ("E0376", "", main("    val a = Arena(4096)\n    val t = heap(in: a) World(42)\n    var p: *World = t\n    val f = func() -> Int { return p.seed }\n    val z = func() { a.reset() }\n    println(\"{both(z, f)}\")\n", BOTH)),
     "reset by the closure after": (None, "42", main("    val a = Arena(4096)\n    val t = heap(in: a) World(42)\n    var p: *World = t\n    val f = func() -> Int { return p.seed }\n    val z = func() { a.reset() }\n    println(\"{other(z, f)}\")\n", BOTH)),
