@@ -2545,6 +2545,11 @@ static void keep_frame(Run *r, int frame) {
     int end = frame + 1 < (int)arrlen(r->frames) ? r->frames[frame + 1].first : (int)arrlen(r->bindings);
     for (int i = f->first; i < end; i++) {
         arrput(e.bindings, r->bindings[i]);
+        if (r->ahead && r->bindings[i].is_place) {   /* (look_at: what is there now) */
+            const Place p = r->bindings[i].place;
+            const Slot *in = p.local || p.at < 0 ? NULL : slot_in(r, p.at, p.name);
+            arrlast(e.bindings).v = p.at < 0 ? unknown(0) : p.local ? binding_at(r, p.at)->v : in ? in->v : unknown(0);
+        }
         /* (the place of a `var` parameter may be a binding that is gone) */
         if (arrlast(e.bindings).is_place && arrlast(e.bindings).place.local) arrlast(e.bindings).place.at = -1;
     }
@@ -8474,10 +8479,58 @@ static void ways_to_loop(Run *r) {
 
 typedef enum { LEFT_KNOWN, LEFT_AS_IT_WAS, LEFT_UNKNOWN } LeftThere;
 
+/* What the value says of the part `t` of it. */
+static LeftThere value_left(Run *r, const Start *s, Val v, const Iron_TurnTerm *t, Iron_TurnPinned *is) {
+    uint64_t *in = NULL;
+    uint64_t as = v.kind == V_UNKNOWN && !v.literal ? v.key : 0;
+    if (t->part == IRON_PART_THERE) {
+        is->n = v.kind != V_NULL;
+        as = v.kind == V_UNKNOWN ? name_of(3, v.key, 1) : v.may_be_null ? v.key : 0;
+        if ((v.kind == V_UNKNOWN || v.may_be_null) && !as) return LEFT_UNKNOWN;
+    } else if (t->part == IRON_PART_LENGTH || t->part == IRON_PART_VARIANT) {
+        if ((v.kind != V_OBJ && v.kind != V_REF) || s->objs[v.obj].lost) return LEFT_UNKNOWN;
+        const Obj *o = &s->objs[v.obj];
+        as = t->part == IRON_PART_LENGTH && o->list && o->len < 0 ? o->as_many : 0;
+        if (!as && (t->part == IRON_PART_LENGTH ? !o->list || o->len < 0 : !o->variant)) return LEFT_UNKNOWN;
+        is->n = as ? 0 : t->part == IRON_PART_LENGTH ? o->len : (long long)((hash_str(34, o->variant) | 1) >> 2);
+    } else if (v.kind == V_INT || v.kind == V_BOOL) is->n = v.n;
+    else if (v.kind == V_UNKNOWN && v.literal && !v.real) is->n = (long long)(v.key >> 2);
+    else if (!as) return LEFT_UNKNOWN;
+    if (as && v.kind == V_UNKNOWN && v.negated) {
+        const uint64_t key = name_of(100 + IRON_TOK_EQUALS, as, key_of_number(0));
+        term_sum(r, key, IRON_TOK_EQUALS, as, term_number(r, 0), NULL);
+        as = key;
+    }
+    const bool told = !as || iron_turn_term_places(r->terms, as, &in);
+    arrfree(in);
+    is->as = as;
+    return told ? LEFT_KNOWN : LEFT_UNKNOWN;
+}
+
+/* What a global has there. */
+static LeftThere look_at_global(Run *r, const Start *s, const Iron_TurnTerm *t, Iron_TurnPinned *is) {
+    const Obj *of = NULL;
+    size_t length = 0;
+    for (ptrdiff_t i = 0; i < arrlen(s->objs); i++) {
+        const Obj *o = &s->objs[i];
+        const size_t n = o->root && o->global && o->global_name ? strlen(o->global_name) : 0;
+        if (!n || strncmp(t->path, o->global_name, n) != 0 || (t->path[n] && !strchr(".[#", t->path[n]))) continue;
+        if (of) return LEFT_UNKNOWN;   /* (two modules have the name) */
+        of = o;
+        length = n;
+    }
+    Val v;
+    if (!of || of->lost) return LEFT_UNKNOWN;
+    for (ptrdiff_t i = 0; i < arrlen(of->slots); i++)
+        if (!*of->slots[i].name) return value_at(s, of->slots[i].v, t->path + length, 0, &v) ? value_left(r, s, v, t, is) : LEFT_UNKNOWN;
+    return LEFT_UNKNOWN;
+}
+
 /* What is at the place when the way comes to the loop? A parameter, and what it
  * leads to, has what the caller gave when nothing was written there. */
 static LeftThere look_at(Run *r, const Path *p, const Iron_TurnTerm *t, Iron_TurnPinned *is) {
     const Start *s = &p->start;
+    if (!t->decl && t->path && t->part != IRON_PART_ANY && strncmp(t->path, "outer ", 6) != 0) return look_at_global(r, s, t, is);
     if (!t->decl || !t->path || strncmp(t->path, "outer ", 6) != 0) return t->part == IRON_PART_ANY ? LEFT_AS_IT_WAS : LEFT_UNKNOWN;
     for (int env = s->env, k = 0; env >= 0 && k < 16; k++) {
         const Env *e = NULL;
@@ -8490,31 +8543,8 @@ static LeftThere look_at(Run *r, const Path *p, const Iron_TurnTerm *t, Iron_Tur
             const size_t length = b->name ? strlen(b->name) : 0;
             Val v;
             if (b->decl != t->decl || !length || strncmp(t->path + 6, b->name, length) != 0) continue;
-            if (b->is_place || !value_at(s, b->v, t->path + 6 + length, 0, &v)) return LEFT_UNKNOWN;
-            uint64_t *in = NULL;
-            uint64_t as = v.kind == V_UNKNOWN && !v.literal ? v.key : 0;
-            if (t->part == IRON_PART_THERE) {
-                is->n = v.kind != V_NULL;
-                as = v.kind == V_UNKNOWN ? name_of(3, v.key, 1) : v.may_be_null ? v.key : 0;
-                if ((v.kind == V_UNKNOWN || v.may_be_null) && !as) return LEFT_UNKNOWN;
-            } else if (t->part == IRON_PART_LENGTH || t->part == IRON_PART_VARIANT) {
-                if ((v.kind != V_OBJ && v.kind != V_REF) || s->objs[v.obj].lost) return LEFT_UNKNOWN;
-                const Obj *o = &s->objs[v.obj];
-                as = t->part == IRON_PART_LENGTH && o->list && o->len < 0 ? o->as_many : 0;
-                if (!as && (t->part == IRON_PART_LENGTH ? !o->list || o->len < 0 : !o->variant)) return LEFT_UNKNOWN;
-                is->n = as ? 0 : t->part == IRON_PART_LENGTH ? o->len : (long long)((hash_str(34, o->variant) | 1) >> 2);
-            } else if (v.kind == V_INT || v.kind == V_BOOL) is->n = v.n;
-            else if (v.kind == V_UNKNOWN && v.literal && !v.real) is->n = (long long)(v.key >> 2);
-            else if (!as) return LEFT_UNKNOWN;
-            if (as && v.kind == V_UNKNOWN && v.negated) {
-                const uint64_t key = name_of(100 + IRON_TOK_EQUALS, as, key_of_number(0));
-                term_sum(r, key, IRON_TOK_EQUALS, as, term_number(r, 0), NULL);
-                as = key;
-            }
-            const bool told = !as || iron_turn_term_places(r->terms, as, &in);
-            arrfree(in);
-            is->as = as;
-            return told ? LEFT_KNOWN : LEFT_UNKNOWN;
+            if (!value_at(s, b->v, t->path + 6 + length, 0, &v)) return LEFT_UNKNOWN;
+            return value_left(r, s, v, t, is);
         }
     }
     if (t->decl->kind != IRON_NODE_PARAM || ((const Iron_Param *)t->decl)->is_var || p->start.env < 0) return LEFT_UNKNOWN;

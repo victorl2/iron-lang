@@ -133,12 +133,40 @@ WHOLE = {
                      "}\nfunc main() {\n    val x = shared Cell()\n    var y = x\n    work(x, y, W(shared Page()))\n}\n", True),
     "between two calls": (CELL + "func work(x: shared Cell, b: W) {\n" + MOST % "x.k > i" + "}\nfunc main() {\n    var x = shared Cell()\n    val b = W(shared Page())\n    work(x, b)\n    x.k = 5\n    work(x, b)\n}\n", True),
     "never called": ("func work(k: Int, b: W) {\n" + MOST % "k > i" + "}\nfunc main() {}\n", True),
+    # The loop is in another one, or in a function that calls itself.
+    "around it, once": ("func work(n: Int, b: W) {\n    var on = 0\n    for k in range(n) {\n" + MOST % "on == 1" + "        on = 1\n    }\n}\nfunc main() { work(1, W(shared Page())) }\n", False),
+    "around it, twice": ("func work(n: Int, b: W) {\n    var on = 0\n    for k in range(n) {\n" + MOST % "on == 1" + "        on = 1\n    }\n}\nfunc main() { work(2, W(shared Page())) }\n", True),
+    "around it, by the clock": ("func work(n: Int, b: W) {\n    var on = 0\n    for k in range(n) {\n" + MOST % "on > 5" + "        on += 1\n    }\n}\nfunc main() { work(Time.now_ms() % 9, W(shared Page())) }\n", True),
+    "an element that the turns write": ("func work(b: W) {\n    var on = [0, 0, 0, 0, 0, 0, 0, 0]\n    for k in range(2) {\n        val first = on[0]\n" + MOST % "first == 1" +
+                                        "        for i in range(8) parallel { on[i] = 1 }\n    }\n}\nfunc main() { work(W(shared Page())) }\n", True),
+    "calls itself": ("func work(n: Int, b: W) {\n    if n > 0 {\n        work(n - 1, b)\n        return\n    }\n" + MOST % "n == i" + "}\nfunc main() { work(Time.now_ms() % 9, W(shared Page())) }\n", False),
+    "calls itself, all": ("func work(n: Int, b: W) {\n    if n > 0 {\n        work(n - 1, b)\n        return\n    }\n" + MOST % "n == 0" + "}\nfunc main() { work(6, W(shared Page())) }\n", True),
+    # Before `main`.
+    "a global is made with it": ("func work(k: Int, b: W) -> Int {\n" + MOST % "k > i" + "    return k\n}\nval G: Int = work(5, W(shared Page()))\nfunc main() { println(\"{G} {work(1, W(shared Page()))}\") }\n", True),
+    # What a global has, and what a `var` parameter leaves.
+    "a global between two calls": ("var G: Int = 0\nfunc work(b: W) {\n" + MOST % "G > i" + "}\nfunc bump() { G += %d }\nfunc main() {\n    val b = W(shared Page())\n    work(b)\n    bump()\n    work(b)\n}\n" % 2, True),
+    "a global between two calls, one": ("var G: Int = 0\nfunc work(b: W) {\n" + MOST % "G > i" + "}\nfunc bump() { G += %d }\nfunc main() {\n    val b = W(shared Page())\n    work(b)\n    bump()\n    work(b)\n}\n" % 1, False),
+    "a var parameter": (CELL.replace("Cell", "Pair") + "func work(var h: Pair, b: W) {\n" + MOST % "h.k > i" + "    h.k += 3\n}\nfunc main() {\n    val b = W(shared Page())\n    var h = Pair()\n    work(h, b)\n    work(h, b)\n}\n", True),
+    "a var parameter, one": (CELL.replace("Cell", "Pair") + "func work(var h: Pair, b: W) {\n" + MOST % "h.k > i" + "    h.k = 1\n}\nfunc main() {\n    val b = W(shared Page())\n    var h = Pair()\n    work(h, b)\n    work(h, b)\n}\n", False),
+    # Turns, tasks and calls on the way that change nothing of it.
+    "other turns before": ("func work(n: Int, b: W) {\n    var q = n\n    if q < 3 { q += 1 }\n" + MOST % "q > i and n > 5" + "}\nfunc main() {\n    for i in range(4) parallel { val z = i * 2 }\n    work(1, W(shared Page()))\n}\n", False),
+    "a task before": ("func hello() { println(\"x\") }\n" + "func work(n: Int, b: W) {\n    var q = n\n    if n > 3 { q = 3 }\n" + MOST % "q == i" + "}\nfunc main() {\n    val h = spawn(\"t\") { hello() }\n    await h\n    work(Time.now_ms() % 5, W(shared Page()))\n}\n", False),
+    "many loops before": ("".join("func work%d(m: [Item], n: Int, b: W) {\n    var q = n\n    if n > %d { q = %d }\n    for x in m parallel {\n        if x.id == q { val c = b }\n    }\n}\n" % (k, k, k) for k in range(6)) +
+                          "func main() {\n    val b = W(shared Page())\n    var m: [Item] = []\n    for i in range(Time.now_ms() % 40) { m.push(Item(i)) }\n" + "".join("    work%d(m, Time.now_ms() %% 5, b)\n" % k for k in range(6)) + "}\n", False),
+    "a call before that a lambda is given": ("func apply(f: func(Int) -> Void, n: Int) {\n    for i in range(4) parallel { if n > 3 { println(\"\") } }\n    f(n)\n}\nfunc work(q: Int, b: W) {\n" + MOST % "q == 1" +
+                                             "}\nfunc main() {\n    var x = 0\n    val f = func(n: Int) { x += 1 }\n    apply(f, Time.now_ms() % 5)\n    work(x, W(shared Page()))\n}\n", True),
     # What the turns of the first call left in a lock.
     "a number out of a lock": ("func work(k: Mutex[Int], b: W) {\n    val most = k.lock().get()\n    for i in range(8) parallel {\n        if i == 0 { k.lock().set(5) }\n        if most > i { val c = b }\n    }\n}\n"
                                "func main() {\n    val k = Mutex(1)\n    val b = W(shared Page())\n    work(k, b)\n    work(k, b)\n}\n", True),
+    "an atomic": ("import atomic\nfunc work(on: AtomicInt, b: W) {\n    if on.get() == 1 { return }\n    for i in range(8) parallel {\n        if i == 7 { on.set(1) }\n        if i < 4 and on.get() == 1 { val c = b }\n    }\n}\n"
+                  "func main() { work(AtomicInt.new(0), W(shared Page())) }\n", True),
+    "turns after many": ("func work(n: Int, b: W) {\n    for i in range(n) parallel {\n        if i >= 300 { val c = b }\n    }\n}\nfunc main() { work(Time.now_ms() % 2 + 350, W(shared Page())) }\n", True),
+    "a sum of many clocks": ("func work(n: Int, b: W) {\n    var on = 0\n    for k in range(n) {\n" + MOST % "on == 1" + "        on = 1\n    }\n}\nfunc main() {\n    var s = 0\n    for i in range(300) { s += Time.now_ms() % 2 }\n    work(s, W(shared Page()))\n}\n", True),
+    "a global of another": ("var G: Int = 0\nfunc work(b: W) {\n" + MOST % "G > i" + "}\nfunc bump() -> Int {\n    G += %d\n    return 1\n}\nval Z: Int = bump()\nfunc main() {\n    work(W(shared Page()))\n    println(\"{Z}\")\n}\n" % 2, True),
 }
-# #4187: a number that was read out of a lock, and a list with more elements than turns are followed.
-GAPS = {"a number out of a lock", "elements for q in range(Time.now_ms() % 400) { m.push(Item(q)) }; work(m, b)"}
+# #4187: a number that was read out of a lock or an atomic, more turns or more answers than are
+# followed, what a global is declared with, and a list with more elements than turns are followed.
+GAPS = {"a number out of a lock", "an atomic", "turns after many", "a sum of many clocks", "a global of another", "elements for q in range(Time.now_ms() % 400) { m.push(Item(q)) }; work(m, b)"}
 
 
 def lines(text):
