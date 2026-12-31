@@ -5355,10 +5355,19 @@ values that hold each other do (6.3): it keeps the lock or the channel alive
 until the program stores another value there or receives the closure. The
 direct form ends by itself: a function value that is the value of the
 `Mutex` or `RWLock` it captured, or an item of the `Channel` it captured,
-ends with the handle once nothing else has either of the two (when two
-threads let go of them at the same moment, the pair may stay). One that lies
-deeper, in a field of the object the lock holds or behind a `var` that holds
-the lock, stays until the program takes it out.<!-- /unreleased --> A lock or a channel held
+ends with the handle once nothing else has either of the two. The other
+forms stay until the program takes the closure out:
+
+- the closure lies deeper than the value itself: in an optional
+  (`Mutex[(func() -> Int)?]`), or in a field of the object the lock holds;
+- it captured a `var` that holds the lock or the channel, or it captured
+  the handle under two names;
+- it is queued twice, or stored in two handles that it captured;
+- two closures are each stored in the lock that the other one captured;
+- two threads let go of the closure and the handle at the same moment, or
+  one lets go while another is inside the lock: the pair then may stay.<!-- /unreleased -->
+
+A lock or a channel held
 inside another value (`object Counter { val n: Mutex[Int] }`) is covered
 like any other `nocopy` part: the object has a single owner, so a closure
 or a thread can only borrow it, and `val d = c`, `xs.push(c)` and a stored

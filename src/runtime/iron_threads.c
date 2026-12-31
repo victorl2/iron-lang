@@ -2380,13 +2380,15 @@ void Iron_channel_destroy(Iron_Channel *ch) {
     Iron_channel_destroy_with(ch, NULL);
 }
 
-/* The queued function values that nothing but the queue has, or it and the
- * caller for `env`, and that have a reference to the channel. */
+/* The queued function values that nothing but the queue has, or, for `env`,
+ * the queue and the caller, and that have a reference to the channel. The
+ * lock is held: a count that is read here cannot grow, since whoever could
+ * take another share would have one already. */
 static uint64_t channel_own_closures(Iron_Channel *ch, const void *env) {
     uint64_t own = 0;
     for (int i = 0; i < ch->count; i++) {
         const Iron_Closure *c = (const Iron_Closure *)channel_slot(ch, i);
-        if ((env && c->env == env) || iron_closure_env_only_in(c, ch)) own++;
+        if (env && c->env == env ? iron_cell_count(c->env) == 2 : iron_closure_env_only_in(c, ch)) own++;
     }
     return own;
 }
@@ -2407,14 +2409,13 @@ static void channel_release_closures(Iron_Closure *dead, int n) {
 }
 
 bool Iron_channel_end_closures(Iron_Channel *ch, void *env) {
-    if (!ch) return false;
+    if (!ch || !iron_mutex_try_lock(&ch->lock)) return false;
     Iron_Closure *dead = NULL;
     int n = 0;
-    IRON_MUTEX_LOCK(ch->lock);
-    bool queued = false;
+    bool last = false;
     for (int i = 0; i < ch->count; i++)
-        if (((const Iron_Closure *)channel_slot(ch, i))->env == env) queued = true;
-    if (queued && IRON_ATOMIC_U64_LOAD_ACQUIRE(ch->refs) == channel_own_closures(ch, env))
+        if (((const Iron_Closure *)channel_slot(ch, i))->env == env) last = iron_cell_count(env) == 2;
+    if (last && IRON_ATOMIC_U64_LOAD_ACQUIRE(ch->refs) == channel_own_closures(ch, env))
         dead = channel_take_closures(ch, &n);
     IRON_MUTEX_UNLOCK(ch->lock);
     channel_release_closures(dead, n);
@@ -2521,18 +2522,23 @@ void Iron_mutex_destroy(Iron_Mutex *m) {
 }
 
 bool Iron_mutex_end_closure(Iron_Mutex *m, void *env) {
-    if (!m || IRON_ATOMIC_U64_LOAD_ACQUIRE(m->refs) != 1) return false;
-    /* No guard is left, so this waits for nobody but a thread that is
-     * giving the lock back in Iron_mutex_destroy_closure. */
-    Iron_Closure dead = {0}, *at = (Iron_Closure *)m->value;
-    IRON_MUTEX_LOCK(m->lock);
-    if (at->env == env) {
-        dead = *at;
-        *at = (Iron_Closure){0};
-    }
+    /* (A guard has a reference of its own: with one reference this thread
+     * is not inside the lock, which it may not try to take twice.) */
+    if (!m || IRON_ATOMIC_U64_LOAD_ACQUIRE(m->refs) != 1 || !iron_mutex_try_lock(&m->lock)) return false;
+    Iron_Closure dead;
+    bool ends = iron_closure_take_last((Iron_Closure *)m->value, env, &m->refs, &dead);
     IRON_MUTEX_UNLOCK(m->lock);
     iron_closure_release(dead);
-    return dead.env != NULL;
+    return ends;
+}
+
+bool iron_rwlock_end_closure(iron_rwlock_t *lock, iron_atomic_u64 *refs, Iron_Closure *at, void *env) {
+    if (IRON_ATOMIC_U64_LOAD_ACQUIRE(*refs) != 1 || !iron_rwlock_try_wrlock(lock)) return false;
+    Iron_Closure dead;
+    bool ends = iron_closure_take_last(at, env, refs, &dead);
+    IRON_RWLOCK_WRUNLOCK(*lock);
+    iron_closure_release(dead);
+    return ends;
 }
 
 void Iron_mutex_destroy_closure(Iron_Mutex *m, void (*elem_drop)(void *)) {

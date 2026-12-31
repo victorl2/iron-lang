@@ -107,6 +107,15 @@ bool iron_closure_env_only_in(const Iron_Closure *c, void *handle) {
            h->holds(c->env, handle);
 }
 
+bool iron_closure_take_last(Iron_Closure *at, void *env, iron_atomic_u64 *refs, Iron_Closure *dead) {
+    *dead = (Iron_Closure){0};
+    if (!env || at->env != env || iron_cell_count(env) != 2 || IRON_ATOMIC_U64_LOAD_ACQUIRE(*refs) != 1)
+        return false;
+    *dead = *at;
+    *at = (Iron_Closure){0};
+    return true;
+}
+
 bool iron_closure_left_alone(Iron_Closure *c, void *handle, iron_atomic_u64 *refs, Iron_Closure *dead) {
     *dead = (Iron_Closure){0};
     if (!iron_closure_env_only_in(c, handle)) return false;

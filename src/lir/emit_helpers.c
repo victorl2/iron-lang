@@ -1475,6 +1475,8 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
         "    return Iron_mutex_create(&value, sizeof(%s));\n"
         "}\n",
         esc, elem_c, elem_c);
+    /* (The handle is taken out of its place first: what the destroy ends
+     * may be what the place lies in, #2932.) */
     if (*drop_v) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Mutex_%s_elem_drop(void *p) {\n"
@@ -1483,7 +1485,7 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
             "}\n"
             "static void Iron_Mutex_%s_destroy(Iron_Mutex **m) {\n"
             "    if (m && *m) IRON_LENT_PART_CHECK(m, sizeof(*m));\n"
-            "    if (m && *m) { %s(*m, Iron_Mutex_%s_elem_drop); *m = NULL; }\n"
+            "    if (m && *m) { Iron_Mutex *_x = *m; *m = NULL; %s(_x, Iron_Mutex_%s_elem_drop); }\n"
             "}\n",
             esc, elem_c, elem_c, drop_v, esc,
             /* it may capture the lock (#2932) */
@@ -1613,7 +1615,7 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
             "    if (ch && *ch) IRON_LENT_PART_CHECK(ch, sizeof(*ch));\n"
-            "    if (ch && *ch) { %s(*ch, Iron_Channel_%s_elem_drop); *ch = NULL; }\n"
+            "    if (ch && *ch) { Iron_Channel *_x = *ch; *ch = NULL; %s(_x, Iron_Channel_%s_elem_drop); }\n"
             "}\n\n",
             esc,
             /* one may capture the channel (#2932) */
@@ -1710,13 +1712,7 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
             "static bool Iron_RWLock_%s_end_closure(%s *l, void *env);\n", esc, lock_name);
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static bool Iron_RWLock_%s_end_closure(%s *l, void *env) {\n"
-            "    if (!l || IRON_ATOMIC_U64_LOAD_ACQUIRE(l->refs) != 1) return false;\n"
-            "    Iron_Closure dead = {0};\n"
-            "    IRON_RWLOCK_WRLOCK(l->lk);\n"
-            "    if (l->value.env == env) { dead = l->value; l->value = (Iron_Closure){0}; }\n"
-            "    IRON_RWLOCK_WRUNLOCK(l->lk);\n"
-            "    iron_closure_release(dead);\n"
-            "    return dead.env != NULL;\n"
+            "    return l && iron_rwlock_end_closure(&l->lk, &l->refs, &l->value, env);\n"
             "}\n", esc, lock_name);
     }
     Iron_StrBuf lock_body = iron_strbuf_create(128);
