@@ -481,9 +481,30 @@ static void temporary_runs(Reader *r, const Iron_Node *n) {
     arrfree(blocks);
 }
 
+/* A value of the type needs nothing done when it ends: numbers, and objects
+ * of those with no `drop` block. (A String, a list, a handle is let go of.)
+ * Any doubt is a no. */
+static bool owns_nothing(const Iron_Type *t, int depth) {
+    enum { DEPTH = 8 };
+    if (!t || depth > DEPTH) return false;
+    if (t->kind == IRON_TYPE_BOOL || iron_type_is_numeric(t)) return true;
+    if (t->kind == IRON_TYPE_NULLABLE) return owns_nothing(t->nullable.inner, depth + 1);
+    const Iron_ObjectDecl *od = t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    if (!od || od->extends_name || t->object.elem || t->object.elem2) return false;
+    const Iron_Node **blocks = iron_borrow_operand_blocks_of(t);
+    for (ptrdiff_t i = 0; i < arrlen(blocks); i++)
+        if (blocks[i]->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)blocks[i])->is_copy) return false;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (!f || !owns_nothing(f->resolved_type ? f->resolved_type : f->field_type_cached, depth + 1)) return false;
+    }
+    return true;
+}
+
 /* `make().part`: the part of a value that a call of the program or a
- * construction has just made, and nothing else holds, is moved out of it.
- * One behind a handle, or an element, is copied. */
+ * construction has just made is moved out of it when that value owns
+ * nothing. Else the part is copied and the value ends with all its parts. One
+ * behind a handle, or an element, is copied. */
 static bool part_of_new(const Reader *r, const Iron_Node *n) {
     if (n->kind != IRON_NODE_FIELD_ACCESS) return false;
     while (n && n->kind == IRON_NODE_FIELD_ACCESS) {
@@ -491,7 +512,7 @@ static bool part_of_new(const Reader *r, const Iron_Node *n) {
         const Iron_Type *t = n ? type_of(n) : NULL;
         if (!t || t->kind != IRON_TYPE_OBJECT) return false;
     }
-    if (!n) return false;
+    if (!n || !owns_nothing(type_of(n), 0)) return false;
     if (n->kind == IRON_NODE_CONSTRUCT) return true;
     if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL) return false;
     if (n->kind == IRON_NODE_CALL) {

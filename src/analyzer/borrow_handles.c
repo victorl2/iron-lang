@@ -590,17 +590,13 @@ static const Iron_LambdaExpr *lambda_of(const Iron_Node *e) {
     return f && f->kind == IRON_NODE_LAMBDA ? (const Iron_LambdaExpr *)f : NULL;
 }
 
-static const Iron_Param *param_at(const Iron_Node *decl, int i) {
+static bool is_var_param(const Iron_Node *decl, int i) {
     Iron_Node **params = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->params
                                                            : ((const Iron_MethodDecl *)decl)->params;
     int count = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->param_count
                                                   : ((const Iron_MethodDecl *)decl)->param_count;
-    return i >= 0 && i < count && params[i] && params[i]->kind == IRON_NODE_PARAM ? (const Iron_Param *)params[i] : NULL;
-}
-
-static bool is_var_param(const Iron_Node *decl, int i) {
-    const Iron_Param *p = param_at(decl, i);
-    return p && p->is_var;
+    return i >= 0 && i < count && params[i] && params[i]->kind == IRON_NODE_PARAM &&
+           ((const Iron_Param *)params[i])->is_var;
 }
 
 static int slot_of(const Handles *h, const Iron_Symbol *sym);
@@ -1271,30 +1267,11 @@ static bool calls_pick(Handles *h, const Iron_Node *but) {
  * one a name that is given several values has one of them at a time. */
 static bool counts(const Handles *h, uint64_t by) { return (by & BY_COUNT) && outer_loop(h, h->asked) >= 0; }
 
-static bool holds_none(Handles *h, const Iron_Node *e, const Iron_Node *block, int at, int depth);
-
-/* Is the callee told by an argument with no value in it, `null` for a
- * `Cp?`? The block that would have run on the value does not. */
-static bool told_by_none(Handles *h, const Call *c, uint64_t by) {
-    const int recv = c->recv ? 1 : 0;
-    const int first = c->decl && c->decl->kind == IRON_NODE_METHOD_DECL
-                          ? iron_method_recv_count((const Iron_MethodDecl *)c->decl) : 0;
-    for (ptrdiff_t i = 0; c->decl && i < arrlen(c->args); i++) {
-        if (!(by & slot_bit(c->args[i].slot))) continue;
-        /* (The type of the parameter: `null` has none of its own.) */
-        const Iron_Param *p = i >= recv ? param_at(c->decl, first + (int)i - recv) : NULL;
-        const Iron_Type *t = p && p->resolved_type ? p->resolved_type : type_of(c->args[i].expr);
-        if (arrlen(iron_borrow_operand_blocks_of(t)) > 0 && holds_none(h, c->args[i].expr, NULL, h->seq, 0)) return true;
-    }
-    return false;
-}
-
 /* The way goes through a callee that says `f`: is it fixed from here on? An
  * element the callee goes by may be one of several the turns choose from
  * here, as for an index (element_on_way). */
 static bool by_callee(Handles *h, const Call *c, const Iron_BorrowFixed *f) {
     if (!h->way.fixed) return false;
-    if (told_by_none(h, c, f->by)) return h->way.fixed = false;
     uint64_t when = depends_on_given(h, c, f->when);
     h->way.all |= when & ~BY_COUNT;
     if (when & (BY_COUNT | BY_ANY)) h->way.chosen |= when & ~BY_COUNT;
@@ -2566,15 +2543,15 @@ static bool stores_only(const Iron_Node *d) {
     return only;
 }
 
-/* Is `block` (NULL: any of them) one of what an object of type `t` holds, not
- * of the object itself? */
+/* Is `block` one of what an object of type `t` holds, not of the object
+ * itself? */
 static bool runs_only_parts(const Iron_Type *t, const Iron_Node *block) {
     const Iron_ObjectDecl *od = t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
     const Iron_Node **blocks = iron_borrow_operand_blocks_of(t);
     if (!od || !od->name) return false;
     for (ptrdiff_t i = 0; i < arrlen(blocks); i++) {
         const Iron_MethodDecl *md = blocks[i]->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)blocks[i] : NULL;
-        if (block && block != blocks[i]) continue;
+        if (block != blocks[i]) continue;
         if (!md || !md->type_name || strcmp(md->type_name, od->name) == 0) return false;
     }
     return true;
@@ -2587,17 +2564,19 @@ static bool copies_all(const Iron_MethodCallExpr *mc) {
     return mc->is_builtin_copy || (t && t->kind == IRON_TYPE_ARRAY && mc->method && strcmp(mc->method, "copy") == 0);
 }
 
-/* Is there surely nothing in `e` that runs `block` (NULL: any) when it is copied or ends:
+/* Is there surely nothing in `e` that runs `block` when it is copied or ends:
  * `null`, an empty table, a name that was given only such values, an object
- * made of them? Then the block does not run, and that no argument says which
- * object it is does not make it one object for every call. `at`: when it is
- * asked about, NOWHERE for the end of the names. Any doubt is a no. */
+ * made of them? Then the block does not run. `at`: when it is asked about,
+ * NOWHERE for the end of the names. Any doubt is a no.
+ *
+ * This says nothing of what a callee does with such an argument: it may write
+ * by `xs.len()` or `a == null`, one place for every turn. */
 static bool holds_none(Handles *h, const Iron_Node *e, const Iron_Node *block, int at, int depth) {
     enum { DEPTH = 16 };
     if (!e || depth > DEPTH) return false;
     if (is_null(e) || made_empty(e)) return true;
     const Iron_Type *t = type_of(e);
-    if (t && (block ? !iron_borrow_operand_ends(t, block) : !arrlen(iron_borrow_operand_blocks_of(t)))) return true;
+    if (t && !iron_borrow_operand_ends(t, block)) return true;
     Iron_Node *const *parts = NULL;
     int count = 0;
     switch ((int)e->kind) {
