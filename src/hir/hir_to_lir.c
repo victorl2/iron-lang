@@ -7108,6 +7108,43 @@ static IronLIR_InstrKind hir_binop_to_lir(IronHIR_BinOp op) {
 
 /* ── Short-circuit lowering helpers ─────────────────────────────────────── */
 
+/* A literal message already goes straight to iron_assert_text. A computed
+ * one, including a call or interpolation with effects, belongs exclusively
+ * to the failure path of a direct call to the builtin (#3771). */
+static bool assert_has_computed_message(const IronHIR_Expr *e) {
+    return e->kind == IRON_HIR_EXPR_CALL && e->call.arg_count == 2 &&
+           e->call.callee && e->call.callee->kind == IRON_HIR_EXPR_FUNC_REF &&
+           strcmp(e->call.callee->func_ref.func_name, "assert") == 0 &&
+           e->call.args[1]->kind != IRON_HIR_EXPR_STRING_LIT;
+}
+
+static IronLIR_ValueId lower_assert_message(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
+    Iron_Span span = expr->span;
+    IronLIR_ValueId ok = lower_expr_region(ctx, expr->call.args[0]);
+    if (block_is_terminated(ctx->current_block)) return IRON_LIR_VALUE_INVALID;
+    IronLIR_Block *failed = new_block(ctx, make_label(ctx, "assert_failed"));
+    IronLIR_Block *done = new_block(ctx, make_label(ctx, "assert_done"));
+    iron_lir_branch(ctx->current_func, ctx->current_block, ok, done->id, failed->id, span);
+
+    switch_block(ctx, failed);
+    bool outer = ctx->conditional_operand;
+    ctx->conditional_operand = true;
+    ptrdiff_t first = arrlen(ctx->statement_temps);
+    IronLIR_ValueId message = lower_expr_region(ctx, expr->call.args[1]);
+    if (!block_is_terminated(ctx->current_block)) {
+        IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                               "assert", NULL, span);
+        IronLIR_ValueId args[] = { ok, message };
+        iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id,
+                      args, 2, expr->type, span);
+        view_handles_end(ctx, first, span);
+        iron_lir_jump(ctx->current_func, ctx->current_block, done->id, span);
+    }
+    ctx->conditional_operand = outer;
+    switch_block(ctx, done);
+    return IRON_LIR_VALUE_INVALID;
+}
+
 /* Lower `left && right` to multi-block branch+phi pattern */
 static IronLIR_ValueId lower_short_circuit_and(HIR_to_LIR_Ctx *ctx,
                                                  IronHIR_Expr *expr) {
@@ -9392,6 +9429,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
     }
 
     case IRON_HIR_EXPR_CALL: {
+        if (assert_has_computed_message(expr)) return lower_assert_message(ctx, expr);
+
         /* Special case: len(array) -> GET_FIELD .count
          * The builtin len() accepts both String and [T]; for arrays emit .count access. */
         if (expr->call.callee && expr->call.callee->kind == IRON_HIR_EXPR_FUNC_REF &&
@@ -10856,67 +10895,28 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 type_name = obj_type->interface.decl->name;
             }
         }
-        /* Detect static method calls: receiver is a type reference, not an instance.
-         * Static calls like Time.now_ms() have the object as a FUNC_REF or IDENT
-         * referring to the type name itself, with no instance value to pass.
-         *
-         * Phase 59 P05: also recognise builtin-type receivers (String, Int,
-         * Float, Bool). For these the type_name was already lowercased (e.g.
-         * "string" for IRON_TYPE_STRING) so a strict strcmp against the IDENT
-         * name "String" fails. Compare case-insensitively for the builtin
-         * path so `String.from_byte(b)` correctly resolves as a static call.
-         */
-        if (expr->method_call.object) {
-            IronHIR_ExprKind ok = expr->method_call.object->kind;
-
-            /* FUNC_REF(TypeName) — most common for type-level method calls */
-            if (ok == IRON_HIR_EXPR_FUNC_REF) {
-                const char *ref_name = expr->method_call.object->func_ref.func_name;
-                if (ref_name && strcmp(ref_name, type_name) == 0) {
-                    is_static_call = true;
-                }
-                /* Builtin-type case: type_name is lowercased ("string") but
-                 * the FUNC_REF still carries the source name ("String"). */
-                if (!is_static_call && ref_name) {
-                    size_t i = 0;
-                    bool match = true;
-                    for (; ref_name[i] && type_name[i]; i++) {
-                        char a = ref_name[i];
-                        char b = type_name[i];
-                        if (a >= 'A' && a <= 'Z') a = (char)(a + ('a' - 'A'));
-                        if (b >= 'A' && b <= 'Z') b = (char)(b + ('a' - 'A'));
-                        if (a != b) { match = false; break; }
-                    }
-                    if (match && ref_name[i] == '\0' && type_name[i] == '\0') {
-                        is_static_call = true;
-                    }
-                }
+        /* A type receiver lowers to FUNC_REF. An IDENT is a value,
+         * including a local named like the runtime prefix (float, int,
+         * int32 or string), and must be passed as the receiver (#2271). */
+        if (expr->method_call.object && expr->method_call.object->kind == IRON_HIR_EXPR_FUNC_REF) {
+            const char *ref_name = expr->method_call.object->func_ref.func_name;
+            if (ref_name && strcmp(ref_name, type_name) == 0) {
+                is_static_call = true;
             }
-            /* IDENT(TypeName) — alternative representation */
-            else if (ok == IRON_HIR_EXPR_IDENT) {
-                IronHIR_VarId vid = expr->method_call.object->ident.var_id;
-                const char *obj_name = NULL;
-                if (vid != IRON_HIR_VAR_INVALID && ctx->hir &&
-                    (ptrdiff_t)vid < arrlen(ctx->hir->name_table)) {
-                    obj_name = ctx->hir->name_table[vid].name;
+            /* Builtin-type case: type_name is lowercased ("string") but
+             * the FUNC_REF still carries the source name ("String"). */
+            if (!is_static_call && ref_name) {
+                size_t i = 0;
+                bool match = true;
+                for (; ref_name[i] && type_name[i]; i++) {
+                    char a = ref_name[i];
+                    char b = type_name[i];
+                    if (a >= 'A' && a <= 'Z') a = (char)(a + ('a' - 'A'));
+                    if (b >= 'A' && b <= 'Z') b = (char)(b + ('a' - 'A'));
+                    if (a != b) { match = false; break; }
                 }
-                if (obj_name && strcmp(obj_name, type_name) == 0) {
+                if (match && ref_name[i] == '\0' && type_name[i] == '\0') {
                     is_static_call = true;
-                }
-                /* Fallback: IDENT with no alloca/val/param mapping = type ref.
-                 * EXCEPT a module-global marker ident (2026-07 remediation):
-                 * that is an instance receiver backed by a file-scope static. */
-                if (!is_static_call) {
-                    ptrdiff_t ai = hmgeti(ctx->var_alloca_map, vid);
-                    ptrdiff_t vi = hmgeti(ctx->val_binding_map, vid);
-                    ptrdiff_t pi = hmgeti(ctx->param_map, vid);
-                    bool is_global_recv =
-                        vid == IRON_HIR_VAR_INVALID &&
-                        find_module_global(ctx,
-                            expr->method_call.object->ident.name) != NULL;
-                    if (ai < 0 && vi < 0 && pi < 0 && !is_global_recv) {
-                        is_static_call = true;
-                    }
                 }
             }
         }
@@ -12602,7 +12602,7 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
         if (ctx->current_block && !block_is_terminated(ctx->current_block)) try_eval(ctx, e);
         return;
     }
-    if (has && try_is_short_circuit(e)) {
+    if (has && (try_is_short_circuit(e) || assert_has_computed_message(e))) {
         try_hoist_value(ctx, e);   /* each side is a region of its own */
         return;
     }
