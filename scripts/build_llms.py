@@ -51,7 +51,7 @@ import tempfile
 from pathlib import Path
 
 import split_manual
-from released_docs import released_view
+from released_docs import released_sample, released_view
 
 REPO = Path(__file__).resolve().parent.parent
 SITE_URL = "https://ironlang.dev"
@@ -266,7 +266,7 @@ def examples_page() -> str:
         "`iron run <file>` (`game.iron` opens a window).\n",
     ]
     for path in sorted(EXAMPLES_DIR.glob("*.iron")):
-        parts.append(f"\n## {path.name}\n\n```iron\n{path.read_text().rstrip()}\n```\n")
+        parts.append(f"\n## {path.name}\n\n```iron\n{released_sample(path).rstrip()}\n```\n")
     return "".join(parts)
 
 

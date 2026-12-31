@@ -16,6 +16,7 @@ from check_site_release import (at_tag, code_errors, highlighter_keywords, keywo
                                 without_addresses)
 from check_branding import EXAMPLES
 from check_site_release import example_errors, raylib_reference_errors, reachable_tag
+import build_llms
 import released_docs
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "docs" / "site" / "scripts"))
 import hero_excerpts  # noqa: E402
@@ -406,6 +407,12 @@ class ReleasedSampleTests(unittest.TestCase):
 
     def test_a_sample_is_the_tags_text(self):
         self.assertEqual(released_sample(SAMPLE), self.at_tag(SAMPLE))
+
+    def test_the_examples_page_shows_the_tags_text(self):
+        # game.iron calls the raylib binding, whose calls changed after
+        # v9.0.0-alpha: main's text does not build with that release (#2117).
+        page = build_llms.examples_page()
+        self.assertIn(self.at_tag(REPO / "docs" / "examples" / "game.iron").rstrip(), page)
 
     def test_view_of_a_sample_is_the_tags_text(self):
         shown = subprocess.run([sys.executable, str(REPO / "scripts" / "released_docs.py"), "view", str(SAMPLE)],

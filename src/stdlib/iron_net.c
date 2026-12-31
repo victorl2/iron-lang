@@ -2692,6 +2692,32 @@ Iron_TcpListener Iron_net__tcp_listen(Iron_String host, int64_t port) {
     return r.v0;
 }
 
+/* Listen and bind both register the local address after the kernel
+ * chooses a port. Read that snapshot under the same ownership check as
+ * other socket operations, even if the descriptor number was reused. */
+static int64_t net_bound_port(int64_t fd, int64_t stamp) {
+    net_last_begin();
+    IronNetOwned *e = net_lock_open(fd, stamp);
+    if (!e) {
+        net_last.code = IRON_ERR_NET_CLOSED;
+        return 0;
+    }
+    IronNetAddress address = e->address;
+    net_unlock(e);
+    if (address.any.sa_family == AF_INET) return ntohs(address.v4.sin_port);
+    if (address.any.sa_family == AF_INET6) return ntohs(address.v6.sin6_port);
+    net_last.code = IRON_ERR_NET_UNKNOWN;
+    return 0;
+}
+
+int64_t Iron_tcplistener__port(Iron_TcpListener l) {
+    return net_bound_port(l.fd, l.stamp);
+}
+
+int64_t Iron_udpsocket__port(Iron_UdpSocket s) {
+    return net_bound_port(s.fd, s.stamp);
+}
+
 Iron_TcpSocket Iron_tcplistener__accept(Iron_TcpListener l, int64_t timeout) {
     if (net_last_begin_wait()) {
         net_last_end_socket(net_last.code, l.fd, l.stamp, false);

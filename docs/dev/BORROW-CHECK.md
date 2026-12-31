@@ -3913,8 +3913,8 @@ that is not followed is not seen, so these are followed too:
 - *Which blocks count* is said by `reaches_out`: one that writes a global,
   through a handle, or uses a lock, an atomic or a channel, itself or through
   the functions it calls and the values it ends. The others end what is their
-  own. A `copy` block that reaches out leaves the turn, since how often a value
-  is copied is not told.
+  own. A `copy` block that reaches out runs where the copy is made, and the turn
+  is left there: see "What a copy does" below.
 - *A round that changes nothing* is counted and not run again (`trace_round`),
   and so is the rest of a long loop that only puts one value into a list or a
   channel (`fills`, after 64 rounds).
@@ -3968,6 +3968,34 @@ does. The order below was measured on compiled programs, and
   goes over before the loop.
   `turn_rounds_fuzz.py` writes rounds that leave something for the next one, and
   runs them to see which came first.
+
+**What a copy does (#4044).** The type of a list, an optional or an enum does
+not say whether a value has the part with a `copy` block. The turn has the
+value, so it does (`copy_made`). Where a copy is made, the blocks of the parts
+that are there run on the new value: the fields of an object before its own
+block, elements from the first one on, those of a list of an interface by their
+type, the values of a map in any order. The first block that does something is
+the last thing that is followed, since how often the compiler copies is not
+told: that it ran once is sure. What is copied, and when, was measured on
+compiled programs, and `turn_copy_value_matrix.py` counts it again:
+
+- a name, a part of a value or an element that is bound, assigned, put into
+  something or returned, in its turn among the other operands;
+- `copy()`, a slice, what `filter` keeps, `get`, `find` and `get_or` of a map
+  (whatever is done with the result), and `get` of a list only where something
+  keeps the element;
+- what an arm of a `match` binds, used or not, the value in `for (k, v) in m`,
+  the parts of a named tuple, what a lock gives with `get()`, and a `val` that a
+  lambda or a task captures.
+
+An argument, the receiver of a method, the variable of a loop over a list and
+what is moved are not copied (`lent_copy`): the turn goes on with them. A list
+that a lambda or a task captures is borrowed, a payload that an arm views
+(`iron_type_pattern_views_payload`: a list, an interface value) stays in the
+subject, and a map lends its values of an interface
+(`iron_type_map_value_lends`). Not followed: objects as the keys of a map or in
+a set, `get` of a list and a field behind a handle that have no name (`LEFT` in
+the matrix), and what `try` gave.
 
 A compound assignment ends what its index was read out of with the block: the
 turn is left there. It is left too at a `copy` block of an unnamed value, a
@@ -4896,10 +4924,22 @@ can order two threads there:
   the body one turn may write and then let the others go on. Such a place
   counts as ordered. A place every turn comes to with no lock behind it is
   a race whatever follows.
-- *Later.* A `drop` or `copy` block, a function that is only named, a
-  lambda and a deferred statement run at a time the place does not show:
-  any use of a lock in the body orders them, and so does a call of code not
-  in view that is given a function.
+- *Later.* A `drop` block, a function that is only named, a lambda and a
+  deferred statement run at a time the place does not show: any use of a lock
+  in the body orders them, and so does a call of code not in view that is
+  given a function.
+- *Copies.* A `copy` block runs where the copy is made, and is judged there
+  as a call is (`iron_borrow_copy_time`): `x.copy()` of a name or a part of a
+  value, a name that is bound, assigned, put in a list, a tuple, an enum or an
+  object, a parameter that is given back, and what a lambda or a task
+  captures. A value without a name is moved and copies nothing. When the
+  value may lack the part with the block (an element of a list or a map, an
+  optional, a variant, one implementor of several), the place counts as one
+  that only some runs come to. Any other expression whose type has the block
+  is judged as *later*: the lists of blocks are made by type and name it also
+  where nothing is copied. `turn_copy_block_matrix.py` counts what each
+  spelling copies and holds the rule to it. Whether the value has the part is
+  asked where the turn is followed by value ("What a copy does").
 
 - *Whose.* A lock that the turn made orders nobody. A name of the body leads
   to the locks of all it is bound to, given, or has put into it, under any

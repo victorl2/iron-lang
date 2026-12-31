@@ -1,0 +1,20 @@
+local 2
+after 2
+par 10 9
+vpar 10 50
+element 31 30
+field 52 51 52
+optional field 52 51
+global 101 100
+whole tuple 7 6
+back 52
+fresh 7
+copy 51
+true
+behind 61
+map 52
+enum 53
+heap 71
+loop 21
+loop 31
+lambda 51
