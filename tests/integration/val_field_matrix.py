@@ -376,11 +376,13 @@ look('GivesWeak', 'race', 'Bad@', 'Bad@.H(data.weak())', arms('''Bad@.H(v) -> {
         }''', 'Bad@.N -> return 0'), CELL + 'enum Bad@ {\n    H(weak Cell@),\n    N,\n}\n',
      shares='shared Cell@', make='shared Cell@(1)')
 # A lock beside the handle: the function may leave the handle in it only when
-# what the lock holds has a place for one.
+# what the lock holds has a place for one. (Asked of a function that is given
+# the handle and hands it on.)
 def beside(name, want, held, make, leave, decls=''):
     CELLS.append((name, want, decls + 'object St@ {\n    val l: %s\n}\nfunc take@(d: shared [Int], s: St@) -> Int {\n'
-                  '    if true {\n%s    }\n    return d[0]\n}\n' % (held, leave),
-                  'shared [7, 8]', 'take@(m, s)', None, '    val s = St@(%s)\n' % make))
+                  '    if true {\n%s    }\n    return d[0]\n}\nfunc work@(d: shared [Int], s: St@) -> Int {\n'
+                  '    return take@(d, s)\n}\n' % (held, leave),
+                  'shared [7, 8]', 'work@(m, s)', None, '    val s = St@(%s)\n' % make))
 
 
 beside('LockOfInt', 'ok', 'shared Mutex[Int]', 'shared Mutex(1)',
