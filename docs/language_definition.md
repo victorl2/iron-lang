@@ -14666,7 +14666,11 @@ Ctrl+Break or the closing of the console), the main thread leaves its
 end. This holds on every system and whichever thread the system gives the
 signal to. Only a sleep the main thread is in when the signal arrives is
 cut: a signal that arrived
-while it was awake cuts no later sleep, and a sleep in another thread runs
+while it was awake cuts no later sleep<!-- unreleased -->, except one that
+`OS.shutdown_signal()` has not returned to the program yet, which ends the next
+sleep of the main thread as it begins (one sleep, not every later one), so the
+loop does not sleep through a signal that came between its poll and its
+sleep<!-- /unreleased -->, and a sleep in another thread runs
 to its end, so a task that must notice a shutdown quickly sleeps in short
 steps<!-- unreleased -->, or is started in a `TaskGroup` that `main` cancels: a sleep in a
 task that is asked to stop ends at once (section 7.6)<!-- /unreleased -->.

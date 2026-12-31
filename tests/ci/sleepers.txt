@@ -35,6 +35,7 @@ tests/integration/schedule_seed.py 2
 tests/integration/sqlite/sqlite_read.py 1
 tests/integration/task_group.py 6
 tests/integration/time_failure/signal_awake.iron 1
+tests/integration/time_failure/signal_unread.iron 2
 tests/integration/time_failure/sleep_signal.iron 6
 tests/integration/time_failure/sleep_signal_task.iron 2
 tests/integration/time_failure_convention.sh 1
