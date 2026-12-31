@@ -2558,7 +2558,7 @@ with the tensors behind it; `iron_tensors_infer` finds it.
   two fields of an object it made with two of them (`one_channel`). A receiver
   that runs what it got does what the value that was sent does (`Send.how`).
 
-**Not followed**, and so accepted: a tensor moved between two locks (of two
+**Not followed** (#4205), and so accepted: a tensor moved between two locks (of two
 globals, or of one object through functions), and a lock that is replaced,
 moved or taken out of a list; a function value made by another function that
 runs `backward`, that returns what it captured or that stores what it is given;

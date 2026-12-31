@@ -1,6 +1,7 @@
 # Programs for #4196 around what a function hands on: function values and the
 # functions that make them, channels, graphs of `backward`, lists and locks given
-# to a callee. The format is that of tensor_threads_shapes.txt.
+# to a callee. The format is that of tensor_threads_shapes.txt. The cells marked
+# `gap` and `over` are listed in #4205.
 
 :: g1g
 func loss(m: MlLinear, x: Tensor) -> Tensor {
