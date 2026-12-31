@@ -1213,7 +1213,7 @@ timem.add('duration', '''
     val d = Duration.seconds(i % 60)
     val e = Duration.minutes(2)
     val f = Duration.millis(i)
-    val g = Duration.from_ms(d.to_ms() + e.to_ms())
+    val g = Duration.millis(d.to_ms() + e.to_ms())
     return (d.to_ms() + e.to_ms() + f.to_ms() + g.to_ms()) % 1000
 ''')
 timem.add('time_formatted', '''

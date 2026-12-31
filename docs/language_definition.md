@@ -14698,8 +14698,8 @@ nanoseconds, so a very short sleep is mostly the system's part.
 `Duration` is a length of time in nanoseconds, negative for a step toward
 the past: one `Int`, the field `ns`, which holds a little more than 292
 years either way. It is built with `Duration.nanos(n)`,
-`Duration.micros(n)`, `Duration.millis(n)` (also spelled
-`Duration.from_ms(n)`), `Duration.seconds(n)`, `Duration.minutes(n)`,
+<!-- unreleased -->`Duration.micros(n)`, `Duration.millis(n)`<!-- /unreleased --><!-- released: `Duration.micros(n)`, `Duration.millis(n)` (also spelled
+`Duration.from_ms(n)`) -->, `Duration.seconds(n)`, `Duration.minutes(n)`,
 `Duration.hours(n)` or `Duration.days(n)`, and read with `d.ns` or
 `d.to_ns()`, or in whole milliseconds, rounded toward zero, with
 `d.to_ms()` (what a timeout parameter takes). A factory given a length

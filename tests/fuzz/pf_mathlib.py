@@ -265,9 +265,9 @@ class MathGen(StdGen):
         # hold stops the program (time_zones/panics.iron), so each number
         # is one that fits, with the largest and smallest among them.
         for _ in range(r.randint(1, 4)):
-            f = r.choice(['nanos', 'micros', 'millis', 'seconds', 'minutes', 'hours', 'days', 'from_ms'])
+            f = r.choice(['nanos', 'micros', 'millis', 'seconds', 'minutes', 'hours', 'days'])
             m = {'nanos': 1, 'micros': 10**3, 'millis': 10**6, 'seconds': 10**9, 'minutes': 60 * 10**9,
-                 'hours': 3600 * 10**9, 'days': 86400 * 10**9, 'from_ms': 10**6}[f]
+                 'hours': 3600 * 10**9, 'days': 86400 * 10**9}[f]
             limit = I64MAX // m
             n = r.choice(INTS)
             if f != 'nanos' and not -limit <= n <= limit:
