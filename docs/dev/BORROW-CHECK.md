@@ -21119,18 +21119,43 @@ The question is asked of the row of the `var` where the closure
   closure is taken to run it in every call it is given to or is the receiver
   of, as an object that holds a stale pointer is;
 - is returned, kept in a global, a `shared` object or storage of the caller,
-  or can be called by the `drop` block of a value that ends. What the `var`
-  holds goes with it. A row of its own (`out_row`) remembers which closures
-  left, and a pointer to a local that is stored in their `var` afterwards is
-  `E0378`.
+  or can be called by the `drop` block of a value that ends (only for what
+  the end of a block took away, as for a pointer the value holds). What the
+  `var` holds goes with it;
+- is still in such a place, in a `var` parameter or in the result when the
+  function returns (`cells_at_return`): a pointer to a local that was stored
+  in the `var` after the closure left is `E0376`, and one that was replaced
+  before the return is not. A row of its own (`out_row`) remembers which
+  closures left;
+- runs in a callee after another closure given to it (`then_uses`) that made
+  the `var` stale.
+
+A field with a row of its own is asked there; when the object came whole
+from an `init` or a call no field row says anything, and the object's row is
+asked (`stale_row`; a read in place does not do that, #4210).
+A store into one field makes the object's row what the fields hold between
+them, so each field row has a rest row beside it, which keeps what the object
+was given whole and no field row names (`plan_rest_rows`, `keep_rest`). Only
+the cells read it. Which argument an `init` puts in which field is not known,
+so a closure that reads `x.b` is refused also when the stale pointer is the
+one in `x.a`; an object without an `init` is followed field by field.
 
 The next round of a loop has a new `var`: the closures of earlier rounds
 take over what theirs held (`fresh_cell`). A `val` that is stale already
 where the closure is written is reported there, for every kind of end
 (before: only for the value of an interface place, #2124).
 
-**Not followed**: a pointer that a function value returns (`val q = g()`
-carries nothing of what `g` captured, a `val` or a `var`).
+**Not followed** (accepted, stopped at run time): a pointer that a function
+value returns (#4208); a closure given to another method of the same `self`
+(#4207); a closure in a list or in an assigned `var` that stores a pointer to
+a local of its own, or its parameter, in the `var`; what a second run by the
+same callee reads.
+
+**Refused though correct**, as the same read written in place is: a `var`
+that a closure run by a callee, out of a list or out of a field gave a good
+pointer again; a read under a `var` flag; and as for a pointer in the same
+holder: another element of the list, a method of the holder that does not
+run the closure.
 
 **Tests.** `closure_shared_var_matrix.py`: every way a pointer goes stale by
 every way the closure is held and run, each with two correct twins, and the

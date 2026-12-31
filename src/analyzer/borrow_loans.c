@@ -284,7 +284,9 @@ typedef struct {
      * what that field held. */
     int                 frow_base;   /* the first field row; == rows when there are none */
     int                *frow_first;  /* per binding: its first field row, or -1 */
-    struct FieldRow { int owner; const char *field; const Iron_Type *type; const char *place; } *frows;   /* stb_ds; place: `h.p` */
+    /* stb_ds; place: `h.p`; rest_of: -1, or the local of a rest row (whose owner is -1) */
+    struct FieldRow { int owner; const char *field; const Iron_Type *type; const char *place; int rest_of; } *frows;
+    int                *rest_row;    /* per row: a field row's rest row (plan_rest_rows), or -1 */
     NodeIndex          *field_of;    /* the `x` of `x.f` -> the row of the field */
     bool                ending_swapped;
     /* The value a place of interface type holds (#2124): the places a
@@ -417,7 +419,10 @@ static uint64_t *row_loans_mut(const Loans *c, void *state, int row) {
  * parameter, a field of one. What any other row borrows is the same on
  * both sides of an `if` it is in scope of. */
 static bool cond_row_varies(const Loans *c, int row) {
-    if (is_frow(c, row)) row = c->frows[row - c->frow_base].owner;
+    if (is_frow(c, row)) {
+        const struct FieldRow *fr = &c->frows[row - c->frow_base];
+        row = fr->rest_of >= 0 ? fr->rest_of : fr->owner;
+    }
     if (row < 0 || row >= c->n || (c->type[row] && !can_carry(c->type[row], 0))) return false;
     const Iron_Node *d = iron_flow_binding_at(c->table, row).decl;
     return d->kind == IRON_NODE_VAR_DECL ||
@@ -2438,19 +2443,55 @@ static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
     report_use(c, state, idx, at->span, false);
 }
 
+static int rest_of_field(const Loans *c, int row) { return c->rest_row ? c->rest_row[row] : -1; }
+
+static void empty_row(Loans *c, void *state, int row) {
+    memset(row_loans_mut(c, state, row), 0, sizeof(uint64_t) * (size_t)c->col_words);
+    clear(dang_some(c, state), row);
+    clear(dang_all(c, state), row);
+}
+
 static void rebind(Loans *c, void *state, int row, const uint64_t *loans) {
     if (c->track_call_pointers) clear(expired_rows(c, state), row);
     memcpy(row_loans_mut(c, state, row), loans, sizeof(uint64_t) * (size_t)c->col_words);
     clear(dang_some(c, state), row);
     clear(dang_all(c, state), row);
+    if (rest_of_field(c, row) >= 0) empty_row(c, state, rest_of_field(c, row));
     /* Field origins of the previous value do not survive replacement. */
     if (row < c->n && c->frow_first && c->frow_first[row] >= 0)
         for (int r = c->frow_first[row]; r < c->rows && c->frows[r - c->frow_base].owner == row; r++) {
             if (c->track_call_pointers) clear(expired_rows(c, state), r);
-            memset(row_loans_mut(c, state, r), 0, sizeof(uint64_t) * (size_t)c->col_words);
-            clear(dang_some(c, state), r);
-            clear(dang_all(c, state), r);
+            empty_row(c, state, r);
+            if (rest_of_field(c, r) >= 0) empty_row(c, state, rest_of_field(c, r));
         }
+}
+
+/* One field of `idx` is about to be stored, and the local's row to become
+ * what the fields hold (sum_fields). What it holds that no field does came
+ * with a value given to it whole, and any field may have it: their rest
+ * rows keep it, for the closures that read one of them. */
+static void keep_rest(Loans *c, void *state, int idx) {
+    if (!c->rest_row) return;
+    int first = c->frow_first[idx], end = first;
+    uint64_t *rest = scratch(c);
+    if (!rest) return;
+    memcpy(rest, row_loans(c, state, idx), sizeof(uint64_t) * (size_t)c->col_words);
+    bool stale = row_stale(c, state, idx);
+    for (; end < c->rows && c->frows[end - c->frow_base].owner == idx; end++) {
+        const uint64_t *held = row_loans(c, state, end);
+        for (int w = 0; w < c->col_words; w++) rest[w] &= ~held[w];
+        if (row_stale(c, state, end)) stale = false;
+    }
+    if (!stale && !any(c, rest)) return;
+    for (int r = first; r < end; r++) {
+        int to = c->rest_row[r];
+        if (to < 0) continue;
+        or_into(c, row_loans_mut(c, state, to), rest);
+        if (!stale) continue;
+        cond_mark(c, state, to, -1, true);
+        set(dang_some(c, state), to);
+        c->dangle[to] = c->dangle[idx];
+    }
 }
 
 /* The local's row is what its fields hold between them, and it is
@@ -2492,7 +2533,15 @@ static void refine_fields(Loans *c, void *state, int idx, const Iron_Node *from)
         int other = binding_of(c, from);
         for (int r = c->frow_first[idx]; r < c->rows && c->frows[r - c->frow_base].owner == idx; r++) {
             int src = frow_of(c, other, c->frows[r - c->frow_base].field);
-            if (src >= 0) or_into(c, row_loans_mut(c, state, r), row_loans(c, state, src));
+            if (src < 0) continue;
+            or_into(c, row_loans_mut(c, state, r), row_loans(c, state, src));
+            int to = rest_of_field(c, r), of = rest_of_field(c, src);
+            if (to < 0 || of < 0) continue;
+            or_into(c, row_loans_mut(c, state, to), row_loans(c, state, of));
+            if (!row_stale(c, state, of)) continue;
+            cond_mark(c, state, to, -1, true);
+            set(dang_some(c, state), to);
+            c->dangle[to] = c->dangle[of];
         }
         return;
     }
@@ -3128,6 +3177,7 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
                     target->kind == IRON_TYPE_OBJECT && owner->object.decl == target->object.decl;
                 int fr = direct || same_object ? frow_of(c, row, field) : -1;
                 if (fr >= 0) {
+                    keep_rest(c, state, row);
                     if (direct) rebind(c, state, fr, kept);
                     else or_into(c, row_loans_mut(c, state, fr), kept);
                     sum_fields(c, state, row);
@@ -3551,7 +3601,7 @@ static void plan_place_rows(Loans *c) {
         int owner = iron_flow_binding_index(c->table, (Iron_FlowBinding){ p->owner, p->owner_name });
         if (owner < 0) continue;
         c->place_row[i] = c->frow_base + (int)arrlen(c->frows);
-        struct FieldRow fr = { owner, "", p->type, p->name };
+        struct FieldRow fr = { owner, "", p->type, p->name, -1 };
         arrput(c->frows, fr);
     }
 }
@@ -3913,7 +3963,15 @@ static bool row_stale(const Loans *c, void *state, int row) {
 }
 static int stale_row(const Loans *c, void *state, int row) {
     if (row_stale(c, state, row)) return row;
-    if (!is_frow(c, row)) return -1;
+    if (!is_frow(c, row)) {
+        /* Read whole: what a field may still have of an earlier value. */
+        if (!c->rest_row || row >= c->n || c->frow_first[row] < 0) return -1;
+        for (int r = c->frow_first[row]; r < c->rows && c->frows[r - c->frow_base].owner == row; r++)
+            if (c->rest_row[r] >= 0 && row_stale(c, state, c->rest_row[r])) return c->rest_row[r];
+        return -1;
+    }
+    int rest = rest_of_field(c, row);
+    if (rest >= 0 && row_stale(c, state, rest)) return rest;
     int owner = c->frows[row - c->frow_base].owner;
     if (!row_stale(c, state, owner)) return -1;
     for (int r = c->frow_first[owner]; r < c->rows && c->frows[r - c->frow_base].owner == owner; r++)
@@ -3924,7 +3982,14 @@ static int stale_row(const Loans *c, void *state, int row) {
 /* What the cell of `row` holds, with what its owner holds and no field has. */
 static void cell_holds(Loans *c, void *state, int row, uint64_t *out) {
     or_into(c, out, row_loans(c, state, row));
-    if (!is_frow(c, row)) return;
+    if (!is_frow(c, row)) {
+        if (!c->rest_row || row >= c->n || c->frow_first[row] < 0) return;
+        for (int r = c->frow_first[row]; r < c->rows && c->frows[r - c->frow_base].owner == row; r++)
+            if (c->rest_row[r] >= 0) or_into(c, out, row_loans(c, state, c->rest_row[r]));
+        return;
+    }
+    int rest_at = rest_of_field(c, row);
+    if (rest_at >= 0) or_into(c, out, row_loans(c, state, rest_at));
     int owner = c->frows[row - c->frow_base].owner;
     const uint64_t *whole = row_loans(c, state, owner);
     for (int w = 0; w < c->col_words; w++) {
@@ -4485,6 +4550,7 @@ static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n) {
                  ((const Iron_FieldAccess *)a->target)->object->kind == IRON_NODE_IDENT
                      ? frow_of(c, idx, ((const Iron_FieldAccess *)a->target)->field) : -1;
         if (fr >= 0) {
+            keep_rest(c, state, idx);
             rebind(c, state, fr, loans);
             sum_fields(c, state, idx);
             note_store(c, f, state, idx, loans, n->span);
@@ -4493,7 +4559,8 @@ static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n) {
         }
         if (a->target->kind == IRON_NODE_FIELD_ACCESS &&
             ((const Iron_FieldAccess *)a->target)->object->kind == IRON_NODE_IDENT &&
-            c->kind[idx] == KIND_STACK && can_carry(expr_type(a->target), 0) &&
+            (c->kind[idx] == KIND_STACK || (!c->infer && test(c->var_params, idx))) &&
+            can_carry(expr_type(a->target), 0) &&
             !ambiguous_fields(c->type[idx]) && c->type[idx] && c->type[idx]->kind == IRON_TYPE_OBJECT)
             rebind(c, state, idx, loans);
         else
@@ -6798,9 +6865,36 @@ static void plan_field_rows(Loans *c) {
             if (!can_carry(ft, 1)) continue;
             char place[256];
             snprintf(place, sizeof(place), "%s.%s", b.name ? b.name : "?", fd->name);
-            struct FieldRow fr = { i, fd->name, ft, iron_arena_strdup(c->arena, place, strlen(place)) };
+            struct FieldRow fr = { i, fd->name, ft, iron_arena_strdup(c->arena, place, strlen(place)), -1 };
             arrput(c->frows, fr);
         }
+    }
+}
+
+static bool lambda_visit(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind == IRON_NODE_LAMBDA) *(bool *)v->ctx = true;
+    return !*(bool *)v->ctx;
+}
+static void lambda_leave(Iron_Visitor *v, Iron_Node *n) { (void)v; (void)n; }
+
+/* A closure that reads `x.b` of a `var` runs later, and what `x` was given
+ * whole counts then even when `x.a` was stored between: each field row gets
+ * a second one, its rest row, that only the cells read (keep_rest). */
+static void plan_rest_rows(Loans *c) {
+    int count = (int)arrlen(c->frows);
+    bool found = false;
+    Iron_Visitor v = { &found, lambda_visit, lambda_leave };
+    if (count) iron_ast_walk(c->root, &v);
+    if (!found) return;
+    c->rest_row = minus_ones(c->arena, c->frow_base + 2 * count);
+    if (!c->rest_row) return;
+    for (int k = 0; k < count; k++) {
+        struct FieldRow fr = c->frows[k];
+        if (!*fr.field) continue;   /* the row of a place */
+        c->rest_row[c->frow_base + k] = c->frow_base + (int)arrlen(c->frows);
+        fr.rest_of = fr.owner;
+        fr.owner = -1;
+        arrput(c->frows, fr);
     }
 }
 
@@ -6988,7 +7082,7 @@ static void loans_run(Loans *c) {
      * for a summary what its parameters stand for. */
     uint64_t row_count = (uint64_t)c->n + 2 + (c->infer ? (uint64_t)param_count + 1 : 0);
     c->out_row = c->n + 1;
-    if (row_count > (uint64_t)INT_MAX - FIELD_ROWS_MAX - IRON_PLACE_LIMIT)
+    if (row_count > (uint64_t)INT_MAX - 2 * FIELD_ROWS_MAX - IRON_PLACE_LIMIT)
         iron_oom_abort("borrow loan rows");
     c->rows = (int)row_count;
     c->frow_base = c->rows;
@@ -6998,6 +7092,7 @@ static void loans_run(Loans *c) {
             c->agg_places = iron_local_places(root, c->table, c->program, c->summaries, place_wanted,
                                           c, arena);
         plan_place_rows(c);
+        plan_rest_rows(c);
     }
     c->rows = c->frow_base + (int)arrlen(c->frows);
     c->row_words = c->rows / 64 + (c->rows % 64 != 0);

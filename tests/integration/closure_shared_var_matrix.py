@@ -119,7 +119,7 @@ def main(body, decls=""):
 HUB = "object Hub {\n    var p: *World\n    var q: *World\n    init(p: *World) {\n        self.p = p\n        self.q = p\n    }\n}\n"
 GUARD = "object Guard {\n    val f: func() -> Int\n    drop { println(\"drop {self.f()}\") }\n}\n"
 KEEPER = "object Keeper {\n    var f: func() -> Int\n    init(f: func() -> Int) { self.f = f }\n    func set(g: func() -> Int) { self.f = g }\n    func go() -> Int { return self.f() }\n    func watch(a: *World, b: *World) {\n        var best = a\n        self.f = func() -> Int { return best.seed }\n        if b.seed > a.seed { best = b }\n    }\n}\n"
-PAIR = "object Pair {\n    var a: *World\n    var b: *World\n    init(a: *World, b: *World) {\n        self.a = a\n        self.b = b\n    }\n}\nfunc pair(a: *World, b: *World) -> Pair { return Pair(a, b) }\n"
+PAIR = "object Pair {\n    var a: *World\n    var b: *World\n    init(a: *World, b: *World) {\n        self.a = a\n        self.b = b\n    }\n    readonly func second() -> Int { return self.b.seed }\n}\nfunc pair(a: *World, b: *World) -> Pair { return Pair(a, b) }\n"
 BOTH = "func both(a: func() -> Void, b: func() -> Int) -> Int {\n    a()\n    return b()\n}\nfunc other(a: func() -> Void, b: func() -> Int) -> Int {\n    val n = b()\n    a()\n    return n\n}\n"
 # name: (code or None when it is correct, what a correct run prints, the program)
 OTHER = {
@@ -171,6 +171,17 @@ OTHER = {
     # An object that came whole: from an `init`, from a call.
     "object of an init": ("E0376", "", main(OBJ + "    var x = Pair(keep, world)\n    val f = func() -> Int { return x.b.seed }\n    free world\n    println(\"{f()}\")\n" + END, PAIR)),
     "object of a call": ("E0376", "", main(OBJ + "    var x = pair(keep, world)\n    val fs = [func() -> Int { return x.b.seed }]\n    free world\n    for f in fs { println(\"{f()}\") }\n" + END, PAIR)),
+    # Storing one of its fields says nothing of the others.
+    "object of an init, other field stored": ("E0376", "", main(OBJ + "    var x = Pair(keep, world)\n    val f = func() -> Int { return x.b.seed }\n    x.a = keep\n    free world\n    println(\"{f()}\")\n" + END, PAIR)),
+    "object of an init, other field stored after": ("E0376", "", main(OBJ + "    var x = Pair(keep, world)\n    val f = func() -> Int { return x.b.seed }\n    free world\n    x.a = keep\n    println(\"{f()}\")\n" + END, PAIR)),
+    "object of a call, other field stored, in a list": ("E0376", "", main(OBJ + "    var x = pair(keep, world)\n    val fs = [func() -> Int { return x.b.seed }]\n    x.a = keep\n    free world\n    for f in fs { println(\"{f()}\") }\n" + END, PAIR)),
+    "object of an init, copied, other field stored": ("E0376", "", main(OBJ + "    val y = Pair(keep, world)\n    var x = y\n    val fs = [func() -> Int { return x.b.seed }]\n    x.a = keep\n    free world\n    for f in fs { println(\"{f()}\") }\n" + END, PAIR)),
+    "object of an init, other field stored, copied": ("E0376", "", main(OBJ + "    var y = Pair(keep, world)\n    y.a = keep\n    var x = y\n    val fs = [func() -> Int { return x.b.seed }]\n    free world\n    for f in fs { println(\"{f()}\") }\n" + END, PAIR)),
+    "object of an init, read by a method": ("E0376", "", main(OBJ + "    var x = Pair(keep, world)\n    val f = func() -> Int { return x.second() }\n    x.a = keep\n    free world\n    println(\"{f()}\")\n" + END, PAIR)),
+    "object of an init, this field stored": (None, "1", main(OBJ + "    var x = Pair(keep, world)\n    val f = func() -> Int { return x.b.seed }\n    x.b = keep\n    free world\n    println(\"{f()}\")\n" + END, PAIR)),
+    "object of an init, this field stored, in a list": (None, "1", main(OBJ + "    var x = pair(keep, world)\n    val fs = [func() -> Int { return x.b.seed }]\n    free world\n    x.b = keep\n    for f in fs { println(\"{f()}\") }\n" + END, PAIR)),
+    "object of an init, replaced": (None, "1", main(OBJ + "    var x = Pair(keep, world)\n    val fs = [func() -> Int { return x.b.seed }]\n    x.a = keep\n    free world\n    x = Pair(keep, keep)\n    for f in fs { println(\"{f()}\") }\n" + END, PAIR)),
+    "left in a parameter's field, and replaced": (None, "0", main("    val keep = heap World(1)\n    var k = Keeper(func() -> Int { return 0 })\n    give(k, keep)\n    println(\"{k.go()}\")\n" + END, KEEPER + "func zero() -> Int { return 0 }\nfunc give(var k: Keeper, w: *World) {\n    var p = w\n    k.f = func() -> Int { return p.seed }\n    val a = World(5)\n    p = a\n    k.f = zero\n}\n")),
     # One closure ends what the next one reads.
     "reset by the closure before": ("E0376", "", main("    val a = Arena(4096)\n    val t = heap(in: a) World(42)\n    var p: *World = t\n    val f = func() -> Int { return p.seed }\n    val z = func() { a.reset() }\n    println(\"{both(z, f)}\")\n", BOTH)),
     "reset by the closure after": (None, "42", main("    val a = Arena(4096)\n    val t = heap(in: a) World(42)\n    var p: *World = t\n    val f = func() -> Int { return p.seed }\n    val z = func() { a.reset() }\n    println(\"{other(z, f)}\")\n", BOTH)),

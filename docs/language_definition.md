@@ -6423,7 +6423,8 @@ after `p = world` and `free world` is `E0376`, also when the closure was
 written while `p` pointed to something else, and a call after `p` was given
 a pointer to storage that is still there is not. The same is asked where
 the closure is given to a function that can call it, is returned, or is
-kept in a place that outlives the function.
+kept in a place that outlives the function, and again when the function
+returns.
 <!-- /unreleased -->
 
 <!-- unreleased -->

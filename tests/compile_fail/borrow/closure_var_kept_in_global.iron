@@ -1,4 +1,4 @@
--- B4: a closure kept in a global reads `p` after the function returned, so a
+-- B1: a closure kept in a global reads `p` after the function returned, so a
 -- pointer to a local may not be stored in `p` afterwards (#2338).
 object World {
     var seed: Int
