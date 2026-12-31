@@ -289,6 +289,16 @@ static int iron_net_set_nonblocking(int64_t fd) {
 #endif
 }
 
+/* The options of a socket that is about to be bound, and its switch to
+ * non-blocking mode after: each is part of what the caller was promised
+ * (a server that restarts gets its port, "::" serves IPv4 too, a time
+ * limit is kept), so a system that refuses one makes the address fail,
+ * with its error (#1907). 0, or the system's error number. */
+static int iron_net_set_flag(iron_sock_t s, int level, int option, int value) {
+    return setsockopt(s, level, option, (const char *)&value, sizeof(value)) == 0
+        ? 0 : IRON_NET_LAST_ERR();
+}
+
 /* ── Cross-platform poll wrapper ────────────────────────────────────────
  *
  * Returns >0 on ready, 0 on timeout, -1 on error (caller inspects
@@ -940,9 +950,12 @@ Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t 
          * listener in dual-stack mode. The setsockopt is a no-op on
          * AF_INET sockets so the check on ai_family is the gate. */
         if (ai->ai_family == AF_INET6) {
-            int v6only = 0;
-            setsockopt((iron_sock_t)s, IPPROTO_IPV6, IPV6_V6ONLY,
-                       (const char*)&v6only, sizeof(v6only));
+            int refused = iron_net_set_flag(s, IPPROTO_IPV6, IPV6_V6ONLY, 0);
+            if (refused) {
+                last_err = refused;
+                IRON_NET_CLOSE((int64_t)s);
+                continue;
+            }
         }
 
         /* On POSIX SO_REUSEADDR lets a listener take a port whose earlier
@@ -956,9 +969,12 @@ Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t 
          * (#2025). Windows needs no option to bind a port right after its
          * listener closed, so none is set. */
 #ifndef _WIN32
-        int one = 1;
-        setsockopt((iron_sock_t)s, SOL_SOCKET, SO_REUSEADDR,
-                   (const char*)&one, sizeof(one));
+        int refused = iron_net_set_flag(s, SOL_SOCKET, SO_REUSEADDR, 1);
+        if (refused) {
+            last_err = refused;
+            IRON_NET_CLOSE((int64_t)s);
+            continue;
+        }
 #endif
 
         if (bind(s, ai->ai_addr, (socklen_t)ai->ai_addrlen) != 0) {
@@ -972,7 +988,11 @@ Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t 
             continue;
         }
         /* Make the listener non-blocking so accept-with-timeout works. */
-        iron_net_set_nonblocking((int64_t)s);
+        if (iron_net_set_nonblocking((int64_t)s) != 0) {
+            last_err = IRON_NET_LAST_ERR();
+            IRON_NET_CLOSE((int64_t)s);
+            continue;
+        }
 
         listen_fd = s;
         break;
@@ -1072,6 +1092,7 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
 #ifndef __linux__
         if (iron_net_set_nonblocking((int64_t)s) != 0) {
             fail_sys = IRON_NET_LAST_ERR();
+            last_translated = iron_net_translate_sys(fail_sys);
             IRON_NET_CLOSE((int64_t)s);
             continue;
         }
@@ -1202,7 +1223,12 @@ static Iron_Result_TcpSocket_Error iron_net_accept_engine(int64_t lfd,
 #endif
         if (cfd != IRON_INVALID_SOCK) {
 #ifndef __linux__
-            iron_net_set_nonblocking((int64_t)cfd);
+            if (iron_net_set_nonblocking((int64_t)cfd) != 0) {
+                int refused = IRON_NET_LAST_ERR();
+                IRON_NET_CLOSE((int64_t)cfd);
+                out.v1 = iron_net_err_of(refused);
+                return out;
+            }
 #endif
             out.v0.fd = (int64_t)cfd;
             out.v1    = iron_net_err_none();
@@ -1879,9 +1905,12 @@ Iron_Result_UdpSocket_NetError Iron_Net_udp_bind_result(Iron_String host, int64_
          * can receive IPv4 datagrams via v4-mapped addresses. Same policy
          * as the TCP listener above (INFRA-08). */
         if (ai->ai_family == AF_INET6) {
-            int v6only = 0;
-            setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY,
-                       (const char *)&v6only, sizeof(v6only));
+            int refused = iron_net_set_flag(s, IPPROTO_IPV6, IPV6_V6ONLY, 0);
+            if (refused) {
+                last_err = refused;
+                IRON_NET_CLOSE((int64_t)s);
+                continue;
+            }
         }
 
         /* No SO_REUSEADDR: on a UDP socket it lets a second socket bind
@@ -1894,7 +1923,11 @@ Iron_Result_UdpSocket_NetError Iron_Net_udp_bind_result(Iron_String host, int64_
             continue;
         }
         /* Non-blocking so recvfrom with timeout works. */
-        iron_net_set_nonblocking((int64_t)s);
+        if (iron_net_set_nonblocking((int64_t)s) != 0) {
+            last_err = IRON_NET_LAST_ERR();
+            IRON_NET_CLOSE((int64_t)s);
+            continue;
+        }
 
         bound_fd = s;
         break;
