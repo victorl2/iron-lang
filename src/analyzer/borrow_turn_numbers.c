@@ -768,6 +768,8 @@ static int function_of(Iron_TurnNumbers *t, const Iron_Node *decl, const Iron_No
 
 static int kept_value(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Type *type, int depth);
 
+static bool picked_at_once(const Iron_Node *e, int depth);
+
 /* A call of a function, or of a method of the object `on`. A number is given
  * by its value. An object is lent as it is to a `var` parameter, to a method
  * that may change it and behind a handle. Anything else reads it as it was at
@@ -787,6 +789,8 @@ static int call_of(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Node *dec
     int *lent = NULL;   /* stb_ds: the operations that lend something as it is now */
     Parts values = NO_PARTS;
     bool reads = true, blocks = false;
+    int late = 0;   /* how many writes there were when the first one that is read late was asked (picked_at_once) */
+    bool any_late = on && !m->is_readonly && !m->is_pure && !is_handle(type_of(without_address(on))) && !picked_at_once(on, 0);
     if (makes) {
         Local self = { .decl = first ? params[0] : decl, .name = first ? ((const Iron_Param *)params[0])->name : "self", .leads = true, .at = made_here(t->level + 1) };
         reads = self.name != NULL;
@@ -798,6 +802,7 @@ static int call_of(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Node *dec
         const Iron_Type *type = type_of(without_address(on)), *object = is_handle(type) ? type->rc.inner : type;
         int of = self.name && is_object(type) ? place_of(t, on, &self.at, depth) : -1;
         reads = of >= 0;
+        late = t->writes;
         arrput(given, self);
         if (reads) part(t, &values, of = op_of(t, OP_LEND, of, 0, object));
         if (reads && (m->is_readonly || m->is_pure) && !iron_type_nocopy_part(object)) {   /* (there is only the one) */
@@ -830,11 +835,12 @@ static int call_of(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Node *dec
                 if (iron_borrow_copy_block_in(type)) value = -1;   /* (which may run) */
             }
         }
+        if (p->is_var && !any_late && !picked_at_once(args[i], 0)) any_late = true, late = t->writes;
         reads = value >= 0;
         if (reads) part(t, &values, value);
         arrput(given, in);
     }
-    if (!reads) {
+    if (!reads || (any_late && t->writes > late)) {
         arrfree(given);
         arrfree(lent);
         return -1;

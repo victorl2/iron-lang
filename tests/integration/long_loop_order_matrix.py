@@ -392,6 +392,41 @@ val HS = shared Fn(tri)
 var MF: Map[Int, F2] = Map()
 """
 
+# An index that is an element of a list, before an argument that writes it: the
+# program reads it late for what the callee may change (#4083).
+LATE = long_loop_matrix.COUNTED + r"""
+object Ac { var n: Int
+    init(k: Int) { self.n = k }
+    func add(k: Int) { self.n = (self.n + k) % 1000 }
+    readonly func get(k: Int) -> Int { return self.n + k } }
+object Wr { var a: Ac
+    init(k: Int) { self.a = Ac(k) } }
+var AT = [0, 1]
+var OS = [Ac(1), Ac(20)]
+var HS = [shared Ac(1), shared Ac(20)]
+var WS = [Wr(1), Wr(20)]
+var RL = [[1], [20]]
+func fl() -> Int { AT[0] = 1 - AT[0]
+    return 1 }
+func bya(a: Ac, k: Int) -> Int { return a.n + k }
+func byh(a: shared Ac, k: Int) -> Int { return a.n + k }
+func byl(a: [Int], k: Int) -> Int { return a[0] + k }
+func bw(v: View[Int], k: Int) -> Int { return v[0] + k }
+func ch(var a: Int, k: Int) { a = (a + k) % 1000 }
+func chl(var a: [Int], k: Int) { a[0] = (a[0] + k) % 1000 }
+"""
+
+NAMED = long_loop_matrix.COUNTED + r"""
+func a3(k: Int) -> Int { return k * 3 + 1 }
+func neg(k: Int) -> Int { return -(k * 4 + 2) }
+func inner(f: func(Int) -> Int, k: Int) -> Int { return f(k) }
+func via(k: Int) -> Int { return inner(a3, k) }
+func dbl(k: Int) -> Int { return k * 2 }
+var F = dbl
+func change(k: Int) -> Int { F = a3
+    return k }
+"""
+
 SHAPES = {
     "order: idx f = v": (ORDER, "for k in range(3000) { XX[0][bump() % 1] = N % 7 }",
         "XX[0][0]", 3),
@@ -963,6 +998,22 @@ SHAPES = {
         "t * 100000 + W * 10 + G", 56200003),
     "function: top iface": (FUNCS, "val d = Sh(Sq(3))\nval t = d.s.area()",
         "t * 100000 + W * 10 + G", 900003),
+    "late: readonly": (LATE, "var t = 0\nfor k in range(3011) { t = (t * 3 + OS[AT[0]].get(fl())) % 1000 }",
+        "t", 363),
+    "late: by value": (LATE, "var t = 0\nfor k in range(3011) { t = (t * 3 + bya(OS[AT[0]], fl())) % 1000 }",
+        "t", 363),
+    "late: handle": (LATE, "var t = 0\nfor k in range(3011) { t = (t * 3 + byh(HS[AT[0]], fl())) % 1000 }",
+        "t", 363),
+    "late: list": (LATE, "var t = 0\nfor k in range(3011) { t = (t * 3 + byl(RL[AT[0]], fl())) % 1000 }",
+        "t", 363),
+    "late: view": (LATE, "var t = 0\nfor k in range(3011) { t = (t * 3 + bw(RL[AT[0]], fl())) % 1000 }",
+        "t", 363),
+    "late: handle method": (LATE, "for k in range(3011) { HS[AT[0]].add(fl())\n    AT[0] = 0 }",
+        "HS[0].n * 1000 + HS[1].n", 12020),
+    "late: var, nothing written": (LATE, "for k in range(3011) { ch(OS[AT[1]].n, 1) }",
+        "OS[0].n * 1000 + OS[1].n", 1031),
+    "function: inside another": (NAMED, "var t = 0\nfor k in range(3011) { t = (t * 3 + inner(via, k)) % 1000\n    t = (t * 7 + inner(neg, k) + 100000) % 1000 }",
+        "t", 90),
 }
 
 # Not told. What a loop over a map comes to by the order it goes in stays so: the
@@ -1122,6 +1173,16 @@ NOT_TOLD = {
         "t * 100000 + W * 10 + G", 301900003),
     "function: in turn": (FUNCS, "GV.f = dbl\nval t = GV.f(3)",
         "t * 100000 + W * 10 + G", 600003),
+    "late: method": (LATE, "for k in range(3011) { OS[AT[0]].add(fl())\n    AT[0] = 0 }",
+        "OS[0].n * 1000 + OS[1].n", 1031),
+    "late: method of a field": (LATE, "for k in range(3011) { WS[AT[0]].a.add(fl())\n    AT[0] = 0 }",
+        "WS[0].a.n * 1000 + WS[1].a.n", 1031),
+    "late: var number": (LATE, "for k in range(3011) { ch(OS[AT[0]].n, fl())\n    AT[0] = 0 }",
+        "OS[0].n * 1000 + OS[1].n", 1031),
+    "late: var list": (LATE, "for k in range(3011) { chl(RL[AT[0]], fl())\n    AT[0] = 0 }",
+        "RL[0][0] * 1000 + RL[1][0]", 1031),
+    "function: replaced by an argument": (NAMED, "val t = F(change(0))",
+        "t", 1),
 }
 
 

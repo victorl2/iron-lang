@@ -4083,7 +4083,9 @@ value` asks the place once, then the value, and writes where the place was
 (`OP_ADD`). A method asks its receiver before its arguments, so `rows[N].push(f())`
 is for the row that `N` said before `f`. When an argument writes, an index that is an
 element of a list is not told, since the program reads it late (#4083,
-`settled_index`).
+`settled_index`). That was measured to be so for the receiver of a method that may
+change it and for a `var` argument; a `readonly` method, a handle, a list, a view and
+what is given by value are read in time.
 
 *Arrays of a fixed length* are gone over as they were, also by the list stages, and
 a view of one shows what is written meanwhile. In the run of `main` node by node, an
