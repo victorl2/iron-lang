@@ -3475,7 +3475,6 @@ static void put_entries(Run *r, int obj, int in) {
     }
 }
 
-/* Runs the `copy` blocks in `v`, of the type `t`, which is the new one. */
 /* A copied table puts each copied key in: those the blocks made equal are one
  * entry there. */
 static void keys_apart(Run *r, const Iron_Node *call, int in) {
@@ -3492,6 +3491,7 @@ static void keys_apart(Run *r, const Iron_Node *call, int in) {
         }
 }
 
+/* Runs the `copy` blocks in `v`, of the type `t`, which is the new one. */
 static void copy_parts(Run *r, const Iron_Node *call, Val v, const Iron_Type *t, int depth) {
     if (r->left || !has_copy_block(r, t)) return;
     t = bare(t);
