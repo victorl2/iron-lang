@@ -3073,7 +3073,10 @@ static bool in_table(Run *r, const Iron_MethodCallExpr *mc, int obj, const Val *
 }
 
 static bool ask_table(void *run, int obj, const Iron_Type *type, Iron_TableEntry **in);
-static void put_table(Run *r, const Iron_TurnNumbers *t, int obj, const Iron_TableEntry *in, bool known, const Iron_Type *type);
+/* Which object is the one that the loop made (stb_ds). */
+typedef struct { long long key; int value; } MadeObj;
+
+static void put_table(Run *r, const Iron_TurnNumbers *t, int obj, const Iron_TableEntry *in, bool known, const Iron_Type *type, MadeObj **made);
 
 /* A method of a map or a set of more numbers than have a slot each; false when
  * it is not one that is followed. */
@@ -3121,7 +3124,8 @@ static bool in_long_table(Run *r, const Iron_MethodCallExpr *mc, int obj, const 
     if (gone) arrdel(in, at);
     else if (there) in[at] = e;
     else arrins(in, at, e);
-    put_table(r, NULL, obj, in, true, type);   /* (none was made by a loop) */
+    MadeObj *made = NULL;   /* (none was made by a loop) */
+    put_table(r, NULL, obj, in, true, type, &made);
     arrfree(in);
     return true;
 }
@@ -4834,26 +4838,33 @@ static int by_key(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-/* A value that such a loop left in a map. */
-static Val from_loop(Run *r, const Iron_TurnNumbers *t, Iron_NumberValue v, const Iron_Type *type, int depth) {
+/* A value that such a loop left in a map. Two handles may lead to one object
+ * that the loop made. */
+static Val from_loop(Run *r, const Iron_TurnNumbers *t, Iron_NumberValue v, const Iron_Type *type, MadeObj **made, int depth) {
     const Iron_Type *is = bare(type);
     if (v.kind == IRON_NUMBER_KNOWN) return is && is->kind == IRON_TYPE_BOOL ? truth_of(v.n != 0) : number(v.n);
     if (v.kind == IRON_NUMBER_OBJECT) return (Val){ .kind = is && is->kind == IRON_TYPE_RC ? V_REF : V_OBJ, .obj = v.obj };
-    if (v.kind != IRON_NUMBER_MADE || !t || !is || is->kind != IRON_TYPE_OBJECT || depth > 8) return unknown(0);
+    const Iron_Type *object = is && is->kind == IRON_TYPE_RC ? bare(is->rc.inner) : is;
+    if (v.kind != IRON_NUMBER_MADE || !t || !object || object->kind != IRON_TYPE_OBJECT || depth > 8) return unknown(0);
+    const ValKind kind = object == is ? V_OBJ : V_REF;
+    const ptrdiff_t known = hmgeti(*made, v.n);
+    if (known >= 0) return (Val){ .kind = kind, .obj = (*made)[known].value };
     const int at = new_obj(r, false);
-    r->objs[at].type = is->object.decl;
+    hmput(*made, v.n, at);
+    r->objs[at].type = object->object.decl;
+    r->objs[at].heap = kind == V_REF;
     const char *name;
     const Iron_Type *of;
     Iron_NumberValue in;
     for (int i = 0; !r->left && iron_turn_numbers_made(t, v.n, i, &name, &of, &in); i++) {
-        const Val part = from_loop(r, t, in, of, depth + 1);
+        const Val part = from_loop(r, t, in, of, made, depth + 1);
         arrput(r->objs[at].slots, ((Slot){ field_name(r, name), part }));
     }
-    return (Val){ .kind = V_OBJ, .obj = at };
+    return (Val){ .kind = kind, .obj = at };
 }
 
 /* The map or the set has these entries now, in an order that is not known. */
-static void put_table(Run *r, const Iron_TurnNumbers *t, int obj, const Iron_TableEntry *in, bool known, const Iron_Type *type) {
+static void put_table(Run *r, const Iron_TurnNumbers *t, int obj, const Iron_TableEntry *in, bool known, const Iron_Type *type, MadeObj **made) {
     const Iron_Type *key = bare(behind(type)->object.elem), *value = bare(behind(type)->object.elem2);
     const int count = (int)arrlen(in);
     touched(r, obj);
@@ -4880,7 +4891,7 @@ static void put_table(Run *r, const Iron_TurnNumbers *t, int obj, const Iron_Tab
         Val at = key->kind == IRON_TYPE_STRING ? unknown((uint64_t)in[i].key) : key->kind == IRON_TYPE_BOOL ? truth_of(in[i].key != 0) : number(in[i].key), v = at;
         at.literal = key->kind == IRON_TYPE_STRING;
         if (!value) v = at;
-        else v = from_loop(r, t, in[i].v, behind(type)->object.elem2, 0);
+        else v = from_loop(r, t, in[i].v, behind(type)->object.elem2, made, 0);
         if (r->left) return;
         arrput(r->objs[obj].slots, ((Slot){ element_of(r, at), v }));
     }
@@ -4959,6 +4970,7 @@ static bool all_known(const Iron_ListLeft *l) {
 static bool put_back(Run *r, const Iron_TurnNumbers *t, bool all) {
     Iron_NumberLeft *numbers = NULL;
     Iron_ListLeft *lists = NULL;
+    MadeObj *made = NULL;
     iron_turn_numbers_left(t, &numbers, &lists);
     bool told = !r->left;
     for (ptrdiff_t i = 0; all && i < arrlen(numbers) && told; i++) told = !numbers[i].written || numbers[i].known;
@@ -4983,8 +4995,9 @@ static bool put_back(Run *r, const Iron_TurnNumbers *t, bool all) {
         write_place(r, (Place){ .local = n.at.local, .at = n.at.at, .name = n.at.name }, !n.known ? unknown(0) : n.truth ? truth_of(n.n != 0) : number(n.n), NULL);
     }
     for (ptrdiff_t i = 0; i < arrlen(lists) && told && !r->left; i++)
-        if (lists[i].table && lists[i].written) put_table(r, t, lists[i].obj, lists[i].entries, lists[i].known, lists[i].type);
+        if (lists[i].table && lists[i].written) put_table(r, t, lists[i].obj, lists[i].entries, lists[i].known, lists[i].type, &made);
         else if (lists[i].written) put_numbers(r, lists[i].obj, lists[i].in, lists[i].known, lists[i].type);
+    hmfree(made);
     for (ptrdiff_t i = 0; i < arrlen(lists); i++) arrfree(lists[i].entries);
     arrfree(numbers);
     arrfree(lists);

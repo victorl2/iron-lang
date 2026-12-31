@@ -167,6 +167,7 @@ typedef enum {
     OP_LOAD,       /* a: a cell; what is in it */
     OP_LEND,       /* a: an object, a list or a cell, b: a copy is lent, or it is kept as it is (LENT_COPY), or it is `copy()` (OWN_COPY) */
     OP_BINARY,     /* a, b, n: the operator */
+    OP_WRAPS,      /* `(a + b) % n`, one of many that come in any order */
     OP_MINUS, OP_NOT, OP_TILDE, OP_CAST,   /* a */
     OP_AND, OP_OR,           /* a, b */
     OP_LEAST, OP_MOST,       /* a, b */
@@ -253,6 +254,7 @@ typedef struct {
     bool              known;      /* a list or a table: what is in it, or how much */
     bool              written;    /* a list of numbers, a table */
     bool              replaced;   /* and it is another one now */
+    int               moved;      /* it lies in this one now, which lasts (settled) */
     int               kept;       /* a call may read it as it was: a write stops the program */
     int               looped;     /* a loop goes over it */
     int               pinned;     /* an element is lent: nor may it be made longer or shorter */
@@ -290,6 +292,7 @@ struct Iron_TurnNumbers {
     int              outer, outer_lists;    /* those of what the loop did not make */
     int              level;                 /* calls around it */
     int              made_writes[LEVELS_MAX], made_lists[LEVELS_MAX];   /* those of what a function that deep made */
+    int              any_order;             /* loops over a map around it */
     int              around;                /* loops around the statement, in this function */
     int              in_stage;              /* functions around it that are read where they stand */
     int              own_names;             /* the first name of the innermost of them */
@@ -1371,53 +1374,160 @@ static bool is_lent_name(const Iron_Symbol *sym) {
     return !sym || !sym->decl_node || (sym->decl_node->kind == IRON_NODE_PARAM && ((const Iron_Param *)sym->decl_node)->is_var);
 }
 
+/* What a loop over a map adds up in one place. The result is the same in any
+ * order when the place is always changed in the same way and nothing else asks
+ * what it holds. `by`: `+` (and `-`), `*`, `|`, `&`, `^`, `<` for the least and
+ * `>` for the most, `%` for `n = (n + e) % mod`. `at`: the name; NULL for a field
+ * or a `var` parameter, which another name may lead to. */
+typedef struct { const Iron_Symbol *at; int by; long long mod; bool global; } Sum;
+typedef struct { Sum *sums; const Iron_Node *loop; bool calm, hidden, fields; } CalmScan;
+
+static bool same_name(const Iron_Symbol *a, const Iron_Symbol *b) { return a && b && a->decl_node == b->decl_node && strcmp(a->name, b->name) == 0; }
+
+static bool is_global_name(const Iron_Symbol *sym) {
+    const Iron_Node *d = sym->decl_node;
+    return (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global) || (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global);
+}
+
 /* Does it name one of these? Then it is up to the order. Or may it do more than
  * to calculate? */
-typedef struct { const Iron_Symbol **sums; bool calm; } CalmScan;
 static bool calm_visit(Iron_Visitor *v, Iron_Node *n) {
     CalmScan *s = v->ctx;
     if (n->kind == IRON_NODE_IDENT) {
-        const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
-        for (ptrdiff_t i = 0; sym && i < arrlen(s->sums); i++) s->calm &= s->sums[i]->decl_node != sym->decl_node || strcmp(s->sums[i]->name, sym->name) != 0;
-        s->calm &= name_of(n) != NULL && !is_lent_name(sym);   /* (which may be a sum under another name) */
+        const Iron_Symbol *sym = name_of(n);
+        for (ptrdiff_t i = 0; sym && i < arrlen(s->sums); i++) s->calm &= !same_name(s->sums[i].at, sym);
+        s->calm &= sym && !is_lent_name(sym) && !(s->hidden && is_global_name(sym));   /* (which may be a sum under another name) */
+    } else if (n->kind == IRON_NODE_FIELD_ACCESS) {   /* `a.n` of the value of the entry */
+        const Iron_Node *of = n;
+        while (of && of->kind == IRON_NODE_FIELD_ACCESS) of = without_address(((const Iron_FieldAccess *)of)->object);
+        const Iron_Symbol *sym = name_of(of);
+        s->fields = true;
+        s->calm &= sym && sym->decl_node == s->loop && is_scalar(type_of(n)) && !s->hidden;
+        return false;   /* (done with what is in it) */
     } else if (n->kind != IRON_NODE_INT_LIT && n->kind != IRON_NODE_BOOL_LIT && n->kind != IRON_NODE_BINARY && n->kind != IRON_NODE_UNARY) {
         s->calm = false;
     }
     return s->calm;
 }
 
-/* `n += e` and `if` around such: the names that are added to (`sums`), and then
- * (`check`) whether nothing else asks what they hold. A sum that wraps, and the
- * bits of `^`, `&` and `|`, are the same in any order. */
+static bool is_calm(CalmScan *c, const Iron_Node *e) {
+    Iron_Visitor v = { c, calm_visit, NULL };
+    if (e) iron_ast_walk((Iron_Node *)e, &v);
+    return e && c->calm;
+}
+
+static const Iron_BinaryExpr *binary_of(const Iron_Node *e, int op) {
+    e = without_address(e);
+    return e && e->kind == IRON_NODE_BINARY && ((const Iron_BinaryExpr *)e)->op == (Iron_OpKind)op ? (const Iron_BinaryExpr *)e : NULL;
+}
+
+/* `n + e` or `e + n`: which one is not `n`. */
+static const Iron_Node *other_than(const Iron_Symbol *n, const Iron_Node *a, const Iron_Node *b) {
+    return same_name(name_of(without_address(a)), n) ? b : same_name(name_of(without_address(b)), n) ? a : NULL;
+}
+
+/* `n = (n + e) % mod`: what is added. */
+static const Iron_Node *wraps_at(const Iron_AssignStmt *a, long long *mod) {
+    const Iron_Symbol *n = name_of(without_address(a->target));
+    const Iron_BinaryExpr *all = n && a->op == (Iron_OpKind)IRON_TOK_ASSIGN ? binary_of(a->value, IRON_TOK_PERCENT) : NULL;
+    const Iron_BinaryExpr *sum = all ? binary_of(all->left, IRON_TOK_PLUS) : NULL;
+    if (!sum || !all->right || all->right->kind != IRON_NODE_INT_LIT || !iron_turn_literal(((const Iron_IntLit *)all->right)->value, mod) || *mod <= 0) return NULL;
+    return other_than(n, sum->left, sum->right);
+}
+
+/* The one change that the statement makes, and what goes into it. */
+static bool sum_of(const Iron_Node *s, Sum *sum, const Iron_Node **with) {
+    if (s->kind == IRON_NODE_IF) {   /* `if v > n { n = v }` */
+        const Iron_IfStmt *f = (const Iron_IfStmt *)s;
+        const Iron_Node *in = f->body;
+        while (in && in->kind == IRON_NODE_BLOCK && ((const Iron_Block *)in)->stmt_count == 1) in = ((const Iron_Block *)in)->stmts[0];
+        const Iron_AssignStmt *a = in && in->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)in : NULL;
+        const Iron_BinaryExpr *b = f->condition && f->condition->kind == IRON_NODE_BINARY ? (const Iron_BinaryExpr *)f->condition : NULL;
+        const Iron_Symbol *n = a && a->op == (Iron_OpKind)IRON_TOK_ASSIGN ? name_of(without_address(a->target)) : NULL;
+        const Iron_Symbol *v = a ? name_of(without_address(a->value)) : NULL;
+        if (!n || !v || !b || f->elif_count || f->else_body || f->is_comptime) return false;
+        const Iron_Symbol *left = name_of(without_address(b->left)), *right = name_of(without_address(b->right));
+        const bool less = b->op == (Iron_OpKind)IRON_TOK_LESS || b->op == (Iron_OpKind)IRON_TOK_LESS_EQ;
+        const bool more = b->op == (Iron_OpKind)IRON_TOK_GREATER || b->op == (Iron_OpKind)IRON_TOK_GREATER_EQ;
+        const bool first = same_name(left, v) && same_name(right, n);
+        if (!(less || more) || !(first || (same_name(left, n) && same_name(right, v)))) return false;
+        *sum = (Sum){ .at = n, .by = first == less ? IRON_TOK_LESS : IRON_TOK_GREATER };
+        *with = a->value;
+        return true;
+    }
+    const Iron_AssignStmt *a = s->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)s : NULL;
+    if (!a) return false;
+    *sum = (Sum){ .at = name_of(without_address(a->target)) };
+    *with = a->value;
+    if (a->op != (Iron_OpKind)IRON_TOK_ASSIGN) {
+        sum->by = iron_turn_plain_operator(a->op);
+        if (sum->by == IRON_TOK_MINUS) sum->by = IRON_TOK_PLUS;
+        return sum->by == IRON_TOK_PLUS || sum->by == IRON_TOK_STAR || sum->by == IRON_TOK_PIPE || sum->by == IRON_TOK_AMP || sum->by == IRON_TOK_CARET;
+    }
+    if (!sum->at) return false;
+    const Iron_BinaryExpr *b = binary_of(a->value, IRON_TOK_PLUS);
+    const Iron_CallExpr *c = a->value && a->value->kind == IRON_NODE_CALL ? (const Iron_CallExpr *)a->value : NULL;
+    const Iron_Ident *id = c && c->callee && c->callee->kind == IRON_NODE_IDENT && c->arg_count == 2 && !c->desugared ? (const Iron_Ident *)c->callee : NULL;
+    if (b) {
+        sum->by = IRON_TOK_PLUS;
+        *with = other_than(sum->at, b->left, b->right);
+    } else if (id && id->name && id->resolved_sym && !id->resolved_sym->decl_node && (strcmp(id->name, "min") == 0 || strcmp(id->name, "max") == 0)) {
+        sum->by = strcmp(id->name, "min") == 0 ? IRON_TOK_LESS : IRON_TOK_GREATER;
+        *with = other_than(sum->at, c->args[0], c->args[1]);
+    } else {
+        sum->by = IRON_TOK_PERCENT;
+        *with = wraps_at(a, &sum->mod);
+    }
+    return *with != NULL;
+}
+
+/* `n += e` and `if` around such: the places that are added to (`sums`), and then
+ * (`check`) whether nothing else asks what they hold. */
 static bool any_order(const Iron_Node *s, CalmScan *c, bool check, int depth) {
     if (!s) return true;
     if (depth > NESTED_MAX) return false;
-    Iron_Visitor v = { c, calm_visit, NULL };
     if (s->kind == IRON_NODE_BLOCK) {
         const Iron_Block *b = (const Iron_Block *)s;
         for (int i = 0; i < b->stmt_count; i++)
             if (!any_order(b->stmts[i], c, check, depth + 1)) return false;
         return true;
     }
-    if (s->kind == IRON_NODE_IF) {
-        const Iron_IfStmt *f = (const Iron_IfStmt *)s;
-        if (f->is_comptime) return false;
-        if (check) iron_ast_walk(f->condition, &v);
-        for (int i = 0; i < f->elif_count; i++) {
-            if (check) iron_ast_walk(f->elif_conds[i], &v);
-            if (!any_order(f->elif_bodies[i], c, check, depth + 1)) return false;
+    Sum sum;
+    const Iron_Node *with;
+    if (sum_of(s, &sum, &with)) {
+        if (check) return is_calm(c, with);
+        const Iron_Node *to = without_address(s->kind == IRON_NODE_IF ? with : ((const Iron_AssignStmt *)s)->target);
+        if (!iron_type_is_integer(type_of(to))) return false;
+        if (sum.at && is_lent_name(sum.at)) {
+            sum.at = NULL;
+        } else if (sum.at) {
+            sum.global = is_global_name(sum.at);
+        } else {
+            while (to && to->kind == IRON_NODE_FIELD_ACCESS) to = without_address(((const Iron_FieldAccess *)to)->object);
+            if (!name_of(to)) return false;
         }
-        return c->calm && any_order(f->body, c, check, depth + 1) && any_order(f->else_body, c, check, depth + 1);
+        c->hidden |= !sum.at;
+        arrput(c->sums, sum);
+        return true;
     }
-    const Iron_AssignStmt *a = s->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)s : NULL;
-    const Iron_Symbol *to = a ? name_of(without_address(a->target)) : NULL;
-    if (!to || is_lent_name(to) || !iron_type_is_integer(type_of(without_address(a->target)))) return false;
-    const int by = iron_turn_plain_operator(a->op);
-    /* (one kind of operation for a name: `n += 1` and `n ^= 1` do not mix) */
-    if (by != IRON_TOK_PLUS && by != IRON_TOK_MINUS) return false;
-    if (!check) arrput(c->sums, to);
-    else iron_ast_walk(a->value, &v);
-    return c->calm;
+    if (s->kind != IRON_NODE_IF) return false;
+    const Iron_IfStmt *f = (const Iron_IfStmt *)s;
+    if (f->is_comptime || (check && !is_calm(c, f->condition))) return false;
+    for (int i = 0; i < f->elif_count; i++)
+        if ((check && !is_calm(c, f->elif_conds[i])) || !any_order(f->elif_bodies[i], c, check, depth + 1)) return false;
+    return any_order(f->body, c, check, depth + 1) && any_order(f->else_body, c, check, depth + 1);
+}
+
+/* Is each place changed in one way? Two of them may be one place when neither
+ * is a name of this function. */
+static bool one_way(const CalmScan *c) {
+    for (ptrdiff_t i = 0; i < arrlen(c->sums); i++)
+        for (ptrdiff_t k = 0; k < i; k++) {
+            const Sum *a = &c->sums[i], *b = &c->sums[k];
+            const bool may_be_one = a->at && b->at ? same_name(a->at, b->at) : (!a->at || a->global) && (!b->at || b->global);
+            if (may_be_one && (a->by != b->by || a->mod != b->mod)) return false;
+        }
+    return true;
 }
 
 /* `for (k, v) in m`, `for k in m.keys()` or `for v in m.values()`, when it is all
@@ -1429,18 +1539,24 @@ static bool over_entries(Iron_TurnNumbers *t, const Iron_ForStmt *f, int *op, in
     if (keys || values) it = without_address(m->object);
     const Iron_Type *type = type_of(it), *table = is_handle(type) ? type->rc.inner : type;
     if (!is_table(type) || named_type(it) || f->is_comptime || f->is_parallel || !f->var_name || (f->var_name2 && (keys || values)) ||
-        (values && !is_scalar(table->object.elem2)) || (f->var_name2 && !is_scalar(table->object.elem2)))
+        ((values || f->var_name2) && !is_scalar(table->object.elem2) && !(is_object(table->object.elem2) && (is_handle(table->object.elem2) || plain_copy(table->object.elem2, 0)))))
         return false;
-    CalmScan c = { .sums = NULL, .calm = true };
-    const bool calm = any_order(f->body, &c, false, 0) && any_order(f->body, &c, true, 0);
+    CalmScan c = { .sums = NULL, .calm = true, .loop = (const Iron_Node *)f };
+    const bool calm = any_order(f->body, &c, false, 0) && one_way(&c) && any_order(f->body, &c, true, 0);
     arrfree(c.sums);
     Path p;
     int of = calm ? place_of(t, it, &p, depth) : -1;
     if (of < 0) return false;
     const int one = new_local(t, (const Iron_Node *)f, f->var_name), two = f->var_name2 ? new_local(t, (const Iron_Node *)f, f->var_name2) : -1;
-    t->around++;
+    const int entry = values ? one : two;
+    if (entry >= 0 && !is_scalar(table->object.elem2)) {
+        if (!step_to(&p, ELEMENT, table->object.elem2)) return false;
+        t->locals[entry].leads = true;
+        t->locals[entry].at = p;
+    }
+    t->around++, t->any_order++;
     const int body = statements(t, f->body, depth + 1);
-    t->around--;
+    t->around--, t->any_order--;
     if (body == -2) return false;
     *op = add(t, (Op){ .kind = OP_ENTRIES, .a = values ? -1 : one, .b = of, .c = values ? one : two, .n = body, .type = table });
     return true;
@@ -1492,8 +1608,15 @@ static bool statement(Iron_TurnNumbers *t, const Iron_Node *s, int *op, int dept
                 return *op >= 0;
             }
             if (carries(t, a)) return true;
-            int value = is_scalar(type_of(a->value)) ? expression(t, a->value, depth + 1) : -1;
+            long long mod;
+            const Iron_Node *with = t->any_order ? wraps_at(a, &mod) : NULL;
+            int value = !is_scalar(type_of(a->value)) ? -1 : expression(t, with ? with : a->value, depth + 1);
             if (value < 0) return false;
+            if (with) {
+                const int old = expression(t, a->target, depth + 1);
+                if (old < 0) return false;
+                value = add(t, (Op){ .kind = OP_WRAPS, .a = old, .b = value, .c = -1, .n = mod, .type = type_of(((const Iron_BinaryExpr *)without_address(a->value))->left) });
+            }
             if (a->op != (Iron_OpKind)IRON_TOK_ASSIGN) {
                 const int by = iron_turn_plain_operator(a->op), within = t->writes;
                 const bool place = !name_of(without_address(a->target));
@@ -1734,7 +1857,11 @@ static Number of_list(Iron_ListNumber v) { return v.known ? known(v.n) : NOTHING
 static Iron_ListNumber to_list(Number v) { return (Iron_ListNumber){ v.is == IS_NUMBER ? v.n : 0, v.is == IS_NUMBER }; }
 
 /* (It may lie elsewhere when another one is made.) */
-static Node *node(const Iron_TurnNumbers *t, long long n) { return n >= 0 ? &t->nodes[n] : &t->copies[-n - 1]; }
+static Node *node(const Iron_TurnNumbers *t, long long n) {
+    if (n >= 0) return &t->nodes[n];
+    Node *at = &t->copies[-n - 1];
+    return at->moved ? &t->nodes[at->moved] : at;
+}
 
 /* What is in the table of the caller; false: that is not known. */
 static bool ask_entries(Iron_TurnNumbers *t, Node *n);
@@ -2141,15 +2268,29 @@ static long long length_of(const Iron_TurnNumbers *t, Number of) {
     return !n || !n->list || !n->known ? -1 : count >= 0 ? count : is_list(n->type) ? (long long)arrlen(n->in) : (long long)arrlen(n->items);
 }
 
-/* The object lasts from now on: it was put where the round does not end it. What
- * a handle in it leads to must do so already. */
+/* The object lasts from now on: it was put where the round does not end it. One
+ * that a handle leads to is still the same one for every other handle. */
 static Number settled(Iron_TurnNumbers *t, Number of, const Iron_Type *type, int depth) {
     if (of.is != IS_NODE || of.n >= 0) return of;
-    if (is_handle(type) || depth > PATH_MAX_STEPS || node(t, of.n)->list || node(t, of.n)->table || node(t, of.n)->view) {
+    if (t->copies[-of.n - 1].moved) of.n = t->copies[-of.n - 1].moved;
+    if (of.n >= 0 && (is_handle(type) || depth)) return of;
+    const Node *is = node(t, of.n);
+    if (depth > PATH_MAX_STEPS || is->list || is->table || is->view || arrlen(is->holds)) {
         t->stops = true;
         return NOTHING;
     }
     *t->left -= 16;   /* (they stay until the loop is done) */
+    if (is_handle(type) || depth) {   /* (what lies in it goes with it) */
+        Node was = *is;
+        arrput(t->nodes, was);
+        const long long at = arrlen(t->nodes) - 1;
+        t->copies[-of.n - 1] = (Node){ .obj = -1, .type = was.type, .copy = true, .moved = (int)at };
+        for (ptrdiff_t i = 0; i < arrlen(t->nodes[at].fields); i++) {
+            const Number in = settled(t, t->nodes[at].fields[i].v, t->nodes[at].fields[i].type, depth + 1);
+            t->nodes[at].fields[i].v = in;
+        }
+        return (Number){ .n = at, .is = IS_NODE };
+    }
     arrput(t->nodes, ((Node){ .obj = -1, .type = type, .copy = true }));
     const long long at = arrlen(t->nodes) - 1;
     for (ptrdiff_t i = 0; i < arrlen(node(t, of.n)->fields); i++) {
@@ -2329,6 +2470,12 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
             }
             long long n;
             return iron_turn_calculated((int)op.n, a.n, b.n, op.type, &n) ? known(n) : NOTHING;
+        }
+        case OP_WRAPS: {   /* (it is up to the order when one of the two is less than 0) */
+            const Number a = value(t, op.a, frame), b = value(t, op.b, frame);
+            if (a.is != IS_NUMBER || b.is != IS_NUMBER) return NOTHING;
+            if (a.n < 0 || b.n < 0 || a.n > LLONG_MAX - b.n || !iron_turn_fits(op.type, a.n + b.n)) t->lost = true;
+            return t->lost ? NOTHING : known((a.n + b.n) % op.n);
         }
         case OP_MINUS: {
             Number a = value(t, op.a, frame);
@@ -2607,7 +2754,7 @@ static Way run(Iron_TurnNumbers *t, int at, int frame) {
                 t->result = way_to(t, op.a, frame);
                 return RETURNED;
             case OP_DO: (void)value(t, op.a, frame); break;
-            case OP_CONST: case OP_UNKNOWN: case OP_LOCAL: case OP_ROOT: case OP_FIELD: case OP_AT: case OP_LOAD: case OP_LEND: case OP_BINARY: case OP_MINUS:
+            case OP_CONST: case OP_UNKNOWN: case OP_LOCAL: case OP_ROOT: case OP_FIELD: case OP_AT: case OP_LOAD: case OP_LEND: case OP_BINARY: case OP_WRAPS: case OP_MINUS:
             case OP_NOT: case OP_TILDE: case OP_CAST: case OP_AND: case OP_OR: case OP_LEAST: case OP_MOST: case OP_LIST: case OP_CALL: case OP_STAGE: case OP_INLINE:
             case OP_MAKE: case OP_LISTED: case OP_VIEW: case OP_SLICE: case OP_TABLE:
                 break;
