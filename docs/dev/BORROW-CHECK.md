@@ -1422,7 +1422,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/sent_every_turn_matrix.py` (`test_sent_every_turn_matrix`) | one object that every turn of a loop sends (#4005): 180 programs, by the place that is sent, the way it is sent and the loop; the correct twins, where the turn, a method or a callee puts another object there; stages that receive an object and send it on; a channel in a value with no name; the correct ones that are still refused and the ways that are still accepted (#4026); `--tsan` runs each |
 | `tests/integration/global_lock_matrix.py` (`test_global_lock_matrix_1`, `_2`) | an object that a global leads to and that is in a lock too (#3972), a lock that the function made or one of a global: 2,633 programs, by how the object gets into the lock, how the lock is reached, what is done with the object and where the two sides stand (a task and the code beside it, two tasks, turns, a task that a callee leaves running, gives back or waits for), with the ways an object could get out of a lock global; correct twins of each and the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/start_lock_matrix.py` (`test_start_lock_matrix`) | a lock that both sides take and that orders nothing (#4028): it is held only while a call starts a task, or each round of a loop makes another one: 919 programs, by how the task is started, where the other side stands, what the two do, the loop and how its lock comes to be; correct twins of each, the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
-| `tests/integration/spawn_runs_matrix.py` (`test_spawn_runs_matrix`) | two runs of one task at once, one of which takes a global's object out of a channel (#4048): 606 programs, by how the task comes to be started again, what the two runs do and what orders them; correct twins of each, and the correct ones that are still refused; `--tsan` as above |
+| `tests/integration/spawn_runs_matrix.py` (`test_spawn_runs_matrix`) | two runs of one task at once, one of which takes a global's object out of a channel (#4048): 940 programs, by how the task comes to be started again, what the two runs do and what orders them; correct twins of each, and the correct ones that are still refused; `--tsan` as above |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -5050,14 +5050,26 @@ lambda that is called twice, or a call that leaves a task, made again. What the 
 compared with itself (`second_run`, `Meeting.again`). A lock counts when it is one for both runs:
 not one that the task makes in its body, nor one that was declared again since the first
 run started (`Iron_LockRenewed`, which has the start itself for this). A handle that ends in its
-round has waited for the task there, so the next start is no second run (`waited`).
+round has waited for the task there, so the next start is no second run (`waited`). It has not when
+a lambda or another task awaits it: that one has the handle then, and may outlive the round.
+
+What the runs do to one place under two names is compared as `check_task` compares it with the
+code beside the task (`check_runs`): one run has the object out of a lock that the function made
+around it, the other uses it by the global. What is new for each run is left out (`of_one_run`),
+and so are two uses out of the one lock that both runs have (`in_one_lock`).
+
+A call of a function value that nothing shows counts as one of every function with as many
+parameters. `main` is not among them unless something names it (`runs_once`): its tasks would
+look started twice.
 
 A task whose channel is a parameter is judged where the caller gives it, for the two runs
 (`channel_of_caller`): a pool of tasks takes its work from the caller's channel, and the objects
 on it may be the caller's own.
 
 **Refused though correct**, each a line of `OVER` in the matrix, as the same two uses in two tasks
-are: a lock that is held around the call of a lambda which takes the object out. And uses that no
+are: a lock that is held around the call of a lambda which takes the object out; a channel that a
+global has, or that is a parameter of a lambda, though every object on it is new. A handle that is
+moved and still ends in its round (`js.push(t.take())` with the list awaited there). And uses that no
 two runs make: `if i == 0 { go(c)  peek() }`, or runs that wait for each other by a channel.
 
 ### One object, every turn (#4005)

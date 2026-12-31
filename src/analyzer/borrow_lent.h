@@ -30,11 +30,13 @@ typedef struct {
 /* The nodes that run while the task of `spawn` may (stb_ds, added to
  * `*beside`): in `root`, the body the spawn is written in, in the lambdas
  * called there and in the tasks started there (borrow_threads.c). `*renewed`
- * (stb_ds, added to) says where which of `locks` (stb_ds) is another one. */
+ * (stb_ds, added to) says where which of `locks` (stb_ds) is another one.
+ * `*again`: as below. */
 void iron_borrow_spawn_window(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               const _Atomic bool *cancel_flag, Iron_Node *root, Iron_Node *spawn,
-                              Iron_Node ***beside, const Iron_Symbol *const *locks, Iron_LockRenewed **renewed);
+                              Iron_Node ***beside, const Iron_Symbol *const *locks, Iron_LockRenewed **renewed,
+                              bool *again);
 
 /* The same for the tasks that `start` leaves running, a `spawn` or a call of
  * a function that starts one, whose handle is its result when `by_result`.

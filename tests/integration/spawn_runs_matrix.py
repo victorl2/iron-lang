@@ -34,6 +34,14 @@ object Desk {{
     init(ch: shared Channel[shared Acc]) {{ self.ch = ch }}
     func take() -> Int {{ return go(self.ch) }}
 }}
+func held(b: shared Mutex[shared Acc]) -> Int {{
+    val z = b.lock()
+    return work(z.get())
+}}
+func look_held(b: shared Mutex[shared Acc]) -> Int {{
+    val z = b.lock()
+    return look(z.get())
+}}
 '''
 # name: (what run 0 does, what run 1 does, may they race?)
 USES = {
@@ -47,6 +55,13 @@ USES = {
     'other_name': ('return go(c)', 'val o = cur\nreturn look(o)', True),
     'by_method': ('var d = Desk(c)\nreturn d.take()', 'return peek()', True),
     'by_lambda': ('val f = func() -> Int { return go(c) }\nreturn f()', 'return peek()', True),
+    # `bk` is a lock that `main` made around the object.
+    'out_of_a_lock': ('val z = bk.lock()\nreturn work(z.get())', 'return peek()', True),
+    'out_of_a_lock_in_place': ('bk.lock().get().v += 1\nreturn held(bk)', 'return peek()', True),
+    'out_of_a_lock_in_a_callee': ('return held(bk)', 'return peek()', True),
+    'under_its_lock': ('return held(bk)', 'return look_held(bk)', False),
+    'under_its_lock_here': ('val z = bk.lock()\nreturn work(z.get())', 'val z = bk.lock()\nreturn look(z.get())', False),
+    'under_its_lock_in_place': ('bk.lock().get().v += 1\nreturn 0', 'return look_held(bk)', False),
     'both_read': ('return see(c)', 'return peek()', False),
     'both_take': ('return go(c)', 'return go(c)', False),
 }
@@ -64,6 +79,10 @@ STARTS = {
     'outer_loop': ('', JS + 'for i in range(2) {\n    for q in range(1) {\n        MAKE\n        val t = TASK2\n        js.push(t.take())\n    }\n}' + END,
                    'for i in range(2) {\n    for q in range(1) {\n        MAKE\n        val t = TASK2\n        println("{await t}")\n    }\n}'),
     'handle_ends': ('', None, 'for i in range(2) {\n    MAKE\n    val t = TASK1\n    println("up")\n}'),
+    # The handle is a `var`, which ends in its round, or which another task or a lambda has.
+    'var_handle': ('', JS + 'for i in range(2) {\n    MAKE\n    var t = TASK1\n    val g = spawn("g") { return await t }\n    js.push(g.take())\n}' + END,
+                   'for i in range(2) {\n    MAKE\n    var t = TASK1\n    println("up")\n}'),
+    'var_handle_of_a_lambda': ('', 'var fs: [func() -> Int] = []\nfor i in range(2) {\n    MAKE\n    var t = TASK1\n    fs.push(func() -> Int { return await t })\n}\nfor f in fs { println("{f()}") }', None),
     'lambda_twice': ('', 'val start = func(i: Int) -> Task[Int] {\n    MAKE\n    val t = TASK1\n    return t.take()\n}\nval a1 = start(0)\nval a2 = start(1)\nprintln("{await a1} {await a2}")',
                      'val start = func(i: Int) -> Task[Int] {\n    MAKE\n    val t = TASK1\n    return t.take()\n}\nval a1 = start(0)\nprintln("{await a1}")\nval a2 = start(1)\nprintln("{await a2}")'),
     'lambda_in_loop': ('', JS + 'val start = func(i: Int) -> Task[Int] {\n    MAKE\n    val t = TASK1\n    return t.take()\n}\nfor i in range(2) { js.push(start(i)) }' + END, None),
@@ -111,6 +130,9 @@ def cells():
                 # (A task that writes a global by its name is E0380 whatever orders it.)
                 if use == 'reads_writes' and not race:
                     continue
+                locked = 'bk' in zero
+                if locked and 'callee' in start:
+                    continue
                 # (The callee has no name of a lock of `main`, and no round.)
                 if 'callee' in start and twin == 'one_lock' or 'callee_' in start and twin == 'lock_of_the_round':
                     continue
@@ -122,7 +144,7 @@ def cells():
                 d, b = text.split('@@')
                 sends = 2 if use == 'both_take' else 1
                 full = HEAD + (FIRE if 'fire()' in one else '') + MORE_HEAD + more + d + 'func main() {\n' + indent(
-                    'val c = shared Channel[shared Acc](8)\n' + (f'c.send({sent})\n' if sends == 1 else 'c.send(shared Acc(1))\nc.send(shared Acc(2))\n')
+                    'val c = shared Channel[shared Acc](8)\n' + (f'val bk = shared Mutex({sent})\n' if locked else '') + ('' if locked else f'c.send({sent})\n' if sends == 1 else 'c.send(shared Acc(1))\nc.send(shared Acc(2))\n')
                     + (before + '\n' if before else '') + b) + '}\n'
                 out[f'{start}.{use}.{twin}'] = ('\n'.join(ln for ln in full.split('\n') if ln.strip()) + '\n', conflict and race)
     return out
@@ -134,6 +156,9 @@ OVER = (
     '*.by_lambda.one_lock', '*.by_lambda.lock_global',
     # What a lambda captures is not known to be an object of its own beside a second name of a global.
     'lambda_*.other_name.own_object',
+    # Two calls of a lambda, under one lock of the function that is around the object.
+    *(f'lambda_twice.out_of_a_lock{how}.{twin}' for how in ('', '_in_place', '_in_a_callee') for twin in ('one_lock', 'lock_global')),
+    'lambda_twice.under_its_lock*', 'lambda_in_loop.under_its_lock_in_place.race',
     # `c.send(cur)`, then an object of its type taken by a name, or a second name of `cur`: compared by type.
     *(f'{at}.{use}.{twin}' for at in STARTS if 'callee' not in at for use in ('by_name', 'by_name_here', 'other_name')
       for twin in ('awaited', 'one_lock', 'lock_global')),

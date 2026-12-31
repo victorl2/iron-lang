@@ -216,6 +216,7 @@ typedef struct {
      * function value nothing shows may reach (#3673). */
     struct ValueGlobal { Iron_BorrowGlobal g; bool write; } *by_values;   /* stb_ds */
     bool                        by_values_built;
+    enum { MAIN_UNREAD, MAIN_NAMED, MAIN_UNNAMED } entry;   /* does the program name its `main`? */
     bool                        lead, lead_built;   /* a global leads to an object */
     /* Does no global lead to the object of `sym` (`object`: to those of the
      * type that it reaches)? */
@@ -3569,6 +3570,78 @@ static void second_run(Lent *c, const Iron_Node *start, const Iron_LockRenewed *
     drop_renewed(c, renewed, start, *out, first);
 }
 
+/* Is the place one that every run of the task has for itself: a local of its own
+ * body, or of the innermost loop or lambda around the start, which makes another
+ * one before the next start? */
+static bool of_one_run(Lent *c, const Iron_Node *start, const Place *p) {
+    const Iron_Node *d = p->root == ROOT_PARAM ? p->id
+                       : p->root == ROOT_LOCAL ? ((const Iron_Symbol *)p->id)->decl_node : NULL;
+    if (!d) return false;
+    const Iron_Node *in = parent_of(c, start);
+    while (in && in->kind != IRON_NODE_FOR && in->kind != IRON_NODE_WHILE && in->kind != IRON_NODE_LAMBDA &&
+           in->kind != IRON_NODE_SPAWN)
+        in = parent_of(c, in);
+    return inside(d->span, start->span) || (in && inside(d->span, in->span));
+}
+
+/* Is `d` of this function, with every loop, lambda and task around it around
+ * `start` too? Another run of one of them would declare another. */
+static bool around_too(Lent *c, const Iron_Node *d, const Iron_Node *start) {
+    const Iron_Node *p = parent_of(c, d);
+    if (!p) return false;
+    for (; p; p = parent_of(c, p)) {
+        bool repeats = p->kind == IRON_NODE_FOR || p->kind == IRON_NODE_WHILE || p->kind == IRON_NODE_LAMBDA || p->kind == IRON_NODE_SPAWN;
+        if (repeats && !inside(start->span, p->span)) return false;
+    }
+    return true;
+}
+
+/* The expression that makes the lock of the function that the object of `p` is
+ * in, where the names on the way to it show one that every run of the task of
+ * `start` has; else NULL. */
+static const Iron_Node *lock_of_runs(Lent *c, const Iron_Node *start, const Place *p) {
+    /* (`by_global` with a name: what a lambda of this function leaves, as_global.) */
+    if (p->root != ROOT_SHARED || p->global || p->of_global || p->lock || (!p->from && !p->from_value)) return NULL;
+    const Iron_Symbol *sym = p->from;
+    const Iron_Node *e = p->from_value;
+    bool taken = false;
+    for (int step = 0; (sym || e) && step < 64; step++) {
+        if (!sym && e->kind == IRON_NODE_METHOD_CALL) {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+            const Iron_Type *t = behind(type_of(mc->object));
+            /* (The guard is taken here, for writing, and gives what it has.) */
+            bool lock = (named(t, "Mutex") || named(t, "RWLock")) && mc->method &&
+                        (strcmp(mc->method, "lock") == 0 || strcmp(mc->method, "write") == 0);
+            if (mc->arg_count > 0 || !iron_sync_type(t) || named(t, "Channel") ||
+                (!lock && (named(t, "Mutex") || named(t, "RWLock"))))
+                return NULL;
+            taken |= lock;
+            e = mc->object;
+        } else if (sym || e->kind == IRON_NODE_IDENT) {
+            if (!sym) sym = ((const Iron_Ident *)e)->resolved_sym;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (!d || is_global(d) || !around_too(c, d, start)) return NULL;
+            const Place at = { .root = ROOT_LOCAL, .id = sym };
+            const Iron_Node *made = only_value(c, sym);
+            const Iron_Type *t = made ? behind(type_of(made)) : NULL;
+            if (named(t, "Mutex") || named(t, "RWLock"))
+                /* (By which guard a callee takes an RWLock is not told.) */
+                return (taken || (p->under && named(t, "Mutex"))) && !sym->is_mutable && !of_one_run(c, start, &at) ? made : NULL;
+            e = made;
+            sym = NULL;
+        } else {
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
+/* Do both runs have the object out of one lock, which orders them? */
+static bool in_one_lock(Lent *c, const Iron_Node *start, const Place *a, const Place *b) {
+    const Iron_Node *lock = lock_of_runs(c, start, a);
+    return lock && lock == lock_of_runs(c, start, b);
+}
+
 /* What the task of `m->start` takes out of channels (`got`) and does to other
  * objects (`mine`), with what stands beside it, and what is left of that for
  * the caller. `around` (stb_ds): the function, and the lambdas and the tasks
@@ -3637,10 +3710,13 @@ static void received_beside(Lent *c, const Meeting *m, Iron_Node *const *around,
             Pair p = { mine[i], beside[k], m->task_name, m->origin };
             report_here(c, m->start, &p);
         }
-    for (ptrdiff_t i = 0; named_too && i < arrlen(mine); i++)
+    for (ptrdiff_t i = 0; named_too && i < arrlen(mine); i++) {
+        if (!arrlen(mine_again) || !uses_global(c, &mine[i])) continue;
         for (ptrdiff_t k = 0; k < arrlen(mine_again); k++)
-            if (uses_meet(c, &mine[i], &mine_again[k]) && uses_global(c, &mine[i]) && uses_global(c, &mine_again[k]))
+            if (uses_meet(c, &mine[i], &mine_again[k]) && uses_global(c, &mine_again[k]) &&
+                !in_one_lock(c, m->start, &mine[i].at, &mine_again[k].at))
                 report_runs(c, &runs, &mine[i], &mine_again[k]);
+    }
     /* (What a task starts and leaves runs on past the `await` of that task.) */
     bool in_task = false;
     for (ptrdiff_t i = 1; i < arrlen(around); i++) in_task |= around[i]->kind == IRON_NODE_SPAWN;
@@ -3742,6 +3818,32 @@ static void check_turns(Tasks *t, Iron_ForStmt *loop) {
     arrfree(got);
 }
 
+/* What a call reaches through a global. */
+static bool named_by_global(const Place *p) { return p->by_global || p->root == ROOT_OBJECTS || p->root == ROOT_ANY; }
+
+/* What two runs of the task do to one place that they reach by two names (#4048),
+ * as check_task compares it with the code beside the task. An object behind a
+ * handle that no global leads to may be another one in each run, and is compared
+ * by its type in borrow_threads.c. */
+static void check_runs(Lent *c, const Meeting *m, const Use *mine, const Use *far, const Use *again) {
+    for (ptrdiff_t i = 0; i < arrlen(far); i++)
+        for (ptrdiff_t k = 0; k < arrlen(again); k++)
+            if (named_by_global(&again[k].at) && uses_meet(c, &far[i], &again[k])) report_runs(c, m, &far[i], &again[k]);
+    for (ptrdiff_t i = 0; i < arrlen(mine); i++) {
+        if (of_one_run(c, m->start, &mine[i].at)) continue;
+        for (ptrdiff_t k = 0; k < arrlen(again); k++) {
+            if (of_one_run(c, m->start, &again[k].at)) continue;
+            if (mine[i].at.root == ROOT_SHARED && again[k].at.root == ROOT_SHARED && !uses_global(c, &mine[i]) &&
+                !uses_global(c, &again[k]))
+                continue;
+            Pair p = { mine[i], again[k], m->task_name, m->origin };
+            bool met = false;
+            (void)place_pair(c, m->owner, &p, &met);
+            if (met && !in_one_lock(c, m->start, &mine[i].at, &again[k].at)) report_runs(c, m, &mine[i], &again[k]);
+        }
+    }
+}
+
 static void check_task(Tasks *t, Iron_SpawnStmt *sp) {
     Lent *c = t->c;
     Iron_Node *root = arrlast(t->around);
@@ -3765,6 +3867,7 @@ static void check_task(Tasks *t, Iron_SpawnStmt *sp) {
         if (!task_has(sp, &mine[i].at) || (mine[i].write && mine[i].at.root == ROOT_ANY) ||
             mine[i].at.root == ROOT_CALLS)
             arrdel(mine, i);
+    Use *mine_again = NULL;
     bool shared = false;
     for (ptrdiff_t i = 0; i < arrlen(mine); i++) shared |= mine[i].at.root == ROOT_SHARED && mine[i].at.renamed;
     if (arrlen(mine) || arrlen(far)) {
@@ -3774,8 +3877,10 @@ static void check_task(Tasks *t, Iron_SpawnStmt *sp) {
         Iron_LockRenewed *renewed = NULL;
         own_locks_of(mine, &locks);
         own_locks_of(far, &locks);
+        bool again = false;
         iron_borrow_spawn_window(c->fn, c->program, c->summaries, c->arena, c->cancel, root, (Iron_Node *)sp,
-                                 &nodes, locks, &renewed);
+                                 &nodes, locks, &renewed, &again);
+        if (again) second_run(c, (const Iron_Node *)sp, renewed, mine, &mine_again);
         arrfree(locks);
         for (ptrdiff_t i = 0; i < arrlen(nodes); i++) {
             if (hmgeti(seen, (const Iron_Node *)nodes[i]) >= 0) continue;
@@ -3800,13 +3905,15 @@ static void check_task(Tasks *t, Iron_SpawnStmt *sp) {
             (void)place_pair(c, owner, &p, &met);
             if (met) report_here(c, (const Iron_Node *)sp, &p);
         }
-        const Place *at = &beside[i].at;
-        bool global = at->by_global || at->root == ROOT_OBJECTS || at->root == ROOT_ANY;
+        bool global = named_by_global(&beside[i].at);
         for (ptrdiff_t k = 0; global && k < arrlen(far); k++) {
             Pair p = { far[k], beside[i], sp->name ? sp->name : "task", owner_name(c, owner) };
             if (uses_meet(c, &p.task, &p.code)) report_here(c, (const Iron_Node *)sp, &p);
         }
     }
+    const Meeting runs = { (const Iron_Node *)sp, owner, sp->name ? sp->name : "task", owner_name(c, owner), false, false, true };
+    check_runs(c, &runs, mine, far, mine_again);
+    arrfree(mine_again);
     arrfree(c->staying);
     c->spawn = NULL;
     arrfree(c->window);
@@ -3873,6 +3980,26 @@ static bool same_signature(const Iron_Node *f, const Iron_Type *t) {
     return count == t->func.param_count;
 }
 
+static bool names_main_visit(Iron_Visitor *v, Iron_Node *n) {
+    bool *named_there = v->ctx;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    if (sym && sym->decl_node && sym->decl_node->kind == IRON_NODE_FUNC_DECL && strcmp(sym->name, "main") == 0) *named_there = true;
+    return !*named_there;
+}
+
+/* `main`, when nothing in the program names it: no function value is it. */
+static bool runs_once(Lent *c, const Iron_Node *f) {
+    if (f->kind != IRON_NODE_FUNC_DECL || strcmp(((const Iron_FuncDecl *)f)->name, "main") != 0) return false;
+    if (c->entry == MAIN_UNREAD) {
+        bool named_there = false;
+        Iron_Visitor v = { &named_there, names_main_visit, NULL };
+        for (int i = 0; !named_there && i < c->program->decl_count + c->program->prelude_decl_count; i++)
+            if (c->program->decls[i]) iron_ast_walk(c->program->decls[i], &v);
+        c->entry = named_there ? MAIN_NAMED : MAIN_UNNAMED;
+    }
+    return c->entry == MAIN_UNNAMED;
+}
+
 static bool has_facts(Lent *c, const Iron_Node *d) {
     return hmgeti(c->pairs, d) >= 0 || hmgeti(c->left, d) >= 0 || hmgeti(c->meets, d) >= 0;
 }
@@ -3919,11 +4046,11 @@ static const Iron_Node **callees_of(Lent *c, const Iron_Node *call) {
                                                        : iron_borrow_field_call_type(c->summaries, call);
     if (!ft || ft->kind != IRON_TYPE_FUNC) return out;
     for (ptrdiff_t i = 0; i < hmlen(c->pairs); i++)
-        if (same_signature(c->pairs[i].key, ft)) arrput(out, c->pairs[i].key);
+        if (same_signature(c->pairs[i].key, ft) && !runs_once(c, c->pairs[i].key)) arrput(out, c->pairs[i].key);
     for (ptrdiff_t i = 0; i < hmlen(c->left); i++)
-        if (same_signature(c->left[i].key, ft) && hmgeti(c->pairs, c->left[i].key) < 0) arrput(out, c->left[i].key);
+        if (same_signature(c->left[i].key, ft) && !runs_once(c, c->left[i].key) && hmgeti(c->pairs, c->left[i].key) < 0) arrput(out, c->left[i].key);
     for (ptrdiff_t i = 0; i < hmlen(c->meets); i++)
-        if (same_signature(c->meets[i].key, ft) && hmgeti(c->pairs, c->meets[i].key) < 0 && hmgeti(c->left, c->meets[i].key) < 0)
+        if (same_signature(c->meets[i].key, ft) && !runs_once(c, c->meets[i].key) && hmgeti(c->pairs, c->meets[i].key) < 0 && hmgeti(c->left, c->meets[i].key) < 0)
             arrput(out, c->meets[i].key);
     return out;
 }

@@ -4720,13 +4720,23 @@ typedef struct {
     const Iron_Node *decl;
     const Iron_Node *awaited;
     bool             moved;
+    int              closures, around;   /* lambdas and tasks around the node, and around the declaration */
 } HandleUses;
 
 static bool handle_uses_visit(Iron_Visitor *v, Iron_Node *n) {
     HandleUses *u = v->ctx;
+    if (n == u->decl) u->around = u->closures;
+    if (is_closure_node(n)) u->closures++;
     if (n->kind == IRON_NODE_AWAIT) u->awaited = ((const Iron_AwaitExpr *)n)->handle;
-    if (n->kind == IRON_NODE_IDENT && n != u->awaited && iron_flow_ident_binding(n).decl == u->decl) u->moved = true;
+    /* (A task or a lambda that awaits it has it, and may outlive the local.) */
+    if (n->kind == IRON_NODE_IDENT && (n != u->awaited || u->closures > u->around) &&
+        iron_flow_ident_binding(n).decl == u->decl)
+        u->moved = true;
     return !u->moved;
+}
+
+static void handle_uses_post(Iron_Visitor *v, Iron_Node *n) {
+    if (is_closure_node(n)) ((HandleUses *)v->ctx)->closures--;
 }
 
 /* Does the end of the local wait for the task of the window? It holds the
@@ -4739,8 +4749,8 @@ static bool waits_for_task(const Window *w, const Iron_FlowBinding *b) {
     const Iron_VarDecl *var = d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
     if (val ? val->init != w->start || val->binding_count : !var || var->init != w->start) return false;
     /* (A `var` that is given another value is named there.) */
-    HandleUses u = { d, NULL, false };
-    Iron_Visitor v = { &u, handle_uses_visit, NULL };
+    HandleUses u = { .decl = d };
+    Iron_Visitor v = { &u, handle_uses_visit, handle_uses_post };
     iron_ast_walk((Iron_Node *)w->c->fn->decl, &v);
     return !u.moved;
 }
@@ -9520,11 +9530,12 @@ static const Renewal *renewals_of_locks(const Iron_Symbol *const *locks) {
 void iron_borrow_spawn_window(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               const _Atomic bool *cancel_flag, Iron_Node *root, Iron_Node *spawn,
-                              Iron_Node ***beside, const Iron_Symbol *const *locks, Iron_LockRenewed **renewed) {
+                              Iron_Node ***beside, const Iron_Symbol *const *locks, Iron_LockRenewed **renewed,
+                              bool *again) {
     Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena,
               .cancel = cancel_flag };
     const Renewal *renewals = renewals_of_locks(locks);
-    Window w = { .c = &c, .start = spawn, .beside = beside, .renewals = renewals, .renewed_at = renewed };
+    Window w = { .c = &c, .start = spawn, .beside = beside, .renewals = renewals, .renewed_at = renewed, .again = again };
     (void)run_window(w, root);
     arrfree(renewals);
     ctx_release(&c);
