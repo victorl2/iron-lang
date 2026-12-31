@@ -3084,6 +3084,41 @@ static bool left_nothing(Run *r, const Trace *t) {
     return same;
 }
 
+/* `func(w: W) -> W { return w }`: it copies what it is given, and does nothing else. */
+static bool only_copies(const Iron_Node *fn) {
+    const Iron_LambdaExpr *l = fn->kind == IRON_NODE_LAMBDA ? (const Iron_LambdaExpr *)fn : NULL;
+    const Iron_Block *b = l && l->body && l->body->kind == IRON_NODE_BLOCK ? (const Iron_Block *)l->body : NULL;
+    if (!b || b->stmt_count != 1 || b->stmts[0]->kind != IRON_NODE_RETURN || l->param_count != 1) return false;
+    const Iron_Node *v = ((const Iron_ReturnStmt *)b->stmts[0])->value;
+    return v && v->kind == IRON_NODE_IDENT && strcmp(((const Iron_Ident *)v)->name, ((const Iron_Param *)l->params[0])->name) == 0;
+}
+
+static void others_run(Run *r, int obj, const Iron_Type *t, bool copy);
+
+/* What the turn did before a block ran, and whether it did anything since but
+ * to the objects from `own` on. */
+typedef struct { ptrdiff_t taken, writes; int wrote, events, oldest; } Done;
+
+static Done done_before(Run *r) {
+    const Done d = { arrlen(r->taken), arrlen(r->writes), r->wrote, r->events, r->oldest };
+    r->oldest = INT_MAX;
+    return d;
+}
+
+static bool did_nothing(Run *r, const Done *d, int own) {
+    const bool nothing = !r->left && r->oldest >= own && r->wrote == d->wrote && r->events == d->events &&
+                         arrlen(r->taken) == d->taken && arrlen(r->writes) == d->writes;
+    if (d->oldest < r->oldest) r->oldest = d->oldest;
+    return nothing;
+}
+
+/* How many questions there were but those whether there is anything at all. */
+static int asked_by_blocks(const Run *r) {
+    int count = 0;
+    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++) count += !r->assumed[i].content;
+    return count;
+}
+
 /* `forEach`, `map`, `filter` and `reduce` of a list: the function runs for
  * one element after the other, and may not change the list meanwhile. */
 static Val run_stage(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_Type *elem) {
@@ -3116,12 +3151,14 @@ static Val run_stage(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_
     r->objs[obj].looped++;
     /* What a value ends with, when nothing says how many there are, is known of
      * the first one, once the function did nothing there. */
-    const bool open = out >= 0 && r->objs[obj].len < 0 && (runs_blocks(r, elem) || runs_blocks(r, made));
+    const bool open = out >= 0 && r->objs[obj].len < 0 && (runs_blocks(r, elem) || runs_blocks(r, made)), copies = map && only_copies(fn);
     for (long long k = 0; !r->left; k++) {
         Val v;
         size_t assumed = arrlenu(r->assumed);
         if (!round_at(r, &q, k, false, &v) || r->left) break;
         const Trace before = trace_round(r);
+        const int asked = asked_by_blocks(r);
+        const Done was = done_before(r);
         if (k >= ROUNDS_MAX && arrlenu(r->assumed) > assumed) {
             r->tired = !r->left;
             (void)stop(r);
@@ -3131,17 +3168,21 @@ static Val run_stage(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_
         Val got = run_with(r, (const Iron_Node *)mc, f, NULL, NULL, args, reduce ? 2 : 1);
         if (r->left) break;
         let_go(r, held, unknown(0));
+        bool did = !did_nothing(r, &was, before.objs);
         const bool same = left_nothing(r, &before);
         if (reduce) so_far = got;
         bool in = !filter || holds(r, got);
         if (filter && in) {
+            const Done passed = done_before(r);
             got = element_at(r, obj, k, elem);
             copy_made(r, (const Iron_Node *)mc, got, elem);
             got = copied(r, got, true);
+            did |= !did_nothing(r, &passed, before.objs);
         }
         if (out >= 0 && in && !r->left) arrput(r->objs[out].slots, ((Slot){ element_name(r, count++), got }));
         apart_round(r, jumbled, false);
-        if (open && k == 0 && in && same && !r->left) {
+        if (open && k == 0 && in && (same || copies) && !r->left) {
+            if (did || asked_by_blocks(r) != asked) others_run(r, obj, elem, true);
             count = -1;
             break;
         }
@@ -3150,7 +3191,7 @@ static Val run_stage(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_
     apart_end(r, jumbled, &around);
     if (out < 0) return reduce ? so_far : unknown(0);
     r->objs[out].len = count;
-    r->objs[out].picked = filter && count < 0 && counted_by(r, obj) >= 0;
+    r->objs[out].picked = (filter || copies) && count < 0 && counted_by(r, obj) >= 0;
     r->objs[out].jumbled = jumbled && count > 1;
     return (Val){ .kind = V_OBJ, .obj = out };
 }
@@ -3665,25 +3706,6 @@ static bool reads_lent_value(const Run *r, const Iron_MethodCallExpr *mc);
  * program. */
 
 static void copy_parts(Run *r, const Iron_Node *call, Val v, const Iron_Type *t, int depth);
-static void others_run(Run *r, int obj, const Iron_Type *t, bool copy);
-
-/* What the turn did before a block ran, and whether it did anything since but
- * to the objects from `own` on. */
-typedef struct { ptrdiff_t taken, writes; int wrote, events, oldest; } Done;
-
-static Done done_before(Run *r) {
-    const Done d = { arrlen(r->taken), arrlen(r->writes), r->wrote, r->events, r->oldest };
-    r->oldest = INT_MAX;
-    return d;
-}
-
-static bool did_nothing(Run *r, const Done *d, int own) {
-    const bool nothing = !r->left && r->oldest >= own && r->wrote == d->wrote && r->events == d->events &&
-                         arrlen(r->taken) == d->taken && arrlen(r->writes) == d->writes;
-    if (d->oldest < r->oldest) r->oldest = d->oldest;
-    return nothing;
-}
-
 /* The same as `v`, for its blocks to change. */
 static Val exact_copy(Run *r, Val v) {
     const bool exact = r->exact;
@@ -3691,13 +3713,6 @@ static Val exact_copy(Run *r, Val v) {
     v = lent_copy(r, v, true);
     r->exact = exact;
     return v;
-}
-
-/* How many questions there were but those whether there is anything at all. */
-static int asked_by_blocks(const Run *r) {
-    int count = 0;
-    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++) count += !r->assumed[i].content;
-    return count;
 }
 
 /* The first element (or entry) `name` of the new list or map `obj`, of which
