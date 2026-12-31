@@ -20,7 +20,12 @@ the turns are run, and two of them that write without a common lock race.
     ways, `for i in range(n / 2) { if n == 3 { val c = b } }`, since what the one says
     of the other is not told. These are counted apart.
 
-Usage: turn_answers_fuzz.py IRONC OUT_DIR FIRST LAST [-jN] [--mode off|on|strict] [--list]
+With --wide (#4173) the turns also ask about an element of their own, `m[i]` or
+the `x` of `for x in m`, and about numbers that were calculated before the loop:
+`val a = n * 2`, `val z = a + 1`. An element may be any number, whatever the
+others are.
+
+Usage: turn_answers_fuzz.py IRONC OUT_DIR FIRST LAST [-jN] [--wide] [--mode off|on|strict] [--list]
 """
 import argparse
 import concurrent.futures
@@ -30,7 +35,7 @@ import re
 import subprocess
 import sys
 
-MISSED = 45     # of a hundred
+MISSED = 15     # of a hundred
 NUMBERS = range(-4, 13)
 LENGTHS = range(0, 9)
 BLOCKS = ["copy { self.p.n += 1 }", "copy { if self.p.n >= 0 { self.p.n += 1 } }",
@@ -49,7 +54,7 @@ object W {
     %s
 }
 func work(m: [Int], b: W, n: Int, f: Bool) {
-    for i in %s parallel {
+%s    for %s parallel {
 %s    }
 }
 func main() {
@@ -70,6 +75,10 @@ VALUES = [("n", lambda n, l: n)] * 4 + [("m.len()", lambda n, l: l)] * 4 + [
     ("m.len() + 1", lambda n, l: l + 1), ("m.len() - 1", lambda n, l: l - 1), ("m.len() - 2", lambda n, l: l - 2),
     ("n * 2", lambda n, l: n * 2), ("n / 2", lambda n, l: quotient(n, 2)), ("n % 3", lambda n, l: n - 3 * quotient(n, 3)),
     ("m.len() * 2", lambda n, l: l * 2), ("n + m.len()", lambda n, l: n + l)]
+# Numbers that have a name before the loop: how it is calculated, and what it is.
+NAMED = [("a", "n * 2", lambda n, l: n * 2), ("z", "a + 1", lambda n, l: n * 2 + 1), ("h", "n / 2", lambda n, l: quotient(n, 2)),
+         ("o", "n % 3", lambda n, l: n - 3 * quotient(n, 3)), ("w", "n", lambda n, l: n), ("last", "n - 1", lambda n, l: n - 1),
+         ("e", "m.len() / 2", lambda n, l: l // 2), ("t", "10 - n", lambda n, l: 10 - n), ("y", "n + m.len()", lambda n, l: n + l)]
 OPERATORS = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, ">=": lambda a, b: a >= b,
              "==": lambda a, b: a == b, "!=": lambda a, b: a != b}
 # The other side, for the turn `i`.
@@ -80,27 +89,47 @@ TURNS = [("range(%d)" % k, lambda n, l, k=k: k) for k in (2, 2, 3, 4, 8)] + [
     ("range(n / 2)", lambda n, l: quotient(n, 2)), ("range(m.len())", lambda n, l: l), ("range(m.len() - 1)", lambda n, l: l - 1)]
 
 
+ELEMENTS = range(-3, 8)
+
+
 class Loop:
-    def __init__(self, seed):
-        self.r = random.Random("answers %d" % seed)
+    def __init__(self, seed, wide=False):
+        self.r = random.Random("%s %d" % ("answers wide" if wide else "answers", seed))
+        self.wide = wide
         self.block = self.r.choice(BLOCKS)
         self.turns = self.r.choice(TURNS)
+        self.own = wide and self.r.random() < .5     # the turns ask about elements of their own
+        if self.own:
+            self.turns = ("range(m.len())", lambda n, l: l)
+        elif wide and self.r.random() < .3:
+            name = self.r.choice(NAMED)
+            self.turns = ("range(%s)" % name[0], name[2])
         self.names = 0
         self.body = self.statements(0, False)
 
     def condition(self):
+        """Its text, and whether it is so for the turn `i` whose element is `x`."""
+        if self.wide and self.r.random() < .6:
+            op, (bound, at) = self.r.choice(list(OPERATORS)), self.r.choice(BOUNDS)
+            if not self.own:
+                name = self.r.choice(NAMED)
+                return "%s %s %s" % (name[0], op, bound), lambda i, n, l, f, x: OPERATORS[op](name[2](n, l), at(i))
+            value, add = self.r.choice([("m[i]", 0), ("m[i]", 0), ("m[i] + 1", 1)])
+            if self.r.random() < .3:
+                return "n %s %s" % (op, value), lambda i, n, l, f, x: OPERATORS[op](n, x + add)
+            return "%s %s %s" % (value, op, bound), lambda i, n, l, f, x: OPERATORS[op](x + add, at(i))
         k = self.r.random()
         if k < .68:
             value, op, bound = self.r.choice(VALUES), self.r.choice(list(OPERATORS)), self.r.choice(BOUNDS)
             text = "%s %s %s" % (value[0], op, bound[0]) if self.r.random() < .8 else None
             if text is None:    # the other way round
                 text = "%s %s %s" % (bound[0], {"<": ">", ">": "<", "<=": ">=", ">=": "<="}.get(op, op), value[0])
-            return text, lambda i, n, l, f: OPERATORS[op](value[1](n, l), bound[1](i))
+            return text, lambda i, n, l, f, x: OPERATORS[op](value[1](n, l), bound[1](i))
         if k < .80:
             at = self.r.randrange(3)
-            return "i == %d" % at, lambda i, n, l, f: i == at
+            return "i == %d" % at, lambda i, n, l, f, x: i == at
         if k < .92:
-            return ("f", lambda i, n, l, f: f) if self.r.random() < .5 else ("not f", lambda i, n, l, f: not f)
+            return ("f", lambda i, n, l, f, x: f) if self.r.random() < .5 else ("not f", lambda i, n, l, f, x: not f)
         return "Time.now_ms() % 2 == 0", None
 
     def statements(self, depth, held):
@@ -119,6 +148,21 @@ class Loop:
             elif not held:
                 out.append(("touch", self.r.choice(["GATE", "SIDE"])))
         return out
+
+
+def program(loop):
+    """The program: with the numbers that it names, and `for x in m` where no turn
+    asks which one it is."""
+    body, before = text(loop.body, 8), ""
+    head = "i in " + loop.turns[0]
+    used = body + " " + head
+    for name, how, _ in reversed(NAMED if loop.wide else []):
+        if re.search(r"\b%s\b" % name, used):
+            before = "    val %s = %s\n%s" % (name, how, before)
+            used += " " + how
+    if loop.own and not re.search(r"\bi\b", body.replace("m[i]", "")):
+        head, body = "x in m", body.replace("m[i]", "x")
+    return PROGRAM % (loop.block, before, head, body)
 
 
 def text(body, by):
@@ -157,12 +201,19 @@ def writes(body, held, world, met):
 
 
 def races(loop, met):
-    for n in NUMBERS:
-        for l in LENGTHS:
-            for f in (False, True):
+    # What no turn asks about need not be tried. (Of two lists, the longer one has the turns of the other.)
+    asked = program(loop).split("func work")[1].split("func main")[0].split("\n", 1)[1]
+    numbers = NUMBERS if re.search(r"\bn\b", asked) else (0,)
+    lengths = LENGTHS if "m.len()" in asked.replace("range(m.len())", "") or not loop.own else LENGTHS[-1:]
+    flags = (False, True) if re.search(r"\bf\b", asked) else (False,)
+    for n in numbers:
+        for l in lengths:
+            for f in flags:
                 before = set()
                 for i in range(max(0, loop.turns[1](n, l))):
-                    now = writes(loop.body, frozenset(), (i, n, l, f), met)
+                    now = set()
+                    for x in ELEMENTS if loop.own else (0,):
+                        now |= writes(loop.body, frozenset(), (i, n, l, f, x), met)
                     if any(not (a & b) for a in before for b in now):
                         return True
                     before |= now
@@ -188,16 +239,17 @@ def main():
     ap.add_argument("last", type=int)
     ap.add_argument("-j", type=int, default=2)
     ap.add_argument("--mode", default="off")
+    ap.add_argument("--wide", action="store_true")
     ap.add_argument("--list", action="store_true", help="the seeds of the races that are accepted")
     a = ap.parse_args()
     ironc = os.path.abspath(a.ironc)
     os.makedirs(a.out, exist_ok=True)
 
     def one(seed):
-        loop = Loop(seed)
+        loop = Loop(seed, a.wide)
         path = os.path.join(a.out, "%d.iron" % seed)
         with open(path, "w") as f:
-            f.write(PROGRAM % (loop.block, loop.turns[0], text(loop.body, 8)))
+            f.write(program(loop))
         p = subprocess.run([ironc, "check", "--borrow-check=" + a.mode, path], capture_output=True, text=True, timeout=120)
         codes = set(re.findall(r"error\[(E\d+)\]", p.stdout + p.stderr))
         met = set()

@@ -420,6 +420,8 @@ typedef struct {
     uint64_t                   *open;       /* stb_ds: the names of numbers and flags that may be any, for what the function says (is_given) */
     Iron_TurnTermOf            *terms;      /* stb_ds: what the names of numbers, flags and lengths stand for */
     struct { uint64_t key; int value; } *tried_before;   /* stb_ds: what came of claims (meeting) */
+    struct { uint64_t key; bool value; } *comes;     /* stb_ds: of the writes that are being compared (writes_anyway) */
+    struct { uint64_t key; bool value; } *apart_of;  /* stb_ds: of two parameters (are_apart) */
     long long                   tries;      /* how many values may still be tried for them */
     bool                        weighs;     /* the last reading: each turn may ask about something else (sum_of_answers) */
     bool                        outlasts;   /* a loop that is too long is passed over: what others hold is there, and not known (passed_over) */
@@ -7312,11 +7314,13 @@ static bool holds_no_more(const Write *a, const Write *b) {
  * waits for the other turns to be done, and comes there on every way that is
  * followed. It asks once more in each round, so one of these ways has more answers
  * than are taken both ways.) */
-static bool writes_anyway(const Run *r, const Write *w, const Write *other, const bool *extra) {
+static bool comes_anyway(const Run *r, const Write *w, const Write *other, const bool *extra) {
     if (!r->deep || !all_asked(r, w->assumed, w->assumed_count)) return false;
-    for (ptrdiff_t i = 0; i < arrlen(r->followed); i++) {
+    ptrdiff_t first = w->way;   /* (the ways of a turn are followed one after the other) */
+    while (first > 0 && r->followed[first - 1].turn == w->turn) first--;
+    for (ptrdiff_t i = first; i < arrlen(r->followed) && r->followed[i].turn == w->turn; i++) {
         const Way *o = &r->followed[i];
-        bool elsewhere = o->turn != w->turn, comes = false;
+        bool elsewhere = false, comes = false;
         for (int k = 0; k < w->assumed_count && !elsewhere; k++)
             for (int q = 0; !extra[k] && q < o->assumed_count; q++)
                 elsewhere |= o->assumed[q].key == w->assumed[k].key && o->assumed[q].value != w->assumed[k].value;
@@ -7328,8 +7332,34 @@ static bool writes_anyway(const Run *r, const Write *w, const Write *other, cons
     return true;
 }
 
+/* The locks of the write, as can_meet asks about them. */
+static uint64_t locks_hash(const Write *w) {
+    uint64_t h = hash_u64((uint64_t)w->held_count, (uint64_t)w->taken_count);
+    for (int i = 0; i < w->held_count + w->taken_count; i++) {
+        const Lock *l = i < w->held_count ? &w->held[i] : &w->taken[i - w->held_count];
+        h = hash_u64(l->path ? hash_str(h, l->path) : hash_u64(hash_u64(h, (uint64_t)w->turn), (uint64_t)l->obj), (uint64_t)l->since);
+        h = hash_u64(h, (uint64_t)l->reach << 2 | (uint64_t)l->read << 1 | (uint64_t)l->kept);
+    }
+    return h;
+}
+
+/* One write is held against those of all other turns, which mostly have the same
+ * locks. */
+static bool writes_anyway(Run *r, const Write *w, const Write *other, const bool *extra) {
+    const uintptr_t at = (uintptr_t)w, from = (uintptr_t)r->writes;
+    if (at < from || at >= from + (size_t)arrlen(r->writes) * sizeof(*w)) return comes_anyway(r, w, other, extra);
+    uint64_t bits = 0;
+    for (int i = 0; i < w->assumed_count && i < ASSUMED_MAX; i++) bits |= (uint64_t)extra[i] << i;
+    const uint64_t key = hash_u64(hash_u64(hash_u64(locks_hash(other), bits), (uint64_t)((at - from) / sizeof(*w))), 1);
+    const ptrdiff_t known = hmgeti(r->comes, key);
+    if (known >= 0) return r->comes[known].value;
+    const bool comes = comes_anyway(r, w, other, extra);
+    hmput(r->comes, key, comes);
+    return comes;
+}
+
 /* Is all that `a` assumed and `b` did not so beside it, or no matter to `a`? */
-static bool agrees(const Run *r, const Write *a, const Write *b, bool *alone) {
+static bool agrees(Run *r, const Write *a, const Write *b, bool *alone) {
     bool extra[ASSUMED_MAX] = { false }, any = false, apart = false;
     if (a->assumed_count > ASSUMED_MAX) return false;
     for (int i = 0; i < a->assumed_count; i++) any |= extra[i] = is_extra(r, &a->assumed[i], a, b, &apart, alone);
@@ -7463,12 +7493,17 @@ static int parameter_of(const Iron_Node *home, const Iron_Node *decl) {
  * and `work(f, not f)` do not. */
 static bool are_apart(Run *r, const Iron_Node *a, const Iron_Node *b) {
     if (a == b) return true;
+    const uint64_t key = hash_u64((uint64_t)(uintptr_t)a, (uint64_t)(uintptr_t)b);
+    const ptrdiff_t known = hmgeti(r->apart_of, key);
+    if (known >= 0) return r->apart_of[known].value;
+    hmput(r->apart_of, key, false);
     const Iron_Node *home = home_of(r, (const Iron_Node *)r->loop);
     Callers c = { .table = r->table, .of = home, .first = parameter_of(home, a), .second = parameter_of(home, b) };
     if (c.first < 0 || c.second < 0) return false;
     c.name = ((const Iron_FuncDecl *)home)->name;
     if (!c.name) return false;
     look_for_calls(r, &c);
+    hmput(r->apart_of, key, !c.together);
     return !c.together;
 }
 
@@ -7528,18 +7563,31 @@ static bool only_calculated(Run *r, const Iron_Node *home, const Iron_Node *arou
     return only;
 }
 
-/* May the caller give any value there? It may for a parameter that the function
- * names before the loop for nothing but to calculate other numbers from it, whose
- * names it does no more with. (is_given is for what is not calculated at all.) */
+/* `val m = load()`: a list or a map that another function filled. (Of a number,
+ * `val n = limit()`, it may well be one that is always the same.) */
+static bool is_filled(const Run *r, const Iron_Node *d) {
+    const Iron_ValDecl *v = d->kind == IRON_NODE_VAL_DECL && !is_global(d) ? (const Iron_ValDecl *)d : NULL;
+    if (!v || v->binding_count || !v->init || v->init->kind != IRON_NODE_CALL) return false;
+    const Iron_Node *to = iron_borrow_call_target(r->table, v->init);
+    const Iron_Type *t = type_of(v->init);
+    return to && to->kind == IRON_NODE_FUNC_DECL && t && ((t->kind == IRON_TYPE_ARRAY && t->array.size < 0) || is_table(t));
+}
+
+/* May any value be there? It may for a parameter that the function names before
+ * the loop for nothing but to calculate other numbers from it, whose names it does
+ * no more with, and for what is in a list that another function filled. (is_given
+ * is for what is not calculated at all.) */
 static bool any_may_be_given(Run *r, const Iron_Node *d) {
-    if (!d || d->kind != IRON_NODE_PARAM || ((const Iron_Param *)d)->is_var || !((const Iron_Param *)d)->name) return false;
+    const bool filled = d && is_filled(r, d);
+    if (!d || (!filled && (d->kind != IRON_NODE_PARAM || ((const Iron_Param *)d)->is_var))) return false;
+    const char *name = filled ? ((const Iron_ValDecl *)d)->name : ((const Iron_Param *)d)->name;
+    if (!name) return false;
     for (ptrdiff_t i = 0; i < arrlen(r->calculated); i++)
         if (r->calculated[i].decl == d) return !r->calculated[i].changes;
     const Iron_Node *home = home_of(r, (const Iron_Node *)r->loop);
     BeforeLoop b = { .loop = r->loop };
     Iron_Visitor v = { &b, find_loop_visit, find_loop_after };
     if (home) iron_ast_walk((Iron_Node *)home, &v);
-    const char *name = ((const Iron_Param *)d)->name;
     const bool any = b.found && only_calculated(r, home, b.around, name, 0);
     arrput(r->calculated, ((Used){ .decl = d, .name = name, .changes = !any }));
     return any;
@@ -7719,7 +7767,7 @@ static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
         bool any = false;
         for (int i = 0; i < of->assumed_count; i++) any |= extra[w][i];
         if (!any) continue;
-        r->tries -= arrlen(r->followed) + arrlen(r->writes);
+        r->tries -= 1 << r->bits;
         meet = writes_anyway(r, of, w ? a : b, extra[w]);
     }
     arrfree(c.places);
@@ -8346,6 +8394,7 @@ static void turn_against_turn(Run *r, Iron_TurnClash **out) {
 static void on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
     int *next = NULL;        /* stb_ds, beside `writes`: an earlier one of the same place, or -1 */
     PathMap *last = NULL;    /* stb_ds */
+    hmfree(r->comes);
     for (r->turn = 0; r->turn < TURNS_MAX && r->total < (r->deep ? STEPS_DEEP : STEPS_LOOP); r->turn++) {
         int first = (int)arrlen(r->writes);
         r->ways = 0;
@@ -8386,6 +8435,7 @@ static void on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
         }
     }
     r->ended |= r->turn < 2 && r->counted;
+    hmfree(r->comes);
     shfree(last);
     arrfree(next);
 }
@@ -8504,6 +8554,7 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     arrfree(r.calculated);
     hmfree(r.terms);
     hmfree(r.tried_before);
+    hmfree(r.apart_of);
     /* Where a turn asked more than whether there is anything, it may be for an
      * answer that two turns were not taken to share that nothing was found. */
     return r.told || (r.ended && !r.unsaid);
