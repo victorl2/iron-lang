@@ -130,7 +130,7 @@ void test_payload_items_are_read_and_printed(void) {
         "object Cell { val v: Int }\n"
         "object H { val n: Int }\n"
         "//iron:summary into(h.a>result), into(h.xs[2].b[].c>k.p), into(global g.a>result), reads(h), "
-        "reads-late(k.p), passes(k.p), sets(k.q), leaves-stale(k.q), shares(k.q), takes(k.q), stores(k.q), leaves-stale(k.r>k.s), outlives(k.s), revalues(k)\n"
+        "reads-late(k.p), passes(k.p), sets(k.q), leaves-stale(k.q), shares(k.q), takes(k.q), stores(k.q), returns(k.q), leaves-stale(k.r>k.s), outlives(k.s), revalues(k)\n"
         "extern func mix(var h: H, var k: H) -> *Cell\n"
         "func main() {}\n",
         STDLIB_FILE);
@@ -140,7 +140,7 @@ void test_payload_items_are_read_and_printed(void) {
     TEST_ASSERT_EQUAL_UINT64(3u, s->own_fields_known);
     TEST_ASSERT_FALSE(iron_borrow_summary_is_default(s));
     TEST_ASSERT_EQUAL_STRING("into(global g.a>result), into(h.a>result), into(h.xs[2].b[].c>k.p), reads(h), "
-                             "reads-late(k.p), passes(k.p), sets(k.q), leaves-stale(k.q), shares(k.q), takes(k.q), stores(k.q), leaves-stale(k.r>k.s), outlives(k.s), revalues(k)",
+                             "reads-late(k.p), passes(k.p), sets(k.q), leaves-stale(k.q), shares(k.q), takes(k.q), stores(k.q), returns(k.q), leaves-stale(k.r>k.s), outlives(k.s), revalues(k)",
                              iron_borrow_summary_text(s, &arena));
 }
 
@@ -162,6 +162,7 @@ void test_payload_items_are_inferred(void) {
         "func puts(var h: H) { val q = h.p\n h.p = null\n h.p = q }\n"
         "func gives(var h: H, var o: H) { h.p = o.a.cell()\n o.a = mk(2) }\n"
         "func takes(var h: H, var o: H) { h.p = o.p }\n"
+        "func hands(var h: H) -> ?*Cell { return h.p }\n"
         "func looks(var h: H) -> Bool { return h.p == null }\n"
         "func other(var h: H, k: Int) { if k > 0 { h.p = null } }\n"
         "func main() {}\n",
@@ -171,7 +172,7 @@ void test_payload_items_are_inferred(void) {
         { "mark", "into(h.a>h.p)" },   { "mark", "sets(h.p)" },          { "read", "reads(h.p)" },
         { "copies", "reads-late(h.p)" }, { "turns", "leaves-stale(h.a>h.p), revalues(h)" },
         { "fresh", "into(h.a>h.p)" }, { "again", "revalues(h)" }, { "puts", "passes(h.p), sets(h.p)" },
-        { "fresh", "stores(h.p), revalues(h)" }, { "gives", "outlives(h.p)" }, { "takes", "takes(h.p)" },
+        { "fresh", "stores(h.p), revalues(h)" }, { "gives", "outlives(h.p)" }, { "takes", "takes(h.p)" }, { "hands", "returns(h.p)" },
         { "late", "reads-late(h.p)" }, { "looks", "reads(h)" },          { "other", "reads(h)" },
     };
     for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {

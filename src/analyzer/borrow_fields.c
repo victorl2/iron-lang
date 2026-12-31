@@ -22,6 +22,7 @@
  *   stores        on some way out it may hold one stored here
  *   shares        and so may another place
  *   takes         it may hold what another field, or another argument, held
+ *   returns       the result may hold what it held, before or since
  *   outlives      it may hold one stored before a value outside the object was
  *                 replaced
  *
@@ -85,6 +86,7 @@ typedef struct {
     uint32_t    reads, late, passes;
     uint32_t    stores; /* on some way out it may hold a pointer stored here */
     uint32_t    shares; /* what was stored in it is left in another place too */
+    uint32_t    returns; /* the result may hold what it held */
     uint32_t    takes;  /* may be left with a pointer from another field, or another argument */
     uint32_t    exits;  /* set on every way out so far */
     uint32_t    leaves_stale, stale_by[FIELDS_MAX], outlives;
@@ -378,6 +380,13 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+static bool stores(const Fields *x, Iron_Node *n) {
+    EffectScan s = { x, false, false };
+    Iron_Visitor v = { &s, effect_visit, NULL };
+    iron_ast_walk(n, &v);
+    return s.stores;
+}
+
 typedef struct { const Fields *x; bool found; } ChangeScan;
 
 static bool change_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -434,6 +443,15 @@ static void note(ReadScan *r, uint32_t bits, bool late, bool out) {
 }
 
 static bool is_null(const Iron_Node *e) { return e && e->kind == IRON_NODE_NULL_LIT; }
+
+/* `null`, `[]`, `[null, null]`. */
+static bool holds_none(const Iron_Node *e) {
+    if (!e || e->kind != IRON_NODE_ARRAY_LIT) return is_null(e);
+    const Iron_ArrayLit *list = (const Iron_ArrayLit *)e;
+    for (int i = 0; i < list->element_count; i++)
+        if (!holds_none(list->elements[i])) return false;
+    return true;
+}
 
 /* The field a chain of steps starts from: `self.p` of `self.p.v`,
  * `self.ps[i]`. */
@@ -747,7 +765,23 @@ static uint32_t leaf(Fields *x, Iron_Node *n, At *at) {
     }
     if (effect.outside) at->outside |= at->stored;
     if (change) changed(x, at, UINT32_MAX);
-    callee_sets(x, last_call(n), &was, at);
+    /* A `try` in an argument leaves before the callee runs. */
+    Iron_Node *last = last_call(n);
+    if (in.returns && last) {
+        Call c = call_of(x, last);
+        Inner given_in = { x, 0, false, false };
+        Iron_Visitor gv = { &given_in, inner_visit, NULL };
+        for (int i = -1; i < c.argc; i++) {
+            int slot;
+            Iron_Node *e = call_part(&c, i, &slot);
+            if (e) iron_ast_walk(e, &gv);
+        }
+        if (given_in.returns) {
+            At out = *at;
+            way_out(x, &out);
+        }
+    }
+    callee_sets(x, last, &was, at);
     if (in.returns) {
         At out = *at;
         way_out(x, &out);
@@ -835,7 +869,7 @@ static void callee_sets(const Fields *x, const Iron_Node *call, const At *was, A
         int at_slot;
         Iron_Node *e = call_part(&c, i, &at_slot);
         if (e && is_whole(x, e)) slot = at_slot;
-        else if (e && changes(x, e)) alone = false;
+        else if (e && (changes(x, e) || stores(x, e))) alone = false;
     }
     if (slot < 0 || told(&c, slot) != TOLD) return;
     if (alone) {
@@ -884,6 +918,14 @@ static bool own_storage(const Fields *x, const Iron_Node *e) {
                  (d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global));
 }
 
+/* `Book(3)`. */
+static bool makes_object(const Iron_Node *e) {
+    if (e->kind == IRON_NODE_CONSTRUCT) return true;
+    const Iron_Node *f = e->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)e)->callee : NULL;
+    const Iron_Symbol *sym = f && f->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)f)->resolved_sym : NULL;
+    return sym && sym->sym_kind == IRON_SYM_TYPE;
+}
+
 static void statement(Fields *x, Iron_Node *n, At *at) {
     if (!n || at->left || x->lost) return;
     switch ((int)n->kind) {
@@ -896,7 +938,13 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
             return;
         }
         case IRON_NODE_RETURN:
-            leaf(x, ((Iron_ReturnStmt *)n)->value, at);
+            {
+                Iron_Node *value = ((Iron_ReturnStmt *)n)->value;
+                uint32_t from = leaf(x, value, at);
+                if (value && may_point(type_of(value), 0))
+                    x->returns |= from | (names_carrier(x, value) || value->kind == IRON_NODE_LAMBDA
+                                              ? at->out | at->out_new : 0);
+            }
             way_out(x, at);
             return;
         case IRON_NODE_ASSIGN: {
@@ -921,10 +969,11 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
                 }
             }
             if (bit) {
-                replaced(x, bit, is_null(a->value), at);
+                replaced(x, bit, holds_none(a->value), at);
             } else if (a->op == IRON_TOK_ASSIGN && is_root(x, a->target)) {
                 if (has_drop_block(x, x->od)) leaf(x, a->target, at);
-                replaced(x, UINT32_MAX, false, at);
+                /* (`b = Book(3)`: a new one, given no pointer.) */
+                replaced(x, UINT32_MAX, makes_object(a->value) && !from && !local, at);
             } else if (part_of_it(x, a->target) && !own_field(x, a->target)) {
                 if (a->op == IRON_TOK_ASSIGN) part_assigned(x, a->target, at);
                 else leaf(x, a->target, at);
@@ -1104,7 +1153,7 @@ static bool infer_object(Iron_Program *program, const Iron_Node *param, int slot
     statement(&x, body, &at);
     if (!at.left) way_out(&x, &at);
     if (x.lost) {
-        x.reads = x.late = x.passes = x.shares = x.takes = x.stores = x.leaves_stale = x.outlives = UINT32_MAX;
+        x.reads = x.late = x.passes = x.shares = x.takes = x.returns = x.stores = x.leaves_stale = x.outlives = UINT32_MAX;
         memset(x.stale_by, 0xff, sizeof(x.stale_by));
         x.exits = 0;
         x.revalues = true;
@@ -1117,10 +1166,10 @@ static bool infer_object(Iron_Program *program, const Iron_Node *param, int slot
         Iron_BorrowOwnField f = { slot, x.names[i], (x.reads & bit) != 0, (x.late & bit) != 0,
                                   (x.passes & bit) != 0, (x.exits & bit) != 0, (x.leaves_stale & bit) != 0,
                                   (x.shares & bit) != 0, (x.takes & bit) != 0, (x.outlives & bit) != 0,
-                                  (x.stores & bit) != 0, NULL };
+                                  (x.stores & bit) != 0, (x.returns & bit) != 0, NULL };
         for (int k = 0; k < x.count; k++)
             if (x.stale_by[i] == (uint32_t)1 << k) f.stale_by = x.names[k];
-        if (f.reads || f.sets || f.leaves_stale || f.shares || f.takes || f.outlives || f.stores) grew |= iron_borrow_summary_own_field(own, &f, arena);
+        if (f.reads || f.sets || f.leaves_stale || f.shares || f.takes || f.outlives || f.stores || f.returns) grew |= iron_borrow_summary_own_field(own, &f, arena);
     }
     return grew;
 }

@@ -277,6 +277,7 @@ typedef struct {
     bool        outlives;  /* and with a pointer it stored before it replaced an interface
                             * value outside the object */
     bool        stores;  /* the field may hold a pointer it stored when it returns */
+    bool        returns;  /* the result may hold what the field held, before the call or since */
     const char *stale_by;  /* with leaves_stale: only of the value of this field; NULL: of any */
 } Iron_BorrowOwnField;
 
@@ -297,7 +298,8 @@ typedef struct Iron_BorrowSummary {
     const Iron_BorrowInto   *into;
     int                      into_count;
     /* `reads(self.p)`, `reads-late(self.p)`, `passes(self.p)`, `sets(self.p)`,
-     * `leaves-stale(self.p)`, `shares(self.p)`, `takes(self.p)`, `outlives(self.p)`, `stores(self.p)`, and `reads(self)` with no field when there is
+     * `leaves-stale(self.p)`, `shares(self.p)`, `takes(self.p)`, `outlives(self.p)`, `stores(self.p)`,
+     * `returns(self.p)`, and `reads(self)` with no field when there is
      * none; `revalues(self)`: it may replace a value of interface type. Not joined into an
      * interface signature. Nothing is said of a slot whose bit is not in
      * `own_fields_known`: any field of it may be read. */

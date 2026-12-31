@@ -506,6 +506,32 @@ OWN = {
     "a copy made by a function, counted": ("func f() {}", ["var c = dup(b)", "b.sh = mk(5)", "println(\"{c.count()}\")"], False),
     "a copy put in an argument": ("func f() {}", ["var c = Book(2)", "put_copy(c, b)", "b.sh = mk(5)", "println(\"{c.read()}\")"], True),
     # A refresh whose result is used.
+    # What an argument does before the call.
+    "cleared, stored by an argument": (f"{SETS}func num(k: Int) {{}}\nfunc f() {{\n self.p = null\n self.num(self.mret())\n}}",
+                                       ["b.f()", "b.sh = mk(5)", R], True),
+    "left by a try in an argument": ("func f() -> Result[Int, String] {\n self.sh = mk(5)\n self.setk(try fails())\n return Result.Ok(1)\n}\n"
+                                     "func setk(k: Int) { self.p = null }", ["val r = b.f()", R], True),
+    # Stored by a way no summary follows: what it held may be there still.
+    "stored by a closure called here": ("func f() {\n self.p = null\n val g = func() { self.p = self.sh.cell() }\n g()\n}",
+                                        ["b.f()", "b.sh = mk(5)", R], True),
+    "stored from a field of a local object": ("func f() {\n val o = Bag(self.sh.cell(), null)\n self.p = o.q\n}",
+                                              ["b.p = null", "b.f()", "b.sh = mk(5)", R], True),
+    "stored through a view": ("func f() {\n val v = self.ps.view_mut()\n v[0] = self.sh.cell()\n}\nfunc first() -> Int {\n"
+                              " val q = self.ps[0]\n if q != null { return q.v }\n return 0\n}",
+                              ["b.f()", "b.sh = mk(5)", "println(\"{b.first()}\")"], True),
+    # Two parts of one object, or the object twice.
+    "copied from field to field by a function": (READ2, ["cp(b.p, b.p2)", "b.sh = mk(5)", "println(\"{b.read2()}\")"], True),
+    "swapped by a function": (READ2, ["swp(b.p, b.p2)", "b.sh = mk(5)", "println(\"{b.read2()}\")"], True),
+    "given twice": (READ2, ["two(b, b)", "b.sh = mk(5)", "println(\"{b.read2()}\")"], True),
+    # Handed out.
+    "given to a variable": ("func f(var o: ?*Cell) { o = self.p }", ["var q: ?*Cell = null", "b.f(q)", "b.turn(5)", Q], True),
+    "given to a variable, read before": ("func f(var o: ?*Cell) { o = self.p }", ["var q: ?*Cell = null", "b.f(q)", Q, "b.turn(5)"], False),
+    "given to another field of its own": (f"{READ2}func f(var o: ?*Cell) {{ o = self.p }}", ["b.f(b.p2)", "b.turn(5)", "println(\"{b.read2()}\")"], True),
+    "taken out": ("func f() -> ?*Cell {\n val q = self.p\n self.p = null\n return q\n}", ["val q = b.f()", "b.sh = mk(5)", Q], True),
+    "taken out, and the object used": ("func f() -> ?*Cell {\n val q = self.p\n self.p = null\n return q\n}",
+                                       ["val q = b.f()", Q, "b.sh = mk(5)", R], False),
+    "from another object, which is cleared": ("func f(var o: Book) {\n o.p = o.sh.cell()\n self.p = o.gives()\n o.p = null\n}",
+                                              ["var o = Book(2)", "b.p = null", "b.f(o)", "o.sh = mk(5)", R], True),
     "refreshed in a declaration": ("func f(k: Int) -> Int {\n val z = self.anew(k)\n val q = self.p\n if q != null { return q.v + z }\n return z\n}\n"
                                    "func anew(k: Int) -> Int {\n self.sh = mk(k)\n self.p = self.sh.cell()\n return k\n}",
                                    ["println(\"{b.f(3)} {b.f(4)}\")"], False),
@@ -531,6 +557,18 @@ func rd(r: Reads) -> Int { return r.rr() }
 func pk(var b: Book) -> Int { return rd(b) }
 func rp(b: *Book) -> Int { return b.rr() }
 func setp(var q: ?*Cell, c: *Cell) { q = c }
+func cp(x: ?*Cell, var y: ?*Cell) { y = x }
+func swp(var x: ?*Cell, var y: ?*Cell) {
+    val t = x
+    x = y
+    y = t
+}
+func two(var x: Book, var y: Book) { x.p2 = y.p }
+func fails() -> Result[Int, String] { return Result.Err("no") }
+object Bag {
+    val q: ?*Cell
+    val r: ?*Cell
+}
 func dup(var o: Book) -> Book { return o.copy() }
 func put_copy(var b: Book, var o: Book) { b = o.copy() }
 """
@@ -580,9 +618,11 @@ def own_programs():
         "        self.p = null\n        self.n = n\n", "        self.p = null\n        self.p2 = null\n        self.n = n\n", 1)
     keeps = book.replace("    var p2: ?*Cell\n", "    var p2: ?*Cell\n    var aux: Held\n").replace(
         "        self.p2 = null\n", "        self.p2 = null\n        self.aux = Keeper(null)\n", 1)
+    listed = book.replace("    var p2: ?*Cell\n", "    var p2: ?*Cell\n    var ps: [?*Cell]\n").replace(
+        "        self.p2 = null\n", "        self.p2 = null\n        self.ps = [null]\n", 1)
     for name, (method, lines, stale) in OWN.items():
         body = "\n    ".join(lines)
-        one = (keeps if "aux" in method else book).rstrip()[:-1] + "    " + method.replace("\n", "\n    ") + "\n}\n"
+        one = (keeps if "aux" in method else listed if "ps" in method else book).rstrip()[:-1] + "    " + method.replace("\n", "\n    ") + "\n}\n"
         yield f"own / {name}", stale, f"{HEADER}{one}{OWN_TOP}\nfunc main() {{\n    var b = Book(2)\n    {M}\n    {body}\n}}\n"
     for name, (lines, stale) in PAIRS.items():
         body = "\n    ".join(lines)
@@ -602,6 +642,7 @@ object Many {
     func turn(n: Int) { self.sh = mk(n) }
     func size() -> Int { return self.ps.len() }
     func clear() { self.ps.clear() }
+    func empty() { self.ps = [] }
     func sum() -> Int {
         var t = 0
         for q in self.ps { t += q.v }
@@ -625,6 +666,7 @@ object Many {
 LIST = {
     "summed": (["m.mark()", "m.turn(5)", "println(\"{m.sum()}\")"], True),
     "sized": (["m.mark()", "m.turn(5)", "println(\"{m.size()}\")"], False),
+    "emptied by another list": (["m.mark()", "m.turn(5)", "m.empty()", "println(\"{m.sum()}\")"], False),
     "cleared": (["m.mark()", "m.turn(5)", "m.clear()", "println(\"{m.sum()}\")"], False),
     "summed before": (["m.mark()", "println(\"{m.sum()}\")", "m.turn(5)"], False),
     "replaced in the loop": (["m.ps.push(m.sh.cell())", "println(\"{m.during(5)}\")"], True),
@@ -642,9 +684,6 @@ def list_programs():
 # done: until then accepted, and counted with the known ones either way.
 EITHER = {f"a lambda / {c}" for c in ("field assigned", "object assigned", "by a method", "by a function", "in a branch")}
 KNOWN = {
-    # The getter of a field of an object with two that can hold a pointer.
-    "object / given out": "#4193",
-    "kept / moved, then turned": "#4193",
     # Only a local, or a parameter, has a row for each of its fields.
     **{f"kept / {c}": "#4195" for c in ("in a list", "in a field", "shared", "nine fields")},
 }

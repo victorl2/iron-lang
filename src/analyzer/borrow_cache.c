@@ -945,7 +945,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(mix_str(mix(h, (uint64_t)f->slot), f->name), (f->reads ? 1u : 0u) | (f->late ? 2u : 0u) | (f->sets ? 4u : 0u) |
                                                                     (f->passes ? 8u : 0u) | (f->leaves_stale ? 16u : 0u) |
                                                                     (f->shares ? 32u : 0u) | (f->takes ? 64u : 0u) |
-                                                                    (f->outlives ? 128u : 0u) | (f->stores ? 256u : 0u));
+                                                                    (f->outlives ? 128u : 0u) | (f->stores ? 256u : 0u) | (f->returns ? 512u : 0u));
         h = mix_str(h, f->stale_by);
     }
     h = mix(h, (uint64_t)s->into_count);
