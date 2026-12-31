@@ -7344,6 +7344,13 @@ static IronLIR_ValueId coerce_to_optional(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v
     if (!vt || vt->kind == IRON_TYPE_NULLABLE || vt->kind == IRON_TYPE_NULL ||
         vt->kind == IRON_TYPE_ERROR || vt->kind == IRON_TYPE_VOID)
         return v;
+    /* A `heap` or an arena binding has the type of its object and is lowered
+     * to its handle: the optional holds the object the handle leads to. */
+    IronLIR_GenSource gen_source = IRON_LIR_GEN_HEAP;
+    if (vt->kind == IRON_TYPE_OBJECT && target->nullable.inner &&
+        target->nullable.inner->kind == IRON_TYPE_OBJECT &&
+        fat_handle_value_source(ctx, v, &gen_source))
+        v = iron_lir_ptr_load(fn, ctx->current_block, v, gen_source, vt, span)->id;
     return iron_lir_cast(fn, ctx->current_block, v, target, span)->id;
 }
 
@@ -16099,12 +16106,21 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
             } else {
                 if (stmt->let.init) {
-                    IronLIR_ValueId init_val = lower_expr_as(ctx, stmt->let.init, type);
                     /* (A borrowing enum binding is not dropped: a copy of
                      * its cells would leak.) */
-                    if (!init_is_heap_or_rc && !pattern_borrows && !enum_borrows)
-                        init_val = copy_for_new_owner(ctx, stmt->let.init,
-                                                      init_val, type, span);
+                    bool copies = !init_is_heap_or_rc && !pattern_borrows && !enum_borrows;
+                    /* A copy into a `T?` is fixed up as the T it is, and
+                     * wrapped then (#1121). Wrapped first, the optional went
+                     * to a slot of type T, and the C did not compile (#3880). */
+                    bool wrap_after_copy = copies && !type_is_rc_like(type);
+                    IronLIR_ValueId init_val = wrap_after_copy
+                        ? lower_expr(ctx, stmt->let.init) : lower_expr_as(ctx, stmt->let.init, type);
+                    if (copies)
+                        init_val = copy_for_new_owner(ctx, stmt->let.init, init_val,
+                                                      wrap_after_copy
+                                                      ? copy_type_before_wrap(stmt->let.init, type) : type,
+                                                      span);
+                    if (wrap_after_copy) init_val = coerce_to_optional(ctx, init_val, type, span);
                     /* A copy of a place that keeps an array in its bytes
                      * is stored where nothing else writes: bound to the
                      * read alone, a view of the binding was a view of the
