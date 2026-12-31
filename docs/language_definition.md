@@ -5137,7 +5137,8 @@ after the arena was reset, restored past it or left is a compile error
 
 An object body may contain a `drop { ... }` block, run once when each
 instance is destroyed (stack scope exit, `free`, last `shared` handle released,
-list cleared), with `self` bound to the dying value. It may contain a
+list cleared), with `self` bound to the dying value.<!-- unreleased --> A block has no name
+to call it by: `x.drop()` is an error, unless the object has a method `drop`.<!-- /unreleased --> It may contain a
 `copy { ... }` block, run after each implicit or explicit copy of the value
 (`x.copy()` copies an object explicitly, retaining its `shared` fields and
 cloning its list fields; on an interface value it is the same copy of the

@@ -22700,12 +22700,16 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             for (ptrdiff_t a = 0; a < arrlen(names); a++) {
                 int same_n = 0;
                 iron_method_index_methods(tc_methods(&ctx), target, names[a].name, &same_n);
-                if (same_n < 2) continue;
+                /* (Blocks are not in the index by name.) */
+                if (same_n < 2 && !names[a].md->is_copy && !names[a].md->is_drop) continue;
                 for (ptrdiff_t b = a + 1; b < arrlen(names); b++) {
                     if (strcmp(names[a].name, names[b].name) != 0) continue;
                     /* A method and an initializer share the same name even
                      * across patches. The object scan reports E0201. */
                     if (names[a].md->is_init != names[b].md->is_init) continue;
+                    /* So do a `copy` block and a method `copy` (#3323). */
+                    if (names[a].md->is_copy != names[b].md->is_copy ||
+                        names[a].md->is_drop != names[b].md->is_drop) continue;
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "conflicting patch definitions for '%s.%s'",
