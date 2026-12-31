@@ -1271,7 +1271,7 @@ static bool calls_pick(Handles *h, const Iron_Node *but) {
  * one a name that is given several values has one of them at a time. */
 static bool counts(const Handles *h, uint64_t by) { return (by & BY_COUNT) && outer_loop(h, h->asked) >= 0; }
 
-static bool holds_none(Handles *h, const Iron_Node *e, const Iron_Node *block, int depth);
+static bool holds_none(Handles *h, const Iron_Node *e, const Iron_Node *block, int at, int depth);
 
 /* Is the callee told by an argument with no value in it, `null` for a
  * `Cp?`? The block that would have run on the value does not. */
@@ -1284,7 +1284,7 @@ static bool told_by_none(Handles *h, const Call *c, uint64_t by) {
         /* (The type of the parameter: `null` has none of its own.) */
         const Iron_Param *p = i >= recv ? param_at(c->decl, first + (int)i - recv) : NULL;
         const Iron_Type *t = p && p->resolved_type ? p->resolved_type : type_of(c->args[i].expr);
-        if (arrlen(iron_borrow_operand_blocks_of(t)) > 0 && holds_none(h, c->args[i].expr, NULL, 0)) return true;
+        if (arrlen(iron_borrow_operand_blocks_of(t)) > 0 && holds_none(h, c->args[i].expr, NULL, h->seq, 0)) return true;
     }
     return false;
 }
@@ -2590,8 +2590,9 @@ static bool copies_all(const Iron_MethodCallExpr *mc) {
 /* Is there surely nothing in `e` that runs `block` (NULL: any) when it is copied or ends:
  * `null`, an empty table, a name that was given only such values, an object
  * made of them? Then the block does not run, and that no argument says which
- * object it is does not make it one object for every call. Any doubt is a no. */
-static bool holds_none(Handles *h, const Iron_Node *e, const Iron_Node *block, int depth) {
+ * object it is does not make it one object for every call. `at`: when it is
+ * asked about, NOWHERE for the end of the names. Any doubt is a no. */
+static bool holds_none(Handles *h, const Iron_Node *e, const Iron_Node *block, int at, int depth) {
     enum { DEPTH = 16 };
     if (!e || depth > DEPTH) return false;
     if (is_null(e) || made_empty(e)) return true;
@@ -2600,18 +2601,18 @@ static bool holds_none(Handles *h, const Iron_Node *e, const Iron_Node *block, i
     Iron_Node *const *parts = NULL;
     int count = 0;
     switch ((int)e->kind) {
-        case IRON_NODE_FIELD_ACCESS: return holds_none(h, ((const Iron_FieldAccess *)e)->object, block, depth + 1);
-        case IRON_NODE_INDEX:        return holds_none(h, ((const Iron_IndexExpr *)e)->object, block, depth + 1);
+        case IRON_NODE_FIELD_ACCESS: return holds_none(h, ((const Iron_FieldAccess *)e)->object, block, at, depth + 1);
+        case IRON_NODE_INDEX:        return holds_none(h, ((const Iron_IndexExpr *)e)->object, block, at, depth + 1);
         case IRON_NODE_METHOD_CALL:
             return copies_all((const Iron_MethodCallExpr *)e) &&
-                   holds_none(h, ((const Iron_MethodCallExpr *)e)->object, block, depth + 1);
+                   holds_none(h, ((const Iron_MethodCallExpr *)e)->object, block, at, depth + 1);
         case IRON_NODE_IDENT: {
             const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
             const Iron_Node *d = sym ? sym->decl_node : NULL;
             if (!d || is_global(d) || slot_of(h, sym) >= 0) return false;
-            ptrdiff_t at = hmgeti(h->values, d);
-            if (at < 0) return false;
-            const Value *values = h->values[at].value;
+            ptrdiff_t row = hmgeti(h->values, d);
+            if (row < 0) return false;
+            const Value *values = h->values[row].value;
             bool given = false;
             /* A declaration that gives a value is the first to do so. */
             bool gives = (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->init) ||
@@ -2620,10 +2621,10 @@ static bool holds_none(Handles *h, const Iron_Node *e, const Iron_Node *block, i
             for (ptrdiff_t i = 0; i < arrlen(values); i++) {
                 if (values[i].name && sym->name && strcmp(values[i].name, sym->name) != 0) continue;
                 /* (Every turn around the declaration has a name of its own.) */
-                if (values[i].seq > h->seq && !turns_back(h, values[i].seq, h->seq, born) &&
-                    scope_at(h, h->seq, SCOPE_LATER) < 0)
+                if (at != NOWHERE && values[i].seq > at && !turns_back(h, values[i].seq, at, born) &&
+                    scope_at(h, at, SCOPE_LATER) < 0)
                     continue;
-                if (values[i].call || !holds_none(h, values[i].expr, block, depth + 1)) return false;
+                if (values[i].call || !holds_none(h, values[i].expr, block, at, depth + 1)) return false;
                 given = true;
             }
             return given;
@@ -2649,14 +2650,15 @@ static bool holds_none(Handles *h, const Iron_Node *e, const Iron_Node *block, i
         default: return false;
     }
     for (int i = 0; i < count; i++)
-        if (!holds_none(h, parts[i], block, depth + 1)) return false;
+        if (!holds_none(h, parts[i], block, at, depth + 1)) return false;
     return true;
 }
 
 static bool runs_on_none(Handles *h, const Iron_BlockRun *run) {
     const Iron_Node *block = iron_borrow_run_block(run->run);
     return block && run->run->kind == IRON_NODE_METHOD_CALL &&
-           holds_none(h, ((const Iron_MethodCallExpr *)run->run)->object, block, 0);
+           holds_none(h, ((const Iron_MethodCallExpr *)run->run)->object, block,
+                      run->when == IRON_RUN_AT ? h->seq : NOWHERE, 0);
 }
 
 static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
