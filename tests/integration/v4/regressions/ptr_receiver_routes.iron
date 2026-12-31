@@ -30,7 +30,7 @@ func rounds(var s: Shape, n: Int) -> *Cell {
     if n == 0 { return s.cell() }
     var other = Circle(100 + n)
     val o = rounds(other, 0)
-    if o.v < 0 { return o }
+    if o.v < 0 { return s.cell() }
     return rounds(s, n - 1)
 }
 
