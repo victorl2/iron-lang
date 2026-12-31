@@ -903,6 +903,7 @@ void iron_tensors_free(Iron_Tensors *t) {
     hmfree(t->apart);
     hmfree(t->updating);
     hmfree(t->read);
+    arrfree(t->around);
     arrfree(t->ran);
     hmfree(t->hidden);
     hmfree(t->changes);
