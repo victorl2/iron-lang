@@ -598,6 +598,7 @@ static bool some_reach_out(const Run *r, const Iron_Type *t, bool copy) {
     }
     return false;
 }
+static bool has_copy_block(const Run *r, const Iron_Type *t) { return r->blocks && t && iron_borrow_copy_block_in(t); }
 static bool copies_out(const Run *r, const Iron_Type *t) { return some_reach_out(r, t, true); }
 static bool ends_out(const Run *r, const Iron_Type *t) { return some_reach_out(r, t, false); }
 
@@ -3042,8 +3043,9 @@ static int first_of(Run *r, int order, int count) {
     return r->left ? -1 : at % count;
 }
 
-/* The keys, or the values, of a table as a list. */
-static Val entries_of(Run *r, int obj, bool keys) {
+/* The keys, or the values, of a table as a list. `exact`: the caller runs the
+ * `copy` blocks of each. */
+static Val entries_of(Run *r, int obj, bool keys, bool exact) {
     int out = new_obj(r, true), count = (int)arrlen(r->objs[obj].slots), at[3] = { 0, 1, 2 };
     bool ordered = count < 2 || order_of(r, obj, at);
     r->objs[out].len = count;
@@ -3063,7 +3065,7 @@ static Val entries_of(Run *r, int obj, bool keys) {
         } else if (keys) {
             v = number(strtoll(s.name + 1, NULL, 10));
         }
-        v = exact_copy(r, v);   /* (who keeps it says so) */
+        v = exact ? exact_copy(r, v) : lent_copy(r, v, true);   /* (who keeps it says so) */
         arrput(r->objs[out].slots, ((Slot){ element_name(r, i), v }));
     }
     return (Val){ .kind = V_OBJ, .obj = out };
@@ -3130,7 +3132,7 @@ static bool in_table(Run *r, const Iron_MethodCallExpr *mc, int obj, const char 
     if (is_method(mc, "keys", 0) || is_method(mc, "values", 0)) {
         bool keys = !map || strcmp(mc->method, "keys") == 0;
         const Iron_Type *part = keys ? type->object.elem : type->object.elem2;
-        *v = entries_of(r, obj, keys);
+        *v = entries_of(r, obj, keys, copies_out(r, part));
         if (!r->left && copies_out(r, part)) copy_each(r, (const Iron_Node *)mc, v->obj, part, 0);
     } else if (is_method(mc, "len", 0)) {
         *v = number(arrlen(r->objs[obj].slots));
@@ -3410,8 +3412,6 @@ static bool reads_lent_value(const Run *r, const Iron_MethodCallExpr *mc);
 
 static void copy_parts(Run *r, const Iron_Node *call, Val v, const Iron_Type *t, int depth);
 
-static bool has_copy_block(const Run *r, const Iron_Type *t) { return r->blocks && t && iron_borrow_copy_block_in(t); }
-
 /* The same as `v`, for its blocks to change. */
 static Val exact_copy(Run *r, Val v) {
     const bool exact = r->exact;
@@ -3490,7 +3490,7 @@ static void copy_parts(Run *r, const Iron_Node *call, Val v, const Iron_Type *t,
         for (int keys = 1; keys >= 0 && !r->left; keys--) {
             const Iron_Type *part = keys ? t->object.elem : t->object.elem2;
             if (!has_copy_block(r, part)) continue;
-            const Val in = entries_of(r, v.obj, keys);
+            const Val in = entries_of(r, v.obj, keys, true);
             if (!r->left) copy_each(r, call, in.obj, part, depth);
             if (!r->left) put_entries(r, keys ? r->objs[v.obj].keys - 1 : v.obj, in.obj);
         }
@@ -4806,10 +4806,10 @@ static bool rounds_of(Run *r, const Iron_ForStmt *f, Rounds *q) {
         Val of = eval(r, f->iterable);
         if (r->left || of.kind != V_OBJ || !is_whole(r, of.obj) || (arrlen(r->temps) && temp_of(r, of) >= 0) || !t->object.elem2 != !f->var_name2) return false;
         q->table = of.obj;
-        q->list = entries_of(r, of.obj, true);
+        q->list = entries_of(r, of.obj, true, copies_out(r, t->object.elem));
         q->elem = t->object.elem;
         if (!r->left && copies_out(r, q->elem)) copy_each(r, f->iterable, q->list.obj, q->elem, 0);
-        if (f->var_name2) q->values = entries_of(r, of.obj, false);
+        if (f->var_name2) q->values = entries_of(r, of.obj, false, false);
         q->value = t->object.elem2;
         return true;
     }

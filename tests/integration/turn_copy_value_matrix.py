@@ -397,6 +397,64 @@ object Two {
     }
     copy { if self.a.k == 1 { hits += 1 } }
 }
+object Third {
+    var n: Int
+    val k: Int
+    init(k: Int) {
+        self.n = 0
+        self.k = k
+    }
+    copy {
+        self.n += 1
+        if self.n == 3 and self.k == 0 { hits += 1 }
+    }
+}
+object Tally {
+    var n: Int
+    init() { self.n = 0 }
+    copy { self.n += 1 }
+}
+object Over {
+    val a: Tally
+    val k: Int
+    init(k: Int) {
+        self.a = Tally()
+        self.k = k
+    }
+    copy { if self.a.n == 1 and self.k == 0 { hits += 1 } }
+}
+object Kc impl Hashable {
+    val k: Int
+    init(k: Int) { self.k = k }
+    copy { hits += 1 }
+    pure func hash() -> Int { return self.k % 2 }
+    pure func equals(o: Hashable) -> Bool {
+        match o {
+            Kc(x) -> { return x.k == self.k }
+            else -> { return false }
+        }
+    }
+}
+object Kn impl Hashable {
+    val k: Int
+    init(k: Int) { self.k = k }
+    pure func hash() -> Int { return self.k % 2 }
+    pure func equals(o: Hashable) -> Bool {
+        match o {
+            Kn(x) -> { return x.k == self.k }
+            else -> { return false }
+        }
+    }
+}
+func asked(k: Int) -> Result[Cond, String] {
+    if k == 0 { return Result.Err("none") }
+    return Result.Ok(Cond(k - 1))
+}
+func tried(k: Int) -> Result[Int, String] {
+    val r = asked(k)
+    val c = try r
+    return Result.Ok(c.k)
+}
 interface Sh { readonly func id() -> Int }
 object Q impl Sh {
     val k: Int
@@ -454,6 +512,7 @@ func with_(f: func() -> Void) {
     f()
 }
 func show(xs: [Cp]) { }
+func bump() { hits += 1 }
 '''
 
 OWN = {
@@ -493,6 +552,17 @@ OWN = {
     "flag": "val xs = [Cp(1)]\nvar mine = false\nif i == 3 {\n    val g = GATE.lock()\n    if g.get() == 0 {\n        g.set(1)\n        mine = true\n    }\n}\nif mine { val p = xs.copy() }",
     "once lock": "val xs = [Cp(1)]\nvar mine = false\nif i >= 0 {\n    val g = GATE.lock()\n    if g.get() == 0 {\n        g.set(1)\n        mine = true\n    }\n}\nif mine { val p = xs.copy() }",
     "defer unlock": "val g = GATE.lock()\nval xs = [Cp(1)]\ndefer show(xs.copy())",
+    "after copy": "val c = Safe(1)\nval d = c\nGATE.lock().set(i)",
+    "after copy own": "GATE.lock().set(1)\nval c = [Cond(i + 1)]\nval d = c.copy()\nif i == 3 { bump() }",
+    "second copy": "GATE.lock().set(1)\nval c = [Third(i)]\nval d = c.copy()\nval e = d.copy()\nval f = e.copy()",
+    "second copy once": "GATE.lock().set(1)\nval c = [Third(0)]\nval d = c.copy()\nval e = d.copy()\nval f = d.copy()",
+    "outer": "GATE.lock().set(1)\nval w = [Over(i)]\nval p = w.copy()",
+    "outer late": "GATE.lock().set(1)\nval w = [Over(0)]\nif i == 0 { val p = w.copy() }",
+    "key equal": "GATE.lock().set(1)\nvar m: Set[Kn] = Set()\nm.add(Kn(i + 1))\nm.add(Kn(1 + i))\nif m.len() == 2 { bump() }",
+    "key held": "val g = GATE.lock()\nvar m: Map[Kc, Int] = Map()\nm.put(Kc(1), 1)\nval p = m.copy()",
+    "count values": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nif m.values()[0].n == 0 { bump() }",
+    "count each": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nfor (k, v) in m { if v.n == 0 { bump() } }",
+    "count copy": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nval p = m.copy()\nif p.get(1).n == 1 { bump() }",
 }
 
 RACES = {
@@ -517,14 +587,21 @@ RACES = {
     "claim same": "if i < 2 {\n    val o = [Cp(1)]\n    val q = NEXT.lock().get()\n    val p = o.copy()\n}",
     "deep": "GATE.lock().set(1)\nvar b = Bunch()\nb.xs.push(Cp(1))\nval p = b.xs.copy()",
     "defer": "GATE.lock().set(1)\nval xs = [Cp(1)]\ndefer show(xs.copy())",
+    "after copy": "GATE.lock().set(1)\nval c = Safe(1)\nval d = c\nbump()",
+    "after copy two": "GATE.lock().set(1)\nval c = Cond(i)\nval d = c\nval e = Cond(i - 1)\nval f = e",
+    "second copy": "GATE.lock().set(1)\nval c = Third(i / 2)\nval d = c\nval e = d\nval f = e",
+    "outer": "GATE.lock().set(1)\nval w = Over(i / 2)\nval p = w",
+    "key two": "GATE.lock().set(1)\nvar m: Set[Kn] = Set()\nm.add(Kn(i + 1))\nm.add(Kn(2 + i))\nif m.len() == 2 { bump() }",
+    "key left": "GATE.lock().set(1)\nvar m: Map[Kc, Int] = Map()\nm.put(Kc(1), 1)\nm.remove(Kc(2))\nval p = m.copy()",
+    "try ok": "GATE.lock().set(1)\nval r = tried(i / 2 + 1)\nmatch r {\n    Result.Ok(k) -> { bump() }\n    Result.Err(e) -> { }\n}",
+    "try copy": "GATE.lock().set(1)\nval r = tried(1)",
+    "closure": "GATE.lock().set(1)\nvar c = Cond(1)\nval f = func() { c = Cond(i / 2) }\nf()\nval d = c",
+    "count each": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nfor (k, v) in m { if v.n == 1 { bump() } }",
+    "count copy": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nval p = m.copy()\nif p.get(1).n == 2 { bump() }",
 }
 
 SAME = ("fret", "lret field", "lret elem", "gret", "gret2", "gbl name", "gbl elem", "gbl copy", "gbl for", "elem temp call")
-# An object as the key of a map or in a set is not told from another one, and
-# `get` of a list with no name and a field behind a handle with none are not
-# followed.
-LEFT = ("get temp", "frc copy", "frc name", "fshared copy", "key keys", "key copy", "key for", "set add twice",
-        "set for", "set copy")
+LEFT = ()
 
 COUNTED = "var made = 0\nfunc ev(n: Int) { made += 1 }\n"
 PAGED = """object Page {

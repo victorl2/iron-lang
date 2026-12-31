@@ -3854,7 +3854,8 @@ pass only adds findings, and what it does not follow it leaves:
   was assumed decides whether it happens and not which object it is: a search
   down a chain of unknown length says nothing.
 - A copy has the numbers and handles of the moment it was made, with the
-  objects in it. A field that a `copy` block assigns is unknown in it.
+  objects in it, and what its `copy` blocks changed. Where only blocks that
+  change their own object may run, a field that one assigns is unknown in it.
 - A loop whose number of turns nothing says counts as having enough of them,
   and the message says so. For at most four turns `i % 4` is `i`.
 - 4000 nodes for a turn and 60000 for a loop, then it stops. The findings are
@@ -3913,8 +3914,9 @@ that is not followed is not seen, so these are followed too:
 - *Which blocks count* is said by `reaches_out`: one that writes a global,
   through a handle, or uses a lock, an atomic or a channel, itself or through
   the functions it calls and the values it ends. The others end what is their
-  own. A `copy` block that reaches out runs where the copy is made, and the turn
-  is left there: see "What a copy does" below.
+  own. A `copy` block that reaches out runs where the copy is made: see "What a
+  copy does" below. Where a value has only such a block, nobody sees it end
+  (`ends_out`), and the turn goes on past the end.
 - *A round that changes nothing* is counted and not run again (`trace_round`),
   and so is the rest of a long loop that only puts one value into a list or a
   channel (`fills`, after 64 rounds).
@@ -3969,40 +3971,55 @@ does. The order below was measured on compiled programs, and
   `turn_rounds_fuzz.py` writes rounds that leave something for the next one, and
   runs them to see which came first.
 
-**What a copy does (#4044).** The type of a list, an optional or an enum does
+**What a copy does (#4044, #4049).** The type of a list, an optional or an enum does
 not say whether a value has the part with a `copy` block. The turn has the
 value, so it does (`copy_made`). Where a copy is made, the blocks of the parts
 that are there run on the new value: the fields of an object before its own
 block, elements from the first one on, those of a list of an interface by their
-type, the values of a map in any order. The first block that does something is
-the last thing that is followed, since how often the compiler copies is not
-told: that it ran once is sure. What is copied, and when, was measured on
-compiled programs, and `turn_copy_value_matrix.py` counts it again:
+type, the keys and the values of a map in any order. The new value then has what
+its blocks left in it, and who keeps it gets that one (`made_of`, `made_by`), so
+a block that writes only from the second copy on, or that reads what the block of
+a field changed, is followed. For this the pass must copy as often as the
+compiled program does. That was measured, not read: `turn_copy_order_matrix.py`
+gives each value a count of its copies and holds the pages that each spelling
+writes against the ones that the pass follows, and `turn_copy_fuzz.py` does it
+for random turns. A change of what the compiler copies fails there. What is
+copied, and when:
 
 - a name, a part of a value or an element that is bound, assigned, put into
   something or returned, in its turn among the other operands;
 - `copy()`, a slice, what `filter` keeps, `get`, `find` and `get_or` of a map
   (whatever is done with the result), and `get` of a list only where something
   keeps the element;
-- what an arm of a `match` binds, used or not, the value in `for (k, v) in m`,
-  the parts of a named tuple, what a lock gives with `get()`, and a `val` that a
-  lambda or a task captures.
+- what an arm of a `match` binds, used or not, the key and the value in
+  `for (k, v) in m`, the parts of a named tuple, what a lock gives with `get()`,
+  and a `val` that a lambda or a task captures. When a block changed that copy,
+  the lambda has it under the name (`captured_own`);
+- the payload that `try` takes out of a result with a name, a field behind a
+  handle that has none, and an element of a list that has none. A field of an
+  object with no name, and the payload of a result with none, are moved out.
 
 An argument, the receiver of a method, the variable of a loop over a list and
 what is moved are not copied (`lent_copy`): the turn goes on with them. A list
 that a lambda or a task captures is borrowed, a payload that an arm views
 (`iron_type_pattern_views_payload`: a list, an interface value) stays in the
 subject, and a map lends its values of an interface
-(`iron_type_map_value_lends`). Not followed: objects as the keys of a map or in
-a set, `get` of a list and a field behind a handle that have no name (`LEFT` in
-the matrix), and what `try` gave.
+(`iron_type_map_value_lends`).
+
+An object that is a key of a map or a set of the turn is found as the program
+finds it, by its own `equals` and `hash` (`entry_of`). The keys lie in an object
+of their own (`Obj.keys`), under the names of their entries. When the answer of
+one of the two is not known, or `hash` tells apart what `equals` does not, the
+turn is left. So it is at such a key in `main` and in a map that others have.
 
 A compound assignment ends what its index was read out of with the block: the
-turn is left there. It is left too at a `copy` block of an unnamed value, a
-`match` on an interface value in a list or an object, a `try` after an argument
-that was read out of an unnamed value, at an unnamed list that is lent to a
-view (#2705), at a `nocopy` element read out of one (#2543), and at a lambda
-with two captured values that have a block.
+turn is left there. It is left too at a `match` with a `copy` block on an
+interface value that is no name, at a field of an element of a list in a value
+with no name (`LEFT` in `turn_copy_order_matrix.py`), and, where a `drop` block
+can be seen, at a `try`, after an argument that was read out of an unnamed
+value, at an unnamed list that is lent to a view (#2705), at a `nocopy` element
+read out of one (#2543), and at a lambda with two captured values that have a
+block.
 
 *Numbers with a point* (`Val.real`, #3901) are compared as the program does it:
 `index_of`, `contains`, `starts_with`, `ends_with` and `equals` of a view look
