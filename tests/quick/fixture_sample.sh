@@ -99,6 +99,18 @@ for bad in 0 x 4x -1; do
     fi
 done
 
+# Sample the manual's expression grammar too (#2174). An Iron program
+# can compile and run even when the published grammar rejects it.
+# Include try in a match arm and try as the subject of a value match.
+integration="${SRC}/tests/integration"
+python3 "${SRC}/scripts/grammar_check.py" --manual "${SRC}/docs/language_definition.md" \
+    "${integration}/v4/try/try_basic.iron" \
+    "${integration}/v4/try/try_forms.iron" \
+    "${integration}/v4/try/try_positions.iron" \
+    "${integration}/v4/try/try_in_match_value.iron" \
+    "${integration}/match_value/accept/positions.iron" \
+    "${integration}/match_value/accept/subjects.iron"
+
 # The same again with an awk that reads no further than the line it exits
 # on, where the awk at hand reads its whole input first (mawk does, and so
 # hid the early exit of #1792 everywhere but on the hosted runner).
