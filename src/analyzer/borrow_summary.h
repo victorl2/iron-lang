@@ -238,6 +238,40 @@ typedef struct Iron_BorrowTake {
     bool             awaited;      /* by `await`; else moved out by `take()` */
 } Iron_BorrowTake;
 
+/* Where a pointer the function makes leads, when it is into the value a place
+ * of interface type holds (#2278): the place, named from what the caller
+ * gave (`self`, a parameter) or from a global. The pointer ends where the
+ * place takes another value, which `to_result` does not say: it speaks of
+ * the storage of the parameter, which lives on. */
+#define IRON_BORROW_INTO_STEPS 6
+typedef struct Iron_BorrowInto {
+    int              to;       /* the slot it is left in, or -1: it is (in) the result */
+    /* The first field on the way from that slot to where it is left; NULL:
+     * the slot itself, or not known. */
+    const char      *field;
+    int              slot;     /* the root of the place; -1: `global` */
+    const Iron_Node *global;
+    const char      *global_name;
+    int              depth;
+    const char      *steps[IRON_BORROW_INTO_STEPS];   /* a field; NULL: an element */
+    int              index[IRON_BORROW_INTO_STEPS];   /* the literal index of an element, or -1 */
+    /* types[i]: of the value step i is taken from; types[depth]: of the
+     * place. NULL: not known. */
+    const struct Iron_Type *types[IRON_BORROW_INTO_STEPS + 1];
+} Iron_BorrowInto;
+
+/* What a function does with one field of an object it is given (`self`, or
+ * a parameter of object type) that can hold a pointer (borrow_fields.c). Of
+ * an object that also holds an interface value only:
+ * Iron_BorrowSummary.own_fields_known. */
+typedef struct {
+    int         slot;    /* of the object */
+    const char *name;
+    bool        reads;   /* it may read what the field held when it was called */
+    bool        late;    /* and may do so after it changed something of the object */
+    bool        sets;    /* the field has another value whenever it returns */
+} Iron_BorrowOwnField;
+
 typedef struct Iron_BorrowSummary {
     Iron_TaskFact *task_facts;
     int task_fact_count;
@@ -250,6 +284,17 @@ typedef struct Iron_BorrowSummary {
     int                      param_count;
     bool                     has_self;
     bool                     has_result;
+    /* In the hint syntax `into(self.a>result)`, `into(self.a>b)`,
+     * `into(self.a>self.p)`, `into(global g.a>result)`. */
+    const Iron_BorrowInto   *into;
+    int                      into_count;
+    /* `reads(self.p)`, `reads-late(self.p)`, `sets(self.p)`, and
+     * `reads(self)` with no field when there is none. Not joined into an
+     * interface signature. Nothing is said of a slot whose bit is not in
+     * `own_fields_known`: any field of it may be read. */
+    uint64_t                 own_fields_known;
+    const Iron_BorrowOwnField *own_fields;
+    int                      own_field_count;
     /* Element types of the shared lists (reached through an `rc` handle or
      * a global) it may structurally change, as written, sorted. */
     const char             **shared_types;
@@ -366,6 +411,16 @@ typedef struct Iron_BorrowSummary {
      * unverified and is not cached (Iron_BorrowFunc.incomplete). */
     bool                     incomplete;
 } Iron_BorrowSummary;
+
+/* Adds one such pointer. True when it was not there. */
+bool iron_borrow_summary_add_into(Iron_BorrowSummary *s, const Iron_BorrowInto *into, Iron_Arena *arena);
+
+/* The place as it is written: `self.a[0]`, `global g.a`. False when it does
+ * not fit in `size`. */
+bool iron_borrow_into_place(const Iron_BorrowSummary *s, const Iron_BorrowInto *in, char *out, size_t size);
+
+/* Adds what is said of a field to what is known of it. True when it grew. */
+bool iron_borrow_summary_own_field(Iron_BorrowSummary *s, const Iron_BorrowOwnField *f, Iron_Arena *arena);
 
 /* The summaries of one program. */
 typedef struct Iron_BorrowSummaries Iron_BorrowSummaries;
@@ -741,5 +796,11 @@ bool iron_borrow_task_awaited(Iron_Node *root, const Iron_Node *spawn, const Iro
                               const _Atomic bool *cancel_flag);
 void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *table,
                                  Iron_Arena *arena, const _Atomic bool *cancel_flag);
+
+/* ── The pointers an object keeps (borrow_fields.c) ─────────────────────── */
+
+/* Reads the body of a function. True when its summary grew. */
+bool iron_borrow_own_fields_infer(const Iron_Node *decl, Iron_Program *program, const Iron_BorrowSummaries *table,
+                                  Iron_BorrowSummary *own, Iron_Arena *arena);
 
 #endif /* IRON_BORROW_SUMMARY_H */

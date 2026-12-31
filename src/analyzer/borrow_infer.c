@@ -415,6 +415,9 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         iron_borrow_summaries_set_caller(table, x.nodes[at].decl);
         bool changed = !x.nodes[at].symbolic && iron_borrow_loans_infer(x.nodes[at].decl, program, table, arena, &scratch,
                                                cancel_flag);
+        if (!x.nodes[at].symbolic)
+            changed |= iron_borrow_own_fields_infer(x.nodes[at].decl, program, table,
+                                                    iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
         if (handles && !x.nodes[at].symbolic)
             changed |= iron_borrow_handles_infer(x.nodes[at].decl, table,
                                                  iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
