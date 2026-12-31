@@ -1,0 +1,9 @@
+func same[T](a: T, b: T) -> Bool { return a == b }
+func main() {
+    val a = ((1, "x"), 2)
+    val b = ((1, "x"), 2)
+    println("{a == b}")
+    if a != ((1, "y"), 2) {
+        println("{same(a, b)} {same(a, ((1, "x"), 3))}")
+    }
+}

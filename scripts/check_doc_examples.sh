@@ -43,8 +43,8 @@ done
 # (building each one links raylib; the guide's programs above are built).
 python3 scripts/check_raylib_reference.py --blocks "${IRON_BIN}" --full | tail -1
 
-# The sample files the site shows that are not in a Markdown file.
-for sample in docs/site/content/samples/*.iron; do
+# The samples and examples the site shows that are not in a Markdown file.
+for sample in docs/site/content/samples/*.iron docs/examples/*.iron; do
     [ -f "${sample}" ] || continue
     out="$(mktemp -d -t iron-sample-XXXXXX)"
     if ! (cd "${out}" && "${IRON_BIN}" build "${ROOT}/${sample}" -o "${out}/sample") > "${out}/log" 2>&1; then

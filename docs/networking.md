@@ -1018,6 +1018,13 @@ not asked; with `false` a frame was cut and the connection has failed.
 frame and does not wait for the peer's.
 <!-- /unreleased -->
 
+<!-- unreleased -->
+Pass port 0 to `Net.tcp_listen` or `Net.udp_bind` to let the system choose
+a free port. Read the assigned port with `TcpListener.port(listener)` or
+`UdpSocket.port(socket)` while the socket is still bound. Both return
+`Result[Int, NetError]`. A closed socket gives `NetError.Closed`.
+<!-- /unreleased -->
+
 ## UDP
 
 Bind datagram sockets, send to typed IPv4 or IPv6 addresses, and receive a
