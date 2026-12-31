@@ -1,7 +1,7 @@
 """A console control event ends the sleep of the main thread, and a program
 has time to drain when its console closes (#2224). Windows only.
 
-The three programs of tests/integration/time_failure are built in debug and
+The four programs of tests/integration/time_failure are built in debug and
 with --release, and each is run in a console of its own (console_host.c, a
 pseudoconsole) that is sent Ctrl+C, Ctrl+Break, or is closed:
 
@@ -11,9 +11,12 @@ pseudoconsole) that is sent Ctrl+C, Ctrl+Break, or is closed:
   sleep_signal_task  the same while a task polls in short steps
   signal_awake       the event arrives while the main thread is awake: it
                      is recorded and the sleep after it is whole
+  signal_unread      the same, but the program has not read the signal
+                     when it sleeps: that sleep of an hour ends, and the
+                     one after it is whole (#2531)
 
 The event is sent when the program has printed "ready" and (but for
-signal_awake) its main thread is in its sleep, as the system reports the
+signal_*) its main thread is in its sleep, as the system reports the
 thread. Each program must end by itself with status 0 and the output of its
 .expected file (with the signal of the event). For a closed console that
 shows the handler does not return: Windows ends a process as soon as its
@@ -50,7 +53,7 @@ def main():
         host = work / "console_host.exe"
         subprocess.run([str(tc / "clang.exe"), "-O1", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                         str(HERE / "console_host.c"), "-o", str(host), "-lntdll"], check=True, cwd=work)
-        for name in ("sleep_signal", "sleep_signal_task", "signal_awake"):
+        for name in ("sleep_signal", "sleep_signal_task", "signal_awake", "signal_unread"):
             expected = (PROGRAMS / f"{name}.expected").read_text(encoding="utf-8")
             for build in ("debug", "release"):
                 exe = work / f"i2224_{name}_{build}.exe"
@@ -62,7 +65,7 @@ def main():
                     out, err, result = (work / f"{name}.{build}.{event}.{kind}"
                                         for kind in ("out", "err", "result"))
                     try:
-                        state = "awake" if name == "signal_awake" else "asleep"
+                        state = "awake" if name.startswith("signal_") else "asleep"
                         subprocess.run([str(host), event, state, str(exe), str(out), str(err), str(result)],
                                        cwd=work, timeout=HANG_SECONDS, stdin=subprocess.DEVNULL)
                     except subprocess.TimeoutExpired:
@@ -84,10 +87,10 @@ def main():
                         failures.append(f"{case}: wrote to standard error\n{wrote}")
     for failure in failures:
         print(f"FAIL: {failure}")
-    if failures or runs != 18:
-        print(f"sleep_signal: {len(failures)} failures in {runs} of 18 runs")
+    if failures or runs != 24:
+        print(f"sleep_signal: {len(failures)} failures in {runs} of 24 runs")
         return 1
-    print("sleep_signal OK (18 runs: Ctrl+C, Ctrl+Break and a closed console end the sleep of the "
+    print("sleep_signal OK (24 runs: Ctrl+C, Ctrl+Break and a closed console end the sleep of the "
           "main thread, and the program drains)")
     return 0
 

@@ -1,0 +1,11 @@
+-- A `drop` block is run where the value ends and has no name to call it
+-- by: `a.drop()` found the block and ran it a second time (#3323).
+object A {
+    val id: Int
+    drop { println("end {self.id}") }
+}
+
+func main() {
+    val a = A(1)
+    a.drop()
+}

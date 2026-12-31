@@ -1,0 +1,11 @@
+object P {
+    val id: Int
+}
+func main() {
+    val a = P(1)
+    val p: *P = a
+    println("{(p, 1) == (p, 1)}")
+    val b = P(1)
+    val q: *P = b
+    println("{(p, 1) == (q, 1)} {(p, 1) != (q, 1)}")
+}

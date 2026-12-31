@@ -63,9 +63,11 @@
  * iron_ml_manual_seed a status, takes a failure a callback reported
  * whatever the callback returned, and refuses an undefined loss before
  * the step (#1926). 27 saves an LBFGS that has stepped (#2829): a
- * program built for it must not get a bridge that refuses that save. 28 is
- * taken by the branch of #3245. 29 adds TorchScript modules and their
- * values (#2815). 30 adds files torch.save wrote (#2815). */
+ * program built for it must not get a bridge that refuses that save.
+ * 28 refuses a second group of an LBFGS (#3245): a program built for it
+ * must not get a bridge that takes the group and then fails every step.
+ * 29 adds TorchScript modules and their values (#2815). 30 adds files
+ * torch.save wrote (#2815). */
 
 #include <stdint.h>
 

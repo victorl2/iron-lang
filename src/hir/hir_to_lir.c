@@ -422,6 +422,8 @@ typedef struct IronLIR_DropEntry_s {
 /* The end of the arena a `heap(in: EXPR)` of this scope holds (#3168);
  * alloca_id is its slot, NULL while the expression has not run. */
 #define DROP_ENTRY_ARENA_HELD (-11)
+/* The end of the walk of a loop over a map (#4081). */
+#define DROP_ENTRY_TABLE_UNWALK (-12)
 /* The round_glue of the same pin when a `for` variable is kept for the
  * round: `$hold_unpin` with call.pin_grows. */
 #define ROUND_GLUE_UNPIN_GROWS "$hold_unpin+grows"
@@ -5999,6 +6001,11 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
             intr_call(ctx, "iron_list_iter_unpin", NULL, &entry->alloca_id, 1, NULL, false, span);
         return;
     }
+    if (entry->scope_leave == DROP_ENTRY_TABLE_UNWALK) {
+        if (ctx->current_block && !block_is_terminated(ctx->current_block))
+            intr_call(ctx, "iron_table_unwalk", NULL, &entry->alloca_id, 1, NULL, false, span);
+        return;
+    }
     if (entry->scope_leave == DROP_ENTRY_ARENA_HELD) {
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
         release_held_arena(ctx, entry->alloca_id, entry->object_type, span);
@@ -7568,6 +7575,15 @@ static void pin_map_get(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr, IronLIR_ValueId
     } else {
         register_statement_temp(ctx, NULL, token, span);
     }
+}
+
+/* The walk of a `for` loop over a map (#4081) ends when the block that holds
+ * the loop is left. */
+static void walk_until_left(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId walk) {
+    IronLIR_DropEntry entry = {0};
+    entry.alloca_id = walk;
+    entry.scope_leave = DROP_ENTRY_TABLE_UNWALK;
+    arrput(ctx->drop_stacks[ctx->defer_depth - 1], entry);
 }
 
 static IronLIR_ValueId intr_tuple(HIR_to_LIR_Ctx *ctx, Iron_Type *type,
@@ -10259,6 +10275,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             const char *m = expr->method_call.method;
             /* A map lends values holding an interface or nocopy part. */
             const char *tm = strcmp(m, "copy") == 0 ? "clone"
+                           : expr->method_call.by_walk ? (iron_hir_map_get_lends(expr) ? "walk_lend" : "walk_get")
                            : iron_hir_map_get_lends(expr) ? "lend"
                                : strcmp(m, "find") == 0 ? "lookup" : m;
             size_t nl = strlen(tm) + 8;
@@ -10295,6 +10312,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             for (int i = 0; i < expr->method_call.arg_count; i++) {
                 IronHIR_Expr *ae = expr->method_call.args[i];
                 IronLIR_ValueId av = lower_expr(ctx, ae);
+                if (expr->method_call.by_walk) {
+                    /* (the walk of the loop, which is no key) */
+                    arrput(cargs, av);
+                    continue;
+                }
                 if (hash_method_lends_arg(m, i)) {
                     /* The key of a lookup is lent while a later argument
                      * runs (the default of `get_or`, #1522). */
@@ -10330,6 +10352,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                                  cref->id, cargs, cargc, type, span);
             ccall->call.self_by_addr = false;   /* the rc handle is the table pointer */
             pin_map_get(ctx, expr, self_val, ccall->id, htemps, false, span);
+            if (strcmp(tm, "walk") == 0) walk_until_left(ctx, ccall->id);
             release_owned_temps(ctx, &htemps, span);
             arrfree(cargs);
             return ccall->id;
@@ -10376,6 +10399,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * per-type table function once the emitter knows the C names
                  * (emit_resolve_hash_calls). copy() is the table's clone. */
                 const char *tm = strcmp(m, "copy") == 0 ? "clone"
+                               : expr->method_call.by_walk ? (iron_hir_map_get_lends(expr) ? "walk_lend" : "walk_get")
                                : iron_hir_map_get_lends(expr) ? "lend"
                                : strcmp(m, "find") == 0 ? "lookup" : m;
                 size_t nl = strlen(tm) + 8;
@@ -10460,6 +10484,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                      * temporary key is dropped after the call. */
                     /* A value handed to `g.set(v)` or `ch.send(v)` is owned by
                      * the lock or the channel from then on, likewise. */
+                    if (expr->method_call.by_walk) {
+                        arrput(cargs, av);
+                        continue;
+                    }
                     bool lends = is_hash && hash_method_lends_arg(m, i);
                     bool takes = (is_hash && !lends) ||
                                  (res_elem && (strcmp(m, "set") == 0 || iron_channel_sends(m)));
@@ -10508,6 +10536,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * address already */
                 ccall->call.self_by_addr = !res_through_handle;
                 if (is_hash) pin_map_get(ctx, expr, self_val, ccall->id, htemps, true, span);
+                if (strcmp(fname, "__hash.walk") == 0) walk_until_left(ctx, ccall->id);
                 release_owned_temps(ctx, &htemps, span);
                 arrfree(cargs);
                 return ccall->id;
@@ -12588,6 +12617,8 @@ static int try_names(IronHIR_Expr *e, IronHIR_VarId vid, int depth) {
     return n > 2 ? 2 : n;
 }
 
+static IronHIR_Expr *view_source_handle(IronHIR_Expr *e);
+
 /* `e` runs no code and is read where it is used, after the `try`s to its
  * right. Program order (manual 7.5.1) holds when it reads the same value
  * there: a literal, a binding that nothing but a statement naming it can
@@ -12626,6 +12657,23 @@ static bool try_stable(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth) {
 
 static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
                              bool as_place, bool call_part);
+
+/* The place `e` of a receiver, an indexed list or the object of a field
+ * read is read when the operation runs, after the tried call. The `shared`
+ * handle it is reached through is read before it, where it is written: a
+ * tried call that gives `g` another object left `g.plus(try may(k))` with
+ * the new one (#2063). The handle waits, retained until the statement ends
+ * as any operand in use is (#1522). */
+static void try_hold_place_handle(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    IronHIR_Expr *h = view_source_handle(e);
+    if (!h || !iron_hir_expr_is_place(h) || try_stable(ctx, h, 0)) return;
+    IronLIR_ValueId v = lower_expr(ctx, h);
+    if (v == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block)) return;
+    emit_rc_retain_for_type(ctx, h->type, v, h->span);
+    register_statement_temp(ctx, h->type, v, h->span);
+    try_wait(ctx, h, v, h->type, false, true, h->span);
+}
 
 static void try_walk(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole) {
     try_walk_operand(ctx, e, whole, false, false);
@@ -12681,6 +12729,8 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
                 /* A string, a list or an object that could change before
                  * it is read: refused rather than read out of order. */
                 try_order_error(ctx, e->span);
+            } else {
+                try_hold_place_handle(ctx, e);
             }
             return;
         }
