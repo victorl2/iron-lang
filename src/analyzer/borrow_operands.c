@@ -2152,6 +2152,9 @@ bool iron_borrow_stub_states_calls(const Iron_Node *callee) {
 
 /* ── Where a block may run ───────────────────────────────────────────────── */
 
+/* What the map of a caller says of an expression. */
+enum { BLOCK_READ = 1, BLOCK_COPIED = 2 };
+
 /* A value that is only looked into runs no block: the object of a field
  * read or write (`r.k`, `r.k = 1`), of an index (`rs[0]`), the receiver of
  * a method that has a body (`r.get()`, which takes it by reference), a
@@ -2170,11 +2173,92 @@ static void mark_read_in_place(const Iron_Node *e, Iron_BlockReads **set) {
         e = ((const Iron_UnaryExpr *)e)->operand;
     if (e && (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_FIELD_ACCESS ||
               e->kind == IRON_NODE_INDEX))
-        hmput(*set, e, 1);
+        hmput(*set, e, BLOCK_READ);
+}
+
+static bool only_lent(const Iron_Type *t);
+
+/* A name, an element, or a field of one: what stays where it is. A field of
+ * a new object is moved out of it (`P(x).a`). */
+static bool is_place(const Iron_Node *e) {
+    while (e && e->kind == IRON_NODE_FIELD_ACCESS) e = ((const Iron_FieldAccess *)e)->object;
+    return e && (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_INDEX);
+}
+
+/* `e` is kept by what it is written in: a name and a part of a value are
+ * copied there, and any other value is moved. One that holds an interface
+ * value or a `nocopy` part is never copied by its name. */
+static void mark_copied(const Iron_Node *e, Iron_BlockReads **set) {
+    if (!is_place(e)) return;
+    const Iron_Type *t = ((const Iron_ExprNode *)e)->resolved_type;
+    if (iron_borrow_copy_block_in(t) && !only_lent(t)) hmput(*set, e, BLOCK_COPIED);
+}
+
+/* The values that `n` keeps. */
+static void mark_kept(const Iron_Node *n, Iron_BlockReads **set) {
+    Iron_Node **kept = NULL;
+    int count = 0;
+    switch ((int)n->kind) {
+        case IRON_NODE_VAL_DECL: mark_copied(((const Iron_ValDecl *)n)->init, set); return;
+        case IRON_NODE_VAR_DECL: mark_copied(((const Iron_VarDecl *)n)->init, set); return;
+        case IRON_NODE_ASSIGN:
+            if (((const Iron_AssignStmt *)n)->op == IRON_TOK_ASSIGN)
+                mark_copied(((const Iron_AssignStmt *)n)->value, set);
+            return;
+        case IRON_NODE_ARRAY_LIT:
+            kept = ((const Iron_ArrayLit *)n)->elements;
+            count = ((const Iron_ArrayLit *)n)->element_count;
+            break;
+        case IRON_NODE_ENUM_CONSTRUCT:
+            kept = ((const Iron_EnumConstruct *)n)->args;
+            count = ((const Iron_EnumConstruct *)n)->arg_count;
+            break;
+        case IRON_NODE_CONSTRUCT:
+            /* (One with an `init` lends it what it is given, which
+             * mark_read_in_place says.) */
+            kept = ((const Iron_ConstructExpr *)n)->args;
+            count = ((const Iron_ConstructExpr *)n)->arg_count;
+            break;
+        case IRON_NODE_CALL: {
+            /* `P(a, b)`: an object by its fields, or with an `init`. */
+            const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+            const Iron_Symbol *sym = ce->callee && ce->callee->kind == IRON_NODE_IDENT
+                                         ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
+            if (!sym || sym->sym_kind != IRON_SYM_TYPE) return;
+            kept = ce->args;
+            count = ce->arg_count;
+            break;
+        }
+        case IRON_NODE_RETURN: {
+            /* What the caller lent, `self` too, is copied; a local is moved. */
+            const Iron_Node *e = ((const Iron_ReturnStmt *)n)->value;
+            const Iron_Node *root = e;
+            while (root && root->kind == IRON_NODE_FIELD_ACCESS) root = ((const Iron_FieldAccess *)root)->object;
+            const Iron_Symbol *sym = root && root->kind == IRON_NODE_IDENT
+                                         ? ((const Iron_Ident *)root)->resolved_sym : NULL;
+            if (sym && sym->sym_kind == IRON_SYM_PARAM) mark_copied(e, set);
+            return;
+        }
+        case IRON_NODE_METHOD_CALL: {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+            const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+            if (!t || !mc->method) return;
+            bool list = t->kind == IRON_TYPE_ARRAY &&
+                        (strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0);
+            bool map = t->kind == IRON_TYPE_OBJECT && t->object.elem2 && strcmp(mc->method, "put") == 0;
+            if (!list && !map) return;
+            kept = mc->args;
+            count = mc->arg_count;
+            break;
+        }
+        default: return;
+    }
+    for (int i = 0; i < count; i++) mark_copied(kept[i], set);
 }
 
 void iron_borrow_blocks_note(const Iron_BorrowSummaries *table, const Iron_Node *n,
                              Iron_BlockReads **set) {
+    if (g_blocks) mark_kept(n, set);
     if (n->kind == IRON_NODE_FIELD_ACCESS) {
         mark_read_in_place(((const Iron_FieldAccess *)n)->object, set);
         return;
@@ -2220,7 +2304,10 @@ void iron_borrow_blocks_note(const Iron_BorrowSummaries *table, const Iron_Node 
 static bool may_run_blocks(const Iron_Node *n, Iron_BlockReads *read_in_place) {
     if (!is_expression(n)) return false;
     /* stb_ds allocates on a lookup in an empty map; the set is the caller's. */
-    if (read_in_place && hmgeti(read_in_place, n) >= 0) return false;
+    if (read_in_place) {
+        ptrdiff_t at = hmgeti(read_in_place, n);
+        if (at >= 0 && read_in_place[at].value == BLOCK_READ) return false;
+    }
     if (n->kind == IRON_NODE_IDENT) {
         const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
         if (sym && (sym->sym_kind == IRON_SYM_FUNCTION || sym->sym_kind == IRON_SYM_TYPE))
@@ -2337,6 +2424,106 @@ void iron_borrow_shown_blocks_at(const Iron_Node *n, Iron_BlockReads *read_in_pl
     if (!may_run_blocks(n, read_in_place)) return;
     const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
     if (arrlen(blocks_of(t))) collect_blocks(t, BLOCKS_IMPLEMENTORS, out, NULL);
+}
+
+static bool always_holds(const Iron_Type *t, const Iron_Node *block, int depth);
+
+static bool object_always_holds(const Iron_ObjectDecl *od, const Iron_Node *block, int depth) {
+    if (!od || !od->name) return false;
+    ptrdiff_t at = shgeti(g_blocks, od->name);
+    for (int i = 0; at >= 0 && i < (int)arrlen(g_blocks[at].value); i++)
+        if (g_blocks[at].value[i] == block) return true;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+        if (!fd || fd->kind != IRON_NODE_FIELD) continue;
+        if (always_holds(fd->resolved_type ? fd->resolved_type : fd->field_type_cached, block, depth + 1))
+            return true;
+    }
+    return false;
+}
+
+/* The same for the objects that implement the interface `name`: all of
+ * them, and none that is not in view. */
+static bool implementors_always_hold(const char *name, const Iron_Node *block, int depth) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    if (!name || !program || !iron_borrow_whole_program(program)) return false;
+    int total = program->decl_count + program->prelude_decl_count;
+    bool any = false;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (d && is_stub_blocks(d)) return false;
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        bool one = false;
+        for (int k = 0; !one && od->implements_names && k < od->implements_count; k++)
+            one = od->implements_names[k] && strcmp(od->implements_names[k], name) == 0;
+        if (!one) continue;
+        if (!object_always_holds(od, block, depth)) return false;
+        any = true;
+    }
+    return any;
+}
+
+/* Does every value of type `t` hold one, by value, whose block is `block`?
+ * Not what may be absent: an element of a list or a map, an optional, the
+ * payload of a variant, one implementor of several. */
+static bool always_holds(const Iron_Type *t, const Iron_Node *block, int depth) {
+    if (!t || depth > 32) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (always_holds(t->tuple.elem_types[i], block, depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ARRAY:
+            return t->array.size > 0 && always_holds(t->array.elem, block, depth + 1);
+        case IRON_TYPE_OBJECT: return object_always_holds(t->object.decl, block, depth);
+        case IRON_TYPE_INTERFACE:
+            return t->interface.decl && implementors_always_hold(t->interface.decl->name, block, depth);
+        default: return false;
+    }
+}
+
+/* The call of a method of a list, a map or a set that gives a copy of what
+ * is in it: of all, or of one element if there is one. */
+static bool copies_elements(const Iron_MethodCallExpr *mc) {
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    if (!t || !mc->method) return false;
+    if (t->kind != IRON_TYPE_ARRAY && !(t->kind == IRON_TYPE_OBJECT && t->object.elem2)) return false;
+    return (strcmp(mc->method, "copy") == 0 && is_place(mc->object)) || strcmp(mc->method, "get") == 0;
+}
+
+Iron_CopyTime iron_borrow_copy_time(const Iron_Node *n, const Iron_BlockReads *set,
+                                    const Iron_Node *block) {
+    if (block->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)block)->is_copy)
+        return IRON_COPY_NOT_SHOWN;
+    const Iron_CaptureEntry *caps;
+    int count;
+    if (n->kind != IRON_NODE_FOR && captures_of(n, &caps, &count)) {
+        /* (The turns of a loop are lent what they name.) */
+        Iron_CopyTime when = IRON_COPY_NOT_SHOWN;
+        for (int i = 0; i < count; i++) {
+            if (caps[i].is_borrowed || caps[i].is_mutable || only_lent(caps[i].type) ||
+                !iron_borrow_copy_block_in(caps[i].type))
+                continue;
+            if (always_holds(caps[i].type, block, 0)) return IRON_COPY_HERE;
+            when = IRON_COPY_MAYBE_HERE;
+        }
+        return when;
+    }
+    if (!is_expression(n)) return IRON_COPY_NOT_SHOWN;
+    const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
+    if (!iron_borrow_copy_block_in(t)) return IRON_COPY_NOT_SHOWN;
+    if (n->kind == IRON_NODE_SLICE) return t->kind == IRON_TYPE_ARRAY ? IRON_COPY_MAYBE_HERE : IRON_COPY_NOT_SHOWN;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        if (copies_elements(mc)) return IRON_COPY_MAYBE_HERE;
+        if (!mc->is_builtin_copy || !is_place(mc->object)) return IRON_COPY_NOT_SHOWN;
+    } else {
+        Iron_BlockReads *marks = (Iron_BlockReads *)set;   /* (a lookup may store in the map) */
+        ptrdiff_t at = marks ? hmgeti(marks, n) : -1;
+        if (at < 0 || marks[at].value != BLOCK_COPIED) return IRON_COPY_NOT_SHOWN;
+    }
+    return always_holds(t, block, 0) ? IRON_COPY_HERE : IRON_COPY_MAYBE_HERE;
 }
 
 void iron_borrow_blocks_replaced(const Iron_Node *decl, const Iron_Node *n,

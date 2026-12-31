@@ -245,6 +245,15 @@ void iron_borrow_blocks_replaced(const Iron_Node *decl, const Iron_Node *n, cons
  * may hide: the blocks the types show, those of the implementors for an
  * interface value. */
 void iron_borrow_shown_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_Node ***out);
+/* Does the `copy` block `block`, one of those of iron_borrow_shown_blocks_at,
+ * run where `n` is written, as `n` is evaluated? _HERE: every time.
+ * _MAYBE_HERE: there, when the value has the part that runs it. _NOT_SHOWN:
+ * a `drop` block, or a value that the text does not show to be copied: a
+ * new one is moved, and a list of blocks has those of its type too. `set`
+ * is that of iron_borrow_blocks_note(). */
+typedef enum { IRON_COPY_NOT_SHOWN, IRON_COPY_MAYBE_HERE, IRON_COPY_HERE } Iron_CopyTime;
+Iron_CopyTime iron_borrow_copy_time(const Iron_Node *n, const Iron_BlockReads *set,
+                                    const Iron_Node *block);
 /* The `drop` blocks that run where something ends that no expression and
  * no assignment stands for (#3130), each a stb_ds array of the caller's in
  * which a block may be there twice. `owned`: those of what ends there for
