@@ -9991,10 +9991,15 @@ func main() {
 ACME 4
 ```
 
+A `Hasher` and a `JsonWriter` are written by their methods, whatever
+their fields say: share one under a lock.
+
 A `val` field of an interface type holds one of the types that implement
 the interface. When one of them has a `var` field, and the interface has a
 method that is neither `readonly` nor `pure`, or when one of them holds a
-handle to an object that can be written, so can the object with the field:
+handle to an object that can be written, so can the object with the field.
+A function value whose closure holds such a handle counts the same. Code
+that only reads the other fields of the object is let through; this is not:
 
 <!-- doctest-expect-error: E0379 -->
 ```iron

@@ -50,6 +50,7 @@ bool iron_thread_holds_pointer(const Iron_Type *t, Iron_ThreadPart *out);
 
 
 bool iron_sync_type(const Iron_Type *t);
+bool iron_thread_written_by_value(const Iron_Type *t);
 /* Is `inner` a lock, a channel, an atomic, an arena or a pool: what a
  * `shared` or `weak` handle may name on any thread (#1405)? */
 bool iron_sync_handle_target(const Iron_Type *inner);

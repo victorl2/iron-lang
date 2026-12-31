@@ -2326,6 +2326,17 @@ written. It is asked with types alone:
   its value stores; what the value reaches through a handle has other
   names, and still counts. The names in the table are part of
   `iron_thread_hidden_hash`, which the result cache keys on.
+  A closure cannot write its copy of a `val`, so only what it reaches
+  through a handle counts.
+- When such a value is all that can be written
+  (`iron_thread_written_by_value`), a function that only reads other fields
+  of the object (`m.names[0]`), in its tasks too, is let through
+  (`plainly_read`). A call given the handle, a copy of it or a use of the
+  field itself is not.
+- Some types of the standard library keep their state in C behind a number,
+  so no field shows it (`native_state`). `Hasher` and `JsonBuffer`
+  (`JsonWriter`) count as written. The rest do so only inside a list, a map
+  or a set, as before this change; alone they are #4177.
 
 `holds_handle` (borrow_loans.c) says whether the result of a call can carry
 off a handle the call was given. An enum with a payload, a map and a set

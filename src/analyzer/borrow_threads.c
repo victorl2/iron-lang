@@ -6101,6 +6101,8 @@ static bool already_e0369(const Ctx *c, const Iron_CaptureEntry *cap) {
     return false;
 }
 
+static bool plainly_read(Ctx *c, const Iron_Symbol *sym);
+
 static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *caps, int count) {
     char who[160], why[320], msg[640];
     bool waited = task->kind != IRON_NODE_SPAWN ||
@@ -6136,7 +6138,11 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
             const Iron_Node *other = NULL;
             bool handle = part.kind == IRON_THREAD_PART_RC || part.kind == IRON_THREAD_PART_WEAK;
             if (handle) {
-                other = shared_use(c, task, cap);
+                /* An object that is written only through an interface or a
+                 * function value it holds, which this function does not
+                 * touch: every use of the handle reads another field. */
+                if (!iron_thread_written_by_value(cap->type) || !plainly_read(c, cap->sym))
+                    other = shared_use(c, task, cap);
                 if (!other) bad = false;
             }
             if (bad || bad_capture) {
@@ -7538,6 +7544,50 @@ static bool type_hides(const Iron_Type *t, int depth) {
         default:
             return false;
     }
+}
+
+/* Is every use of the local `sym` in the function, in its tasks and closures
+ * too, a read of a place of the object that holds no handle and hides nothing
+ * (`m.name`, `m.prices[i]`)? Anything else, a copy of the handle, a call given
+ * it, a method called on the object, answers no. */
+static bool plainly_read_visit(Iron_Visitor *v, Iron_Node *n) {
+    OnlyRead *o = v->ctx;
+    if (o->bad) return false;
+    arrput(o->parents, (const Iron_Node *)n);
+    if (n->kind != IRON_NODE_IDENT || !((const Iron_Ident *)n)->resolved_sym ||
+        ((const Iron_Ident *)n)->resolved_sym->decl_node != o->param)
+        return true;
+    ptrdiff_t i = arrlen(o->parents) - 1;
+    const Iron_Node *child = n;
+    while (i > 0) {
+        const Iron_Node *up = o->parents[i - 1];
+        if (!(up->kind == IRON_NODE_FIELD_ACCESS && ((const Iron_FieldAccess *)up)->object == child) &&
+            !(up->kind == IRON_NODE_INDEX && ((const Iron_IndexExpr *)up)->object == child))
+            break;
+        child = up;
+        i--;
+    }
+    Confine k = { .c = o->c, .parents = o->parents };
+    o->bad = child == n || type_hides(((const Iron_ExprNode *)child)->resolved_type, 0) || !use_confined(&k) ||
+             handle_use_writes(o->c, o->parents);
+    return !o->bad;
+}
+
+static void plainly_read_post(Iron_Visitor *v, Iron_Node *n) {
+    OnlyRead *o = v->ctx;
+    if (arrlen(o->parents) && arrlast(o->parents) == n) (void)arrpop(o->parents);
+}
+
+static bool plainly_read(Ctx *c, const Iron_Symbol *sym) {
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->is_global ||
+        ((const Iron_ValDecl *)d)->binding_count)
+        return false;
+    OnlyRead o = { .c = c, .param = d };
+    Iron_Visitor v = { &o, plainly_read_visit, plainly_read_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    arrfree(o.parents);
+    return !o.bad;
 }
 
 static bool only_read_at(const Iron_BorrowSummaries *table, const Iron_Node *decl,

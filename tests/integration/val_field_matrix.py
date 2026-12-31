@@ -223,6 +223,34 @@ ok('IfaceFixed', STEP + FIX + holder('Step@'), 'shared M@(Fix@([3]))', 'm.f.step
 ok('IfaceFixedList', STEP + FIX + holder('[Step@]'), 'shared M@([Fix@([3])])', 'm.f[0].step()')
 ok('IfaceReadonly', RUNS + holder('Peek@'), 'shared M@(Mut@(2))', 'm.f.peek()')
 
+# A `static func` has no `self` to write.
+ok('IfaceStatic', PEEK.replace('{\n', '{\n    static func make() -> Self\n', 1) +
+   MUT.replace('%s', 'Peek@').replace('    func step', '    static func make() -> Self {\n'
+                                      '        return Mut@(1)\n    }\n    func step') + holder('Peek@'),
+   'shared M@(Mut@(2))', 'm.f.peek()')
+# Neither thread touches the field that hides the counter.
+ok('IfaceBeside', RUNS + 'object M@ {\n    val f: Step@\n    val n: [Int]\n}\n',
+   'shared M@(Mut@(1), [3])', 'm.n[0]')
+race('IfaceBesideCall', RUNS + 'object M@ {\n    val f: Step@\n    val n: [Int]\n}\n',
+     'shared M@(Mut@(1), [3])', 'm.n[0] + m.f.step()')
+race('IfaceBesideAlias', RUNS + 'object M@ {\n    val f: Step@\n    val n: [Int]\n}\n',
+     'shared M@(Mut@(1), [3])', 'm.n[0] + a.f.step()', pre='')
+CELLS[-1] = CELLS[-1][:3] + (CELLS[-1][3] + '\n    val a = m',) + CELLS[-1][4:]
+# A closure cannot write the copy it has of a `val`.
+ok('ClosureOfCopy', CELL + 'object M@ {\n    val f: func(Int) -> Int\n    val n: Int\n}\n'
+   'func other@() -> Int {\n    val c = Cell@(3)\n    val g = func(x: Int) -> Int { return c.get() * x }\n'
+   '    return g(2)\n}\n', 'shared M@(func(x: Int) -> Int { return x + 1 }, 4)', 'm.n + other@()', 'm.n + m.f(1)')
+
+# The standard library keeps the state of these in C, behind a number (#4177).
+race('Hash', holder('Hasher') + go('    m.f.update("x")\n'),
+     'shared M@(Hasher.new(HashAlgorithm.Sha256))', 'go@(m)')
+race('HashList', holder('[Hasher]') + go('    m.f[0].update("x")\n'), 'shared M@(l.take())', 'go@(m)',
+     pre='    var l: [Hasher] = []\n    l.push(Hasher.new(HashAlgorithm.Sha256))\n')
+race('Writer', holder('JsonWriter') + go('    m.f.string("x")\n'),
+     'shared M@(JsonWriter.compact())', 'go@(m)')
+race('WriterTable', holder('[JsonWriter]') + go('    m.f[0].string("x")\n'),
+     'shared M@([JsonWriter.compact()])', 'go@(m)')
+
 # A function given the handle, by what it returns.
 KINDS = '''object In@ {
     val a: Int
@@ -340,6 +368,7 @@ func cell@() -> Bool {
 func cell@() -> Bool {
 %s    val m = %s
     val one = %s
+    val two = %s
     val t = spawn("task") {
         var n = 0
         for i in range(%d) {
@@ -352,9 +381,14 @@ func cell@() -> Bool {
         k += %s
     }
     val r = await t
-    return r + k == one * %d
+    return r == one * %d and k == two * %d
 }
-''' % (pre, make, here, ROUNDS, task, ROUNDS, here, 2 * ROUNDS)).replace('@', name)
+''' % (pre, make, task, here, ROUNDS, task, ROUNDS, here, ROUNDS, ROUNDS)).replace('@', name)
+
+
+def imports(c):
+    text = c[2] + c[3] + c[6]
+    return ('import crypto\n' if 'Hasher' in text else '') + ('import json\n' if 'JsonWriter' in text else '')
 
 
 def main():
@@ -372,7 +406,7 @@ def main():
         c, mode = job
         path = os.path.join(work, '%s_%s.iron' % (c[0], mode))
         with open(path, 'w') as f:
-            f.write(function(c) + '\nfunc main() {\n    println("{cell%s()}")\n}\n' % c[0])
+            f.write(imports(c) + function(c) + '\nfunc main() {\n    println("{cell%s()}")\n}\n' % c[0])
         r = subprocess.run([ironc, 'check', '--borrow-check=' + mode, path], capture_output=True, text=True)
         codes = sorted(set(re.findall(r'error\[(E\d+)\]', r.stdout + r.stderr)))
         want = ['E0379'] if c[1] == 'race' and mode != 'off' else []
