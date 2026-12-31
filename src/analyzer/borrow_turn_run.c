@@ -26,8 +26,9 @@
  *     counts, as for a global written by its name. It counts when the answer
  *     says whether the turn writes, not when it says which object: with
  *     `if h.last or k == 0 { return h }` a turn may be at any object of the
- *     chain. And two turns are compared only when both assumed the same:
- *     `if h.id == i` asks another question in each turn;
+ *     chain. And two turns are compared only when both assumed the same, or
+ *     when there is a number for which all is so that they assumed about it
+ *     (some_number): `if h.id == i` asks another question in each turn;
  *   - a guard of a `Mutex` or an `RWLock` is held to the end of its block or
  *     of its expression, as the language has it (manual 7.3), and a write
  *     keeps the locks that were held at it (#3829, "Locks" below);
@@ -420,6 +421,7 @@ typedef struct {
     const Iron_Type            *gives;      /* the last `return` gave a value of this type, which has a `drop` block */
     bool                        gave;       /* something the turn made is where others find it */
     bool                        blocks;     /* the program has such blocks */
+    bool                       *meets;      /* and a turn has a value with one that others see */
     bool                        closures;   /* a lambda was made: it names the bindings as they are */
     bool                        counted;    /* it is known how many turns there are */
     bool                        left;       /* the turn is not followed any further */
@@ -664,7 +666,7 @@ static bool runs_blocks(const Run *r, const Iron_Type *t) {
     if (!r->blocks || !t) return false;
     const Iron_Node **run = iron_borrow_operand_blocks_of(t);
     for (ptrdiff_t i = 0; i < arrlen(run); i++)
-        if (!iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return true;
+        if (!iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return *r->meets = true;
     return changes_copy(r, t);
 }
 
@@ -673,7 +675,7 @@ static bool some_reach_out(const Run *r, const Iron_Type *t, bool copy) {
     const Iron_Node **run = r->blocks && t ? iron_borrow_operand_blocks_of(t) : NULL;
     for (ptrdiff_t i = 0; i < arrlen(run); i++) {
         bool is = run[i]->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)run[i])->is_copy;
-        if (is == copy && !iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return true;
+        if (is == copy && !iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return *r->meets = true;
     }
     return false;
 }
@@ -1975,7 +1977,7 @@ static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long 
         place.raw = false;
     }
     if (!key || r->left || r->declaring || r->in_main) {
-        r->asks_more |= !key && !r->worlds;
+        r->asks_more |= !key && !r->worlds && !r->in_main && !r->declaring;
         (void)stop(r);
         return false;
     }
@@ -2796,7 +2798,7 @@ static Val compute(Run *r, int op, Val a, Val b, const Iron_Type *type) {
         Val of = swap ? b : a, c = swap ? a : b;
         About place = about(of);
         long long less;
-        r->asks_more |= of.from && !r->deep;
+        r->asks_more |= of.from && !r->deep && !r->in_main && !r->declaring;
         if (r->deep && of.from && c.kind == V_INT && !__builtin_sub_overflow(c.n, of.n, &less) && less > LLONG_MIN && less < LLONG_MAX) {
             /* `x + 1 < 3` is `x < 2` */
             place = (About){ of.from, mask_of(of), of.from_raw };
@@ -6995,7 +6997,10 @@ static bool asked_else(const Write *a, const Write *b) {
 
 /* Does the turn make the write whatever is so of the answers in `extra`? Each
  * way of it on which the other ones are the same must come to the place, where no
- * lock keeps it from the write of the other turn. */
+ * lock keeps it from the write of the other turn. (`while M.lock().get() != i {}`
+ * waits for the other turns to be done, and comes there on every way that is
+ * followed. It asks once more in each round, so one of these ways has more answers
+ * than are taken both ways.) */
 static bool writes_anyway(const Run *r, const Write *w, const Write *other, const bool *extra) {
     if (!r->deep || !all_asked(r, w->assumed, w->assumed_count)) return false;
     for (ptrdiff_t i = 0; i < arrlen(r->followed); i++) {
@@ -7005,7 +7010,7 @@ static bool writes_anyway(const Run *r, const Write *w, const Write *other, cons
             for (int q = 0; !extra[k] && q < o->assumed_count; q++)
                 elsewhere |= o->assumed[q].key == w->assumed[k].key && o->assumed[q].value != w->assumed[k].value;
         for (int k = o->first; k < o->end && !elsewhere && !comes; k++)
-            comes = strcmp(r->writes[k].path, w->path) == 0 && can_meet(&r->writes[k], other);
+            comes = strcmp(r->writes[k].path, w->path) == 0 && all_asked(r, r->writes[k].assumed, r->writes[k].assumed_count) && can_meet(&r->writes[k], other);
         if (!elsewhere && (!comes || !o->assumed)) return false;
     }
     return true;
@@ -7641,6 +7646,8 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     if (!loop || !loop->body || !loop->iterable) return false;
     Run r;
     memset(&r, 0, sizeof(r));
+    bool meets = false;
+    r.meets = &meets;
     r.made_of = -1;
     r.bits = WAYS_BITS;
     r.table = table;
@@ -7653,7 +7660,7 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     r.numbers = NUMBERS_TURNS;
     long long values[TURNS_MAX];
     each_on_its_own(&r, values, out);
-    if (!arrlen(*out) && r.asks_more) {
+    if (!arrlen(*out) && r.asks_more && (r.wrote || meets)) {
         read_deep(&r, true);
         start_over(&r);
         each_on_its_own(&r, values, out);
@@ -7663,7 +7670,7 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     bool leaves = r.leaves;
     together(&r, values, out);
     r.leaves = leaves;
-    if (!arrlen(*out) && r.asks_more) {
+    if (!arrlen(*out) && r.asks_more && (r.wrote || meets)) {
         read_deep(&r, true);
         together(&r, values, out);
         read_deep(&r, false);
