@@ -324,7 +324,10 @@ bool iron_borrow_summary_own_field(Iron_BorrowSummary *s, const Iron_BorrowOwnFi
         if (c < 0) continue;
         /* (The set is the summary's own.) */
         Iron_BorrowOwnField *have = &((Iron_BorrowOwnField *)s->own_fields)[at];
-        bool grew = (f->reads && !have->reads) || (f->late && !have->late) || (f->sets && !have->sets);
+        bool grew = (f->reads && !have->reads) || (f->late && !have->late) || (f->sets && !have->sets) ||
+                    (f->passes && !have->passes) || (f->leaves_stale && !have->leaves_stale);
+        have->passes |= f->passes;
+        have->leaves_stale |= f->leaves_stale;
         have->reads |= f->reads;
         have->late |= f->late;
         have->sets |= f->sets;
@@ -806,9 +809,12 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
             if (f->slot != slot) continue;
             some = true;
             if (f->reads) text_add(t, f->late ? "reads-late(%s.%s)" : "reads(%s.%s)", of, f->name);
+            if (f->passes) text_add(t, "passes(%s.%s)", of, f->name);
             if (f->sets) text_add(t, "sets(%s.%s)", of, f->name);
+            if (f->leaves_stale) text_add(t, "leaves-stale(%s.%s)", of, f->name);
         }
-        if (!some) text_add(t, "reads(%s)", of);
+        if ((s->own_changes >> slot) & 1) text_add(t, "revalues(%s)", of);
+        else if (!some) text_add(t, "reads(%s)", of);
     }
     if (s->calls_field) text_add(t, "calls(self.%s)", s->calls_field);
     for (int i = 0; i < s->shared_type_count; i++)
@@ -1711,7 +1717,7 @@ static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
     "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), hands(a>result), hands(a.part>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, main-thread, task-reads(T), task-writes(T), task-locked(T), "
-    "result-reads(T), result-writes(T), result-locked(T), into(self.a>result), reads(self), reads(self.p), reads-late(self.p), sets(self.p), none";
+    "result-reads(T), result-writes(T), result-locked(T), into(self.a>result), reads(self), reads(self.p), reads-late(self.p), passes(self.p), sets(self.p), leaves-stale(self.p), revalues(self), none";
 
 typedef struct {
     Iron_Arena         *arena;
@@ -2172,11 +2178,13 @@ static void read_item(Hint *h, const char *s, size_t len) {
             return;
         }
         bool late = is_word(name, name_len, "reads-late"), sets = is_word(name, name_len, "sets");
-        if (late || sets || is_word(name, name_len, "reads")) {
+        bool passes = is_word(name, name_len, "passes"), stale = is_word(name, name_len, "leaves-stale");
+        bool revalues = is_word(name, name_len, "revalues");
+        if (late || sets || passes || stale || revalues || is_word(name, name_len, "reads")) {
             const char *dot = memchr(arg, '.', arg_len);
             size_t of = dot ? (size_t)(dot - arg) : arg_len;
             size_t field = dot ? arg_len - of - 1 : 0;
-            if (dot ? !is_name(dot + 1, field) : late || sets) {
+            if (dot ? revalues || !is_name(dot + 1, field) : late || sets || passes || stale) {
                 hint_error(h, "name a field of the receiver or of a parameter: reads(self.p)",
                            "invalid item `%.*s` in `//iron:summary`", shown, s);
                 return;
@@ -2184,8 +2192,10 @@ static void read_item(Hint *h, const char *s, size_t len) {
             int slot = slot_of(h, arg, of);
             if (slot < 0 || slot >= IRON_BORROW_SUMMARY_MAX_SLOTS) return;
             sum->own_fields_known |= (uint64_t)1 << slot;
+            if (revalues) sum->own_changes |= (uint64_t)1 << slot;
             if (!dot) return;
-            Iron_BorrowOwnField f = { slot, summary_string(h->arena, dot + 1, field), !sets, late, sets };
+            Iron_BorrowOwnField f = { slot, summary_string(h->arena, dot + 1, field), !sets && !stale, late,
+                                      passes, sets, stale };
             iron_borrow_summary_own_field(sum, &f, h->arena);
             return;
         }

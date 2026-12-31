@@ -17324,14 +17324,34 @@ hold an interface value too):
 | Item | Says |
 |---|---|
 | `reads(self.p)` | it may read what `p` held when it was called |
-| `reads-late(self.p)` | and may do so after it changed something of the object |
+| `reads-late(self.p)` | and may use it after it replaced a value of interface type of the object: it read `p` after the change, or copied it before |
+| `passes(self.p)` | and may leave it somewhere: in another field, in a parameter, in a closure |
 | `sets(self.p)` | `p` has another value on every way out |
-| `reads(self)` | it reads none of them |
+| `leaves-stale(self.p)` | on some way out `p` holds a pointer from before the last such change |
+| `revalues(self)` | it may replace a value of interface type of the object |
+| `reads(self)` | none of these is so |
 
-A call that does not read a stale field is no use of it, and one that sets
-the field ends the matter. `self.p != null` is no read; the end of an old
-value whose type has a `drop` block is one. With no item for a slot nothing
-is known, and the object handed over counts as read whole.
+At a call (`own_arg_before`, `own_arg_after`):
+
+- one that does not read a stale field is no use of it;
+- a field it sets, and does not pass on, loses the loan it had;
+- a field it does not leave stale keeps its loan although the call replaces
+  the value. This is what makes a refresh that returns early correct
+  (`if n == self.n { return }`): the pointer and the value are both new, or
+  both old;
+- a pointer the callee stored and then left stale has ended when it returns;
+- the loans of a field it passes on go to every other field that can hold a
+  pointer.
+
+`self.p != null` and `self.ps.len()` are no reads. The end of an old value
+whose type has a `drop` block is one, in a callee, where a local is given
+another value and at the end of its scope (`drop_reads_stale`). With no item
+for a slot nothing is known, and the object handed over counts as read
+whole. The facts are of changes of the object itself: a pointer in it that
+leads into another object, or behind a handle, counts as held during the
+whole call when it is read at all (`iron_payload_watch_inside`).
+
+`b.copy()` holds what `b` holds, field by field.
 
 *An object behind its last handle.* `s = shared Holder(4)` ends the object
 `s` held when nothing else can hold a handle to it. An interface value
@@ -17339,7 +17359,7 @@ hides what it reaches, so an object with one was left out. Where the whole
 program is in view, the types that implement the interface tell: if none
 can hold a handle, neither can the value (`may_hold_handle`).
 
-`tests/integration/iface_pointer_route_matrix.py` runs 202 programs: every
+`tests/integration/iface_pointer_route_matrix.py` runs 232 programs: every
 way to make the pointer by every change, each built with the checker off to
 see whether the pointer is really stale.
 

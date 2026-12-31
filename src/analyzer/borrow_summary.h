@@ -268,8 +268,10 @@ typedef struct {
     int         slot;    /* of the object */
     const char *name;
     bool        reads;   /* it may read what the field held when it was called */
-    bool        late;    /* and may do so after it changed something of the object */
+    bool        late;    /* and use it after it replaced an interface value of the object */
+    bool        passes;  /* and leave it somewhere: in another field, a parameter, a global */
     bool        sets;    /* the field has another value whenever it returns */
+    bool        leaves_stale;  /* the field may hold a pointer older than the last such change */
 } Iron_BorrowOwnField;
 
 typedef struct Iron_BorrowSummary {
@@ -288,11 +290,13 @@ typedef struct Iron_BorrowSummary {
      * `into(self.a>self.p)`, `into(global g.a>result)`. */
     const Iron_BorrowInto   *into;
     int                      into_count;
-    /* `reads(self.p)`, `reads-late(self.p)`, `sets(self.p)`, and
-     * `reads(self)` with no field when there is none. Not joined into an
+    /* `reads(self.p)`, `reads-late(self.p)`, `passes(self.p)`, `sets(self.p)`,
+     * `leaves-stale(self.p)`, and `reads(self)` with no field when there is
+     * none; `revalues(self)`: it may replace a value of interface type. Not joined into an
      * interface signature. Nothing is said of a slot whose bit is not in
      * `own_fields_known`: any field of it may be read. */
     uint64_t                 own_fields_known;
+    uint64_t                 own_changes;
     const Iron_BorrowOwnField *own_fields;
     int                      own_field_count;
     /* Element types of the shared lists (reached through an `rc` handle or

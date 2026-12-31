@@ -438,6 +438,10 @@ int iron_payload_watch_into(Iron_PayloadWatch *w, const struct Iron_BorrowInto *
 bool iron_payload_watch_named(const Iron_PayloadWatch *w, int place, const Iron_Node *decl,
                               struct Iron_BorrowInto *in);
 /* The place as it is written: `h.sh`. */
+/* Does the watched place lie in the local or parameter `decl`, and not
+ * behind a pointer or a handle it holds? */
+bool iron_payload_watch_inside(const Iron_PayloadWatch *w, int place, const Iron_Node *decl);
+
 const char *iron_payload_watch_text(const Iron_PayloadWatch *w, int place);
 /* Every watched place the node `n` itself (not the nodes under it, but
  * the body of a lambda written as its argument that `followed` denies, and

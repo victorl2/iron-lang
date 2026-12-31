@@ -130,7 +130,7 @@ void test_payload_items_are_read_and_printed(void) {
         "object Cell { val v: Int }\n"
         "object H { val n: Int }\n"
         "//iron:summary into(h.a>result), into(h.xs[2].b[].c>k.p), into(global g.a>result), reads(h), "
-        "reads-late(k.p), sets(k.p), sets(k.q)\n"
+        "reads-late(k.p), passes(k.p), sets(k.q), leaves-stale(k.q), revalues(k)\n"
         "extern func mix(var h: H, var k: H) -> *Cell\n"
         "func main() {}\n",
         STDLIB_FILE);
@@ -140,7 +140,7 @@ void test_payload_items_are_read_and_printed(void) {
     TEST_ASSERT_EQUAL_UINT64(3u, s->own_fields_known);
     TEST_ASSERT_FALSE(iron_borrow_summary_is_default(s));
     TEST_ASSERT_EQUAL_STRING("into(global g.a>result), into(h.a>result), into(h.xs[2].b[].c>k.p), reads(h), "
-                             "reads-late(k.p), sets(k.p), sets(k.q)",
+                             "reads-late(k.p), passes(k.p), sets(k.q), leaves-stale(k.q), revalues(k)",
                              iron_borrow_summary_text(s, &arena));
 }
 
@@ -155,6 +155,11 @@ void test_payload_items_are_inferred(void) {
         "func mark(var h: H) { h.p = h.a.cell() }\n"
         "func read(var h: H) -> Int { val q = h.p\n if q != null { return q.v }\n return 0 }\n"
         "func late(var h: H) -> Int { h.a = mk(2)\n return read(h) }\n"
+        "func copies(var h: H) -> Int { val q = h.p\n h.a = mk(2)\n if q != null { return q.v }\n return 0 }\n"
+        "func turns(var h: H) { h.a = mk(2) }\n"
+        "func fresh(var h: H) { h.a = mk(2)\n h.p = h.a.cell() }\n"
+        "func again(var h: H, k: Int) { if k == 0 { return }\n fresh(h) }\n"
+        "func puts(var h: H) { val q = h.p\n h.p = null\n h.p = q }\n"
         "func looks(var h: H) -> Bool { return h.p == null }\n"
         "func other(var h: H, k: Int) { if k > 0 { h.p = null } }\n"
         "func main() {}\n",
@@ -162,6 +167,8 @@ void test_payload_items_are_inferred(void) {
     static const struct { const char *name, *text; } want[] = {
         { "get", "into(h.a>result)" }, { "through", "into(h.a>result)" }, { "global", "into(global g>result)" },
         { "mark", "into(h.a>h.p)" },   { "mark", "sets(h.p)" },          { "read", "reads(h.p)" },
+        { "copies", "reads-late(h.p)" }, { "turns", "leaves-stale(h.p), revalues(h)" },
+        { "fresh", "sets(h.p), revalues(h)" }, { "again", "revalues(h)" }, { "puts", "passes(h.p), sets(h.p)" },
         { "late", "reads-late(h.p)" }, { "looks", "reads(h)" },          { "other", "reads(h)" },
     };
     for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
@@ -169,6 +176,7 @@ void test_payload_items_are_inferred(void) {
         TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, want[i].text), text);
     }
     TEST_ASSERT_NULL(strstr(iron_borrow_summary_text(summary(res, "other"), &arena), "sets"));
+    TEST_ASSERT_NULL(strstr(iron_borrow_summary_text(summary(res, "again"), &arena), "leaves-stale"));
 }
 
 void test_handle_items_are_inferred(void) {
@@ -829,6 +837,8 @@ void test_malformed_items(void) {
     expect_rejected("into(a>result.f)", "invalid item `into(a>result.f)`");
     expect_rejected("sets(a)", "invalid item `sets(a)`");
     expect_rejected("reads(a.)", "invalid item `reads(a.)`");
+    expect_rejected("passes(a)", "invalid item `passes(a)`");
+    expect_rejected("revalues(a.f)", "invalid item `revalues(a.f)`");
     expect_rejected("a>result,", "empty item");
     expect_rejected("a>result,, b>result", "empty item");
     expect_rejected("keeps(a)", "unknown item `keeps(a)`");

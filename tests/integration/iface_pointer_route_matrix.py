@@ -350,7 +350,10 @@ object Ender {
     }
     func mark() { self.p = self.sh.cell() }
     func turn(n: Int) { self.sh = mk(n) }
-    func count() -> Int { return 1 }
+    func count() -> Int {
+        if self.p == null { return 0 }
+        return 1
+    }
     func clear() { self.p = null }
     drop {
         val q = self.p
@@ -408,6 +411,109 @@ def kept_programs():
         yield f"kept / {name}", stale, f"{HEADER}{BOOK}{GIVEN}{WITHIN if 'within(' in body else ''}\nfunc main() {{\n    {body}\n}}\n"
 
 
+# What a method does with the pointer the object keeps: (method, use, stale).
+# Each program sets `b.p`, replaces nothing itself unless `use` says so, and
+# ends with a read of what `use` leaves.
+M = "b.p = b.sh.cell()"
+OWN = {
+    "copied, replaced, read": ("func f() -> Int {\n val q = self.p\n self.sh = mk(5)\n if q != null { return q.v }\n return 0\n}",
+                               ["println(\"{b.f()}\")"], True),
+    "copied, read, replaced": ("func f() -> Int {\n var r = 0\n if self.p != null { r = self.p.v }\n self.sh = mk(5)\n return r\n}",
+                               ["println(\"{b.f()}\")"], False),
+    "read by a method, replaced": ("func f() -> Int {\n val r = self.read()\n self.sh = mk(5)\n self.p = null\n return r\n}",
+                                   ["println(\"{b.f()}\")", R], False),
+    "in a tuple": ("func f() -> Int {\n val (q, k) = (self.p, 1)\n self.sh = mk(5)\n if q != null { return q.v + k }\n return 0\n}",
+                   ["println(\"{b.f()}\")"], True),
+    "by its getter": ("func f() -> Int {\n val q = self.gives()\n self.sh = mk(5)\n if q != null { return q.v }\n return 0\n}",
+                      ["println(\"{b.f()}\")"], True),
+    "stored as it was": ("func f() { self.p = self.p }", ["b.f()", "b.sh = mk(5)", R], True),
+    "saved and put back": ("func f() {\n val q = self.p\n self.p = null\n self.p = q\n}", ["b.f()", "b.sh = mk(5)", R], True),
+    "moved to another field": ("func f() {\n self.p2 = self.p\n self.p = null\n}\nfunc read2() -> Int {\n val q = self.p2\n"
+                               " if q != null { return q.v }\n return 0\n}", ["b.f()", "b.sh = mk(5)", "println(\"{b.read2()}\")"], True),
+    "moved, the first read": ("func f() {\n self.p2 = self.p\n self.p = null\n}", ["b.f()", "println(\"{b.read()}\")"], False),
+    "stored, then replaced": ("func f() {\n self.p = self.sh.cell()\n self.sh = mk(5)\n}", ["b.f()", R], True),
+    "stored, then replaced by a defer": ("func f() {\n defer self.turn(5)\n self.p = self.sh.cell()\n}", ["b.f()", R], True),
+    "replaced, then stored": ("func f() {\n self.sh = mk(5)\n self.p = self.sh.cell()\n self.n = 3\n}", ["b.f()", "b.f()", R], False),
+    "never names self": ("func f() -> Int { return 1 }", ["b.sh = mk(5)", "println(\"{b.f()}\")"], False),
+    "refreshed when needed": ("func f(n: Int) {\n if n == self.n { return }\n self.sh = mk(n)\n self.p = self.sh.cell()\n self.n = n\n}",
+                              ["b.f(3)", "b.f(3)", "b.f(4)", R], False),
+    "refreshed in an if": ("func f(n: Int) {\n if n != self.n {\n  self.sh = mk(n)\n  self.p = self.sh.cell()\n }\n}",
+                           ["b.f(3)", "b.f(4)", R], False),
+    "refreshed in a loop": ("func f(n: Int) {\n for i in range(n) {\n  self.sh = mk(i)\n  self.p = self.sh.cell()\n }\n}",
+                            ["b.f(3)", "b.f(4)", R], False),
+    "refreshed in a loop, too early": ("func f(n: Int) {\n for i in range(n) {\n  self.p = self.sh.cell()\n  self.sh = mk(i)\n }\n}",
+                                       ["b.f(3)", R], True),
+    "recursive": ("func f(k: Int) -> Int {\n if k == 0 { return self.n }\n return self.f(k - 1)\n}",
+                  ["b.sh = mk(5)", "println(\"{b.f(3)}\")"], False),
+    "recursive, read at the end": ("func f(k: Int) -> Int {\n if k == 0 { return self.read() }\n return self.f(k - 1)\n}",
+                                   ["b.sh = mk(5)", "println(\"{b.f(3)}\")"], True),
+    "given a number of its own": ("func f(k: Int) -> Int { return self.n + k }", ["b.sh = mk(5)", "println(\"{b.f(b.n)}\")"], False),
+    "a copy of the object": ("func f() {}", ["var c = b.copy()", "b.sh = mk(5)", "println(\"{c.read()}\")"], True),
+    "a copy, counted": ("func f() {}", ["var c = b.copy()", "b.sh = mk(5)", "println(\"{c.count()}\")"], False),
+    "left by break": ("func f() {\n while true {\n  self.sh = mk(5)\n  break\n }\n}", ["b.f()", R], True),
+    "read under another name": ("func f(var o: Holder) -> Int {\n val q = self.p\n o.turn(5)\n if q != null { return q.v }\n return 0\n}",
+                                ["var h = Holder(2)", "b.p = h.a.cell()", "println(\"{b.f(h)}\")"], True),
+}
+
+
+def own_programs():
+    book = BOOK.replace("    var p: ?*Cell\n", "    var p: ?*Cell\n    var p2: ?*Cell\n").replace(
+        "        self.p = null\n        self.n = n\n", "        self.p = null\n        self.p2 = null\n        self.n = n\n", 1)
+    for name, (method, lines, stale) in OWN.items():
+        body = "\n    ".join(lines)
+        one = book.rstrip()[:-1] + "    " + method.replace("\n", "\n    ") + "\n}\n"
+        yield f"own / {name}", stale, f"{HEADER}{one}\nfunc main() {{\n    var b = Book(2)\n    {M}\n    {body}\n}}\n"
+
+
+# A list of such pointers: (use, stale).
+LISTS = """
+object Many {
+    var sh: Shape
+    var ps: [*Cell]
+    init() {
+        self.sh = mk(2)
+        self.ps = []
+    }
+    func mark() { self.ps.push(self.sh.cell()) }
+    func turn(n: Int) { self.sh = mk(n) }
+    func size() -> Int { return self.ps.len() }
+    func clear() { self.ps.clear() }
+    func sum() -> Int {
+        var t = 0
+        for q in self.ps { t += q.v }
+        return t
+    }
+    func during(k: Int) -> Int {
+        var t = 0
+        for q in self.ps {
+            self.sh = mk(k)
+            t += q.v
+        }
+        return t
+    }
+    func first(k: Int) -> Int {
+        val l = self.ps[0]
+        self.turn(k)
+        return l.v
+    }
+}
+"""
+LIST = {
+    "summed": (["m.mark()", "m.turn(5)", "println(\"{m.sum()}\")"], True),
+    "sized": (["m.mark()", "m.turn(5)", "println(\"{m.size()}\")"], False),
+    "cleared": (["m.mark()", "m.turn(5)", "m.clear()", "println(\"{m.sum()}\")"], False),
+    "summed before": (["m.mark()", "println(\"{m.sum()}\")", "m.turn(5)"], False),
+    "replaced in the loop": (["m.ps.push(m.sh.cell())", "println(\"{m.during(5)}\")"], True),
+    "replaced after a read": (["m.ps.push(m.sh.cell())", "println(\"{m.first(5)}\")"], True),
+}
+
+
+def list_programs():
+    for name, (lines, stale) in LIST.items():
+        body = "\n    ".join(lines)
+        yield f"list / {name}", stale, f"{HEADER}{LISTS}\nfunc main() {{\n    var m = Many()\n    {body}\n}}\n"
+
+
 # What a lambda called where it is written returns is followed once #4122 is
 # done: until then accepted, and counted with the known ones either way.
 EITHER = {f"a lambda / {c}" for c in ("field assigned", "object assigned", "by a method", "by a function", "in a branch")}
@@ -416,10 +522,10 @@ KNOWN = {
     "object / given out": "#4193",
     "kept / moved, then turned": "#4193",
     # Only a local, or a parameter, has a row for each of its fields.
-    **{f"kept / {c}": "#4195" for c in ("in a list", "in a field", "shared", "nine fields", "dropped by an assignment")},
+    **{f"kept / {c}": "#4195" for c in ("in a list", "in a field", "shared", "nine fields")},
 }
 STOPPED = ("getter", "two functions", "one of two", "a lambda", "getter of a global", "element", "of a field",
-           "nested", "nested in a variable", "shared getter", "object", "kept")
+           "nested", "nested in a variable", "shared getter", "object", "kept", "own", "list")
 
 
 def run(cmd, cwd):
@@ -458,7 +564,7 @@ def cell(ironc, tmp, k, name, stale, source):
 def main():
     ironc = os.path.abspath(sys.argv[1])
     part = sys.argv[2] if len(sys.argv) > 2 else ""
-    programs = [p for table in (object_programs, root_programs, order_programs, kept_programs) for p in table() if part in p[0]]
+    programs = [p for table in (object_programs, root_programs, order_programs, kept_programs, own_programs, list_programs) for p in table() if part in p[0]]
     bad = 0
     known = sum(1 for p in programs if p[0] in KNOWN)
     count = {"stale": 0, "good": 0, "stopped": 0}

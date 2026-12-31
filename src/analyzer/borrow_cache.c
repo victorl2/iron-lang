@@ -939,10 +939,11 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(mix(h, (uint64_t)fact->kind), fact->name);
         h = mix_str(mix(h, fact->at.line), fact->at.filename);
     }
-    h = mix(mix(h, (uint64_t)s->own_field_count), s->own_fields_known);
+    h = mix(mix(mix(h, (uint64_t)s->own_field_count), s->own_fields_known), s->own_changes);
     for (int i = 0; i < s->own_field_count; i++) {
         const Iron_BorrowOwnField *f = &s->own_fields[i];
-        h = mix(mix_str(mix(h, (uint64_t)f->slot), f->name), (f->reads ? 1u : 0u) | (f->late ? 2u : 0u) | (f->sets ? 4u : 0u));
+        h = mix(mix_str(mix(h, (uint64_t)f->slot), f->name), (f->reads ? 1u : 0u) | (f->late ? 2u : 0u) | (f->sets ? 4u : 0u) |
+                                                                    (f->passes ? 8u : 0u) | (f->leaves_stale ? 16u : 0u));
     }
     h = mix(h, (uint64_t)s->into_count);
     for (int i = 0; i < s->into_count; i++) {
