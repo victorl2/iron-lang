@@ -20,6 +20,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/scope.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/borrow_tensors.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_turn_locks.h"
 #include "hir/stdlib_origin.h"
@@ -406,6 +407,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
      * the worklist. Each revisit follows growth in a finite set of facts. */
     for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
     bool handles = iron_borrow_handles_matter(program);
+    const bool tensors = handles && iron_tensors_in(program);
     if (handles) steady_natives(program, table);
     while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
@@ -423,7 +425,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
                                                 iron_borrow_summary_of(table, x.nodes[at].template), arena);
         changed |= iron_borrow_task_infer(x.nodes[at].decl, x.nodes[at].body, table, arena, x.nodes[at].symbolic);
         if (!x.nodes[at].symbolic)
-            changed |= iron_borrow_task_objects_infer(x.nodes[at].decl, program, table, arena, cancel_flag);
+            changed |= iron_borrow_task_objects_infer(x.nodes[at].decl, program, table, arena, cancel_flag, tensors);
         iron_arena_free(&scratch);
         iron_borrow_summaries_set_caller(table, NULL);
         if (!changed) continue;

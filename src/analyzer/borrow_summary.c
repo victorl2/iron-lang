@@ -37,12 +37,40 @@ typedef struct {
 } DeclShape;
 
 /* The words for Iron_BorrowParamSummary.behind. */
-static const struct { const char *word; uint8_t bit; } BEHIND[] = {
+static const struct { const char *word; uint32_t bit; } BEHIND[] = {
     { "locked", IRON_BORROW_BEHIND_LOCKED_READS }, { "locked-writes", IRON_BORROW_BEHIND_LOCKED_WRITES },
     { "unlocked", IRON_BORROW_BEHIND_READS },      { "unlocked-writes", IRON_BORROW_BEHIND_WRITES },
     { "open", IRON_BORROW_BEHIND_OPEN_READS },     { "open-writes", IRON_BORROW_BEHIND_OPEN_WRITES },
+    { "runs", IRON_BORROW_TENSOR_RUNS },           { "adds-gradients", IRON_BORROW_TENSOR_ADDS },
+    { "gradient", IRON_BORROW_TENSOR_GRADIENT },   { "gains", IRON_BORROW_TENSOR_GAINS },
+    { "apart", IRON_BORROW_TENSOR_APART },         { "reads-given", IRON_BORROW_TENSOR_READS_GIVEN },
     { NULL, 0 },
 };
+static const struct { const char *word; uint32_t bit; } OF_RESULT[] = {
+    { "result-gains", IRON_BORROW_TENSOR_GAINS },  { "result-tangled", IRON_BORROW_TENSOR_TANGLED },
+    { "result-writes-given", IRON_BORROW_TENSOR_WRITES_GIVEN },
+    { NULL, 0 },
+};
+
+/* The words for the masks of slots beside `hands`. */
+enum { ROUTES = 6, GLOBAL_ROUTES = 7 };   /* (`gets`: of a global alone) */
+static const char *const ROUTE[GLOBAL_ROUTES] = { "hands-locked", "hands-run", "hands-run-locked", "hands-caught",
+                                                 "hands-caught-locked", "beside", "gets" };
+
+static uint64_t *param_route(Iron_BorrowParamSummary *p, int route) {
+    return route == 0 ? &p->behind_hands : route == 1 ? &p->run_hands : route == 2 ? &p->run_hands_locked
+         : route == 3 ? &p->caught_hands : route == 4 ? &p->caught_hands_locked : &p->beside;
+}
+
+static uint64_t *global_route(Iron_BorrowGlobal *g, int route) {
+    return route == 0 ? &g->behind_hands : route == 1 ? &g->run_hands : route == 2 ? &g->run_hands_locked
+         : route == 3 ? &g->caught_hands : route == 4 ? &g->caught_hands_locked
+         : route == 5 ? &g->beside : &g->gets;
+}
+
+static uint64_t hands_bit(int slot) {
+    return (uint64_t)1 << (slot < IRON_BORROW_HANDS_SLOTS ? slot : IRON_BORROW_HANDS_SLOTS - 1);
+}
 
 static bool decl_shape(const Iron_Node *d, DeclShape *out) {
     memset(out, 0, sizeof(*out));
@@ -167,13 +195,14 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     if (!s) return true;
     if (s->task_fact_count || s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
         s->read_global_count || s->written_global_count || s->changed_global_count ||
-        s->handed_global_count || s->touches_guarded || s->main_thread || s->unfollowed_call || s->calls_field)
+        s->handed_global_count || s->tensor_global_count || s->result_tensors || s->touches_guarded || s->main_thread || s->unfollowed_call || s->calls_field)
         return false;
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         if (p->to_result || p->to_param || p->task.line || p->escapes || p->restructures || p->resets ||
             p->releases || p->consumes || p->stale || p->calls || p->writes || p->changes || p->lent ||
-            p->shared_writes || p->updates || p->behind || p->behind_hands || p->hands || p->replaces)
+            p->shared_writes || p->updates || p->behind || p->behind_hands || p->run_hands ||
+            p->run_hands_locked || p->caught_hands || p->caught_hands_locked || p->beside || p->hands || p->replaces)
             return false;
     }
     return true;
@@ -292,8 +321,13 @@ static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlo
              * where else a handle goes. */
             Iron_BorrowGlobal *have = &((Iron_BorrowGlobal *)*set)[at];
             bool grew = (g.assigned && !have->assigned) || (g.hands & ~have->hands) ||
-                        (have->renamed && !g.renamed);
+                        (have->renamed && !g.renamed) || (g.behind & ~have->behind);
             grew |= add_fixed_set(&have->fixed, &g.fixed, arena);
+            have->behind |= g.behind;
+            for (int r = 0; r < GLOBAL_ROUTES; r++) {
+                grew |= (*global_route(&g, r) & ~*global_route(have, r)) != 0;
+                *global_route(have, r) |= *global_route(&g, r);
+            }
             have->assigned |= g.assigned;
             have->hands |= g.hands;
             have->renamed &= g.renamed;
@@ -425,6 +459,10 @@ bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlo
     return s && add_global(&s->handed_globals, &s->handed_global_count, *g, arena);
 }
 
+bool iron_borrow_summary_tensor_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g, Iron_Arena *arena) {
+    return s && add_global(&s->tensor_globals, &s->tensor_global_count, *g, arena);
+}
+
 bool iron_borrow_summary_set_unfollowed(Iron_BorrowSummary *s, const Iron_Node *caller,
                                         bool field, Iron_Arena *arena) {
     if (!s || (s->unfollowed_call && (!field || s->unfollowed_field))) return false;
@@ -503,7 +541,11 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
         if (p->moves && !d->moves) d->moves = changed = true;
         if (p->behind & ~d->behind) { d->behind |= p->behind; changed = true; }
-        if (p->behind_hands & ~d->behind_hands) { d->behind_hands |= p->behind_hands; changed = true; }
+        for (int r = 0; r < ROUTES; r++) {
+            const uint64_t more = *param_route((Iron_BorrowParamSummary *)p, r);
+            uint64_t *have = param_route(d, r);
+            if (more & ~*have) { *have |= more; changed = true; }
+        }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
         changed |= add_fixed_set(&d->fixed, &p->fixed, arena);
@@ -526,6 +568,9 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     changed |= iron_borrow_summary_join_globals(dst, src, arena);
     for (int i = 0; i < src->handed_global_count; i++)
         changed |= iron_borrow_summary_hand_global(dst, &src->handed_globals[i], arena);
+    for (int i = 0; i < src->tensor_global_count; i++)
+        changed |= iron_borrow_summary_tensor_global(dst, &src->tensor_globals[i], arena);
+    if (src->result_tensors & ~dst->result_tensors) { dst->result_tensors |= src->result_tensors; changed = true; }
     if (src->reads_globals && !dst->reads_globals) { dst->reads_globals = true; changed = true; }
     if (src->writes_globals && !dst->writes_globals) { dst->writes_globals = true; changed = true; }
     if (src->detaches && !dst->detaches) { dst->detaches = true; changed = true; }
@@ -643,6 +688,24 @@ static void text_handed(Text *t, const Iron_BorrowSummary *s) {
     }
 }
 
+/* `tensors(g: locked-writes hands-locked>result beside>0)`: a slot by its
+ * number, since a name could be one of the words. */
+static void text_tensor_global(Text *t, const Iron_BorrowSummary *s, const Iron_BorrowGlobal *g) {
+    size_t need = strlen(g->name) + 256 + (size_t)GLOBAL_ROUTES * (size_t)(s->param_count + 1) * 24;
+    char *item = BORROW_ARRAY(t->arena, char, need);
+    size_t at = (size_t)snprintf(item, need, "tensors(%s:", g->name);
+    for (int j = 0; BEHIND[j].word; j++)
+        if (g->behind & BEHIND[j].bit) at += (size_t)snprintf(item + at, need - at, " %s", BEHIND[j].word);
+    for (int r = 0; r < GLOBAL_ROUTES; r++) {
+        const uint64_t to = *global_route((Iron_BorrowGlobal *)g, r);
+        if (to & IRON_BORROW_HANDS_IN_RESULT) at += (size_t)snprintf(item + at, need - at, " %s>result", ROUTE[r]);
+        for (int j = 0; to && j < s->param_count && j < IRON_BORROW_HANDS_SLOTS; j++)
+            if ((to >> j) & 1u) at += (size_t)snprintf(item + at, need - at, " %s>%d", ROUTE[r], j);
+    }
+    at += (size_t)snprintf(item + at, need - at, ")");
+    text_put(t, item, at);
+}
+
 /* `calls(f)`, or `calls(f: a b)` with the parameters the function may use
  * after `f` returned. */
 static void text_calls(Text *t, const Iron_BorrowSummary *s, const Iron_BorrowParamSummary *p) {
@@ -703,10 +766,12 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
         if (p->updates) text_add(t, "updates(%s)", p->name);
         for (int j = 0; BEHIND[j].word; j++)
             if (p->behind & BEHIND[j].bit) text_add(t, "%s(%s)", BEHIND[j].word, p->name);
-        if (p->behind_hands & IRON_BORROW_HANDS_IN_RESULT) text_add(t, "hands-locked(%s>result)", p->name);
-        for (int j = 0; p->behind_hands && j < s->param_count; j++)
-            if ((p->behind_hands >> (j < IRON_BORROW_HANDS_SLOTS ? j : IRON_BORROW_HANDS_SLOTS - 1)) & 1u)
-                text_add(t, "hands-locked(%s>%s)", p->name, s->params[j].name);
+        for (int r = 0; r < ROUTES; r++) {
+            const uint64_t to = *param_route((Iron_BorrowParamSummary *)p, r);
+            if (to & IRON_BORROW_HANDS_IN_RESULT) text_add(t, "%s(%s>result)", ROUTE[r], p->name);
+            for (int j = 0; to && j < s->param_count; j++)
+                if (to & hands_bit(j)) text_add(t, "%s(%s>%s)", ROUTE[r], p->name, s->params[j].name);
+        }
         if (p->hands & IRON_BORROW_HANDS_RESULT) text_add(t, "hands(%s>result)", p->name);
         if (p->hands & IRON_BORROW_HANDS_OUT_OF) text_add(t, "hands(%s.part>result)", p->name);
         if (p->hands & IRON_BORROW_HANDS_IN_RESULT) text_add(t, "hands-part(%s>result)", p->name);
@@ -738,6 +803,9 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
     text_globals(t, "w", s->written_globals, s->written_global_count);
     text_globals(t, "c", s->changed_globals, s->changed_global_count);
     text_handed(t, s);
+    for (int i = 0; i < s->tensor_global_count; i++) text_tensor_global(t, s, &s->tensor_globals[i]);
+    for (int j = 0; OF_RESULT[j].word; j++)
+        if (s->result_tensors & OF_RESULT[j].bit) text_add(t, "%s", OF_RESULT[j].word);
     if (s->touches_guarded) text_add(t, "globals(guarded)");
     if (s->detaches) text_add(t, "detaches");
     if (s->main_thread) text_add(t, "main-thread");
@@ -1775,6 +1843,32 @@ static void add_named_global(Iron_BorrowSummary *sum, char kind, Iron_BorrowGlob
     else add_global(&sum->handed_globals, &sum->handed_global_count, g, arena);
 }
 
+/* The global a summary names, or NULL when the program has none that it can
+ * be. `*either`: it may be one that is not in view as well. */
+static const Iron_Node *named_global(const Hint *h, const char *name, size_t len, bool *either) {
+    const Iron_Node *decl = program_global(h->program, name, len);
+    bool of_stub = h->decl && iron_origin_is_library_stub(h->decl->span.filename);
+    if (decl && of_stub && iron_origin_in_slice()) {
+        const Iron_Node *own = slice_global(h->program, name, len);
+        if (own) decl = own;
+    } else if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) {
+        decl = NULL;
+    }
+    /* A stub declares the `pub` globals of its library (#1612), so the
+     * name may be one of this function's own stub. One that only the
+     * stub of another library declares is that library's `pub` global
+     * or a private one of this library with the same name, and the
+     * stub does not say which: it is taken to be both. */
+    if (decl && of_stub && iron_origin_is_other_library(decl->span.filename) &&
+        strcmp(decl->span.filename, h->decl->span.filename) != 0) {
+        const Iron_Node *own = file_global(h->program, name, len,
+                                           h->decl->span.filename);
+        if (own) decl = own;
+        else *either = true;
+    }
+    return decl;
+}
+
 /* `globals(r: a b)`, `globals(w: a b)`: the globals by name. A library's
  * stub names the library's own, which the program does not declare: such a
  * name is kept as it is, with no declaration. A global the program itself
@@ -1809,27 +1903,9 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
             return;
         }
         names++;
-        const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
-        bool of_stub = h->decl && iron_origin_is_library_stub(h->decl->span.filename);
-        if (decl && of_stub && iron_origin_in_slice()) {
-            const Iron_Node *own = slice_global(h->program, start, (size_t)(p - start));
-            if (own) decl = own;
-        } else if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) {
-            decl = NULL;
-        }
-        /* A stub declares the `pub` globals of its library (#1612), so the
-         * name may be one of this function's own stub. One that only the
-         * stub of another library declares is that library's `pub` global
-         * or a private one of this library with the same name, and the
-         * stub does not say which: it is taken to be both. */
         bool either = false;
-        if (decl && of_stub && iron_origin_is_other_library(decl->span.filename) &&
-            strcmp(decl->span.filename, h->decl->span.filename) != 0) {
-            const Iron_Node *own = file_global(h->program, start, (size_t)(p - start),
-                                               h->decl->span.filename);
-            if (own) decl = own;
-            else either = true;
-        }
+        const Iron_Node *decl = named_global(h, start, (size_t)(p - start), &either);
+        const bool of_stub = h->decl && iron_origin_is_library_stub(h->decl->span.filename);
         /* A global the library's stub declares (#1612): the stub does not
          * say whether the function assigns it as a whole, so it may. */
         bool library = decl && decl->span.filename &&
@@ -1863,6 +1939,42 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
     if (names == 0)
         hint_error(h, "use globals(r: g h) or globals(w: g h)",
                    "`%.*s` in `//iron:summary` names no global", shown, item);
+}
+
+/* `tensors(g: word..)`, as text_tensor_global writes it. */
+static void read_tensor_global(Hint *h, const char *arg, size_t arg_len, const char *item, int shown) {
+    const char *colon = memchr(arg, ':', arg_len), *name = arg, *end = arg + arg_len;
+    size_t name_len = colon ? (size_t)(colon - arg) : 0;
+    trim(&name, &name_len);
+    if (!colon || !is_name(name, name_len)) {
+        hint_error(h, ITEMS_HELP, "invalid item `%.*s` in `//iron:summary`", shown, item);
+        return;
+    }
+    Iron_BorrowGlobal g = { .name = summary_string(h->arena, name, name_len) };
+    for (const char *p = colon + 1; p < end;) {
+        while (p < end && *p == ' ') p++;
+        const char *word = p;
+        while (p < end && *p != ' ') p++;
+        const size_t len = (size_t)(p - word);
+        for (int j = 0; BEHIND[j].word; j++)
+            if (is_word(word, len, BEHIND[j].word)) g.behind |= BEHIND[j].bit;
+        const char *to = memchr(word, '>', len);
+        for (int r = 0; to && r < GLOBAL_ROUTES; r++) {
+            if (!is_word(word, (size_t)(to - word), ROUTE[r])) continue;
+            if (is_word(to + 1, (size_t)(p - to - 1), "result")) *global_route(&g, r) |= IRON_BORROW_HANDS_IN_RESULT;
+            else if (to + 1 < p) {
+                int slot = 0;
+                for (const char *d = to + 1; d < p && *d >= '0' && *d <= '9' && slot < 1000; d++) slot = 10 * slot + *d - '0';
+                *global_route(&g, r) |= hands_bit(slot);
+            }
+        }
+    }
+    bool either = false;
+    g.decl = named_global(h, name, name_len, &either);
+    (void)iron_borrow_summary_tensor_global(h->summary, &g, h->arena);
+    if (!either) return;
+    g.decl = NULL;
+    (void)iron_borrow_summary_tensor_global(h->summary, &g, h->arena);
 }
 
 /* `calls(f)` and `calls(f: a b)`: the function may call the function its
@@ -1926,6 +2038,11 @@ static void read_item(Hint *h, const char *s, size_t len) {
         sum->unfollowed_field = sum->unfollowed_call;
         return;
     }
+    for (int j = 0; OF_RESULT[j].word; j++)
+        if (is_word(s, len, OF_RESULT[j].word)) {
+            sum->result_tensors |= OF_RESULT[j].bit;
+            return;
+        }
     const char *open = memchr(s, '(', len);
     if (open && s[len - 1] == ')') {
         size_t name_len = (size_t)(open - s);
@@ -2063,17 +2180,23 @@ static void read_item(Hint *h, const char *s, size_t len) {
                 if (slot >= 0) sum->params[slot].behind |= BEHIND[j].bit;
                 return;
             }
-        if (is_word(name, name_len, "hands-locked")) {
+        int route = 0;
+        while (route < ROUTES && !is_word(name, name_len, ROUTE[route])) route++;
+        if (route < ROUTES) {
             const char *mid = memchr(arg, '>', arg_len);
             if (!mid) return;
             const char *to = mid + 1;
             size_t from_len = (size_t)(mid - arg), to_len = arg_len - from_len - 1;
             int from = slot_of(h, arg, from_len);
             int slot = from < 0 || is_word(to, to_len, "result") ? -1 : slot_of(h, to, to_len);
-            if (from >= 0 && is_word(to, to_len, "result")) sum->params[from].behind_hands |= IRON_BORROW_HANDS_IN_RESULT;
+            if (from >= 0 && is_word(to, to_len, "result"))
+                *param_route(&sum->params[from], route) |= IRON_BORROW_HANDS_IN_RESULT;
             else if (from >= 0 && slot >= 0)
-                sum->params[from].behind_hands |=
-                    (uint64_t)1 << (slot < IRON_BORROW_HANDS_SLOTS ? slot : IRON_BORROW_HANDS_SLOTS - 1);
+                *param_route(&sum->params[from], route) |= hands_bit(slot);
+            return;
+        }
+        if (is_word(name, name_len, "tensors")) {
+            read_tensor_global(h, arg, arg_len, s, shown);
             return;
         }
         if (is_word(name, name_len, "updates")) {

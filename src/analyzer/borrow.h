@@ -319,7 +319,7 @@ bool iron_borrow_task_arg_refused(const struct Iron_BorrowSummaries *summaries, 
  * when a fact is new. */
 bool iron_borrow_task_objects_infer(const Iron_Node *decl, Iron_Program *program,
                                     struct Iron_BorrowSummaries *table, Iron_Arena *arena,
-                                    const _Atomic bool *cancel_flag);
+                                    const _Atomic bool *cancel_flag, bool tensors);
 void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
                               const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               Iron_DiagList *diags, const _Atomic bool *cancel_flag);

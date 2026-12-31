@@ -12,6 +12,9 @@ typedef struct {
     const char      *name;    /* what is used, for the message; NULL: no name */
     bool             write;
     void            *from;    /* where its storage may have been made */
+    bool             adds;    /* `backward`: reads it, and adds to its gradient under a lock of LibTorch */
+    bool             runs;    /* the function values and the layers in it are run */
+    const Iron_Node *given_to; /* the function value that is run with it, when that is not in view */
 } Iron_TensorUse;
 
 /* Does the program have tensors at all? */
@@ -30,6 +33,11 @@ void iron_tensors_uses_free(Iron_TensorUse *uses);
 /* The uses of a task that the call `n` leaves running, of what it is given:
  * `write` when its summary says the task writes a tensor. */
 void iron_tensors_given(Iron_Tensors *t, const Iron_Node *n, bool write, Iron_TensorUse **uses);
+
+/* The same of tasks that do more than read and write what the call is given:
+ * they run what is in it, compute gradients, or use what globals hide. */
+enum { IRON_TENSORS_RUN, IRON_TENSORS_GRADIENT, IRON_TENSORS_GLOBALS };
+void iron_tensors_left(Iron_Tensors *t, const Iron_Node *n, int what, Iron_TensorUse **uses);
 
 /* May the two be of one storage, one of them a write? `a`
  * and `b` are uses of two tasks that `start`, a node of a loop, started: what
@@ -51,15 +59,41 @@ bool iron_tensors_ends_here(Iron_Tensors *t, const Iron_Node *start);
 
 /* May the storage be one that the caller of the function holds? */
 bool iron_tensors_from_outside(const Iron_TensorUse *u);
+/* Is it what a global has, in a lock or in a channel too? */
+bool iron_tensors_of_global(const Iron_TensorUse *u);
 /* Did the function make it, and hand it to its caller? */
 bool iron_tensors_handed_out(Iron_Tensors *t, const Iron_TensorUse *u);
 /* The use of what the call `n` gives back by a task it leaves. */
 void iron_tensors_result(const Iron_Node *n, bool write, Iron_TensorUse **uses);
 
-/* Has the function a parameter that keeps tensors behind a lock or in a
- * channel, and what does it do with those (Iron_BorrowParamSummary.behind)?
- * True when the summary grew. */
+/* What a function does with tensors that its callers are told: with those
+ * behind the lock or in the channel of a parameter or a global, and with
+ * function values and layers it is given, gives back or runs
+ * (Iron_BorrowParamSummary.behind and what follows it, `tensor_globals`,
+ * `result_tensors`). iron_tensors_infer adds that to `own`, true when it
+ * grew. The others say whether it is worth asking: `hidden` and
+ * `runs_given` by the types of the function, `tells` by a node of its body
+ * (`s`: the summary of what it calls). */
 bool iron_tensors_hidden(const Iron_Node *decl, const Iron_BorrowSummary *own);
-bool iron_tensors_behind(Iron_Tensors *t, Iron_BorrowSummary *own);
+bool iron_tensors_runs_given(const Iron_Node *decl);
+bool iron_tensors_tells(const Iron_BorrowSummary *s, const Iron_Node *n);
+bool iron_tensors_infer(Iron_Tensors *t, Iron_BorrowSummary *own, Iron_Arena *arena);
+
+/* A function may start a task that is right for some arguments and a race for
+ * others: it runs a function value beside code that uses another argument.
+ * iron_tensors_assume puts that in its summary for the uses `a` of a task
+ * and `b` of what runs beside it (`code`, NULL: another task of the start),
+ * and the caller is asked with iron_tensors_demand. */
+typedef enum { IRON_DEMAND_BESIDE, IRON_DEMAND_APART, IRON_DEMAND_READS_GIVEN } Iron_TensorDemandKind;
+typedef struct {
+    Iron_TensorDemandKind what;
+    const Iron_Node      *at;       /* the argument */
+    const Iron_Node      *callee;
+    const char           *name;     /* of the tensor, NULL: not known */
+} Iron_TensorDemand;
+bool iron_tensors_assume(Iron_Tensors *t, const Iron_TensorUse *a, const Iron_TensorUse *b, const Iron_Node *start,
+                         const Iron_Node *code, Iron_BorrowSummary *own, Iron_Arena *arena);
+bool iron_tensors_demands(const Iron_BorrowSummary *s);
+bool iron_tensors_demand(Iron_Tensors *t, const Iron_Node *n, Iron_TensorDemand *d);
 
 #endif /* IRON_BORROW_TENSORS_H */

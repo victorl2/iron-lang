@@ -294,16 +294,15 @@ TWO = M + ["val l1 = ok(ok(m.forward(x)).sum())", "val l2 = ok(ok(m.forward(x)).
            'val t = spawn("w") {', "    must(l1.backward())", "    return 0", "}"]
 # LibTorch adds the gradients of a leaf up under a lock of its own.
 case("backward of two losses of one model", "ok", TWO + ["must(l2.backward())", "val r = await t"])
-case("backward, and the gradients cleared", "gap", TWO + ["m.zero_grad()", "val r = await t"],
-     why="the gradients that `backward` writes belong to the graph of the loss, not to its storage")
-case("given to a function value that is not in view", "gap", ["both(func(x: Tensor) -> Int { return bump_t(x) }, zeros())"],
+case("backward, and the gradients cleared", "race", TWO + ["m.zero_grad()", "val r = await t"])
+case("given to a function value that is not in view", "race", ["both(func(x: Tensor) -> Int { return bump_t(x) }, zeros())"],
      """func both(f: threadsafe func(Tensor) -> Int, w: Tensor) {
     val t = spawn("w") { return f(w) }
     val s = total(w)
     val r = await t
 }
 
-""", "most function values only compute, and which ones do not is a fact of the caller")
+""")
 
 
 # Containers, and names that change.

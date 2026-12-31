@@ -563,7 +563,7 @@ object MlCallbackSupport {
 }
 
 patch object MlNative {
-    //iron:summary writes-within(h), writes-within(inputs)
+    //iron:summary writes-within(h), writes-within(inputs), adds-gradients(h)
     static func backward_with(h: Int, gradient: Int, retain_graph: Int, create_graph: Bool, inputs: [Int]) -> (Int, String) {}
     //iron:summary writes-within(h), hands-part(g>h)
     static func set_grad(h: Int, g: Int) -> (Int, String) {}

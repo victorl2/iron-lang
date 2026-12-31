@@ -677,7 +677,7 @@ func mk(w: Tensor) -> threadsafe func() -> Int {
     return func() -> Int { return bump_t(w) }
 }
 
-== gap closure from a factory @8
+== race closure from a factory @8
 --
 val w = zeros()
 val f = mk(w)
@@ -688,7 +688,7 @@ val t = spawn("w") {
 val s = total(w)
 val r = await t
 
-== gap here calls closure from factory @8
+== race here calls closure from factory @8
 --
 val w = zeros()
 val f = mk(w)
@@ -699,7 +699,7 @@ val t = spawn("w") {
 val n = f()
 val r = await t
 
-== gap closure in an object
+== race closure in an object
 object Job {
     val f: threadsafe func() -> Int
 }
@@ -713,7 +713,7 @@ val t = spawn("w") {
 val s = total(w)
 val r = await t
 
-== gap closure in a list
+== race closure in a list
 --
 val w = zeros()
 val js: [threadsafe func() -> Int] = [func() -> Int { return bump_t(w) }]
@@ -1419,7 +1419,7 @@ for i in range(4) {
 }
 for i in range(4) { val r = await ts[i] }
 
-== gap mutex global, out of it
+== race mutex global, out of it
 val GM: shared Mutex[Tensor] = shared Mutex(zeros())
 
 func out() -> Tensor {
@@ -1679,7 +1679,7 @@ val t = spawn("w") { return S.push(zeros()) }
 S.push(zeros())
 val r = await t
 
-== gap g work raw read @10
+== race g work raw read @10
 --
 val t = spawn("w") { return work() }
 val p = total(raw())
@@ -1691,13 +1691,13 @@ val t = spawn("w") { return bump_t(S.raw()) }
 S.push(zeros())
 val r = await t
 
-== gap g raw write raw read @10
+== race g raw write raw read @10
 --
 val t = spawn("w") { return bump_t(raw()) }
 val p = total(raw())
 val r = await t
 
-== gap g raw write work @10
+== race g raw write work @10
 --
 val t = spawn("w") { return bump_t(raw()) }
 work()
@@ -1715,19 +1715,19 @@ val t = spawn("w") { return mw() }
 val p = total(mpull())
 val r = await t
 
-== gap m work raw @10
+== race m work raw @10
 --
 val t = spawn("w") { return mw() }
 val p = total(mraw())
 val r = await t
 
-== gap m raw w work @10
+== race m raw w work @10
 --
 val t = spawn("w") { return bump_t(mraw()) }
 mw()
 val r = await t
 
-== gap m raw w raw @10
+== race m raw w raw @10
 --
 val t = spawn("w") { return bump_t(mraw()) }
 val p = total(mraw())
@@ -1739,7 +1739,7 @@ val t = spawn("w") { return total(mraw()) }
 val p = total(mraw())
 val r = await t
 
-== gap m direct raw @10
+== ok m direct raw @10
 --
 val t = spawn("w") { return mw() }
 val p = total(M.lock().get())
@@ -2620,7 +2620,7 @@ while k < hs.len() {
 }
 bump_t(w)
 
-== gap one tensor in the lock and beside it, as a parameter @14
+== race one tensor in the lock and beside it, as a parameter @14
 --
 val w = zeros()
 two(shared S(shared Mutex(w), w))

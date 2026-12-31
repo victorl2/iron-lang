@@ -8649,13 +8649,13 @@ patch object MlNative {
     static func module_load(m: Int, a: Int) -> (Int, String) {}
     //iron:summary hands-part(tensors>result)
     static func layer_new(kind: Int, ints: [Int], floats: [Float], tensors: [Int]) -> (Int, Int, String) {}
-    //iron:summary hands-part(inputs>result)
+    //iron:summary runs(m), hands-part(inputs>result)
     static func layer_forward(m: Int, inputs: [Int]) -> ([Int], Int, String) {}
     //iron:summary updates(m)
     static func layer_forward_stats(m: Int, inputs: [Int]) -> ([Int], Int, String) {}
     //iron:summary none
     static func layer_forward_new(m: Int, inputs: [Int]) -> ([Int], Int, String) {}
-    //iron:summary hands-part(inputs>result)
+    //iron:summary runs(m), hands-part(inputs>result)
     static func layer_call(m: Int, method: Int, inputs: [Int], ints: [Int]) -> ([Int], Int, String) {}
     static func init_calculate_gain(nonlinearity: Int, param: Float) -> (Float, Int, String) {}
     //iron:summary writes-within(t), hands-part(t>result)

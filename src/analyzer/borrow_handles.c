@@ -2503,6 +2503,17 @@ static void call_writes(Handles *h, const Iron_Node *n) {
                 ask_number(h, x, 0);
                 updated(h);
             }
+            if (p->behind) {
+                /* `runs(m)`, `adds-gradients(h)`, `gradient(h)` */
+                begin(h, NULL);
+                ask_number(h, x, 0);
+                for (ptrdiff_t k = 0; h->own && k < arrlen(h->found); k++) {
+                    const int of = h->found[k].slot;
+                    if (of < 0 || of >= h->own->param_count || !(p->behind & ~h->own->params[of].behind)) continue;
+                    h->own->params[of].behind |= p->behind;
+                    h->changed = true;
+                }
+            }
             if (p->hands) hand_number(h, &c, x, p->hands);
             continue;
         }

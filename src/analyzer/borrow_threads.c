@@ -1224,6 +1224,7 @@ typedef struct Window {
     /* Collect the nodes that run while the task may, and compare nothing
      * (iron_borrow_spawn_window). */
     Iron_Node ***beside;     /* stb_ds */
+    bool followed;           /* what function values do is followed elsewhere (tensors) */
     bool *again;             /* set when the start is reached while its task may run */
 } Window;
 
@@ -4031,6 +4032,7 @@ typedef struct {
     const Iron_Node **lambdas;    /* stb_ds: lambda bodies already walked */
     const Iron_Node *entering;    /* the lambda a call of it walks */
     bool unended;
+    bool unknown;     /* it runs a function value that is not in view */
 } Leaves;
 
 static bool channel_stays_local(Ctx *c, const Iron_Node *receiver);
@@ -4115,7 +4117,7 @@ static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
                 Iron_Node *body = lambda_value(callee);
                 bool seen = false;
                 for (ptrdiff_t i = 0; body && i < arrlen(l->lambdas); i++) seen |= l->lambdas[i] == body;
-                if (!body) l->unended = true;
+                if (!body) l->unknown = true;
                 else if (!seen) {
                     arrput(l->lambdas, (const Iron_Node *)body);
                     const Iron_Node *outer = l->entering;
@@ -4158,8 +4160,8 @@ static bool task_unended(Ctx *c, const Iron_Node *task) {
     arrfree(l.closures);
     arrfree(l.parents);
     arrfree(l.lambdas);
-    hmput(c->unended, task, l.unended ? 1 : 0);
-    return l.unended;
+    hmput(c->unended, task, l.unended ? 1 : l.unknown ? 2 : 0);
+    return l.unended || l.unknown;
 }
 
 typedef struct {
@@ -4221,7 +4223,9 @@ static Via *via_build(Ctx *c, Iron_Node *root, const Iron_Node *start) {
 static Window run_window(Window w, Iron_Node *root) {
     Ctx *c = w.c;
     Via *own_via = NULL;
-    if (w.start && !w.measuring) w.unended = task_unended(c, w.start);
+    /* (what a function value does with tensors, and the tasks it starts, are
+     * followed to where it was made: check_tensor_uses) */
+    if (w.start && !w.measuring) w.unended = task_unended(c, w.start) && !((w.beside || w.followed) && hmget(c->unended, w.start) == 2);
     if (!root) {
         /* The body that executes the spawn. A parallel `for` is a loop of
          * the body it stands in: a task one of its turns starts and does
@@ -5151,6 +5155,7 @@ static void check_holders(Ctx *c, Iron_Node *task) {
 }
 
 static bool is_thread_scope(const Iron_Node *node);
+static bool is_task(const Iron_Node *node);
 static void build_homes(Ctx *c);
 
 /* ── Tensors (#4184) ─────────────────────────────────────────────────────── */
@@ -5160,8 +5165,18 @@ static const char TENSOR_FACT[] = "MlTensorOwner";
 /* The same of a tensor that the function made and gives its caller. */
 static const char TENSOR_RESULT_FACT[] = "MlTensorOwner.result";
 
+/* And of tasks that run what they are given, compute gradients, or use what
+ * a global has in a lock (#4196). */
+static const struct { const char *name; int what; } TENSOR_MORE[] = {
+    { "MlTensorOwner.run", IRON_TENSORS_RUN },
+    { "MlTensorOwner.gradient", IRON_TENSORS_GRADIENT },
+    { "MlTensorOwner.global", IRON_TENSORS_GLOBALS },
+    { NULL, 0 },
+};
+
 static bool is_tensor_fact(const char *name) {
-    return strcmp(name, TENSOR_FACT) == 0 || strcmp(name, TENSOR_RESULT_FACT) == 0;
+    const size_t n = sizeof(TENSOR_FACT) - 1;
+    return strncmp(name, TENSOR_FACT, n) == 0 && (name[n] == '\0' || name[n] == '.');
 }
 
 static Iron_Tensors *tensors_of(Ctx *c) {
@@ -5203,8 +5218,11 @@ static void tensor_report(Ctx *c, const Iron_Node *task, const char *who, const 
 }
 
 /* What the task does with tensors, against what the code beside it does, and
- * against another task of the same start. */
-static void check_tensor_uses(Ctx *c, Iron_Node *start, const char *who, Iron_TensorUse *uses, Window w) {
+ * against another task of the same start. With `own` nothing is reported: what
+ * is a race for some arguments of the function goes in that summary, and the
+ * result says that it grew. */
+static bool check_tensor_uses(Ctx *c, Iron_Node *start, const char *who, Iron_TensorUse *uses, Window w,
+                              Iron_BorrowSummary *own) {
     Iron_Tensors *t = c->tensors;
     Iron_Node **nodes = NULL;
     bool again = start->kind == IRON_NODE_FOR;
@@ -5223,6 +5241,14 @@ static void check_tensor_uses(Ctx *c, Iron_Node *start, const char *who, Iron_Te
             if (iron_tensors_over(t, start, nodes[i])) arrdel(nodes, i);
     }
     for (ptrdiff_t i = 0; i < arrlen(nodes); i++) iron_tensors_uses(t, nodes[i], &beside);
+    bool grew = false;
+    for (ptrdiff_t i = 0; own && i < arrlen(uses); i++) {
+        for (ptrdiff_t k = 0; k < arrlen(beside); k++)
+            grew |= iron_tensors_assume(t, &uses[i], &beside[k], start, beside[k].at, own, c->arena);
+        for (ptrdiff_t k = i; again && k < arrlen(uses); k++)
+            grew |= iron_tensors_assume(t, &uses[i], &uses[k], start, NULL, own, c->arena);
+    }
+    if (own) done = true;
     for (ptrdiff_t k = 0; !done && k < arrlen(beside); k++)
         for (ptrdiff_t i = 0; !done && i < arrlen(uses); i++)
             if (iron_tensors_beside(t, &uses[i], &beside[k], start)) {
@@ -5238,6 +5264,32 @@ static void check_tensor_uses(Ctx *c, Iron_Node *start, const char *who, Iron_Te
             }
     iron_tensors_uses_free(beside);
     arrfree(nodes);
+    return grew;
+}
+
+/* A call whose callee runs two things at once: are they two, with these
+ * arguments? */
+static void check_tensor_demands(Ctx *c, const Iron_Node *n) {
+    const Iron_Node *d = n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT
+                             ? iron_borrow_call_target(c->summaries, n) : NULL;
+    if (!d || !iron_tensors_demands(iron_borrow_summary_of(c->summaries, d)) || !tensors_of(c)) return;
+    Iron_TensorDemand x;
+    if (!iron_tensors_demand(c->tensors, n, &x) || !report_once(c, n)) return;
+    char label[200], msg[640], what[160] = "a tensor";
+    callee_label(x.callee, label, sizeof(label));
+    if (x.name) snprintf(what, sizeof(what), "a tensor of `%s`", x.name);
+    if (x.what == IRON_DEMAND_APART)
+        snprintf(msg, sizeof(msg), "`%s` uses what this object has in its lock in one thread and what it has beside the lock in "
+                 "another, and here both are one tensor", label);
+    else if (x.what == IRON_DEMAND_READS_GIVEN)
+        snprintf(msg, sizeof(msg), "`%s` gives this function a tensor that another thread uses while it runs, and the function "
+                 "changes it", label);
+    else
+        snprintf(msg, sizeof(msg), "`%s` runs this while another thread uses %s, and one of the two changes it", label, what);
+    iron_borrow_violation_labeled(
+        c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, x.at->span, msg, "given here", n->span, NULL,
+        "nothing orders the two: give each a tensor of its own (`clone()`), or keep the tensor in a `Mutex` and use it "
+        "under the lock everywhere");
 }
 
 static void check_task_tensors(Ctx *c, Iron_Node *task) {
@@ -5249,7 +5301,7 @@ static void check_task_tensors(Ctx *c, Iron_Node *task) {
         char who[160];
         if (task->kind == IRON_NODE_FOR) snprintf(who, sizeof(who), "a turn of the parallel `for`");
         else task_name(task, who, sizeof(who));
-        check_tensor_uses(c, task, who, uses, (Window){ 0 });
+        (void)check_tensor_uses(c, task, who, uses, (Window){ 0 }, NULL);
     }
     iron_tensors_uses_free(uses);
 }
@@ -5552,6 +5604,11 @@ static Iron_TensorUse *left_tensors(Ctx *c, const Iron_Node *n, const Iron_TaskF
     Iron_TensorUse *uses = NULL;
     if (!iron_task_fact_object(f->kind) || !is_tensor_fact(f->name) || !tensors_of(c)) return NULL;
     bool writes = f->kind != IRON_TASK_READS && f->kind != IRON_TASK_RESULT_READS;
+    for (int i = 0; TENSOR_MORE[i].name; i++)
+        if (strcmp(f->name, TENSOR_MORE[i].name) == 0) {
+            iron_tensors_left(c->tensors, n, TENSOR_MORE[i].what, &uses);
+            return uses;
+        }
     if (strcmp(f->name, TENSOR_RESULT_FACT) == 0) iron_tensors_result(n, writes, &uses);
     else iron_tensors_given(c->tensors, n, writes, &uses);
     return uses;
@@ -5565,8 +5622,8 @@ static void check_left_tensors(Ctx *c, const Iron_Node *n, const Iron_BorrowSumm
             char label[200], who[240];
             callee_label(started_by(c->summaries, n), label, sizeof(label));
             snprintf(who, sizeof(who), "a task that `%s` leaves running", label);
-            check_tensor_uses(c, (Iron_Node *)n, who, uses,
-                              (Window){ .callee = true, .ends_by_result = iron_task_fact_result(f->kind) });
+            (void)check_tensor_uses(c, (Iron_Node *)n, who, uses,
+                                    (Window){ .callee = true, .ends_by_result = iron_task_fact_result(f->kind) }, NULL);
         }
         iron_tensors_uses_free(uses);
     }
@@ -5634,9 +5691,9 @@ typedef struct {
 /* Is the task over for the function on every way out but those that return
  * its handle? Then the caller's `await` of the result ends it. A task that
  * only some ways return may still run after the others. */
-static bool task_is_result(Ctx *c, const Iron_Node *task, bool callee) {
+static bool task_is_result(Ctx *c, const Iron_Node *task, bool callee, bool followed) {
     if (arrlen(c->scopes)) return false;
-    Window w = { .c = c, .start = task, .callee = callee, .ends_by_result = callee, .hands_back = true };
+    Window w = { .followed = followed, .c = c, .start = task, .callee = callee, .ends_by_result = callee, .hands_back = true };
     w = run_window(w, NULL);
     return w.handed && !w.outstanding;
 }
@@ -5675,6 +5732,10 @@ static void tensor_facts(Objects *o, const Iron_Node *start, const Iron_TensorUs
         HolderUse u = { .write = uses[i].write };
         if (iron_tensors_from_outside(&uses[i])) object_fact(o, TENSOR_FACT, &u, result, at);
         if (iron_tensors_handed_out(o->c->tensors, &uses[i])) object_fact(o, TENSOR_RESULT_FACT, &u, result, at);
+        const bool outside = iron_tensors_from_outside(&uses[i]);
+        if (outside && uses[i].runs) object_fact(o, TENSOR_MORE[0].name, &u, result, at);
+        if (outside && uses[i].adds) object_fact(o, TENSOR_MORE[1].name, &u, result, at);
+        if (iron_tensors_of_global(&uses[i])) object_fact(o, TENSOR_MORE[2].name, &u, result, at);
     }
 }
 
@@ -5684,7 +5745,7 @@ static bool result_left(Ctx *c, const Iron_Node *n, bool *result) {
     Holders none = { 0 };
     Window w = { .c = c, .start = n, .holders = &none, .callee = true, .ends_by_result = true };
     bool left = run_window(w, NULL).outstanding;
-    *result = left && task_is_result(c, n, true);
+    *result = left && task_is_result(c, n, true, false);
     return left;
 }
 
@@ -5692,7 +5753,7 @@ static bool objects_visit(Iron_Visitor *v, Iron_Node *n) {
     Objects *o = v->ctx;
     Ctx *c = o->c;
     if (n->kind == IRON_NODE_SPAWN && window(c, NULL, n, NULL, false, false).outstanding) {
-        bool result = task_is_result(c, n, false);
+        bool result = task_is_result(c, n, false, false);
         Iron_Arena scratch = iron_arena_create(4096);
         Holders h = { 0 };
         HolderScan hs = { c, n, &h, iron_flow_bindings(n, &scratch), NULL, false };
@@ -5707,7 +5768,7 @@ static bool objects_visit(Iron_Visitor *v, Iron_Node *n) {
             object_fact(o, type_name_of(h.uses[i].type), &h.uses[i], result, n->span);
         Iron_TensorUse *tensors = NULL;
         if (tensors_of(c)) iron_tensors_uses_in(c->tensors, task_body(n), &tensors);
-        tensor_facts(o, n, tensors, result, n->span);
+        if (arrlen(tensors)) tensor_facts(o, n, tensors, result || task_is_result(c, n, false, true), n->span);
         iron_tensors_uses_free(tensors);
         arrfree(h.uses);
         iron_arena_free(&scratch);
@@ -5734,6 +5795,12 @@ static bool objects_visit(Iron_Visitor *v, Iron_Node *n) {
             iron_tensors_uses_free(uses);
         }
     }
+    if (is_task(n) && tensors_of(c)) {
+        Iron_TensorUse *tensors = NULL;
+        iron_tensors_uses_in(c->tensors, task_body(n), &tensors);
+        if (arrlen(tensors)) o->changed |= check_tensor_uses(c, n, NULL, tensors, (Window){ 0 }, o->own);
+        iron_tensors_uses_free(tensors);
+    }
     if (is_thread_scope(n)) arrput(c->scopes, n);
     return true;
 }
@@ -5746,26 +5813,34 @@ static void objects_post(Iron_Visitor *v, Iron_Node *n) {
 typedef struct {
     const Iron_BorrowSummaries *summaries;
     bool found;
+    bool tensors;     /* the program has tensors: look for what is said of them */
+    bool tells;
 } Starts;
 
 static bool starts_visit(Iron_Visitor *v, Iron_Node *n) {
     Starts *s = v->ctx;
     if (n->kind == IRON_NODE_SPAWN || task_facts_of(s->summaries, n)) s->found = true;
+    if (s->tensors && !s->tells) {
+        const Iron_Node *d = n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT
+                                 ? iron_borrow_call_target(s->summaries, n) : NULL;
+        s->tells = n->kind == IRON_NODE_LAMBDA || (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel) ||
+                   iron_tensors_tells(d ? iron_borrow_summary_of(s->summaries, d) : NULL, n);
+    }
     return !s->found;
 }
 
 bool iron_borrow_task_objects_infer(const Iron_Node *decl, Iron_Program *program,
                                     Iron_BorrowSummaries *table, Iron_Arena *arena,
-                                    const _Atomic bool *cancel_flag) {
+                                    const _Atomic bool *cancel_flag, bool tensors) {
     Iron_BorrowSummary *own = iron_borrow_summary_mut(table, decl);
     if (!own || own->declared) return false;
-    Starts st = { table, false };
+    Starts st = { .summaries = table, .tensors = tensors };
     Iron_Visitor sv = { &st, starts_visit, NULL };
     iron_ast_walk((Iron_Node *)decl, &sv);
     if (!st.found) {
-        if (!iron_tensors_hidden(decl, own) || !iron_tensors_in(program)) return false;
+        if (!tensors || !(st.tells || iron_tensors_hidden(decl, own) || iron_tensors_runs_given(decl))) return false;
         Iron_Tensors *t = iron_tensors_read(decl, program, table);
-        bool grew = iron_tensors_behind(t, own);
+        bool grew = iron_tensors_infer(t, own, arena);
         iron_tensors_free(t);
         return grew;
     }
@@ -5785,7 +5860,7 @@ bool iron_borrow_task_objects_infer(const Iron_Node *decl, Iron_Program *program
     Objects o = { &c, own, false };
     Iron_Visitor v = { &o, objects_visit, objects_post };
     iron_ast_walk((Iron_Node *)decl, &v);
-    if (iron_tensors_hidden(decl, own) && tensors_of(&c)) o.changed |= iron_tensors_behind(c.tensors, own);
+    if (tensors && tensors_of(&c)) o.changed |= iron_tensors_infer(c.tensors, own, arena);
     ctx_release(&c);
     hidden_free();
     iron_thread_hidden_free();
@@ -7475,6 +7550,7 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
         default:
             break;
     }
+    check_tensor_demands(c, node);
     if (in_task) task_node_globals(c, node);
     if (is_task(node)) {
         arrput(c->tasks, node);
@@ -7929,6 +8005,10 @@ static bool relevant_visit(Iron_Visitor *v, Iron_Node *node) {
     if (*found) return false;
     if (is_task(node)) *found = true;
     if (task_facts_of(r->summaries, node)) *found = true;
+    if (!*found && (node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_METHOD_CALL || node->kind == IRON_NODE_CONSTRUCT)) {
+        const Iron_Node *d = iron_borrow_call_target(r->summaries, node);
+        if (d && iron_tensors_demands(iron_borrow_summary_of(r->summaries, d))) *found = true;
+    }
     if (node->kind == IRON_NODE_METHOD_CALL) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
         if (mc->method && iron_channel_sends(mc->method)) *found = true;

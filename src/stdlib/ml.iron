@@ -1364,9 +1364,9 @@ patch object MlNative {
     static func view_bool(data: Int, i: Int) -> Bool {}
     //iron:summary none
     static func requires_grad(h: Int) -> Bool {}
-    //iron:summary writes-within(h)
+    //iron:summary writes-within(h), adds-gradients(h)
     static func backward(h: Int) -> (Int, String) {}
-    //iron:summary hands-part(h>result)
+    //iron:summary hands-part(h>result), gradient(h)
     static func grad(h: Int) -> (Int, Int, String) {}
     //iron:summary hands-part(a>result)
     static func to_device(a: Int, device_type: Int, device_index: Int) -> (Int, Int, String) {}
