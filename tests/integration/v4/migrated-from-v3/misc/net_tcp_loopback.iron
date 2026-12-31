@@ -16,7 +16,7 @@ func timed_out(e: NetError) -> Bool {
 }
 
 func main() {
-    match Net.tcp_listen("127.0.0.1", 34501) {
+    match Net.tcp_listen("127.0.0.1", 0) {
         Result.Ok(listener) -> {
             match TcpListener.accept(listener, 100) {
                 Result.Ok(_) -> println("unexpected")
