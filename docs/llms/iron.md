@@ -23,6 +23,13 @@ When older Iron material disagrees with this guide, trust this guide.
 <!-- /unreleased -->
 - `ironc` compiles single files: `ironc run hello.iron`, `ironc build x.iron`.
   `iron run file.iron` forwards to `ironc`.
+<!-- unreleased -->
+- `iron guide` prints the documentation of the installed version, offline:
+  `iron guide <topic>`, `iron guide std <module>` for the declarations of a
+  module, `iron guide manual <section>`, `iron guide --path` for the directory. `iron explain E0377` prints
+  what a diagnostic means and how to fix it; every diagnostic ends with that
+  command. `iron init` writes an `AGENTS.md` that says so to a coding agent.
+<!-- /unreleased -->
 - A project is a directory with `iron.toml`, `src/main.iron` (or `src/lib.iron`
   for a library), and build output under `target/`.
 

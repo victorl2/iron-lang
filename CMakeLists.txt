@@ -1239,6 +1239,7 @@ endif()
 add_executable(iron
     src/project/main.c
     src/project/init.c
+    src/project/guide.c
     src/project/project_build.c
     src/cli/json_summary.c
     src/cli/toml.c
@@ -1265,6 +1266,33 @@ target_compile_definitions(iron PRIVATE
     IRON_GIT_HASH="${IRON_GIT_HASH}"
     IRON_BUILD_DATE="${IRON_BUILD_DATE}"
 )
+
+# ── The documentation that ships with the compiler (#3247) ──────────────────
+# `iron guide` and `iron explain` print it: from <build>/docs in a build tree,
+# from <prefix>/lib/docs once installed.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    file(GLOB_RECURSE _iron_docs_sources CONFIGURE_DEPENDS
+        ${CMAKE_SOURCE_DIR}/docs/*.md ${CMAKE_SOURCE_DIR}/src/stdlib/*.iron)
+    add_custom_command(
+        OUTPUT ${CMAKE_BINARY_DIR}/docs/VERSION
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/build_docs.py
+                --out ${CMAKE_BINARY_DIR}/docs --version ${IRON_VERSION_FULL}
+        DEPENDS ${_iron_docs_sources}
+                ${CMAKE_SOURCE_DIR}/VERSION
+                ${CMAKE_SOURCE_DIR}/scripts/build_docs.py
+                ${CMAKE_SOURCE_DIR}/scripts/build_llms.py
+                ${CMAKE_SOURCE_DIR}/scripts/released_docs.py
+                ${CMAKE_SOURCE_DIR}/scripts/split_manual.py
+                ${CMAKE_SOURCE_DIR}/src/analyzer/stdlib_private.c
+        COMMENT "Building the documentation of iron guide"
+        VERBATIM)
+    add_custom_target(iron_docs ALL DEPENDS ${CMAKE_BINARY_DIR}/docs/VERSION)
+    add_dependencies(iron iron_docs)
+    install(DIRECTORY ${CMAKE_BINARY_DIR}/docs/ DESTINATION lib/docs COMPONENT iron)
+else()
+    message(WARNING "Python 3 was not found: iron guide and iron explain will have no documentation to print.")
+endif()
 
 # ── CLI smoke tests ──────────────────────────────────────────────────────────
 add_test(
@@ -1555,7 +1583,7 @@ add_test(NAME diag_reported_once
         ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/unknown_variant_once.iron)
 set_tests_properties(diag_reported_once PROPERTIES
     PASS_REGULAR_EXPRESSION "E0228"
-    FAIL_REGULAR_EXPRESSION "E0228.*E0228")
+    FAIL_REGULAR_EXPRESSION "\\[E0228\\].*\\[E0228\\]")
 
 # Under --no-optimize a pub getter inlined into a drop block or mutating
 # method stored the receiver pointer into a value slot (C did not compile).

@@ -17247,6 +17247,12 @@ order, which is the order of their globals' initialization where those do
 not depend on each other (section 5.7): the vendored files, `src/lib.iron`,
 the other files under `src/` sorted by path, `src/main.iron`.
 
+<!-- unreleased -->
+`iron init` also writes an `AGENTS.md`, one page about Iron for a coding agent.
+`iron guide` prints the documentation installed with the compiler and `iron
+explain E0377` what a diagnostic means; neither needs a network.
+<!-- /unreleased -->
+
 ```toml
 [package]
 name = "demo"

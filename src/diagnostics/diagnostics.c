@@ -614,6 +614,9 @@ static void print_diag(const Iron_Diagnostic *d, SourceIndex *src) {
         print_multiline("help", d->suggestion);
     }
 
+    /* The entry of the installed documentation (docs/diagnostics/, #3247). */
+    if (d->code > 0) fprintf(stderr, "      = more: iron explain %c%04d\n", code_letter, d->code);
+
     fprintf(stderr, "\n");
 }
 

@@ -25,6 +25,16 @@ function ironVersion(): string {
   }
 }
 
+/** Whether that release has `iron guide` (#3247): the page describes the release, not main. */
+function hasGuide(version: string): boolean {
+  try {
+    execFileSync('git', ['cat-file', '-e', `${version}:src/project/guide.c`], {cwd: repo, stdio: 'ignore'});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The Markdown the pages render is the released view of the source: what is
  * marked as merged after the latest release is left out
@@ -60,6 +70,7 @@ export default defineConfig({
   plugins: [releasedDocs(), react()],
   define: {
     __IRON_VERSION__: JSON.stringify(ironVersion()),
+    __IRON_HAS_GUIDE__: JSON.stringify(hasGuide(ironVersion())),
     __IRON_MEDIANS__: JSON.stringify(benchmarkMedians(path.join(here, 'content/benchmarks/samples.csv'))),
   },
   resolve: {alias: {'@repo': repo}},

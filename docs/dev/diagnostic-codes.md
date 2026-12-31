@@ -11,7 +11,7 @@ keeps a number allocated for an internal check that is not currently reached.
 `retired` keeps compatibility with an older diagnostic and must not be reused.
 Each code also has an entry for the person or tool that meets it,
 `docs/diagnostics/<CODE>.md`: what it means, a minimal program that gets it,
-and the fix. The same script holds that every code has one; the doc tests
+and the fix. `iron explain` prints it ([shipped-docs.md](shipped-docs.md)). The same script holds that every code has one; the doc tests
 compile the programs.
 The example column gives a minimal trigger or, for compiler-bug diagnostics,
 the invalid internal state being reported.

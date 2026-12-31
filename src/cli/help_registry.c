@@ -30,6 +30,7 @@
  *   "fmt"     — `iron fmt` (--check).
  *   "test"    — `iron test`: the borrow-check enforcement flags.
  *   "init"    — `iron init` (--lib).
+ *   "guide"   — `iron guide` (--path).
  *
  * Adding a new flag = one new row below. Ordering inside a subcommand block
  * does not need to be alphabetic in this table; the printers sort on the
@@ -175,6 +176,9 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
 
     /* ── iron init ──────────────────────────────────────────────────────── */
     { "init", "--lib", NULL, "off", "Scaffold a library package (type = \"lib\") instead of a binary" },
+
+    /* ── iron guide ─────────────────────────────────────────────────────── */
+    { "guide", "--path", NULL, "off", "Print the directory of the documentation, for tools that read the files" },
 };
 
 const int IRON_CLI_FLAGS_COUNT = (int)(sizeof(IRON_CLI_FLAGS) / sizeof(IRON_CLI_FLAGS[0]));
@@ -197,12 +201,19 @@ static const IronSubSummary IRON_SUB_SUMMARIES[] = {
     { "debug",   "Build with --debug and start gdb or lldb on the program" },
     { "dap",     "Debug adapter (DAP) for editors: VS Code, Neovim, Zed" },
     { "init",    "Scaffold a new package" },
+    { "guide",   "Print the documentation: iron guide [TOPIC], iron guide std [MODULE], iron guide manual [SECTION]" },
+    { "explain", "Print what a diagnostic means and how to fix it: iron explain E0377" },
     { "toolchain", "Show, locate, install or check the pinned C toolchain (info, path, install, check)" },
     { "ml",      "The backend of `import ml`: status, install [cpu|cu132|auto], remove [FLAVOR]" },
 };
 
 static const int IRON_SUB_SUMMARIES_COUNT =
     (int)(sizeof(IRON_SUB_SUMMARIES) / sizeof(IRON_SUB_SUMMARIES[0]));
+
+/* Commands of `iron` that `ironc` does not have. */
+static int iron_only(const char *sub) {
+    return strcmp(sub, "init") == 0 || strcmp(sub, "guide") == 0 || strcmp(sub, "explain") == 0;
+}
 
 static const char *sub_summary(const char *sub) {
     if (sub == NULL) return "";
@@ -283,7 +294,8 @@ void iron_help_print_subcommand(const char *prog, const char *sub, FILE *out) {
         }
     }
 
-    fprintf(out, "\nFor more information, see https://ironlang.dev/guide/#commands\n");
+    fprintf(out, "\nFor more information, run iron guide projects or see "
+                 "https://ironlang.dev/guide/#commands\n");
 }
 
 /* ── iron_help_print_all ─────────────────────────────────────────────── */
@@ -293,12 +305,11 @@ void iron_help_print_all(const char *prog, FILE *out) {
     fprintf(out, "%s %s, Iron compiler\n\n", prog, IRON_VERSION_STRING);
     fprintf(out, "Usage:\n  %s <subcommand> [flags] [args]\n\n", prog);
 
-    /* `init` is an iron-only command; ironc does not implement it. */
     int is_ironc = strcmp(prog, "ironc") == 0;
 
     fprintf(out, "Subcommands:\n");
     for (int i = 0; i < IRON_SUB_SUMMARIES_COUNT; i++) {
-        if (is_ironc && strcmp(IRON_SUB_SUMMARIES[i].name, "init") == 0) continue;
+        if (is_ironc && iron_only(IRON_SUB_SUMMARIES[i].name)) continue;
         fprintf(out, "  %-10s %s\n",
                 IRON_SUB_SUMMARIES[i].name, IRON_SUB_SUMMARIES[i].summary);
     }
@@ -319,7 +330,7 @@ void iron_help_print_all(const char *prog, FILE *out) {
     /* Per-subcommand sections in fixed display order. */
     for (int s = 0; s < IRON_SUB_SUMMARIES_COUNT; s++) {
         const char *sub = IRON_SUB_SUMMARIES[s].name;
-        if (is_ironc && strcmp(sub, "init") == 0) continue;
+        if (is_ironc && iron_only(sub)) continue;
         n = collect_sorted(sub, sorted, 64);
         fprintf(out, "\n%s %s:\n", prog, sub);
         if (n == 0) {
@@ -331,5 +342,6 @@ void iron_help_print_all(const char *prog, FILE *out) {
         }
     }
 
-    fprintf(out, "\nFor more information, see https://ironlang.dev/guide/#commands\n");
+    fprintf(out, "\nFor more information, run iron guide or see "
+                 "https://ironlang.dev/guide/#commands\n");
 }

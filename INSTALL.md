@@ -149,6 +149,25 @@ iron --version       # Print version
 iron run docs/examples/hello.iron   # Compile and run a program
 ```
 
+## Read the documentation
+
+The build and every release archive carry the documentation of their version,
+so nothing here needs a network:
+
+```bash
+iron guide                 # how to start, and the topics
+iron guide ownership       # one topic
+iron guide std json        # the declarations of a standard library module
+iron guide manual 6.7      # a section of the reference manual
+iron explain E0377         # what a diagnostic means and how to fix it
+iron guide --path          # the directory of the files
+```
+
+The files are Markdown, in `lib/docs/` of an installation (`~/.iron/lib/docs`)
+and in `docs/` of a build directory. Building them needs Python 3; a build on a
+machine without it works and has nothing for these commands to print. `iron init`
+writes an `AGENTS.md` for coding agents into a new project, which names them.
+
 ## Install the editor extension
 
 After building `ironls` (the Iron Language Server — built automatically
