@@ -19975,8 +19975,10 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                "name an object that implements the interface, e.g. `Circle(c) -> ...`");
                 } else if (mc->pattern && mc->pattern->kind == IRON_NODE_PATTERN) {
                     Iron_Pattern *p = (Iron_Pattern *)mc->pattern;
-                    if (p->binding_count == 0) {
-                        /* A bare implementor is an identifier, not a pattern. */
+                    if (p->binding_count == 0 && !p->interface_qualifier) {
+                        /* A bare implementor is an identifier, not a pattern.
+                         * (`Sh.Sq` is a pattern without parentheses, and has
+                         * its error from the resolver.) */
                         emit_error(ctx, IRON_ERR_PATTERN_ARITY, p->span,
                                    "a type match arm cannot have empty parentheses",
                                    "omit the parentheses or write `_` in them to match without binding");
