@@ -239,6 +239,11 @@ typedef struct {
     NodeIndex          *copy_frame; /* lambda -> lifetime of its invocation's by-value copies */
     NodeIndex          *copy_use;   /* addressed ident -> frame column */
     bool                inside_known_lambda;
+    NodeNode           *param_lambda; /* inferring: a parameter of a lambda -> the lambda */
+    const Iron_Node    *run_call;    /* inferring: the call that runs the last of `running` */
+    int                 bound_steps; /* how many bodies run_bound_lambda has read */
+    int                *cells;       /* stb_ds: the `var`s the function's lambdas capture */
+    int                 cells_read;  /* 0 not read, 1 no lambda stores a pointer, 2 one may */
     int                 iface_fns;   /* implementor_holds_function: 0 not asked, 1 no, 2 yes */
     struct { const Iron_Node *key; BoundRun value; } *bound_runs; /* inferring */
     const Iron_Node   **running;     /* inferring: the bound lambdas being followed */
@@ -1413,6 +1418,7 @@ static int capture_binding(const Loans *c, const Iron_CaptureEntry *entry);
 static bool is_global_var(const Loans *c, const Iron_Node *ident);
 static bool lambda_result(Loans *c, void *state, const Iron_Node *fn, uint64_t *out);
 static bool only_runs(Loans *c, const Iron_Node *call, int arg, const Iron_Type *result);
+static void shared_captures(Loans *c, void *state, const Iron_Node *fn, uint64_t *out);
 
 /* What the result of `call` takes from argument `arg`, which is `expr`. */
 static void result_loans(Loans *c, void *state, const Iron_Node *call, int arg,
@@ -1428,10 +1434,10 @@ static void result_loans(Loans *c, void *state, const Iron_Node *call, int arg,
     if (rt && !can_carry(rt, 0)) return;
     /* A lambda whose result the callee returns gives what it returns. */
     const Iron_Type *ft = strip(expr_type(expr));
-    if ((expr->kind == IRON_NODE_LAMBDA || (ft && ft->kind == IRON_TYPE_FUNC)) &&
-        only_runs(c, call, arg, rt) &&
-        lambda_result(c, state, expr, out))
-        return;
+    if (expr->kind == IRON_NODE_LAMBDA || (ft && ft->kind == IRON_TYPE_FUNC)) {
+        if (only_runs(c, call, arg, rt) && lambda_result(c, state, expr, out)) return;
+        shared_captures(c, state, expr, out);
+    }
     ArgSets a;
     if (!arg_sets(c, state, expr, e.by_ref, &a, depth)) return;
     /* An unchecked pointer is B5's: where it points is not known here (the
@@ -1452,11 +1458,37 @@ typedef struct {
     void *state;
     uint64_t *out;
     const Iron_LambdaExpr *closure;
+    const Iron_AssignStmt **assigns; /* stb_ds: `b = q` in the lambda, for a plain pointer */
+    NodeSet *seen;                   /* what was read: a local, a lambda it runs */
     int nested, returns;
+    bool called;                     /* in a lambda that this one calls */
     bool known;
 } ReturnCtx;
 
 static void result_part(ReturnCtx *x, const Iron_Node *e, bool storage, int depth);
+static const Iron_Node *known_lambda(Loans *c, const Iron_Node *fv);
+static void captured_now(Loans *c, void *state, const Iron_Node *lambda, uint64_t *out);
+
+/* A pointer to something that holds no pointer: nothing can be stored
+ * behind it that leads to something else. */
+static bool flat_pointer(const Iron_Type *t) {
+    t = strip(t);
+    return t && t->kind == IRON_TYPE_PTR && !may_hold_borrow(t->ptr.pointee);
+}
+
+/* What the variable `idx` of the function around the lambda holds now. */
+static void outer_name(ReturnCtx *x, const Iron_Node *e, int idx) {
+    or_into(x->c, x->out, row_loans(x->c, x->state, idx));
+    const Iron_Node *lambda = e ? known_lambda(x->c, e) : NULL;
+    if (lambda) captured_now(x->c, x->state, lambda, x->out);
+}
+
+/* What the lambda assigns to the plain pointer `d`. */
+static void assigned_values(ReturnCtx *x, const Iron_Node *d, int depth) {
+    for (int i = 0; i < (int)arrlen(x->assigns) && x->known; i++)
+        if (iron_flow_ident_binding(x->assigns[i]->target).decl == d)
+            result_part(x, x->assigns[i]->value, false, depth + 1);
+}
 
 static void result_parts(ReturnCtx *x, Iron_Node **parts, int count, int depth) {
     for (int i = 0; i < count; i++) result_part(x, parts[i], false, depth + 1);
@@ -1472,17 +1504,27 @@ static void result_name(ReturnCtx *x, const Iron_Node *e, bool storage, int dept
         if (!is_global_var(x->c, e) && !(sym && sym->sym_kind == IRON_SYM_FUNCTION)) x->known = false;
         return;
     }
-    const Iron_Node *lambda = (const Iron_Node *)x->closure;
-    if (inside(d, lambda)) {
+    /* Once is enough: `out` only grows. */
+    int seen = hmget(x->seen, d);
+    if ((seen & 1) && (!storage || (seen & 2))) return;
+    hmput(x->seen, d, seen | (storage ? 3 : 1));
+    if (inside(d, (const Iron_Node *)x->closure)) {
         /* A parameter is an argument of the call, which is read there. */
         if (d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var) return;
         if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count == 0 &&
-            ((const Iron_ValDecl *)d)->init)
+            ((const Iron_ValDecl *)d)->init) {
             result_part(x, ((const Iron_ValDecl *)d)->init, storage, depth + 1);
-        else x->known = false;
+        } else if (d->kind == IRON_NODE_VAR_DECL && !storage && flat_pointer(expr_type(e)) &&
+                   ((const Iron_VarDecl *)d)->init) {
+            result_part(x, ((const Iron_VarDecl *)d)->init, false, depth + 1);
+            assigned_values(x, d, depth);
+        } else {
+            x->known = false;
+        }
         return;
     }
-    or_into(x->c, x->out, row_loans(x->c, x->state, idx));
+    outer_name(x, e, idx);
+    assigned_values(x, d, depth);
     for (int i = 0; storage && i < x->closure->capture_count; i++)
         if (x->closure->captures[i].is_borrowed &&
             capture_binding(x->c, &x->closure->captures[i]) == idx &&
@@ -1500,6 +1542,7 @@ static void result_part(ReturnCtx *x, const Iron_Node *e, bool storage, int dept
     switch ((int)e->kind) {
         case IRON_NODE_NULL_LIT: case IRON_NODE_INT_LIT: case IRON_NODE_FLOAT_LIT:
         case IRON_NODE_BOOL_LIT: case IRON_NODE_STRING_LIT: case IRON_NODE_INTERP_STRING:
+        case IRON_NODE_BINARY:
             break;
         case IRON_NODE_IDENT: result_name(x, e, storage, depth); break;
         case IRON_NODE_FIELD_ACCESS:
@@ -1546,11 +1589,15 @@ static void result_part(ReturnCtx *x, const Iron_Node *e, bool storage, int dept
                 const Iron_Symbol *sym = le->captures[i].sym;
                 int idx = capture_binding(x->c, &le->captures[i]);
                 if (idx < 0 || !sym || le->captures[i].is_borrowed) { x->known = false; return; }
-                if (!inside(sym->decl_node, (const Iron_Node *)x->closure)) {
-                    or_into(x->c, x->out, row_loans(x->c, x->state, idx));
-                } else if (sym->decl_node->kind == IRON_NODE_VAL_DECL &&
-                           ((const Iron_ValDecl *)sym->decl_node)->binding_count == 0) {
-                    result_part(x, ((const Iron_ValDecl *)sym->decl_node)->init, false, depth + 1);
+                const Iron_Node *d = sym->decl_node;
+                bool val = d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count == 0;
+                if (!inside(d, (const Iron_Node *)x->closure)) {
+                    outer_name(x, NULL, idx);
+                    const Iron_Node *init = val ? ((const Iron_ValDecl *)d)->init : NULL;
+                    if (init && init->kind == IRON_NODE_LAMBDA) captured_now(x->c, x->state, init, x->out);
+                    assigned_values(x, d, depth);
+                } else if (val) {
+                    result_part(x, ((const Iron_ValDecl *)d)->init, false, depth + 1);
                 } else if (may_hold_borrow(sym->type) || !sym->type) {
                     x->known = false;
                 }
@@ -1561,46 +1608,123 @@ static void result_part(ReturnCtx *x, const Iron_Node *e, bool storage, int dept
     }
 }
 
-static bool is_literal(const Iron_Node *e) {
-    return e->kind == IRON_NODE_INTERP_STRING || e->kind == IRON_NODE_STRING_LIT ||
+/* A literal, or arithmetic, a comparison: no pointer is in it. (expr_type
+ * does not answer for these.) */
+static bool plain_value(const Iron_Node *e) {
+    return e->kind == IRON_NODE_BINARY || e->kind == IRON_NODE_INTERP_STRING || e->kind == IRON_NODE_STRING_LIT ||
            e->kind == IRON_NODE_INT_LIT || e->kind == IRON_NODE_FLOAT_LIT ||
            e->kind == IRON_NODE_BOOL_LIT || e->kind == IRON_NODE_NULL_LIT;
 }
 
 /* May a call put a pointer it is given where another thing it is given
- * finds it: two of its parts can hold one, or one can hold several? */
-static bool call_may_store(const Iron_Node *object, Iron_Node **args, int count) {
-    int parts = 0;
-    for (int i = object ? -1 : 0; i < count; i++) {
-        const Iron_Node *e = i < 0 ? object : args[i];
-        const Iron_Type *t = strip(expr_type(e));
-        if (is_literal(e)) continue;
-        if (t && !may_hold_borrow(t)) continue;
-        bool flat = t && t->kind == IRON_TYPE_PTR && !may_hold_borrow(t->ptr.pointee);
-        parts += flat ? 1 : 2;
+ * finds it: one of its parts holds more than a plain pointer, or a pointer
+ * variable is given to be assigned? */
+static bool call_may_store(Loans *c, const Iron_Node *call) {
+    const Iron_Node *object = call->kind == IRON_NODE_METHOD_CALL
+                                  ? ((const Iron_MethodCallExpr *)call)->object : NULL;
+    Callee k = callee_of(c, call);
+    if (object && !plain_value(object) && !flat_pointer(expr_type(object)) &&
+        (!expr_type(object) || may_hold_borrow(expr_type(object))))
+        return true;
+    for (int i = 0; call_arg(call, i); i++) {
+        const Iron_Node *e = call_arg(call, i);
+        const Iron_Type *t = expr_type(e);
+        if (plain_value(e) || (t && !may_hold_borrow(t))) continue;
+        const Iron_Param *param = NULL;
+        if (!flat_pointer(t)) return true;
+        if (k.decl) (void)arg_slot(&k, i, &param);
+        if (param && param->is_var) return true;
     }
-    return parts > 1;
+    return false;
+}
+
+/* Does an assignment put a pointer somewhere? */
+static bool assign_stores(const Iron_Node *n) {
+    const Iron_Type *t = expr_type(((const Iron_AssignStmt *)n)->target);
+    return !t || may_hold_borrow(t);
+}
+
+typedef struct { Loans *c; int nested; } CellCtx;
+
+static bool cells_visit(Iron_Visitor *v, Iron_Node *n) {
+    CellCtx *x = (CellCtx *)v->ctx;
+    Loans *c = x->c;
+    if (n->kind == IRON_NODE_LAMBDA) {
+        x->nested++;
+        const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
+        for (int i = 0; i < le->capture_count; i++) {
+            int idx = capture_binding(c, &le->captures[i]);
+            bool there = !le->captures[i].is_mutable || idx < 0;
+            for (int k = 0; k < (int)arrlen(c->cells) && !there; k++) there = c->cells[k] == idx;
+            if (!there) arrput(c->cells, idx);
+        }
+    }
+    if (x->nested && c->cells_read == 1 &&
+        ((n->kind == IRON_NODE_ASSIGN && assign_stores(n)) ||
+         ((n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) && !is_fn_value_call(n) &&
+          !iron_borrow_field_call(c->summaries, n) && call_may_store(c, n))))
+        c->cells_read = 2;
+    return true;
+}
+
+static void cells_leave(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind == IRON_NODE_LAMBDA) ((CellCtx *)v->ctx)->nested--;
+}
+
+/* Reads the lambdas of the function once: the variables they share with it
+ * (`cells`), and whether one may store a pointer (`cells_read` is 2). */
+static void read_cells(Loans *c) {
+    if (c->cells_read) return;
+    c->cells_read = 1;
+    CellCtx x = { c, 0 };
+    Iron_Visitor v = { &x, cells_visit, cells_leave };
+    if (c->root) iron_ast_walk((Iron_Node *)c->root, &v);
+}
+
+static bool returns_visit(Iron_Visitor *v, Iron_Node *n);
+static void returns_leave(Iron_Visitor *v, Iron_Node *n);
+
+/* A function value the lambda followed calls: `other()`. */
+static void called_value(ReturnCtx *x, const Iron_Node *callee) {
+    const Iron_Node *lambda = callee ? known_lambda(x->c, callee) : NULL;
+    if (!lambda) {
+        read_cells(x->c);
+        if (x->c->cells_read == 2) x->known = false;
+        return;
+    }
+    if (hmgeti(x->seen, lambda) >= 0 || lambda == (const Iron_Node *)x->closure) return;
+    hmput(x->seen, lambda, 1);
+    int nested = x->nested;
+    bool called = x->called;
+    x->nested = 0;
+    x->called = true;
+    Iron_Visitor v = { x, returns_visit, returns_leave };
+    iron_ast_walk(((const Iron_LambdaExpr *)lambda)->body, &v);
+    x->nested = nested;
+    x->called = called;
 }
 
 static bool returns_visit(Iron_Visitor *v, Iron_Node *n) {
     ReturnCtx *x = (ReturnCtx *)v->ctx;
+    if (!x->known) return false;
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->nested++;
     /* Something the lambda does may put one pointer where another way to
-     * what it returns finds it: `z = p`, `box.set(p)`, `other()`. */
-    if (n->kind == IRON_NODE_ASSIGN) {
-        const Iron_Type *t = expr_type(((const Iron_AssignStmt *)n)->target);
-        if (!t || may_hold_borrow(t)) x->known = false;
-    } else if (n->kind == IRON_NODE_CALL) {
-        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
-        if (is_fn_value_call(n) || call_may_store(NULL, ce->args, ce->arg_count)) x->known = false;
-    } else if (n->kind == IRON_NODE_METHOD_CALL) {
-        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
-        if (call_may_store(mc->object, mc->args, mc->arg_count) ||
-            iron_borrow_field_call(x->c->summaries, n)) x->known = false;
+     * what it returns finds it: `box.p = p`, `box.set(p)`, `other()`. */
+    if (n->kind == IRON_NODE_ASSIGN && assign_stores(n)) {
+        const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
+        if (!x->called && as->target->kind == IRON_NODE_IDENT && as->op == IRON_TOK_ASSIGN &&
+            flat_pointer(expr_type(as->target)))
+            arrput(x->assigns, as);
+        else
+            x->known = false;
+    } else if (n->kind == IRON_NODE_CALL && is_fn_value_call(n)) {
+        called_value(x, ((const Iron_CallExpr *)n)->callee);
+    } else if (n->kind == IRON_NODE_METHOD_CALL && iron_borrow_field_call(x->c->summaries, n)) {
+        called_value(x, NULL);
+    } else if ((n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) &&
+               call_may_store(x->c, n)) {
+        x->known = false;
     }
-    if (n->kind != IRON_NODE_RETURN || x->nested) return true;
-    x->returns++;
-    result_part(x, ((const Iron_ReturnStmt *)n)->value, false, 0);
     return true;
 }
 
@@ -1608,24 +1732,53 @@ static void returns_leave(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) ((ReturnCtx *)v->ctx)->nested--;
 }
 
-/* What the result of calling `fn` borrows from, when `fn` is a lambda, or a
- * `val` bound to one, and its `return`s say so: nothing of what the lambda
+/* The values of the `return`s, once every assignment is known. */
+static bool values_visit(Iron_Visitor *v, Iron_Node *n) {
+    ReturnCtx *x = (ReturnCtx *)v->ctx;
+    if (!x->known || n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) return false;
+    if (n->kind != IRON_NODE_RETURN) return true;
+    x->returns++;
+    result_part(x, ((const Iron_ReturnStmt *)n)->value, false, 0);
+    return true;
+}
+
+/* What the result of calling `fn` borrows from, when the lambda it is can be
+ * told (known_lambda) and its `return`s say so: nothing of what the lambda
  * only reads. False when it is not known that well. */
 static bool lambda_result(Loans *c, void *state, const Iron_Node *fn, uint64_t *out) {
-    if (fn && fn->kind == IRON_NODE_IDENT) {
-        const Iron_Node *d = iron_flow_ident_binding(fn).decl;
-        if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->binding_count)
-            return false;
-        fn = ((const Iron_ValDecl *)d)->init;
-    }
-    if (!fn || fn->kind != IRON_NODE_LAMBDA || !((const Iron_LambdaExpr *)fn)->body) return false;
-    ReturnCtx x = { c, state, scratch(c), (const Iron_LambdaExpr *)fn, 0, 0, true };
+    fn = known_lambda(c, fn);
+    if (!fn || !((const Iron_LambdaExpr *)fn)->body) return false;
+    ReturnCtx x = { .c = c, .state = state, .out = scratch(c),
+                    .closure = (const Iron_LambdaExpr *)fn, .known = true };
     if (!x.out) return false;
-    Iron_Visitor v = { &x, returns_visit, returns_leave };
-    iron_ast_walk(((const Iron_LambdaExpr *)fn)->body, &v);
+    Iron_Visitor stores = { &x, returns_visit, returns_leave };
+    iron_ast_walk(((const Iron_LambdaExpr *)fn)->body, &stores);
+    Iron_Visitor values = { &x, values_visit, NULL };
+    if (x.known) iron_ast_walk(((const Iron_LambdaExpr *)fn)->body, &values);
+    arrfree(x.assigns);
+    hmfree(x.seen);
     if (!x.known || !x.returns) return false;
     or_into(c, out, x.out);
     return true;
+}
+
+/* What a function value holds, beside the row of the name it goes by: a
+ * `var` a lambda captured is shared with it, so what counts is what the
+ * variable holds at the call and not where the lambda was written. */
+static void shared_captures(Loans *c, void *state, const Iron_Node *fn, uint64_t *out) {
+    const Iron_Node *lambda = known_lambda(c, fn);
+    if (lambda) { captured_now(c, state, lambda, out); return; }
+    if (!c->infer) return;
+    /* A parameter of the function came with what it captured. */
+    const Iron_Node *root = fn;
+    while (root && (root->kind == IRON_NODE_FIELD_ACCESS || root->kind == IRON_NODE_INDEX))
+        root = root->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)root)->object
+                                                    : ((const Iron_IndexExpr *)root)->object;
+    const Iron_Node *d = root ? iron_flow_ident_binding(root).decl : NULL;
+    if (d && d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var) return;
+    read_cells(c);
+    for (int i = 0; i < (int)arrlen(c->cells); i++)
+        or_into(c, out, row_loans(c, state, c->cells[i]));
 }
 
 /* Is what a call of `call` takes from the function it is given as argument
@@ -1640,7 +1793,7 @@ static bool only_runs(Loans *c, const Iron_Node *call, int arg, const Iron_Type 
                                   ? ((const Iron_MethodCallExpr *)call)->object : NULL;
     if (object && may_hold_function(c, expr_type(object))) return false;
     for (int i = 0; call_arg(call, i); i++)
-        if (i != arg && !is_literal(call_arg(call, i)) &&
+        if (i != arg && !plain_value(call_arg(call, i)) &&
             may_hold_function(c, expr_type(call_arg(call, i)))) return false;
     return true;
 }
@@ -1655,8 +1808,10 @@ static void fn_value_loans(Loans *c, void *state, const Iron_Node *call, uint64_
     if (call->kind == IRON_NODE_CALL) {
         const Iron_Node *fn = ((const Iron_CallExpr *)call)->callee;
         if (is_fn_value_call(call) && !iron_borrow_call_target(c->summaries, call) &&
-            !lambda_result(c, state, fn, out))
+            !lambda_result(c, state, fn, out)) {
             loans_of(c, state, fn, out, depth + 1);
+            shared_captures(c, state, fn, out);
+        }
         return;
     }
     if (iron_borrow_call_target(c->summaries, call)) return;
@@ -1666,6 +1821,7 @@ static void fn_value_loans(Loans *c, void *state, const Iron_Node *call, uint64_
     int row = frow_of(c, binding_of(c, object), field);
     if (row >= 0) or_into(c, out, row_loans(c, state, row));
     else loans_of(c, state, object, out, depth + 1);
+    shared_captures(c, state, object, out);
 }
 
 typedef struct { Loans *c; void *state; uint64_t *out; const Iron_Node *closure; } CaptureCtx;
@@ -2754,6 +2910,18 @@ static void probe_set(Loans *c, Iron_Flow *f, int row, Iron_Span at);
 
 static void place_declare(Loans *c, void *state, const Iron_Node *decl);
 
+static void lambda_param_loans(Loans *c, void *state, const Iron_Node *call, const Iron_Node *lambda,
+                               const Iron_Node *param, uint64_t *loans) {
+    const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)lambda;
+    bool direct = is_fn_value_call(call) && known_lambda(c, ((const Iron_CallExpr *)call)->callee) == lambda;
+    if (!direct && call->kind == IRON_NODE_METHOD_CALL)
+        loans_of(c, state, ((const Iron_MethodCallExpr *)call)->object, loans, 0);
+    for (int i = 0; call_arg(call, i); i++)
+        if (direct ? i < le->param_count && le->params[i] == param
+                   : known_lambda(c, call_arg(call, i)) != lambda)
+            loans_of(c, state, call_arg(call, i), loans, 0);
+}
+
 static void ls_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron_Node *init) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     int idx = iron_flow_binding_index(c->table, b);
@@ -2772,6 +2940,16 @@ static void ls_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron
         } else if (c->ccol[idx] >= 0) {
             set(loans, c->ccol[idx]);
         }
+        rebind(c, state, idx, loans);
+        return;
+    }
+    if (c->infer && b.decl->kind == IRON_NODE_PARAM) {
+        /* A parameter of a lambda read where a call runs it: what the call
+         * gives it, or what the callee may give it of its own arguments. */
+        const Iron_Node *lambda = hmget(c->param_lambda, b.decl);
+        bool bound = lambda && arrlen(c->running) > 0 && arrlast(c->running) == lambda;
+        const Iron_Node *call = bound ? c->run_call : lambda ? hmget(c->lambda_call, lambda) : NULL;
+        if (call && (!c->type[idx] || can_carry(c->type[idx], 0))) lambda_param_loans(c, state, call, lambda, b.decl, loans);
         rebind(c, state, idx, loans);
         return;
     }
@@ -2893,6 +3071,49 @@ static const Iron_Node *list_element_lambda(Loans *c, const Iron_Node *x) {
     const Iron_Place *pl = iron_place_at(places, ev.slot);
     return pl->kind == IRON_PLACE_ELEMENT && pl->store && pl->store->kind == IRON_NODE_LAMBDA
                ? pl->store : NULL;
+}
+
+/* The lambda `fv` is, when nothing else can be there: written there, the
+ * value of a `val` or of a `var` that is only called, a `val` that is a copy
+ * of such a one, or an element of a local list. */
+static const Iron_Node *known_lambda(Loans *c, const Iron_Node *fv) {
+    for (int hops = 0; fv && hops <= c->n; hops++) {
+        if (fv->kind == IRON_NODE_LAMBDA) return fv;
+        const Iron_Node *lambda = fv->kind == IRON_NODE_INDEX ? list_element_lambda(c, fv)
+                                                              : held_lambda(c, fv);
+        if (lambda) return lambda;
+        const Iron_Node *d = fv->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(fv).decl : NULL;
+        fv = d && d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count == 0
+                 ? ((const Iron_ValDecl *)d)->init : NULL;
+    }
+    return NULL;
+}
+
+typedef struct { Loans *c; const Iron_Node **todo; NodeSet *seen; } NamedCtx;
+
+static bool named_lambdas_visit(Iron_Visitor *v, Iron_Node *n) {
+    NamedCtx *x = (NamedCtx *)v->ctx;
+    const Iron_Node *lambda = n->kind == IRON_NODE_IDENT ? known_lambda(x->c, n) : NULL;
+    if (lambda && hmgeti(x->seen, lambda) < 0) {
+        hmput(x->seen, lambda, 1);
+        arrput(x->todo, lambda);
+    }
+    return true;
+}
+
+/* What `lambda` captured, and the lambdas it names, as it is in `state`. */
+static void captured_now(Loans *c, void *state, const Iron_Node *lambda, uint64_t *out) {
+    NamedCtx x = { c, NULL, NULL };
+    hmput(x.seen, lambda, 1);
+    arrput(x.todo, lambda);
+    Iron_Visitor v = { &x, named_lambdas_visit, NULL };
+    while (arrlen(x.todo) > 0) {
+        const Iron_Node *next = arrpop(x.todo);
+        loans_of(c, state, next, out, 0);
+        if (((const Iron_LambdaExpr *)next)->body) iron_ast_walk(((const Iron_LambdaExpr *)next)->body, &v);
+    }
+    arrfree(x.todo);
+    hmfree(x.seen);
 }
 
 /* The lambda runs now and was not followed in place: what it resets or
@@ -3085,20 +3306,15 @@ static void check_in_use(Loans *c, void *state, const Iron_Node *call, const Cal
  * the `val` it is bound to (or of another `val` that is a copy of it), does
  * here what its body does. It may store a pointer in a variable it
  * captured, which the function then returns. */
-static void run_bound_lambda(Iron_Flow *f, void *state, const Iron_Node *fv, bool may_repeat) {
+static void run_bound_lambda(Iron_Flow *f, void *state, const Iron_Node *call,
+                             const Iron_Node *fv, bool may_repeat) {
     Loans *c = (Loans *)iron_flow_ctx(f);
-    const Iron_Node *lambda = fv && fv->kind == IRON_NODE_INDEX ? list_element_lambda(c, fv) : NULL;
-    for (int hops = 0; fv && !lambda && hops <= c->n; hops++) {
-        lambda = held_lambda(c, fv);
-        const Iron_Node *d = fv->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(fv).decl : NULL;
-        fv = d && d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count == 0
-                 ? ((const Iron_ValDecl *)d)->init : NULL;
-    }
+    const Iron_Node *lambda = fv->kind == IRON_NODE_LAMBDA ? NULL : known_lambda(c, fv);
     if (!lambda || !((const Iron_LambdaExpr *)lambda)->body) return;
     for (int i = 0; i < (int)arrlen(c->running); i++)
         if (c->running[i] == lambda) return;
-    if (arrlen(c->running) >= 256) {
-        /* Too deep to follow: any parameter may have been stored. */
+    if (arrlen(c->running) >= 256 || c->bound_steps >= 2048) {
+        /* Too much to follow: any parameter may have been stored. */
         for (int i = 0; c->own && i < c->own->param_count; i++) {
             fact(c, i, IRON_BORROW_FACT_TO_RESULT, -1, false, lambda->span);
             fact(c, i, IRON_BORROW_FACT_ESCAPES, -1, false, lambda->span);
@@ -3123,10 +3339,14 @@ static void run_bound_lambda(Iron_Flow *f, void *state, const Iron_Node *fv, boo
     }
     void *entered = iron_arena_alloc(c->arena, c->state_bytes, _Alignof(uint64_t));
     if (entered) memcpy(entered, state, c->state_bytes);
+    c->bound_steps++;
     arrput(c->running, lambda);
+    const Iron_Node *outer_call = c->run_call;
+    c->run_call = call;
     if (may_repeat) iron_flow_invoke_lambda(f, state, (Iron_Node *)lambda);
     else iron_flow_call_lambda_once(f, state, (Iron_Node *)lambda);
     (void)arrpop(c->running);
+    c->run_call = outer_call;
     if (!run.in || !run.out || !entered) return;
     memcpy(run.in, entered, c->state_bytes);
     memcpy(run.out, state, c->state_bytes);
@@ -3144,14 +3364,14 @@ static void closure_args(Iron_Flow *f, void *state, Iron_Node *e, const Callee *
     Loans *c = (Loans *)iron_flow_ctx(f);
     if (c->infer) {
         if (!k->decl) {
-            if (is_fn_value_call(e)) run_bound_lambda(f, state, ((Iron_CallExpr *)e)->callee, false);
+            if (is_fn_value_call(e)) run_bound_lambda(f, state, e, ((Iron_CallExpr *)e)->callee, false);
             return;
         }
         for (int i = 0; i < argc; i++) {
             const Iron_Param *fp;
             int slot = args[i] && args[i]->kind == IRON_NODE_IDENT ? arg_slot(k, i, &fp) : -1;
             if (slot >= 0 && iron_borrow_summary_param(k->s, slot)->calls)
-                run_bound_lambda(f, state, args[i], true);
+                run_bound_lambda(f, state, e, args[i], true);
         }
         return;
     }
@@ -6257,6 +6477,8 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 }
             }
             Iron_LambdaExpr *le = (Iron_LambdaExpr *)n;
+            for (int i = 0; c->infer && i < le->param_count; i++)
+                hmput(c->param_lambda, (const Iron_Node *)le->params[i], (const Iron_Node *)n);
             for (int i = 0; i < le->capture_count; i++)
                 if (le->captures[i].is_borrowed) add_column(c, capture_binding(c, &le->captures[i]));
             break;
@@ -6332,6 +6554,8 @@ static void loans_free(Loans *c) {
     hmfree(c->guards);
     hmfree(c->arg_lambdas);
     arrfree(c->running);
+    arrfree(c->cells);
+    hmfree(c->param_lambda);
     hmfree(c->bound_runs);
     hmfree(c->kept_calls);
     hmfree(c->queued);

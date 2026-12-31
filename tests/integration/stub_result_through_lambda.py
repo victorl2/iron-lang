@@ -52,6 +52,12 @@ pub func run(f: func() -> Void) { f() }
 pub func call(f: func() -> *Holder) -> *Holder { return f() }
 pub func call1(f: func(*Holder) -> *Holder, p: *Holder) -> *Holder { return f(p) }
 pub func give(p: *Holder) -> func() -> *Holder { return func() -> *Holder { return p } }
+pub func feed(f: func(*Holder) -> *Holder, a: *Holder, b: *Holder) -> *Holder {
+    f(a)
+    return f(b)
+}
+pub func put(var a: *Holder, b: *Holder) { a = b }
+pub func less(a: *Holder, b: *Holder) -> Bool { return a.n < b.n }
 pub func direct(p: *Holder) -> *Holder { return p }
 '''
 
@@ -212,9 +218,114 @@ MUST = {
         f()
     }
     return z''',
+    'later_nested': '''var z = q
+    val f = func() -> *Holder { return z }
+    val g = func() -> *Holder { return f() }
+    z = p
+    return g()''',
+    'later_local': '''var z = q
+    val f = func() -> *Holder {
+        var o = z
+        return o
+    }
+    z = p
+    return f()''',
+    'later_other': '''var z = q
+    var n = q
+    val f = func() -> *Holder {
+        n = q
+        return z
+    }
+    z = p
+    return f()''',
+    'later_alias': '''var z = q
+    val f = func() -> *Holder { return z }
+    val g = f
+    z = p
+    return g()''',
+    'later_var': '''var z = q
+    var f = func() -> *Holder { return q }
+    f = func() -> *Holder { return z }
+    z = p
+    return f()''',
+    'later_field': '''var z = q
+    val c = Cb(func() -> *Holder { return z })
+    z = p
+    return c.get()''',
+    'later_list': '''var z = q
+    val fs = [func() -> *Holder { return z }]
+    z = p
+    return fs[0]()''',
+    'later_given': '''var z = q
+    val f = func() -> *Holder { return z }
+    z = p
+    return call(f)''',
+    'later_made': '''var z = q
+    val f = func() -> func() -> *Holder {
+        return func() -> *Holder { return z }
+    }
+    z = p
+    return f()()''',
+    'fed': '''var z = q
+    return feed(func(h: *Holder) -> *Holder {
+        val r = z
+        z = h
+        return r
+    }, p, q)''',
+    'fed_val': '''var z = q
+    val f = func(h: *Holder) -> *Holder {
+        val r = z
+        z = h
+        return r
+    }
+    return feed(f, p, q)''',
+    'assigned_local': '''val f = func() -> *Holder {
+        var b = q
+        if q.n > 3 { b = p }
+        return b
+    }
+    return f()''',
+    'assigned_by_call': '''val f = func() -> *Holder {
+        var b = q
+        put(b, p)
+        return b
+    }
+    return f()''',
+    'called_stores': '''var z = q
+    val s = func() -> Int {
+        z = p
+        return 1
+    }
+    val f = func() -> *Holder {
+        if s() > 0 { return z }
+        return q
+    }
+    return f()''',
 }
 
 NEAR = {
+    'less': '''val f = func() -> *Holder {
+        if less(p, q) { return q }
+        return q
+    }
+    return f()''',
+    'called': '''val s = func() -> Int { return p.n }
+    val f = func() -> *Holder {
+        if s() > 3 { return q }
+        return q
+    }
+    return f()''',
+    'local_var': '''val f = func() -> *Holder {
+        var b = q
+        if p.n > 3 { b = q }
+        return b
+    }
+    return f()''',
+    'listed': '''val fs = [func() -> *Holder {
+        println(p.note)
+        return q
+    }]
+    return fs[0]()''',
     'other': '''val f = func() -> *Holder {
         println(p.note)
         return q
@@ -273,6 +384,8 @@ object C impl Sh {
 }
 object Op { val f: func(Int) -> H }
 func direct(p: *H) -> *H { return p }
+func less(a: *H, b: *H) -> Bool { return a.n < b.n }
+func log(a: *H, b: *H) { println("{a.n} {b.n}") }
 func app(f: func() -> *H) -> *H { return f() }
 func mk(k: Int) -> func(Int) -> H { return func(i: Int) -> H { return H(i + k) } }
 var glob: [Sh] = []
@@ -347,9 +460,180 @@ func main() {
 }
 func main() { println("{t().n}") }
 ''',
+    'assigned': '''func t(p: *H, q: *H) -> *H {
+    val l = H(3)
+    val r = direct(l)
+    val f = func() -> *H {
+        var b = p
+        if q.n > 0 { b = r }
+        return b
+    }
+    return f()
+}
+func main() {
+    val h = H(1)
+    val g = H(2)
+    println("{t(h, g).n}")
+}
+''',
+    'less': '''func t(p: *H, q: *H) -> *H {
+    val l = H(3)
+    val r = direct(l)
+    val f = func() -> *H {
+        if less(p, r) { return r }
+        return q
+    }
+    return f()
+}
+func main() {
+    val h = H(1)
+    val g = H(2)
+    println("{t(h, g).n}")
+}
+''',
 }
 
 READS = {
+    'less': '''func t(p: *H, q: *H) -> *H {
+    val l = H(3)
+    val r = direct(l)
+    val f = func() -> *H {
+        if less(p, r) { return p }
+        return q
+    }
+    return f()
+}
+func main() {
+    val h = H(1)
+    val g = H(2)
+    println("{t(h, g).n}")
+}
+''',
+    'less_app': '''func t(p: *H, q: *H) -> *H {
+    val l = H(3)
+    val r = direct(l)
+    return app(func() -> *H {
+        if less(p, r) { return p }
+        return q
+    })
+}
+func main() {
+    val h = H(1)
+    val g = H(2)
+    println("{t(h, g).n}")
+}
+''',
+    'log': '''func t(p: *H, q: *H) -> *H {
+    val l = H(3)
+    val r = direct(l)
+    val f = func() -> *H {
+        log(p, r)
+        return p
+    }
+    return f()
+}
+func main() {
+    val h = H(1)
+    val g = H(2)
+    println("{t(h, g).n}")
+}
+''',
+    'called': '''func t(p: *H, q: *H) -> *H {
+    val l = H(3)
+    val r = direct(l)
+    val s = func() -> Int { return r.n }
+    val f = func() -> *H {
+        if s() > 3 { return p }
+        return q
+    }
+    return f()
+}
+func main() {
+    val h = H(1)
+    val g = H(2)
+    println("{t(h, g).n}")
+}
+''',
+    'local_var': '''func t(p: *H, q: *H) -> *H {
+    val l = H(3)
+    val r = direct(l)
+    val f = func() -> *H {
+        var b = p
+        if q.n > r.n { b = q }
+        return b
+    }
+    return f()
+}
+func main() {
+    val h = H(1)
+    val g = H(2)
+    println("{t(h, g).n}")
+}
+''',
+    'other_var': '''func t(p: *H, q: *H) -> *H {
+    val l = H(3)
+    val r = direct(l)
+    var n = q
+    val f = func() -> *H {
+        n = q
+        println("{r.n}")
+        return p
+    }
+    return f()
+}
+func main() {
+    val h = H(1)
+    val g = H(2)
+    println("{t(h, g).n}")
+}
+''',
+    'field': '''func t(p: *H, q: *H) -> *H {
+    val l = H(3)
+    val r = direct(l)
+    val o = Op(func(i: Int) -> H { return H(r.n + i) })
+    val f = func() -> *H {
+        val k = o.f(1)
+        println("{k.n}")
+        return p
+    }
+    return f()
+}
+func main() {
+    val h = H(1)
+    val g = H(2)
+    println("{t(h, g).n}")
+}
+''',
+    'var': '''func t(p: *H, q: *H) -> *H {
+    val l = H(3)
+    val r = direct(l)
+    var f = func() -> *H {
+        println("{r.n}")
+        return p
+    }
+    return f()
+}
+func main() {
+    val h = H(1)
+    val g = H(2)
+    println("{t(h, g).n}")
+}
+''',
+    'listed': '''func t(p: *H, q: *H) -> *H {
+    val l = H(3)
+    val r = direct(l)
+    val fs = [func() -> *H {
+        println("{r.n}")
+        return p
+    }]
+    return fs[0]()
+}
+func main() {
+    val h = H(1)
+    val g = H(2)
+    println("{t(h, g).n}")
+}
+''',
     'other': '''func t(p: *H) -> *H {
     val l = H(3)
     val r = direct(l)
@@ -504,9 +788,9 @@ func main() {
 }
 
 # Refused against the stub too, before #4122 as well: a function given by the
-# name of a `val` counts as one that may return anything (E0377), and a
+# name of a `val`, or called out of a list, counts as one that may return anything (E0377), and a
 # pointer given to a lambda as one that escapes (E0378, checker on).
-KNOWN = {'given_val': {'off': {'E0377'}, 'on': {'E0377'}}, 'arg': {'on': {'E0378'}}}
+KNOWN = {'listed': {'off': {'E0377'}, 'on': {'E0377'}}, 'given_val': {'off': {'E0377'}, 'on': {'E0377'}}, 'arg': {'on': {'E0378'}}}
 
 APP = '''func main() {
     val h = Holder(9)

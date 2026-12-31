@@ -232,21 +232,33 @@ pointer to a local in `f` was accepted by B1.
 
 - `fn_value_loans` (`borrow_loans.c`): the result of `f()`, `make(p)()`,
   `fs[0]()` and `h.f()` with `f` a field holds what the function value holds.
-- `lambda_result`: for a lambda, or a `val` bound to one, it holds what the
-  `return`s name (`result_part`), not all that the lambda captured:
-  `return Circle(r.n)` holds nothing of `r`. When the body may store one
-  pointer where another leads (an assignment of a value that holds a pointer,
-  a call given two of them, a call of a function value), or a `return` is
-  of a form not listed there, everything captured counts.
+- `lambda_result`: for a lambda that is known (`known_lambda`: written there,
+  a `val`, a copy of that `val`, a `var` that is only called, an element of a
+  local list) it holds what the `return`s name (`result_part`), not all that
+  the lambda captured: `return Circle(r.n)` holds nothing of `r`. A local
+  pointer variable of the lambda holds each value it is assigned. When the
+  body may store one pointer where another leads (an assignment to a field, a
+  call given a value with more than a plain pointer in it, or a pointer
+  variable for a `var` parameter, a call of a lambda that does either), or a
+  `return` is of a form not listed there, everything captured counts.
+- What was captured is read at the call (`captured_now`): a captured `var` is
+  shared, and may be given another pointer after the lambda is written. When
+  the lambda is not known, inference counts every `var` that a lambda of the
+  function captures (`shared_captures`).
 - A function given to a callee whose summary has `f>result` is read the same
   way when the result cannot hold the function itself (`only_runs`).
-- `run_bound_lambda`, in inference: where a call runs a lambda by the name of
-  its `val`, a copy of that `val` or an element of a local list, its body is
-  applied to the state there, so `z = p` in it reaches the captured `z`.
+- `run_bound_lambda`, in inference: where a call runs a known lambda, its body
+  is applied to the state there, so `z = p` in it reaches the captured `z`.
+  Its parameters hold what the call gives, or for a function given to a callee
+  what the callee was given beside it. A lambda entered again in the same
+  state is not read again, and after 2048 readings every parameter of the
+  function is taken to escape and to reach the result.
 
 Not told apart: a callee that returns a function and is given one. The result
 may wrap what was given, so all that the lambda captured counts, also when it
-only reads a number through it.
+only reads a number through it. And `z = p` in a lambda that is stored and
+called from there (`Cb(f).go()`) is not in the summary; the stub says
+`calls-unfollowed`, and the use is refused for that.
 
 `tests/integration/stub_result_through_lambda.py`.
 
