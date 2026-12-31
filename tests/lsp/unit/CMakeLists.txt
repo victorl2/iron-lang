@@ -1442,7 +1442,8 @@ if(IRON_BUILD_LSP)
         ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/src/vendor
         ${CMAKE_BINARY_DIR}/generated)
-    target_compile_definitions(test_workspace_diagnostic PRIVATE _GNU_SOURCE)
+    target_compile_definitions(test_workspace_diagnostic PRIVATE _GNU_SOURCE
+        ILSP_WS_DIAG_TEST_CLOCK)
     target_link_libraries(test_workspace_diagnostic
         iron_compiler iron_runtime iron_stdlib unity pthread m)
     add_test(NAME test_workspace_diagnostic COMMAND test_workspace_diagnostic)
