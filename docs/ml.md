@@ -777,7 +777,8 @@ Everything else reads. Tasks may run `forward` of one model at once, and
 `backward` of losses of one model: LibTorch adds up the gradients of a
 parameter under a lock of its own. `backward` beside code that clears, sets or
 reads those gradients, or changes the parameters (`zero_grad`, `grad`, `step`),
-is refused. A view (`narrow`, `detach`, `reshape`), the
+is refused. A loss computed under an `MlNoGradGuard`, or from a `detach()`, adds to
+nothing. A view (`narrow`, `detach`, `reshape`), the
 tensors of `parameters()` and a copy of a `Tensor` are the tensor they came
 from; `clone()` makes another.
 
@@ -789,17 +790,25 @@ tensor changes it, wherever the value was stored, returned or sent.
 
 The compiler does not see these, and the program must order them itself:
 
-- a function that takes a tensor out of the lock of one global and puts it in
-  the lock of another, when two tasks then use one lock each;
-- a function value that another function made and that runs `backward`.
+- one tensor in two locks, when two tasks then use one lock each, and a lock
+  that is replaced by another one while tasks use it;
+- a function value that another function made and that runs `backward`, returns
+  a tensor it captured or stores one it is given;
+- a loss that is sent on a channel, and a tensor that a task passes on from one
+  channel to another;
+- a function that makes a tensor and hands it to two places, such as a channel
+  and its result;
+- what a hook on a gradient does when `backward` runs it.
 
 It refuses some programs that are correct, because it does not see what keeps
 the two sides apart: tasks that each change their own part of one tensor
 (`chunk`, `narrow`), tensors that tasks get from one list with `pop()`, a
 tensor that two threads pass back and forth over two channels, one that is
 changed first and then put behind a lock, a lock that a function picks from a
-list by a computed index or that is behind an interface, and handles that a
-`while` awaits (`for h in hs` is followed). Give each task a tensor of its own
+list by a computed index or that is behind an interface, handles that a
+`while` awaits (`for h in hs` is followed), two parameters of a function that
+could be one tensor, and a tensor that is used only while an unrelated `Mutex` is
+locked. Give each task a tensor of its own
 (`clone()`) and join the results, or pass the lock itself to the function.
 <!-- /unreleased -->
 

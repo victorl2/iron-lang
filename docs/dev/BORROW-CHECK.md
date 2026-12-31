@@ -2524,9 +2524,15 @@ with the tensors behind it; `iron_tensors_infer` finds it.
   channel says at the send what the receiver changes by running it
   (`changes_it`).
 - *Gradients.* `adds-gradients(a)`: `backward` adds to the gradients of every
-  tensor that went into the calls that made `a` (`Origins.graph`), up to a
-  `detach`. That clashes with a write of one and with a use of its gradient
-  (`gradient(a)`), not with a read and not with another `backward`.
+  tensor in the graph of `a` (`Origins.graph`). For an operator of the library
+  that is what went into it, up to a `detach`; for a function of the program
+  its summary says so, `hands-graph(a>result)`. That clashes with a write of one
+  and with a use of its gradient (`gradient(a)`), not with a read and not with
+  another `backward`: LibTorch adds up under a lock of its own. A write of a
+  number that `backward` needs again clashes too; `clone`, `sum` and the like
+  keep none (`saves_nothing`). A call inside a block with an `MlNoGradGuard` or an
+  `MlInferenceModeGuard` made without an argument builds no graph
+  (`gradients_off`), unless the function sets the mode in another way as well.
 - *Layers.* A type with a method that has `updates(self)` changes when it is
   run through an interface as well: `MlSequential` and `MlLayer` are followed to
   the layers put in them. For a layer that writes because of an option the
@@ -2535,20 +2541,36 @@ with the tensors behind it; `iron_tensors_infer` finds it.
 - *Two things at once.* A function that starts a task with one parameter and
   uses another beside it is right or wrong by what it is given. It says
   `beside(a>b)`, `apart(a)` (the lock of `a` and what `a` has beside it are used
-  at once) or `reads-given(a)`, and the call that gives it one tensor for both is
-  refused, or says the same of its own parameters.
-- *Tasks left running.* The facts `MlTensorOwner.run`, `.gradient` and `.global`
-  stand beside `MlTensorOwner`. A task that runs a function value nobody knows
-  is still over after its `await` as far as tensors go.
+  at once), `reads-given(a)` or `reads-given-each(a)` (it gives each element of a
+  list to the function `a`, on threads of their own), and the call that gives it
+  one tensor for both is refused, or says the same of its own parameters.
+- *Now and later.* `writes-now(a)` and `uses-now(a)` are what a function that
+  leaves a task running does itself before it returns. The task is said by its
+  own facts, so that a second call is compared with the task of the first and
+  with the code of the call apart. `runs-locked`, `adds-gradients-locked` and
+  `gradient-locked` are done under a lock of the parameter.
+- *Tasks left running.* The facts `MlTensorOwner.run`, `.gradient`, `.global`,
+  `.locked` and `.unlocked` stand beside `MlTensorOwner`. A task that runs a
+  function value nobody knows is still over after its `await` as far as tensors
+  go.
+- *Channels.* What is received may be anything sent on that channel in the
+  function. Two channels are apart when the function made both, or when they are
+  two fields of an object it made with two of them (`one_channel`). A receiver
+  that runs what it got does what the value that was sent does (`Send.how`).
 
-**Not followed**, and so accepted: a tensor that a function moves from the
-lock of one global to that of another (the fact would hold for the whole
-program, not for the call); a function value made by another function that runs
-`backward`. The graph is wider than LibTorch's: every tensor given to a call
-counts, with or without `requires_grad`, and `no_grad` is not seen.
+**Not followed**, and so accepted: a tensor moved between two locks (of two
+globals, or of one object through functions), and a lock that is replaced,
+moved or taken out of a list; a function value made by another function that
+runs `backward`, that returns what it captured or that stores what it is given;
+one tensor made in a callee that hands it to two places; a loss sent on a
+channel, and a tensor passed on from one channel to another by a task; what a
+hook on a gradient does; a graph that grew because another name of the tensor was
+written; a function that returns a task started for each element of a list with
+one tensor twice. A function value that is not in view counts as
+one that reads the tensors it is given.
 
-`tests/integration/ml/tensor_threads.py` and the `tensor_threads_shapes.txt`
-and `tensor_threads_hidden.txt` beside it have the cells (`gap`: accepted and
+`tests/integration/ml/tensor_threads.py` and the four `tensor_threads_*.txt`
+beside it have the cells (`gap`: accepted and
 wrong, `over`: refused and correct), and `native_facts.py` checks the
 declarations.
 

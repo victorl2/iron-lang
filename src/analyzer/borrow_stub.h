@@ -103,14 +103,16 @@
  * call is accepted, as it was.
  *
  * Format 25 adds the tensors that a function reaches without being given them
- * (#4196). Of a parameter: `runs(a)`, `adds-gradients(a)`, `gradient(a)`,
- * `gains(a)`, `hands-run(a>b)`, `hands-run-locked(a>b)`, `hands-caught(a>b)`
- * and `hands-caught-locked(a>b)`; what the caller must see to: `apart(a)`,
- * `beside(a>b)` and `reads-given(a)`; of the result: `result-gains`,
+ * (#4196). Of a parameter: `runs(a)`, `adds-gradients(a)` and `gradient(a)`,
+ * the three with `-locked`, `writes-now(a)`, `uses-now(a)`, `gains(a)`,
+ * `hands-run(a>b)`, `hands-caught(a>b)`, both with `-locked`, and
+ * `hands-graph(a>b)`; what the caller must see to: `apart(a)`, `beside(a>b)`,
+ * `reads-given(a)` and `reads-given-each(a)`; of the result: `result-gains`,
  * `result-tangled` and `result-writes-given`; of a global, `tensors(g: ..)`
- * with the same words; and the task fact names `MlTensorOwner.run`,
- * `MlTensorOwner.gradient`, `.global`, `.locked` and `.unlocked`. In a stub of
- * an older format nothing is said: the call is accepted, as it was. */
+ * with the same words and `gets>i`, `gets-run>i` and `gets-caught>i`; and the
+ * task fact names `MlTensorOwner.run`, `.gradient`, `.global`, `.locked` and
+ * `.unlocked`. In a stub of an older format nothing is said: the call is
+ * accepted, as it was. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
