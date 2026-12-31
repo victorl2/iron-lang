@@ -63,6 +63,8 @@ http://h
 http://h:81
 http://h
 //:0
+//h:65535
+//h
 -- resolve
 ok http://a/b/c/d;p?q
 ok http://a/b/c/g
