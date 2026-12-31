@@ -1164,12 +1164,14 @@ bool iron_lir_instr_uses_value(const IronLIR_Instr *instr, IronLIR_ValueId value
  * forwarding a load of the param's alloca copy to this id substitutes the
  * pointer where the pointee value is required — store→load forwarding and
  * copy propagation must both refuse it. Mirrors emit_c.c vid_is_var_param. */
-static bool lir_vid_is_var_param(IronLIR_Func *fn, IronLIR_ValueId vid) {
-    if (!fn || !fn->param_is_var) return false;
-    if (vid < 1 || vid > (IronLIR_ValueId)fn->param_count) return false;
+static bool lir_vid_is_caller_address(IronLIR_Func *fn, IronLIR_ValueId vid) {
+    if (!fn || vid < 1 || vid > (IronLIR_ValueId)fn->param_count) return false;
     if ((ptrdiff_t)vid < arrlen(fn->value_table) && fn->value_table[vid])
         return false;
-    return fn->param_is_var[vid - 1];
+    /* (`self` of a method that is given its receiver by address: `var b =
+     * self` read what the method did to `self` later, #3356.) */
+    if (vid == 1 && (fn->is_mut_receiver_method || fn->is_init)) return true;
+    return fn->param_is_var && fn->param_is_var[vid - 1];
 }
 
 /* A bounded vector is a value struct holding its elements inline, so an
@@ -1757,7 +1759,7 @@ static bool run_copy_propagation(IronLIR_Module *module) {
                 /* A var parameter ID denotes a pointer. A store through its alias
                  * invalidates value propagation for the entire slot. */
                 if (in->kind == IRON_LIR_STORE &&
-                    lir_vid_is_var_param(fn, in->store.value)) {
+                    lir_vid_is_caller_address(fn, in->store.value)) {
                     if (store_info) hmdel(store_info, in->store.ptr);
                 }
                 /* PARM-02 (caller side): an alloca passed by address to a
@@ -2707,7 +2709,7 @@ static bool run_store_load_elim(IronLIR_Module *module) {
                 case IRON_LIR_STORE:
                     /* The parameter ID denotes the caller’s address. Only its
                      * pointee can be used as the loaded value. */
-                    if (lir_vid_is_var_param(fn, in->store.value)) {
+                    if (lir_vid_is_caller_address(fn, in->store.value)) {
                         if (last_store) hmdel(last_store, in->store.ptr);
                         break;
                     }

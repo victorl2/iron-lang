@@ -522,8 +522,11 @@ may have replaced the field:
   `equals` block of a value that is bound, replaced or compared, which
   includes a `match` whose arms bind a payload or an implementor), so also
   at a condition joined with `and` whose later part calls
-  (`p.tag != null and p.tag.len() > 0` leaves `p.tag` unchecked in the
-  block);
+  <!-- unreleased -->code of the program. A standard library method on a
+  `String`, number or `Bool` with only arguments of those types keeps the
+  check (`p.tag != null and p.tag.len() > 0` keeps `p.tag` narrowed in the
+  block), provided evaluating the receiver and arguments keeps it too;<!-- /unreleased --><!-- released:   (`p.tag != null and p.tag.len() > 0` leaves `p.tag` unchecked in the
+  block); -->
 - at an assignment to a place that may be the field or contain it: the
   path itself (unless the value is of the narrowed type and has no `drop`
   block), what it is a field of (`self.inner = v` under a check of
@@ -3995,7 +3998,9 @@ it must follow, the build commands and how to run the program under Wine.
 documents a dependency on a source file of the package: `import util`
 matches `src/util.iron` or any file under a directory named `util`, and a
 dotted path `import a.b` matches consecutive directory components. Importing
-an unknown module is an error (`E0209`); an unused import is accepted without a warning.
+an unknown module is an error (`E0209`)<!-- unreleased -->.
+An import of a standard module that requires one warns (`W0611`) if no
+file in the package names a declaration from that module.<!-- /unreleased --><!-- released: ; an unused import is accepted without a warning. -->
 `import x as y` is rejected: Iron has no module namespaces, so imported
 declarations are used by their own names.
 
@@ -5159,7 +5164,11 @@ naming it (6.8): its `copy()` copies each part, as an object's does. An object d
 object` when it is public, in that order) cannot be
 copied. Giving a second owner an existing value by assignment, return or
 storage is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,
-`RWLock`, `FileHandle` and raylib resources (9.13) guarantee a single owner. A list of `nocopy`
+`RWLock`, `FileHandle` and raylib resources (9.13) guarantee a single owner.<!-- unreleased -->
+Returning a local the function owns moves it to the caller, including a
+`nocopy` local. A parameter, global, field, loop variable or captured
+binding stays with its owner. So does a local `var` named by a pending
+`defer`. Returning one of those by name would copy it.<!-- /unreleased --> A list of `nocopy`
 objects moves its elements (`take()`, `pop()`, `remove()`) and lends them
 (field reads, `for`, methods), but anything that would duplicate one is
 `E0286` too: `copy()`, a slice, `filter`, and binding an element or a
@@ -12893,6 +12902,12 @@ These are available everywhere without an import.
 | `assert_eq(actual, expected)`, `assert_ne(a, b)` | abort, naming the source line and both values, unless `actual == expected` (`a != b`); a statement, for values that compare with `==` and have a text form |
 | `read_file(path: String) -> String` | file contents; meant for `comptime` (section 8), which reads the file while compiling. Called outside `comptime` it reads the file when the program runs and panics when the file cannot be read: use `IO.read_file` there (section 9.5) |
 
+<!-- unreleased -->
+A direct call to `assert(cond, msg)` evaluates `cond` once. It evaluates
+`msg` only if the condition is false. This includes calls inside
+interpolated text. Put work that must always run before the assertion.
+<!-- /unreleased -->
+
 `print` and `println` take exactly one `String`; interpolate other values.
 `min`, `max`, `clamp` and `abs` are `Int` only (use `Math` for floats).
 
@@ -15311,6 +15326,11 @@ digit. `Url.build` writes the reference back so that `Url.parse` of the
 result gives the same fields. `Url.resolve` follows RFC 3986 section 5.2;
 an empty query or authority counts as absent (a `Url` cannot tell them
 apart), and an empty reference gives the base without its fragment.
+
+<!-- unreleased -->
+Both `Url.build(u)` and the builder's `build()` panic if the port is below
+0 or above 65535. Use `null` to leave the port out.
+<!-- /unreleased -->
 
 `Url.parse`, `Url.resolve`, `Url.percent_decode` and `Url.parse_port`
 return a `Result` (section 9.1.1) whose error is the enum `UrlError`. The
@@ -18073,7 +18093,7 @@ codes cited in this manual:
 | E0501 | `await` on the web target |
 | E0700 to E0703 | web main loop rules |
 | W0601, W0604, W0605, W0606 | narrowing cast; spawn data race; arena skips `drop`; heap value never freed |
-| W0611, W0613, W0614 | unused import (defined, but no compiler pass reports it yet); `var` never reassigned; `var` parameter never reassigned |
+| W0611, W0613, W0614 | unused import <!-- unreleased -->(standard modules that require an import)<!-- /unreleased --><!-- released: (defined, but no compiler pass reports it yet) -->; `var` never reassigned; `var` parameter never reassigned |
 | W0616, W0619 | comparing a value that is never null with `null`; reading a list known to be empty after `take()` or `clear()` |
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |

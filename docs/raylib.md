@@ -847,6 +847,16 @@ call answers is what the function answers when there is nothing there:
   `AudioStream.load` take 8, 16 or 32 bits a sample;
   `AudioStream.set_buffer_size_default` takes 0 to 1048576 frames.
 <!-- unreleased -->
+- **A count of segments.** The sectors, rings, polygons, rounded rectangles,
+  cylinders and capsules of `Draw` take at most 4096 segments or sides, the
+  spheres and the capsules 1024 rings and 1024 slices, and `Draw.grid` 65536
+  slices. A larger count draws the shape with that many.
+- **A wave of any length.** `Wave.copy`, `crop` and `load_samples` take a wave
+  as long as memory holds. `Sound.from_wave` and `Wave.to_sound` are an error
+  for a sound of 4 GiB or more once it is in the device's format, and
+  `Wave.export` for a file of 2 GiB or more.
+- **A range of random values.** `Random.get_value` and `load_sequence` take
+  any two `Int32`, in either order.
 - **A rectangle or a point beside an image.** `Image.from_rectangle`, `crop`
   and `draw` use the part of a rectangle that lies on its image, in whole
   pixels. With no part left (or a NaN) `draw` returns the image as it was,
@@ -891,15 +901,22 @@ subject of #1888.
 ## Running without a person
 
 A program with the usual `while not Window.should_close()` loop can be run
-by a test or on a build machine with two environment variables, read when
+by a test or on a build machine with<!-- released:  two--> environment variables, read when
 the window opens:
 
 - `IRON_RAYLIB_EXIT_AFTER_FRAMES=N` makes `Window.should_close()` true once
   `N` frames have been drawn (`Draw.end()` counts them).
 - `IRON_RAYLIB_SCREENSHOT=path.png` writes frame `N` to that file, exactly
   as the program drew it; with no frame count it is the first frame.
+<!-- unreleased -->
+- `IRON_RAYLIB_FRAME_COUNT=path` keeps the number of frames drawn so far in
+  that file. A script that sends keys and clicks to the program waits for
+  the number to grow by three between a press and its release, and before the
+  next step: a wait in milliseconds is too short on a busy machine, where one
+  frame may see the press and the release together, or neither.
+<!-- /unreleased -->
 
-With neither set nothing changes. On a machine without a screen, Xvfb with
+With <!-- unreleased -->none<!-- /unreleased --><!-- released: neither--> set nothing changes. On a machine without a screen, Xvfb with
 Mesa's software OpenGL is a complete display:
 
 ```sh

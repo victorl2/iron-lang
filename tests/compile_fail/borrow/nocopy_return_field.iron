@@ -1,0 +1,4 @@
+nocopy object Token { val id: Int }
+object Boxed { val t: Token }
+func bad(x: Boxed) -> Token { return x.t }
+func main() {}

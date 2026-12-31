@@ -1660,18 +1660,18 @@ patch object Image {
     //iron:caps io
     //iron:summary main-thread
     static func _from_screen() -> Image {}
-    readonly func color(width: Int32, height: Int32, color: Color) -> Image {}
-    readonly func gradient_linear(width: Int32, height: Int32, direction: Int32, start: Color, finish: Color) -> Image {}
-    readonly func gradient_radial(width: Int32, height: Int32, density: Float32, inner: Color, outer: Color) -> Image {}
-    readonly func gradient_square(width: Int32, height: Int32, density: Float32, inner: Color, outer: Color) -> Image {}
-    readonly func checked(width: Int32, height: Int32, checks_x: Int32, checks_y: Int32, c1: Color, c2: Color) -> Image {}
+    static func color(width: Int32, height: Int32, color: Color) -> Image {}
+    static func gradient_linear(width: Int32, height: Int32, direction: Int32, start: Color, finish: Color) -> Image {}
+    static func gradient_radial(width: Int32, height: Int32, density: Float32, inner: Color, outer: Color) -> Image {}
+    static func gradient_square(width: Int32, height: Int32, density: Float32, inner: Color, outer: Color) -> Image {}
+    static func checked(width: Int32, height: Int32, checks_x: Int32, checks_y: Int32, c1: Color, c2: Color) -> Image {}
     //iron:caps random
-    readonly func white_noise(width: Int32, height: Int32, factor: Float32) -> Image {}
-    readonly func perlin_noise(width: Int32, height: Int32, offset_x: Int32, offset_y: Int32, scale: Float32) -> Image {}
+    static func white_noise(width: Int32, height: Int32, factor: Float32) -> Image {}
+    static func perlin_noise(width: Int32, height: Int32, offset_x: Int32, offset_y: Int32, scale: Float32) -> Image {}
     //iron:caps random
-    readonly func cellular(width: Int32, height: Int32, tile_size: Int32) -> Image {}
-    readonly func text(width: Int32, height: Int32, text: String) -> Image {}
-    readonly func text_ex(font: Font, text: String, fontSize: Float32, spacing: Float32, tint: Color) -> Image {}
+    static func cellular(width: Int32, height: Int32, tile_size: Int32) -> Image {}
+    static func text(width: Int32, height: Int32, text: String) -> Image {}
+    static func text_ex(font: Font, text: String, fontSize: Float32, spacing: Float32, tint: Color) -> Image {}
     static func load_raw(file_name: String, width: Int32, height: Int32, format: Int32, header_size: Int32) -> Result[Image, RaylibError] {
         val image = Image._load_raw(file_name, width, height, format, header_size)
         if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
@@ -1824,7 +1824,7 @@ patch object RenderTexture {
 -- TEXT-01..03 static constructors
 //iron:caps io
 patch object Font {
-    readonly func default() -> Font {}
+    static func default() -> Font {}
     static func load(filePath: String) -> Result[Font, RaylibError] {
         val font = Font._load(filePath)
         if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
@@ -1905,9 +1905,9 @@ patch object Font {
         return rectangle
     }
     readonly func _get_glyph_atlas_rec(codepoint: Int32) -> Rectangle {}
-    readonly func gen_image_atlas(glyphs: [GlyphInfo], fontSize: Int32, padding: Int32, packMethod: Int32) -> (Image, [Rectangle]) {}
+    static func gen_image_atlas(glyphs: [GlyphInfo], fontSize: Int32, padding: Int32, packMethod: Int32) -> (Image, [Rectangle]) {}
     //iron:summary consumes(glyphs)
-    readonly func unload_data(glyphs: [GlyphInfo]) {}
+    static func unload_data(glyphs: [GlyphInfo]) {}
     static func from_memory(file_type: String, data: [UInt8], font_size: Int32, codepoints: [Int32]) -> Result[Font, RaylibError] {
         val font = Font._from_memory(file_type, data, font_size, codepoints)
         if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
@@ -3444,7 +3444,7 @@ patch object AudioStream {
     readonly func set_pitch(pitch: Float32) {}
     readonly func set_pan(pan: Float32) {}
     readonly func detach_processor() {}
-    readonly func set_buffer_size_default(size: Int32) {}
+    static func set_buffer_size_default(size: Int32) {}
     //iron:summary escapes(cb), task(cb)
     readonly func set_callback(cb: threadsafe func(Int, UInt32) -> Void) {}
     //iron:summary escapes(cb), task(cb)
@@ -3639,7 +3639,7 @@ patch object Model {
     //iron:summary main-thread
     static func _load(file_name: String) -> Model {}
     //iron:summary consumes(mesh)
-    readonly func from_mesh(mesh: Mesh) -> Model {}
+    static func from_mesh(mesh: Mesh) -> Model {}
     readonly func is_valid() -> Bool {}
     //iron:summary main-thread, consumes(self)
     readonly func unload() {}
@@ -3707,27 +3707,27 @@ patch object Mesh {
     //iron:summary main-thread
     readonly func draw_instanced(material: Material, transforms: [Matrix], instances: Int32) {}
     //iron:summary main-thread
-    readonly func cube(width: Float32, height: Float32, length: Float32) -> Mesh {}
+    static func cube(width: Float32, height: Float32, length: Float32) -> Mesh {}
     //iron:summary main-thread
-    readonly func poly(sides: Int32, radius: Float32) -> Mesh {}
+    static func poly(sides: Int32, radius: Float32) -> Mesh {}
     //iron:summary main-thread
-    readonly func plane(width: Float32, length: Float32, res_x: Int32, res_z: Int32) -> Mesh {}
+    static func plane(width: Float32, length: Float32, res_x: Int32, res_z: Int32) -> Mesh {}
     //iron:summary main-thread
-    readonly func sphere(radius: Float32, rings: Int32, slices: Int32) -> Mesh {}
+    static func sphere(radius: Float32, rings: Int32, slices: Int32) -> Mesh {}
     //iron:summary main-thread
-    readonly func hemi_sphere(radius: Float32, rings: Int32, slices: Int32) -> Mesh {}
+    static func hemi_sphere(radius: Float32, rings: Int32, slices: Int32) -> Mesh {}
     //iron:summary main-thread
-    readonly func cylinder(radius: Float32, height: Float32, slices: Int32) -> Mesh {}
+    static func cylinder(radius: Float32, height: Float32, slices: Int32) -> Mesh {}
     //iron:summary main-thread
-    readonly func cone(radius: Float32, height: Float32, slices: Int32) -> Mesh {}
+    static func cone(radius: Float32, height: Float32, slices: Int32) -> Mesh {}
     //iron:summary main-thread
-    readonly func torus(radius: Float32, size: Float32, rad_seg: Int32, sides: Int32) -> Mesh {}
+    static func torus(radius: Float32, size: Float32, rad_seg: Int32, sides: Int32) -> Mesh {}
     //iron:summary main-thread
-    readonly func knot(radius: Float32, size: Float32, rad_seg: Int32, sides: Int32) -> Mesh {}
+    static func knot(radius: Float32, size: Float32, rad_seg: Int32, sides: Int32) -> Mesh {}
     //iron:summary main-thread
-    readonly func heightmap(heightmap: Image, size: Vector3) -> Mesh {}
+    static func heightmap(heightmap: Image, size: Vector3) -> Mesh {}
     //iron:summary main-thread
-    readonly func cubicmap(cubicmap: Image, cube_size: Vector3) -> Mesh {}
+    static func cubicmap(cubicmap: Image, cube_size: Vector3) -> Mesh {}
 }
 
 
@@ -3759,7 +3759,7 @@ patch object Material {
     }
     //iron:summary main-thread
     static func _load(file_name: String) -> [Material] {}
-    readonly func default() -> Material {}
+    static func default() -> Material {}
     readonly func is_valid() -> Bool {}
     //iron:summary main-thread, consumes(self)
     readonly func unload() {}
@@ -3789,7 +3789,7 @@ patch object ModelAnimation {
     //iron:summary consumes(self)
     readonly func unload() {}
     //iron:summary consumes(anims)
-    readonly func unload_all(anims: [ModelAnimation]) {}
+    static func unload_all(anims: [ModelAnimation]) {}
 }
 
 

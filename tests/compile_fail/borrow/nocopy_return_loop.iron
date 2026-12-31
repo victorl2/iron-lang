@@ -1,0 +1,6 @@
+nocopy object Token { val id: Int }
+func bad(xs: [Token]) -> Token {
+    for t in xs { return t }
+    return Token(0)
+}
+func main() {}
