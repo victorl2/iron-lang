@@ -99,6 +99,8 @@ typedef struct { const Iron_Node *key; } NodeSet;
 typedef struct { const Iron_Node *key; int value; } ListMemo;
 typedef struct { const Iron_Node *lambda; bool writes; } Ran;
 
+typedef struct { const Iron_Node *decl; int slot; bool hides; } Param;
+
 struct Iron_Tensors {
     const Iron_Node            *decl;
     const Iron_BorrowSummaries *table;
@@ -1700,7 +1702,11 @@ static void run_uses(Iron_Tensors *t, const Iron_Node *e, const Iron_Node *at, i
     arrfree(values);
     From *changed = NULL;
     for (ptrdiff_t i = 0; i < arrlen(from); i++)
-        if (from[i].way.run || (layers && from[i].way.layer)) arrput(changed, from[i]);
+        if (from[i].way.run || (layers && from[i].way.layer) || from[i].kind == FROM_CHANNEL) {
+            arrput(changed, from[i]);
+            /* (what was sent says what it changes: changes_it) */
+            if (from[i].kind == FROM_CHANNEL) arrlast(changed).way.run = true;
+        }
     put_use(uses, at, name_of(e), true, changed);
     const ptrdiff_t before = arrlen(*uses);
     put_use(uses, at, name_of(e), false, from);
@@ -1749,7 +1755,8 @@ static void hidden_uses(Iron_Tensors *t, const Iron_BorrowSummary *s, const Iron
             }
             arrfree(values);
             for (ptrdiff_t k = arrlen(o.found) - 1; runs && k >= 0; k--)
-                if (!o.found[k].way.run && !o.found[k].way.layer) arrdel(o.found, k);
+                if (o.found[k].kind == FROM_CHANNEL) o.found[k].way.run = true;
+                else if (!o.found[k].way.run && !o.found[k].way.layer) arrdel(o.found, k);
             const ptrdiff_t before = arrlen(*uses);
             put_use(uses, at, g->name, runs || (bit < 6 && (bit & 1)), o.found);
             if (adds && arrlen(*uses) > before) arrlast(*uses).adds = true;
@@ -1921,6 +1928,23 @@ static bool made_in_turn(Iron_Tensors *t, const From *f, const Iron_Node *loop) 
     return f->kind == FROM_CALL && !f->way.kept && is_within(t, f->node, loop);
 }
 
+static void run_uses(Iron_Tensors *t, const Iron_Node *e, const Iron_Node *at, int depth, Iron_TensorUse **uses);
+
+/* Does the function value or the layer that was sent change `made` when the
+ * receiver runs it? */
+static bool changes_it(Iron_Tensors *t, const Send *s, const From *made) {
+    Iron_TensorUse *uses = NULL;
+    arrsetlen(t->ran, 0);
+    run_uses(t, s->value, s->at, 1, &uses);
+    bool yes = false;
+    for (ptrdiff_t i = 0; !yes && i < arrlen(uses); i++) {
+        const From *from = uses[i].from;
+        for (ptrdiff_t k = 0; uses[i].write && !yes && k < arrlen(from); k++) yes = same_from(&from[k], made);
+    }
+    iron_tensors_uses_free(uses);
+    return yes;
+}
+
 /* Was what `made` made sent on the channel before the sender's use `at`? */
 static bool after_send(Iron_Tensors *t, const From *made, const From *channel, const Iron_Node *at) {
     read_sends(t);
@@ -1928,7 +1952,7 @@ static bool after_send(Iron_Tensors *t, const From *made, const From *channel, c
         const Send *s = &t->sends[i];
         if (channel->node && s->channel && channel->node != s->channel) continue;
         for (ptrdiff_t k = 0; k < arrlen(s->from); k++) {
-            if (!same_from(&s->from[k], made)) continue;
+            if (!same_from(&s->from[k], made) || (channel->way.run && !changes_it(t, s, made))) continue;
             if (hmget(t->order, at) > hmget(t->order, s->at) && !is_within(t, at, s->at)) return true;
             /* On the next turn of a loop that the storage was not made in. */
             for (const Iron_Node *loop = loop_around(t, s->at); loop; loop = loop_around(t, loop))
@@ -1958,6 +1982,8 @@ static bool sent_twice(Iron_Tensors *t, const From *a, const From *b) {
             for (ptrdiff_t p = 0; p < arrlen(x->from); p++)
                 for (ptrdiff_t q = 0; q < arrlen(y->from); q++) {
                     if (!same_from(&x->from[p], &y->from[q]) || x->from[p].kind == FROM_CHANNEL) continue;
+                    if ((a->way.run || b->way.run) && !(a->way.run && changes_it(t, x, &x->from[p])) &&
+                        !(b->way.run && changes_it(t, y, &y->from[q]))) continue;
                     const Iron_Node *loop = loop_around(t, x->at);
                     while (loop && !is_within(t, y->at, loop)) loop = loop_around(t, loop);
                     bool again = false;
@@ -2007,8 +2033,17 @@ static bool has_sides(Iron_Tensors *t, const From *f) {
     return !md || !md->owner_sym || hides(md->owner_sym->type);
 }
 
-/* A call that gives back an object with one tensor in its lock and beside it. */
+static bool tangled(Iron_Tensors *t, const Iron_Node *e, const Param *params, int *own);
+
+/* A call that gives back an object with one tensor in its lock and beside it,
+ * or a global that was made as one. */
 static bool is_tangled(Iron_Tensors *t, const From *f) {
+    if (f->kind == FROM_GLOBAL && f->node && !iron_borrow_decl_is_foreign(f->node)) {
+        const Iron_Node *init = f->node->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)f->node)->init
+                                : f->node->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)f->node)->init : NULL;
+        int own = -1;
+        return init && tangled(t, init, NULL, &own);
+    }
     const Iron_Node *d = f->kind == FROM_CALL ? iron_borrow_call_target(t->table, f->node) : NULL;
     const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(t->table, d) : NULL;
     return s && (s->result_tensors & IRON_BORROW_TENSOR_TANGLED);
@@ -2424,7 +2459,6 @@ void iron_tensors_result(const Iron_Node *n, bool write, Iron_TensorUse **uses) 
     put_use(uses, n, NULL, write, from);
 }
 
-typedef struct { const Iron_Node *decl; int slot; bool hides; } Param;
 
 static int slot_from(const Param *params, const From *f) {
     if (f->kind != FROM_PARAM && f->kind != FROM_CHANNEL) return -1;
@@ -2545,6 +2579,8 @@ static bool of_global(const From *from) {
 }
 
 static void tell_use(Found *f, const Iron_TensorUse *u, const From *from) {
+    /* (`runs` says it, and the caller sees what was sent) */
+    if (from->kind == FROM_CHANNEL && from->way.run && u->write) return;
     const bool locked = from->way.lock.root != NULL && !(u->write && from->way.lock.read);
     const bool open = from->way.lock.root == NULL && from->kind != FROM_CHANNEL && !from->way.loose;
     uint32_t bits = 0;

@@ -12,7 +12,7 @@ and refused by another: `MlFunctional` keeps a function that is not
 programs are correct and refused by this rule, which does not see what keeps
 the two apart; the test fails when one is accepted, so that the mark goes.
 
-More programs stand in tensor_threads_shapes.txt.
+More programs stand in tensor_threads_shapes.txt and tensor_threads_hidden.txt.
 
 usage: tensor_threads.py IRONC [--part K/N] [NAME...]
 """
@@ -386,10 +386,10 @@ case("a loop that trains, then tasks that look", "ok", O + ["for i in range(3) {
      '    val t = spawn("w") {', "        " + FWD % 1, "        return 0", "    }", "    " + FWD % 2, "    val r = await t", "}"])
 
 
-def read_shapes():
+def read_shapes(file):
     given, name, into = {}, None, []
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tensor_threads_shapes.txt")) as f:
-        lines = f.read().split("\n")
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), file)) as f:
+        lines = [line for line in f.read().split("\n") if not line.startswith("#")]
     for line in lines + ["== end end"]:
         if line.startswith((":: ", "== ")):
             text = "\n".join(into).strip("\n")
@@ -411,7 +411,8 @@ def read_shapes():
             into.append(line)
 
 
-read_shapes()
+read_shapes("tensor_threads_shapes.txt")
+read_shapes("tensor_threads_hidden.txt")
 
 
 def program(name):
