@@ -44,6 +44,10 @@ static const struct { const char *word; uint32_t bit; } BEHIND[] = {
     { "runs", IRON_BORROW_TENSOR_RUNS },           { "adds-gradients", IRON_BORROW_TENSOR_ADDS },
     { "gradient", IRON_BORROW_TENSOR_GRADIENT },   { "gains", IRON_BORROW_TENSOR_GAINS },
     { "apart", IRON_BORROW_TENSOR_APART },         { "reads-given", IRON_BORROW_TENSOR_READS_GIVEN },
+    { "runs-locked", IRON_BORROW_TENSOR_RUNS_LOCKED },
+    { "adds-gradients-locked", IRON_BORROW_TENSOR_ADDS_LOCKED },
+    { "gradient-locked", IRON_BORROW_TENSOR_GRADIENT_LOCKED },
+    { "writes-now", IRON_BORROW_TENSOR_WRITES_NOW },
     { NULL, 0 },
 };
 static const struct { const char *word; uint32_t bit; } OF_RESULT[] = {
@@ -53,19 +57,19 @@ static const struct { const char *word; uint32_t bit; } OF_RESULT[] = {
 };
 
 /* The words for the masks of slots beside `hands`. */
-enum { ROUTES = 6, GLOBAL_ROUTES = 7 };   /* (`gets`: of a global alone) */
+enum { ROUTES = 7, GLOBAL_ROUTES = 8 };   /* (`gets`: of a global alone) */
 static const char *const ROUTE[GLOBAL_ROUTES] = { "hands-locked", "hands-run", "hands-run-locked", "hands-caught",
-                                                 "hands-caught-locked", "beside", "gets" };
+                                                 "hands-caught-locked", "beside", "hands-graph", "gets" };
 
 static uint64_t *param_route(Iron_BorrowParamSummary *p, int route) {
     return route == 0 ? &p->behind_hands : route == 1 ? &p->run_hands : route == 2 ? &p->run_hands_locked
-         : route == 3 ? &p->caught_hands : route == 4 ? &p->caught_hands_locked : &p->beside;
+         : route == 3 ? &p->caught_hands : route == 4 ? &p->caught_hands_locked : route == 5 ? &p->beside : &p->graph_hands;
 }
 
 static uint64_t *global_route(Iron_BorrowGlobal *g, int route) {
     return route == 0 ? &g->behind_hands : route == 1 ? &g->run_hands : route == 2 ? &g->run_hands_locked
          : route == 3 ? &g->caught_hands : route == 4 ? &g->caught_hands_locked
-         : route == 5 ? &g->beside : &g->gets;
+         : route == 5 ? &g->beside : route == 6 ? &g->graph_hands : &g->gets;
 }
 
 static uint64_t hands_bit(int slot) {
@@ -202,7 +206,7 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
         if (p->to_result || p->to_param || p->task.line || p->escapes || p->restructures || p->resets ||
             p->releases || p->consumes || p->stale || p->calls || p->writes || p->changes || p->lent ||
             p->shared_writes || p->updates || p->behind || p->behind_hands || p->run_hands ||
-            p->run_hands_locked || p->caught_hands || p->caught_hands_locked || p->beside || p->hands || p->replaces)
+            p->run_hands_locked || p->caught_hands || p->caught_hands_locked || p->beside || p->graph_hands || p->hands || p->replaces)
             return false;
     }
     return true;

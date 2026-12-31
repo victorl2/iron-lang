@@ -60,6 +60,11 @@ typedef enum {
 /* Of the result (Iron_BorrowSummary.result_tensors): GAINS, and */
 #define IRON_BORROW_TENSOR_TANGLED       4096u /* has one tensor in its lock and beside it */
 #define IRON_BORROW_TENSOR_WRITES_GIVEN  8192u /* is a function that changes what it is given */
+/* Of a parameter again: the same under its own lock, and */
+#define IRON_BORROW_TENSOR_RUNS_LOCKED     16384u
+#define IRON_BORROW_TENSOR_ADDS_LOCKED     32768u
+#define IRON_BORROW_TENSOR_GRADIENT_LOCKED 65536u
+#define IRON_BORROW_TENSOR_WRITES_NOW      131072u /* changes it itself, not a function value that it makes */
 
 /* Where a handle goes: it is the result, it can be reached from the result,
  * or it is stored under a parameter, which has the bit of its slot. */
@@ -193,6 +198,8 @@ typedef struct Iron_BorrowParamSummary {
      * one that uses it only under a lock of it (`hands-caught-locked(a>b)`). */
     uint64_t    caught_hands;
     uint64_t    caught_hands_locked;
+    /* `backward` of what is there adds to its gradient (`hands-graph(a>b)`). */
+    uint64_t    graph_hands;
     /* Bit j: a function value or a layer in this parameter runs while
      * another thread uses, or runs, what slot j has (`beside(a>b)`). */
     uint64_t    beside;
@@ -248,7 +255,7 @@ typedef struct Iron_BorrowGlobal {
     uint64_t         hands;
     /* In `tensor_globals`: as of a parameter. */
     uint32_t         behind;
-    uint64_t         behind_hands, run_hands, run_hands_locked, caught_hands, caught_hands_locked, beside;
+    uint64_t         behind_hands, run_hands, run_hands_locked, caught_hands, caught_hands_locked, beside, graph_hands;
     /* And the slots of the parameters whose tensors are put in its lock, or
      * sent on it. */
     uint64_t         gets;

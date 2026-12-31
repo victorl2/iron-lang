@@ -928,6 +928,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, (uint64_t)p->shared_writes | (uint64_t)p->moves << 8 | (uint64_t)p->updates << 9 | (uint64_t)p->behind << 16);
         h = mix(mix(h, p->behind_hands), p->run_hands);
         h = mix(mix(mix(h, p->run_hands_locked), p->caught_hands), p->beside ^ p->caught_hands_locked * 0x9e3779b97f4a7c15ull);
+        h = mix(h, p->graph_hands);
         h = mix(h, p->hands);
         if (p->hands_field) h = mix_str(h, p->hands_field);
         h = mix_fixed(h, &p->fixed);
@@ -976,6 +977,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(mix_str(h, g->name), (g->decl ? 1u : 0u) | (uint64_t)g->behind << 1);
         h = mix(mix(h, g->behind_hands), g->run_hands);
         h = mix(mix(mix(mix(h, g->run_hands_locked), g->caught_hands), g->beside ^ g->caught_hands_locked * 0x9e3779b97f4a7c15ull), g->gets);
+        h = mix(h, g->graph_hands);
     }
     return h;
 }
