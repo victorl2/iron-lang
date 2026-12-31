@@ -4131,7 +4131,7 @@ findings, and it asks more:
 - Of two turns in one state, atomics and locks have what they were declared with,
   and there must be as many turns as ran before the two met (`all_there`).
 
-What is not told: what a name that was calculated before the loop, `n * 2`,
+What is not told (#4173): what a name that was calculated before the loop, `n * 2`,
 `n / 2`, `n % 3` or `n + k` says of `n`. Two turns that asked different things
 about one of these are not compared. Neither are two flags, one asked by each
 turn (`f` and `not f` may be what they are), nor numbers of two elements, one
