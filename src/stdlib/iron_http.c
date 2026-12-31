@@ -3960,7 +3960,8 @@ static void http_poller_set_socket_options(int64_t fd) {
 /* The next connection of the listen queue, or -1: *sys is 0 when the
  * queue is empty (or the connection went away before it was taken) and
  * the system's error number when accept failed (no descriptor left, no
- * memory). */
+ * memory) or when the connection could not be made non-blocking: a read
+ * of it would then not keep its time limit, so it is closed (#1907). */
 static int64_t http_poller_accept_one(int64_t listen_fd, int *sys) {
     *sys = 0;
 #if defined(_WIN32)
@@ -3972,7 +3973,11 @@ static int64_t http_poller_accept_one(int64_t listen_fd, int *sys) {
         return -1;
     }
     u_long mode = 1;
-    ioctlsocket(fd, FIONBIO, &mode);
+    if (ioctlsocket(fd, FIONBIO, &mode) != 0) {
+        *sys = (int)WSAGetLastError();
+        closesocket(fd);
+        return -1;
+    }
     return (int64_t)fd;
 #else
     int fd = accept((int)listen_fd, NULL, NULL);
@@ -3986,8 +3991,12 @@ static int64_t http_poller_accept_one(int64_t listen_fd, int *sys) {
         return -1;
     }
     int flags = fcntl(fd, F_GETFL, 0);
-    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 ||
+        fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+        *sys = errno;
+        close(fd);
+        return -1;
+    }
     return fd;
 #endif
 }
