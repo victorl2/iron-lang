@@ -4131,9 +4131,11 @@ findings, and it asks more:
 - Of two turns in one state, atomics and locks have what they were declared with,
   and there must be as many turns as ran before the two met (`all_there`).
 
-What is not told: what a name that was calculated before the loop, `n * 2`, `n / 2`, `n % 3` or `n + k` says of `n`. Two turns
-that asked different things about one of these are not compared. Two flags, one
-asked by each turn, are not either: `f` and `not f` may be what they are.
+What is not told: what a name that was calculated before the loop, `n * 2`,
+`n / 2`, `n % 3` or `n + k` says of `n`. Two turns that asked different things
+about one of these are not compared. Neither are two flags, one asked by each
+turn (`f` and `not f` may be what they are), nor numbers of two elements, one
+asked by each turn: `for x in m parallel { if x.id == 1 { val c = b } }`.
 
 A loop over a map of unknown length comes to the entries that are named, and then
 asks whether there are more (`Obj.as_many`). That way is left for its length.
@@ -4156,10 +4158,11 @@ about handles are inferred for each program with such a block
 `turn_outer_handle_matrix.py` has each kind of value with each way to copy it and
 what may stand around the copy. `turn_unknown_fuzz.py` writes random turns over
 one such value; an interpreter of its own, held against the compiled program,
-says which of them race. Still accepted: a race where a flag that nothing relates to `m` chooses between
-a copy under a lock and one without, one that needs more than `WAYS_DEEP`
-answers or more than `STEPS_DEEP` steps, most of those that need the order in
-which others changed a page under a lock, and those in "what is not told" below.
+says which of them race. Still accepted: a race where a flag that nothing
+relates to `m` chooses between a copy under a lock and one without, one that
+needs more than `WAYS_DEEP` answers or more than `STEPS_DEEP` steps, most of
+those that need the order in which others changed a page under a lock, and those
+in "what is not told" above.
 `turn_unknown_fuzz.py --wide` writes turns with clocks and such blocks, and
 `turn_past_clock_matrix.py` has each block with each way to copy.
 
