@@ -296,8 +296,6 @@ OVER = (
     # A lock global that a function takes is not in what its caller knows of the task it hands back.
     *(f'loop.round_is_a_function.global.{use}.race' for use in ('takes_writes', 'takes_reads', 'global_reads')),
 )
-# Accepted though it races: two runs of one `spawn`, with a lock or without (#4048).
-KNOWN = ('loop.task_of_the_next.*.race',)
 
 
 def slowly(text):
@@ -339,7 +337,7 @@ def main():
                 said = tsan(ironc, path, races)
                 return [f'{name} (run): {said}'] if said else []
             wrong = []
-            must = races and not any(fnmatch.fnmatch(name, p) for p in KNOWN if '.before.' not in name and '.global.' not in name) or any(fnmatch.fnmatch(name, p) for p in OVER)
+            must = races or any(fnmatch.fnmatch(name, p) for p in OVER)
             for mode in args.modes.split(','):
                 checks[0] += 1
                 r = subprocess.run([ironc, 'check', f'--borrow-check={mode}', path], capture_output=True, text=True,

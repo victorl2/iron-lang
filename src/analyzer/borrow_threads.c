@@ -1284,7 +1284,7 @@ typedef struct Window {
     const Iron_Symbol *replaced_in;
     const Iron_Node *sent_on;
     /* (With `beside`.) Set when the start is reached again while the window is
-     * open. */
+     * open: two runs of one task (#4048), or two sends. */
     bool *again;
     /* What was sent is an object that a global leads to. */
     bool from_global;
@@ -1391,7 +1391,8 @@ typedef struct {
     int captured;    /* object held at spawn, -1 when uncertain */
     /* The handle of the task ended, and that waits for the task (7.1). To
      * the rule it is no `await`, so the window goes on; but a lock's name
-     * that is declared again from there on is no matter (#3703). */
+     * that is declared again from there on is no matter (#3703), nor is
+     * another run of the task (#4048). */
     bool waited;
     /* Since the start, on every way here: a place that a name of `place` is
      * read from was changed, or `received` was declared again. */
@@ -4377,6 +4378,9 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
     }
     bool again_sends = false, moved = s->moved;
     if (n == w->start) {
+        /* (What its task does then runs beside the one of the earlier turn, #4048.) */
+        for (ptrdiff_t i = 0; w->renewed_at && s->active && iron_flow_final(f) && i < arrlen(w->renewals); i++)
+            if (window_renewed(w, s)[i]) arrput(*w->renewed_at, ((Iron_LockRenewed){ n, w->renewals[i].decl, w->renewals[i].name }));
         /* Reached again while the task of an earlier turn may still run. */
         if (s->active && w->task_writes && w->sym && !w->found && iron_flow_final(f)) w->found = n;
         /* Both tasks write an object neither has an identity for, and no
@@ -4403,7 +4407,7 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
         /* What the callee does before it sends, it does while the thread that
          * took what an earlier turn sent may be running. */
         again_sends = w->by_call && s->active && !w->found && iron_flow_final(f) && sends_after_use(w, n);
-        if (w->again && s->active && iron_flow_final(f)) *w->again = true;
+        if (w->again && s->active && !s->waited && iron_flow_final(f)) *w->again = true;
         if (s->active) s->lost = true;
         else if (arrlen(w->renewals)) memset(window_renewed(w, s), 0, (size_t)arrlen(w->renewals));
         s->waited = s->moved = false;
@@ -4731,14 +4735,19 @@ static bool waits_for_task(const Window *w, const Iron_FlowBinding *b) {
     const Iron_Node *d = b->decl;
     if (!w->start || w->unended || !b->name || strcmp(b->name, "_") == 0) return false;
     if (w->start->kind != IRON_NODE_SPAWN && !w->ends_by_result) return false;
-    if (d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->init != w->start ||
-        ((const Iron_ValDecl *)d)->binding_count)
-        return false;
+    const Iron_ValDecl *val = d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+    const Iron_VarDecl *var = d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
+    if (val ? val->init != w->start || val->binding_count : !var || var->init != w->start) return false;
+    /* (A `var` that is given another value is named there.) */
     HandleUses u = { d, NULL, false };
     Iron_Visitor v = { &u, handle_uses_visit, NULL };
     iron_ast_walk((Iron_Node *)w->c->fn->decl, &v);
     return !u.moved;
 }
+
+/* Does it matter to the window that the handle of its task has ended? To the
+ * locks that are declared again, and to a second run of the task (#4048). */
+static bool ends_asked(const Window *w) { return arrlen(w->renewals) > 0 || (w->again && w->renewed_at); }
 
 static void window_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
                               const Iron_FlowBinding *locals, int count, Iron_FlowExitKind kind) {
@@ -4757,7 +4766,7 @@ static void window_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
         window_hold(w, state, locals[i].decl, NULL);
     }
     WindowState *s = state;
-    for (int i = 0; arrlen(w->renewals) && s->active && !s->waited && i < count; i++)
+    for (int i = 0; ends_asked(w) && s->active && !s->waited && i < count; i++)
         s->waited = waits_for_task(w, &locals[i]);
     if (w->pub && s->active && !s->lost && !w->unended && !w->measuring &&
         block_after_store(w, scope))
@@ -9479,7 +9488,7 @@ static Window run_window(Window w, Iron_Node *root) {
     bytes += more;
     Iron_FlowClient client = { &w, sizeof(WindowState) + bytes, window_init,
         window_copy, window_join, window_declare, window_node, window_node,
-        w.rc || w.pub || arrlen(w.owners) || arrlen(w.renewals) || (w.sym && iron_borrow_run_block(w.start)) ? window_scope_exit : NULL, window_closure, window_exit,
+        w.rc || w.pub || arrlen(w.owners) || ends_asked(&w) || (w.sym && iron_borrow_run_block(w.start)) ? window_scope_exit : NULL, window_closure, window_exit,
         w.pub ? window_loop_exit : NULL, window_loop_over };
     if (!iron_flow_run(&client, root, &scratch, c->cancel)) w.found = NULL;
     iron_arena_free(&scratch);
@@ -9537,14 +9546,14 @@ bool iron_borrow_start_window(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               const _Atomic bool *cancel_flag, Iron_Node *const *around, const Iron_Node *start,
                               bool by_result, bool *handed, Iron_Node ***beside, const Iron_Symbol *const *locks,
-                              Iron_LockRenewed **renewed) {
+                              Iron_LockRenewed **renewed, bool *again) {
     Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena, .cancel = cancel_flag };
     for (ptrdiff_t i = 1; i < arrlen(around); i++) arrput(c.scopes, around[i]);
     bool left = left_running(&c, start, by_result, handed);
     if (beside) {
         const Renewal *renewals = renewals_of_locks(locks);
         Window w = { .c = &c, .start = start, .beside = beside, .callee = start->kind != IRON_NODE_SPAWN,
-                     .ends_by_result = by_result, .renewals = renewals, .renewed_at = renewed };
+                     .ends_by_result = by_result, .renewals = renewals, .renewed_at = renewed, .again = again };
         /* (The caller of a lambda has the handle that it returns.) */
         Iron_Node *in = arrlast(around);
         (void)run_window(w, *handed && in->kind == IRON_NODE_LAMBDA ? in : NULL);

@@ -42,13 +42,14 @@ void iron_borrow_spawn_window(Iron_BorrowFunc *fn, Iron_Program *program,
  * and `start`: what runs after the call of such a lambda is beside the task
  * too, but for one that returns the handle, whose calls start the task. True
  * when a task may still run when the function, or the task around it, is over;
- * `*handed`: only when its handle is what is returned (#3968). `beside` may be
- * NULL. */
+ * `*handed`: only when its handle is what is returned (#3968). `*again`: `start`
+ * may be reached while a task it started before runs, so that two of them do;
+ * `*renewed` has `start` itself then (#4048). `beside` may be NULL. */
 bool iron_borrow_start_window(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               const _Atomic bool *cancel_flag, Iron_Node *const *around, const Iron_Node *start,
                               bool by_result, bool *handed, Iron_Node ***beside, const Iron_Symbol *const *locks,
-                              Iron_LockRenewed **renewed);
+                              Iron_LockRenewed **renewed, bool *again);
 
 /* The place an assignment, or a method that changes a list, a map or a
  * set, writes; NULL for any other node (borrow_threads.c). */

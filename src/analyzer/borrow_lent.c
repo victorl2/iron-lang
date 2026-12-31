@@ -157,6 +157,7 @@ typedef struct {
     bool             task_got;   /* it is the task that has it from the channel */
     bool             turns;      /* two turns of a parallel `for` */
     bool             locks_seen; /* ... which call nothing that takes a lock */
+    bool             again;      /* two runs of one task (#4048) */
     const char      *task_name;
     const char      *origin;
 } Meet;
@@ -3248,7 +3249,7 @@ static void add_meet(Lent *c, const Iron_Node *owner, const Meet *m) {
     Meet *list = at >= 0 ? c->meets[at].value : NULL;
     for (ptrdiff_t i = 0; i < arrlen(list); i++)
         if (list[i].channel == m->channel && list[i].param == m->param && list[i].got.write == m->got.write &&
-            list[i].other.write == m->other.write && list[i].turns == m->turns && list[i].other.at.root == m->other.at.root &&
+            list[i].other.write == m->other.write && list[i].turns == m->turns && list[i].again == m->again && list[i].other.at.root == m->other.at.root &&
             same_locks(&list[i].got, &m->got) && same_locks(&list[i].other, &m->other) &&
             same_type(list[i].got.at.type, m->got.at.type) &&
             (m->other.at.root != ROOT_SHARED || same_type(list[i].other.at.type, m->other.at.type)))
@@ -3282,6 +3283,7 @@ typedef struct {
     const char      *origin;
     bool             turns;
     bool             locks_seen;
+    bool             again;      /* two runs of the task */
 } Meeting;
 
 /* Is something of a global put on the channel that `got` came out of, by the
@@ -3366,6 +3368,22 @@ static void report_turns(Lent *c, const Iron_Node *loop, const Use *got, const U
         keep(c, there), "send the turns objects of their own, or share the object as a `Mutex` or an atomic");
 }
 
+/* Two runs of one task: what each of them does to the object. */
+static void report_runs(Lent *c, const Meeting *m, const Use *one, const Use *other) {
+    if (hmgeti(c->reported, m->start) >= 0 || reported_in(c, one->span) || reported_in(c, other->span)) return;
+    hmput(c->reported, m->start, 1);
+    char msg[480], label[80], there[200];
+    snprintf(msg, sizeof(msg), "task `%s` is started again while an earlier run of it may be running: one run %s `%s`, and "
+             "another %s the same object as `%s`", m->task_name ? m->task_name : "task", other->write ? "writes" : "reads",
+             other->text, one->write ? "writes" : "reads", one->text);
+    snprintf(label, sizeof(label), "%s here", other->write ? "written" : "read");
+    snprintf(there, sizeof(there), "%s by another run here, as `%s`", one->write ? "written" : "read", one->text);
+    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, other->span, keep(c, msg),
+                                  keep(c, label), one->span, keep(c, there),
+                                  "await each run before the next one starts, give the runs objects of their own, or share the "
+                                  "object as a `Mutex` or an atomic");
+}
+
 /* A use of a global's object, for a caller that does not know the names here. */
 static Use as_global(const Use *u) {
     Use v = *u;
@@ -3375,14 +3393,15 @@ static Use as_global(const Use *u) {
 
 /* A channel that is the caller's, and is given nothing here, carries what the
  * caller knows: it is judged where the caller gives it. (Beside a `spawn` of the
- * function it is taken to carry the global's object, #3873.) */
+ * function it is taken to carry the global's object, #3873, but not in a second
+ * run of it: a pool of tasks that take their work from the channel.) */
 static bool channel_of_caller(Lent *c, const Meeting *m, const Use *got, const Use *other, bool task_got) {
-    if (m->start->kind == IRON_NODE_SPAWN) return false;
+    if (m->start->kind == IRON_NODE_SPAWN && !m->again) return false;
     if (carries_global(c, got)) return false;
     const Iron_Node **channels = params_behind(c, m->owner, reached_from(got), got->at.from_value, false);
     for (ptrdiff_t i = 0; i < arrlen(channels); i++) {
         Meet at = { .got = *got, .other = as_global(other), .channel = channels[i], .task_got = task_got, .turns = m->turns,
-                    .locks_seen = m->locks_seen, .task_name = m->task_name, .origin = m->origin };
+                    .locks_seen = m->locks_seen, .again = m->again, .task_name = m->task_name, .origin = m->origin };
         add_meet(c, declares(c, m->owner, channels[i]), &at);
     }
     bool any = arrlen(channels) > 0;
@@ -3397,6 +3416,7 @@ static void meet(Lent *c, const Meeting *m, const Use *got, const Use *other, bo
         if (channel_of_caller(c, m, got, other, task_got)) return;
         Pair p = { task_got ? *got : *other, task_got ? *other : *got, m->task_name, m->origin };
         if (m->turns) report_turns(c, m->start, got, other, in_every_build(c, m->locks_seen, got));
+        else if (m->again) report_runs(c, m, got, other);
         else report_here(c, m->start, &p);
         return;
     }
@@ -3407,7 +3427,7 @@ static void meet(Lent *c, const Meeting *m, const Use *got, const Use *other, bo
         for (ptrdiff_t i = 0; i < arrlen(params); i++) {
             const Iron_Node *of = declares(c, m->owner, params[i]);
             Meet at = { .got = *got, .other = *other, .param = params[i], .task_got = task_got, .turns = m->turns,
-                        .locks_seen = m->locks_seen, .task_name = m->task_name, .origin = m->origin };
+                        .locks_seen = m->locks_seen, .again = m->again, .task_name = m->task_name, .origin = m->origin };
             bool any = false;
             for (ptrdiff_t k = 0; k < arrlen(channels); k++) {
                 if (param_index(of, channels[k]) < 0) continue;
@@ -3530,6 +3550,25 @@ static void drop_renewed(Lent *c, const Iron_LockRenewed *renewed, const Iron_No
     }
 }
 
+/* What a second run of the task of `start` does, which starts while the first
+ * may run (stb_ds, added to): the same. A lock that the task makes, or that is
+ * made anew before each start, is another one in it (#4048). */
+static void second_run(Lent *c, const Iron_Node *start, const Iron_LockRenewed *renewed, const Use *uses, Use **out) {
+    ptrdiff_t first = arrlen(*out);
+    for (ptrdiff_t i = 0; i < arrlen(uses); i++) {
+        Use u = uses[i];
+        const Iron_Symbol **kept = NULL;
+        for (ptrdiff_t k = 0; k < arrlen(u.locks); k++) {
+            const Iron_Node *d = u.locks[k]->decl_node;
+            if (d && (is_global(d) || !inside(d->span, start->span))) arrput(kept, u.locks[k]);
+        }
+        u.locks = kept;
+        if (kept) arrput(c->lock_lists, kept);
+        arrput(*out, u);
+    }
+    drop_renewed(c, renewed, start, *out, first);
+}
+
 /* What the task of `m->start` takes out of channels (`got`) and does to other
  * objects (`mine`), with what stands beside it, and what is left of that for
  * the caller. `around` (stb_ds): the function, and the lambdas and the tasks
@@ -3547,10 +3586,11 @@ static void received_beside(Lent *c, const Meeting *m, Iron_Node *const *around,
     bool named_too = m->start->kind != IRON_NODE_SPAWN;
     const Iron_Symbol **locks = NULL;
     Iron_LockRenewed *renewed = NULL;
+    bool again = false;
     own_locks_of(got, &locks);
     own_locks_of(mine, &locks);
     bool left = iron_borrow_start_window(c->fn, c->program, c->summaries, c->arena, c->cancel, around, m->start, by_result,
-                                         &handed, &nodes, locks, &renewed);
+                                         &handed, &nodes, locks, &renewed, &again);
     arrfree(locks);
     for (ptrdiff_t i = 0; i < arrlen(nodes); i++) {
         if (hmgeti(seen, (const Iron_Node *)nodes[i]) >= 0) continue;
@@ -3570,6 +3610,11 @@ static void received_beside(Lent *c, const Meeting *m, Iron_Node *const *around,
         drop_renewed(c, renewed, nodes[i], got_beside, taken);
     }
     hmfree(seen);
+    Use *got_again = NULL, *mine_again = NULL;
+    if (again) {
+        second_run(c, m->start, renewed, got, &got_again);
+        second_run(c, m->start, renewed, mine, &mine_again);
+    }
     arrfree(renewed);
     for (ptrdiff_t i = 0; named_too && arrlen(mine) && i < arrlen(beside); i++)
         if (is_received(c, &beside[i])) arrput(got_beside, beside[i]);
@@ -3579,6 +3624,11 @@ static void received_beside(Lent *c, const Meeting *m, Iron_Node *const *around,
     meet_all(c, m, got, beside, true);
     meet_all(c, m, got_beside, mine, false);
     two_locks(c, m, got, got_beside);
+    /* (Either of the two may be the one that takes the object out.) */
+    Meeting runs = *m;
+    runs.again = true;
+    meet_all(c, &runs, got, mine_again, true);
+    two_locks(c, &runs, got, got_again);
     /* Two uses of an object that globals lead to, the task's and the one here: a
      * callee's task is started by no `spawn` that the rest of the rule reads. */
     for (ptrdiff_t i = 0; named_too && i < arrlen(mine); i++)
@@ -3587,6 +3637,10 @@ static void received_beside(Lent *c, const Meeting *m, Iron_Node *const *around,
             Pair p = { mine[i], beside[k], m->task_name, m->origin };
             report_here(c, m->start, &p);
         }
+    for (ptrdiff_t i = 0; named_too && i < arrlen(mine); i++)
+        for (ptrdiff_t k = 0; k < arrlen(mine_again); k++)
+            if (uses_meet(c, &mine[i], &mine_again[k]) && uses_global(c, &mine[i]) && uses_global(c, &mine_again[k]))
+                report_runs(c, &runs, &mine[i], &mine_again[k]);
     /* (What a task starts and leaves runs on past the `await` of that task.) */
     bool in_task = false;
     for (ptrdiff_t i = 1; i < arrlen(around); i++) in_task |= around[i]->kind == IRON_NODE_SPAWN;
@@ -3608,6 +3662,8 @@ static void received_beside(Lent *c, const Meeting *m, Iron_Node *const *around,
     arrfree(nodes);
     arrfree(beside);
     arrfree(got_beside);
+    arrfree(got_again);
+    arrfree(mine_again);
 }
 
 typedef struct { Lent *c; bool found; } LeavesTask;
@@ -3660,7 +3716,7 @@ static void check_turns(Tasks *t, Iron_ForStmt *loop) {
         locks_of_every_turn(c, (const Iron_Node *)loop, uses);
         locks_of_every_turn(c, (const Iron_Node *)loop, far);
         locks_of_every_turn(c, (const Iron_Node *)loop, got);
-        Meeting m = { (const Iron_Node *)loop, owner, NULL, owner_name(c, owner), true, !callee_takes_lock(c, loop->body) };
+        Meeting m = { (const Iron_Node *)loop, owner, NULL, owner_name(c, owner), true, !callee_takes_lock(c, loop->body), false };
         LeavesTask k = { c, false };
         Iron_Visitor v = { &k, leaves_visit, NULL };
         iron_ast_walk(loop->body, &v);
@@ -3755,7 +3811,7 @@ static void check_task(Tasks *t, Iron_SpawnStmt *sp) {
     c->spawn = NULL;
     arrfree(c->window);
     if (lead) {
-        Meeting m = { (const Iron_Node *)sp, owner, sp->name ? sp->name : "task", owner_name(c, owner), false, false };
+        Meeting m = { (const Iron_Node *)sp, owner, sp->name ? sp->name : "task", owner_name(c, owner), false, false, false };
         for (ptrdiff_t i = 0; i < arrlen(far); i++) arrput(mine, far[i]);
         received_beside(c, &m, t->around, false, got, mine);
     }
@@ -4067,11 +4123,11 @@ static void report_meet(Lent *c, const CallSite *site, const Meet *m, const char
     else snprintf(who, sizeof(who), "task `%s` of `%s`", m->task_name, m->origin);
     snprintf(msg, sizeof(msg), "`%s` is given here as `%s`, and `%s` may take the same object out of a channel: %s %s it while "
              "%s %s it", given, m->other.text, m->got.text, who, task->write ? "writes" : "reads",
-             m->turns ? "another turn" : "the code beside it", code->write ? "writes" : "reads");
+             m->turns ? "another turn" : m->again ? "another run of it" : "the code beside it", code->write ? "writes" : "reads");
     if (!m->param)
         snprintf(msg, sizeof(msg), "`%s` is given here, and `%s` may take an object out of it that is also `%s`: %s %s it while "
                  "%s %s it", given, m->got.text, m->other.text, who, task->write ? "writes" : "reads",
-                 m->turns ? "another turn" : "the code beside it", code->write ? "writes" : "reads");
+                 m->turns ? "another turn" : m->again ? "another run of it" : "the code beside it", code->write ? "writes" : "reads");
     snprintf(other, sizeof(other), "`%s` is %s here at the same time", m->other.text, m->other.write ? "written" : "read");
     (every ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, site->host->span, keep(c, msg), "given here",
@@ -4100,7 +4156,7 @@ static void place_meets(Lent *c, const CallSite *site, const Iron_Node *callee) 
         for (ptrdiff_t x = 0; x < arrlen(got); x++)
             for (ptrdiff_t y = 0; y < arrlen(other); y++) {
                 if (!may_be_given(c, &got[x], &other[y])) continue;
-                Meeting in = { site->call, site->owner, m.task_name, m.origin, m.turns, m.locks_seen };
+                Meeting in = { site->call, site->owner, m.task_name, m.origin, m.turns, m.locks_seen, m.again };
                 if (other[y].at.root != ROOT_CALLS && received_meets(c, &got[x], &other[y])) {
                     const Place *given = m.param ? &other[y].at : &got[x].at;
                     if (!channel_of_caller(c, &in, &got[x], &other[y], m.task_got))
@@ -4137,7 +4193,7 @@ static void place_left(Lent *c, const CallSite *site, const Iron_Node *callee) {
     Iron_Node **around = around_of(c, site->host);
     for (int by_result = 0; by_result < 2; by_result++) {
         Use *got = NULL, *mine = NULL;
-        Meeting m = { site->call, site->owner, NULL, NULL, false, false };
+        Meeting m = { site->call, site->owner, NULL, NULL, false, false, false };
         for (ptrdiff_t i = 0; i < count; i++) {
             Left l = c->left[hmgeti(c->left, callee)].value[i];
             if (l.by_result != (by_result == 1)) continue;
@@ -4187,7 +4243,7 @@ static const Iron_Symbol **held_to_the_end(Lent *c, const Iron_Node *n, const Ir
         return kept;
     }
     bool left = iron_borrow_start_window(c->fn, c->program, c->summaries, c->arena, c->cancel, around, n, by_result, &handed,
-                                         &nodes, NULL, NULL);
+                                         &nodes, NULL, NULL, NULL);
     for (ptrdiff_t k = 0; !left && k < arrlen(held); k++) {
         const Iron_Node *takes = NULL, *block = guard_block(c, n, held[k], &takes);
         bool over = block != NULL;
