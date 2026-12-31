@@ -1002,6 +1002,14 @@ Iron_Result_TcpListener_Error Iron_Net_tcp_listen_result(Iron_String host, int64
     return out;
 }
 
+/* Looks a name up without waiting past the deadline ("Name lookup with a
+ * deadline", below). `service` is a port in digits, or "". True when the
+ * system answered: *eai is its code, and *found the addresses (to free with
+ * freeaddrinfo) when that is 0. False when the caller stopped waiting, for
+ * the reason in *stopped. */
+static bool net_resolve(const Iron_String *name, const char *service, Iron_Deadline dl,
+                        struct addrinfo **found, int *eai, Iron_NetError *stopped);
+
 /* ── Iron_Net_tcp_dial — non-blocking connect with deadline ──────────── */
 
 Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port, int64_t timeout) {
@@ -1020,22 +1028,15 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
         return out;
     }
 
-    const char *host_c = iron_string_cstr(&host);
-    if (!host_c) host_c = "";
-
     char service[8];
     port_to_service(port, service, sizeof(service));
 
+    /* One budget for the lookup and every address it gives (#1906). */
     Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout);
 
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family   = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags    = AI_NUMERICSERV;
-
     struct addrinfo *res = NULL;
-    int gai = getaddrinfo(host_c, service, &hints, &res);
+    int gai = 0;
+    if (!net_resolve(&host, service, dl, &res, &gai, &out.v1)) return out;
     if (gai != 0 || !res) {
         if (res) freeaddrinfo(res);
         out.v1 = iron_net_err_resolve(gai, IRON_ERR_NET_ADDR_NOT_AVAIL);
@@ -2354,7 +2355,14 @@ static int iron_net_translate_eai(int eai) {
     return IRON_ERR_NET_DNS_OTHER;
 }
 
-/* DnsJob ownership model:
+/* ── Name lookup with a deadline ─────────────────────────────────────────
+ *
+ * getaddrinfo has no time limit: with a name server that does not answer it
+ * takes what the system's resolver is set to, often longer than the caller's
+ * whole budget. So it runs on a worker of the io pool, and the caller waits
+ * for the worker until its deadline. A dial and a lookup share this.
+ *
+ * DnsJob ownership model:
  *
  *   - Caller heap-allocates DnsJob before submit.
  *   - Caller owns DnsJob end-to-end on the NORMAL path: after wait_ms
@@ -2372,6 +2380,7 @@ static int iron_net_translate_eai(int eai) {
  * The job pointer serves as both the job arg and the readback channel. */
 typedef struct {
     Iron_String      name_copy;  /* heap/SSO-owned copy; lifetime = job */
+    char             service[8]; /* a port in digits, "": none */
     struct addrinfo *result;     /* worker output (NULL on error) */
     int              eai_err;    /* worker output: 0 = OK, else getaddrinfo code */
     Iron_PoolWait   *wait;       /* abandoned-flag coordination */
@@ -2404,11 +2413,13 @@ static void dns_worker_fn(void *arg) {
     memset(&hints, 0, sizeof(hints));
     hints.ai_family   = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
+    const char *service = job->service[0] ? job->service : NULL;
+    if (service) hints.ai_flags = AI_NUMERICSERV;
 
     const char *node = iron_string_cstr(&job->name_copy);
     if (!node) node = "";
 
-    int rc = getaddrinfo(node, NULL, &hints, &job->result);
+    int rc = getaddrinfo(node, service, &hints, &job->result);
     job->eai_err = rc;
 
     /* Pass `job` as the result so the abandoned-path destructor has
@@ -2510,40 +2521,42 @@ static Iron_List_Iron_Address build_address_list_from_addrinfo(
     return list;
 }
 
-Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
-                                                             int64_t timeout_ms)
+static bool net_resolve(const Iron_String *name, const char *service, Iron_Deadline dl,
+                        struct addrinfo **found, int *eai, Iron_NetError *stopped)
 {
-    Iron_Result_AddressList_NetError out;
-    memset(&out, 0, sizeof(out));
-    out.v1 = iron_net_err_none();
+    *found = NULL;
+    *eai = 0;
+    const char *src = iron_string_cstr(name);
+    if (!src) src = "";
 
-    /* A name holding a zero byte is no host name: getaddrinfo would look
-     * up its prefix ("127.0.0.1\0evil" resolved to 127.0.0.1). */
-    if (!iron_net_host_ok(&name)) {
-        net_last.argument = "name";
-        out.v1 = iron_net_err_code(IRON_ERR_NET_BAD_HOST);
-        return out;
+    /* An address in digits asks nobody, so it needs no worker. */
+    if (service[0]) {
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family   = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        hints.ai_flags    = AI_NUMERICHOST | AI_NUMERICSERV;
+        if (getaddrinfo(src, service, &hints, found) == 0 && *found) return true;
+        *found = NULL;
     }
 
     DnsJob *job = (DnsJob *)calloc(1, sizeof(*job));
     if (!job) {
-        out.v1 = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
-        return out;
+        *stopped = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
+        return false;
     }
+    snprintf(job->service, sizeof(job->service), "%s", service);
 
     /* Heap-copy the host string (Pitfall 4). iron_string_from_cstr
      * handles SSO vs heap automatically. */
-    const char *src     = iron_string_cstr(&name);
-    if (!src) src = "";
-    size_t      src_len = iron_string_byte_len(&name);
-    job->name_copy = iron_string_from_cstr(src, src_len);
+    job->name_copy = iron_string_from_cstr(src, iron_string_byte_len(name));
 
     job->wait = Iron_poolwait_create();
     if (!job->wait) {
         iron_string_release(&job->name_copy);
         free(job);
-        out.v1 = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
-        return out;
+        *stopped = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
+        return false;
     }
 
     /* FIX: use Iron_pool_submit (not _submit_wait) because dns_worker_fn
@@ -2568,7 +2581,6 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
      */
     uint64_t ticket = Iron_pool_submit(Iron_io_pool, dns_worker_fn, job);
 
-    Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout_ms);
     void (*before_deadline)(Iron_PoolWait *) = atomic_load(&g_test_before_dns_deadline);
     if (before_deadline) before_deadline(job->wait);
     bool completed = false;
@@ -2586,13 +2598,13 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
              * frees its job here. The lookup is a timeout all the same,
              * its time was up. */
             dns_give_up(job, ticket);
-            out.v1 = iron_net_err_timeout();
-            return out;
+            *stopped = iron_net_err_timeout();
+            return false;
         }
         if (iron_task_cancelled()) {
             dns_give_up(job, ticket);
-            out.v1 = iron_net_err_cancelled();
-            return out;
+            *stopped = iron_net_err_cancelled();
+            return false;
         }
         int wrc = Iron_poolwait_wait_ms(job->wait, iron_task_wait_slice(rem));
         if (wrc == 1) {
@@ -2603,8 +2615,8 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
         } else {
             /* Error path — treat as abandon so the worker cleans up. */
             dns_give_up(job, ticket);
-            out.v1 = iron_net_err_code(IRON_ERR_NET_UNKNOWN);
-            return out;
+            *stopped = iron_net_err_code(IRON_ERR_NET_UNKNOWN);
+            return false;
         }
     }
 
@@ -2613,16 +2625,39 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
      * still alive because the worker went through the non-abandoned
      * branch of worker_finish (which just signals and returns without
      * running the destructor). */
-    int              eai = job->eai_err;
-    struct addrinfo *ai  = job->result;
+    *eai = job->eai_err;
+    *found = job->result;
+    Iron_poolwait_destroy(job->wait);
+    /* (a name of 24 bytes or more is a heap copy: it leaked on every
+     * lookup) */
+    iron_string_release(&job->name_copy);
+    free(job);
+    return true;
+}
 
+Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
+                                                             int64_t timeout_ms)
+{
+    Iron_Result_AddressList_NetError out;
+    memset(&out, 0, sizeof(out));
+    out.v1 = iron_net_err_none();
+
+    /* A name holding a zero byte is no host name: getaddrinfo would look
+     * up its prefix ("127.0.0.1\0evil" resolved to 127.0.0.1). */
+    if (!iron_net_host_ok(&name)) {
+        net_last.argument = "name";
+        out.v1 = iron_net_err_code(IRON_ERR_NET_BAD_HOST);
+        return out;
+    }
+
+    struct addrinfo *ai = NULL;
+    int eai = 0;
+    if (!net_resolve(&name, "", Iron_deadline_from_timeout_ms(timeout_ms), &ai, &eai, &out.v1))
+        return out;
     if (eai != 0 || ai == NULL) {
         int code = iron_net_translate_eai(eai);
         if (code == 0) code = IRON_ERR_NET_DNS_OTHER;
         if (ai) freeaddrinfo(ai);
-        Iron_poolwait_destroy(job->wait);
-        iron_string_release(&job->name_copy);
-        free(job);
         out.v1 = iron_net_err_resolve(eai, code);
         return out;
     }
@@ -2630,15 +2665,7 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
     /* Build the Iron list. Takes ownership of nothing — we freeaddrinfo
      * below after the copy. */
     out.v0 = build_address_list_from_addrinfo(ai);
-
     freeaddrinfo(ai);
-    Iron_poolwait_destroy(job->wait);
-    /* (a name of 24 bytes or more is a heap copy: it leaked on every
-     * lookup) */
-    iron_string_release(&job->name_copy);
-    free(job);
-
-    out.v1 = iron_net_err_none();
     return out;
 }
 
@@ -2690,6 +2717,32 @@ Iron_TcpListener Iron_net__tcp_listen(Iron_String host, int64_t port) {
     Iron_Result_TcpListener_Error r = Iron_Net_tcp_listen_result(host, port);
     net_last.code = r.v1.code;
     return r.v0;
+}
+
+/* Listen and bind both register the local address after the kernel
+ * chooses a port. Read that snapshot under the same ownership check as
+ * other socket operations, even if the descriptor number was reused. */
+static int64_t net_bound_port(int64_t fd, int64_t stamp) {
+    net_last_begin();
+    IronNetOwned *e = net_lock_open(fd, stamp);
+    if (!e) {
+        net_last.code = IRON_ERR_NET_CLOSED;
+        return 0;
+    }
+    IronNetAddress address = e->address;
+    net_unlock(e);
+    if (address.any.sa_family == AF_INET) return ntohs(address.v4.sin_port);
+    if (address.any.sa_family == AF_INET6) return ntohs(address.v6.sin6_port);
+    net_last.code = IRON_ERR_NET_UNKNOWN;
+    return 0;
+}
+
+int64_t Iron_tcplistener__port(Iron_TcpListener l) {
+    return net_bound_port(l.fd, l.stamp);
+}
+
+int64_t Iron_udpsocket__port(Iron_UdpSocket s) {
+    return net_bound_port(s.fd, s.stamp);
 }
 
 Iron_TcpSocket Iron_tcplistener__accept(Iron_TcpListener l, int64_t timeout) {

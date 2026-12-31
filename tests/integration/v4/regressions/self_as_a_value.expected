@@ -1,0 +1,52 @@
+tuple 4 5
+whole tuple 6 5
+field 8
+list 10 10
+push 13 12 13
+element 14
+payload 16
+optional 18 18 18
+names 20 20 20
+copied 22 22
+map 24 24
+channel 26
+lock 28
+boxed 30 30
+bounded 32 32
+lambda 38
+results 34 36 7 37 1
+maybe 35
+assigned 40 40
+assigned 40
+byvar 42 42
+byvar 42
+43
+tuple 4 a text too long to lie inside the string itself 3 5
+whole tuple 6 a text too long to lie inside the string itself 3 5
+field 8 a text too long to lie inside the string itself 3
+list 10 a text too long to lie inside the string itself 3 10 a text too long to lie inside the string itself 3
+push 13 a text too long to lie inside the string itself 3 12 a text too long to lie inside the string itself 3 13 a text too long to lie inside the string itself 3
+element 14 a text too long to lie inside the string itself 3
+payload 16 a text too long to lie inside the string itself 3
+optional 18 a text too long to lie inside the string itself 3 18 a text too long to lie inside the string itself 3 18 a text too long to lie inside the string itself 3
+names 20 a text too long to lie inside the string itself 3 20 a text too long to lie inside the string itself 3 20 a text too long to lie inside the string itself 3
+copied 22 a text too long to lie inside the string itself 3 22 a text too long to lie inside the string itself 3
+map 24 a text too long to lie inside the string itself 3 24 a text too long to lie inside the string itself 3
+channel 26 a text too long to lie inside the string itself 3
+lock 28 a text too long to lie inside the string itself 3
+boxed 30 a text too long to lie inside the string itself 3 30 a text too long to lie inside the string itself 3
+bounded 32 a text too long to lie inside the string itself 3 32 a text too long to lie inside the string itself 3
+lambda 38 a text too long to lie inside the string itself 3
+results 34 a text too long to lie inside the string itself 3 36 a text too long to lie inside the string itself 3 7 37 a text too long to lie inside the string itself 3 1
+maybe 35 a text too long to lie inside the string itself 3
+assigned 40 a text too long to lie inside the string itself 3 40 a text too long to lie inside the string itself 3
+assigned 40 a text too long to lie inside the string itself 3
+byvar 42 a text too long to lie inside the string itself 3 42 a text too long to lie inside the string itself 3
+byvar 42 a text too long to lie inside the string itself 3
+43
+function 3004 4000
+method 4005
+value 5000 5006
+interface 6
+interface 6 7
+local 7008

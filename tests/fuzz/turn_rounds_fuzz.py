@@ -120,8 +120,9 @@ def judge(args):
     if other or c.returncode not in (0, 1):
         bad.append("seed %d: %s" % (seed, text[:1000]))
     if not bad:
-        for end in ("", ".iron", "_all.iron"):
-            os.remove(path + end)
+        for end in ("", ".exe", ".iron", "_all.iron"):   # (the program is a .exe on Windows)
+            if os.path.exists(path + end):
+                os.remove(path + end)
     return PER_PROGRAM, sum(1 for n in hits.values() if not n), bad
 
 
