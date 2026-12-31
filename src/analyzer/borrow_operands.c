@@ -318,6 +318,7 @@ void iron_borrow_operand_forget(void) {
     forget_during();
     forget_given();
     forget_tasks();
+    iron_borrow_origins_forget();
     for (int i = 0; i < (int)hmlen(g_impl_lists); i++) arrfree(g_impl_lists[i].value);
     hmfree(g_impl_lists);
     g_impl_lists = NULL;
@@ -6333,7 +6334,10 @@ typedef struct {
     const Hold                 *holds;
     int                         count;
     const Iron_Node            *call;
+    NodeSet                    *lambdas;    /* read already */
 } LendSink;
+
+static void lend_origins(LendSink *s, const Iron_Node *fn, const Iron_Node *at);
 
 /* The parameter `index` of `s->decl` may run during `s->call`: each place
  * the call holds that a function from outside can reach is lent. */
@@ -6398,10 +6402,7 @@ static void lend_sink(void *ctx, const Change *ch) {
     if (ch->kind != IRON_OPW_UNKNOWN || ch->arg_known) return;
     /* (A field call is told by `fn` being the call: `at` is that then, and
      * else the call that lends, which is where a `var` is read.) */
-    Iron_FnOrigins from;
-    function_origins(s->table, s->decl, ch->fn, ch->fn == ch->at ? ch->at : s->call, &from);
-    for (int i = 0; i < (int)arrlen(from.params); i++) lend_note(s, from.params[i]);
-    iron_borrow_origins_free(&from);
+    lend_origins(s, ch->fn, ch->fn == ch->at ? ch->at : s->call);
 }
 
 
@@ -6412,22 +6413,25 @@ static bool lend_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
     return false;
 }
 
-/* The function value `fn` that `s->call` is given, or calls: a parameter of
- * the function itself, whatever way it came there (borrow_origins.h), or a
- * lambda that runs one. Whether the callee runs what it is given is not
- * asked, as for a lambda written at a call (check_call_in). */
-static void lend_function(LendSink *s, const Iron_Node *fn) {
+/* The function value `fn` may run while `s->call` does: a parameter of the
+ * function itself, whatever way it came there (borrow_origins.h), or a
+ * lambda that runs one, read once. Whether the callee runs what it is given
+ * is not asked, as for a lambda written at a call (check_call_in). */
+static void lend_origins(LendSink *s, const Iron_Node *fn, const Iron_Node *at) {
     Iron_FnOrigins from;
-    function_origins(s->table, s->decl, fn, s->call, &from);
+    function_origins(s->table, s->decl, fn, at, &from);
     for (int i = 0; i < (int)arrlen(from.params); i++) lend_note(s, from.params[i]);
-    for (int i = 0; i < (int)arrlen(from.lambdas); i++)
+    for (int i = 0; i < (int)arrlen(from.lambdas); i++) {
+        if (hmgeti(s->lambdas, from.lambdas[i]) >= 0) continue;
+        hmput(s->lambdas, from.lambdas[i], 1);
         lambda_changes(NULL, s->table, from.lambdas[i], lend_sink, s);
+    }
     iron_borrow_origins_free(&from);
 }
 
 static void lend_argument(LendSink *s, Iron_Node *a) {
     if (!a) return;
-    if (a->kind != IRON_NODE_LAMBDA && is_expression(a) && is_func_type(expr_type(a))) lend_function(s, a);
+    if (a->kind != IRON_NODE_LAMBDA && is_expression(a) && is_func_type(expr_type(a))) lend_origins(s, a, s->call);
     if (a->kind == IRON_NODE_IDENT) return;
     /* The lambdas written in it. */
     Iron_Visitor v = { s, lend_lambda_visit, NULL };
@@ -6526,21 +6530,23 @@ static void lend_visit(const Iron_BorrowSummaries *table, const Iron_Node *decl,
         int lent = count > 0 ? call_holds(NULL, table, &x, count, base, kept) : 0;
         if (count > 0) lent += mark_narrowed(x.holds, x.address, x.stored, count, kept);
         if (lent > 0) {
-            LendSink s = { table, decl, found, x.holds, count, n };
+            LendSink s = { table, decl, found, x.holds, count, n, NULL };
             for (int i = 0; i < argc; i++) lend_argument(&s, args[i]);
             /* The parameter is the function that is called, and is given
              * the place: `f(self.items)`. */
-            if (!callee && run) lend_function(&s, run);
+            if (!callee && run) lend_origins(&s, run, n);
+            hmfree(s.lambdas);
         }
         const Iron_OperandWrite *ws = callee ? iron_borrow_structural_writes_of(callee) : NULL;
         for (int i = 0; i < (int)arrlen(ws); i++) {
             Hold h;
             if (ws[i].kind != IRON_OPW_LENDS || !lend_hold(NULL, table, n, callee, &ws[i], &h))
                 continue;
-            LendSink s = { table, decl, found, &h, 1, n };
+            LendSink s = { table, decl, found, &h, 1, n, NULL };
             int first, last;
             lend_arguments(callee, &ws[i], argc, &first, &last);
             for (int k = first; k <= last; k++) lend_argument(&s, args[k]);
+            hmfree(s.lambdas);
         }
     } else {
         /* Not read: it may lend anything while anything runs. */
@@ -7432,6 +7438,14 @@ static bool fn_ref(const Iron_Node *decl, const Iron_Node *e, FnRef *r) {
         return true;
     }
     r->index = passed_param(decl, e);
+    if (r->index < 0) {
+        /* Through a `var`, a value it was put in, the result of a call. */
+        Iron_FnOrigins from;
+        if (function_origins(iron_borrow_structural_summaries(), decl, e, NULL, &from) &&
+            arrlen(from.params) == 1)
+            r->index = from.params[0];
+        iron_borrow_origins_free(&from);
+    }
     r->kind = r->index >= 0 ? FN_MINE : FN_UNKNOWN;
     return true;
 }
@@ -7754,7 +7768,7 @@ static void lent_while(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *
                        const Hold *h) {
     if (g->kind == FN_MINE) {
         if (k->c) return;
-        LendSink s = { table, k->decl, k->found, h, 1, n };
+        LendSink s = { table, k->decl, k->found, h, 1, n, NULL };
         lend_note(&s, g->index);
         return;
     }

@@ -37,6 +37,25 @@ object Job {
     var cb: func() -> Void
     init(cb: func() -> Void) { self.cb = cb }
 }
+object Armed {
+    var cb: func() -> Void
+    init(cb: func() -> Void) {
+        self.cb = cb
+        self.arm()
+    }
+    func arm() { self.cb = nop }
+}
+object Handed {
+    var cb: func() -> Void
+    init(cb: func() -> Void) {
+        self.cb = cb
+        disarm(self)
+    }
+}
+func disarm(var h: Handed) { h.cb = nop }
+func put(var g: func() -> Void, f: func() -> Void) { g = f }
+func held(f: func() -> Void) -> Holder { return Holder(f) }
+object Many { val fs: [func() -> Void] }
 object Nest { val inner: Holder }
 func same(f: func() -> Void) -> func() -> Void { return f }
 func twice(f: func() -> Void) -> func() -> Void {
@@ -68,14 +87,21 @@ WAYS = {
     'var_of_var': ('var g = f\nvar k = g', 'k'),
     'val_of_var': ('var g = f\nval k = g', 'k'),
     'var_given_back': ('var g = f\ng()\ng = nop\ng = f', 'g'),
-    'var_set_in_lambda': ('var g = nop\nval s = func() { g = f }\ns()', 'g'),
+    'var_set_in_lambda': ('var g = f\nval s = func() { g = f }\ns()', 'g'),
     'lambda_runs_var': ('var g = f', 'func() { g() }'),
     'val_lambda_runs_var': ('var g = f\nval k = func() { g() }', 'k'),
+    'lambda_runs_lambda_var': ('var k = func() { f() }', 'func() { k() }'),
+    'lambda_runs_lambda_field': ('val k = Holder(func() { f() })', 'func() { k.cb() }'),
+    'lambda_runs_lambda_result': ('val k = same(func() { f() })', 'func() { k() }'),
     'lambda_in_var': ('var g = nop\ng = func() { f() }', 'g'),
     'list': ('val fs = [f]', 'fs[0]'),
     'list_second': ('val fs = [nop, f]', 'fs[1]'),
     'list_index': ('val fs = [nop, f]', 'fs[n]'),
     'list_of_var': ('var g = f\nval fs = [g]', 'fs[0]'),
+    'list_index_val': ('val fs = [nop, f]\nval i = 1', 'fs[i]'),
+    'list_of_lists': ('val fs = [[nop], [nop, f]]', 'fs[1][n]'),
+    'list_field': ('val ks = [Holder(nop), Holder(f)]', 'ks[n].cb'),
+    'field_list': ('val k = Many([nop, f])', 'k.fs[1]'),
     'field': ('val k = Holder(f)', 'k.cb'),
     'field_second': ('val k = Pair(nop, f)', 'k.b'),
     'field_of_init': ('val k = Job(f)', 'k.cb'),
@@ -92,6 +118,12 @@ WAYS = {
     'result_of_lambda': ('var g = same(func() { f() })', 'g'),
 }
 QUIET = {
+    'var_put': ('var g = f\ng()\nput(g, nop)', 'g'),
+    'var_lambda_put': ('var g = f\ng()\nval s = func() { g = nop }\ns()', 'g'),
+    'var_set_later': ('var g = nop\nval s = func() { g = f }\nf()', 'g'),
+    'index_val': ('val fs = [f, nop]\nval i = 1\nfs[0]()', 'fs[i]'),
+    'init_replaces': ('val k = Armed(f)\nf()', 'k.cb'),
+    'init_hands_on': ('val k = Handed(f)\nf()', 'k.cb'),
     'var_was': ('var g = f\ng()\ng = nop', 'g'),
     'var_lambda_was': ('var g = f\ng()\ng = nop', 'func() { g() }'),
     'other_var': ('var g = f\nvar k = nop\ng()', 'k'),
@@ -101,6 +133,9 @@ QUIET = {
     'other_in_tuple': ('val (g, k) = (f, nop)\ng()', 'k'),
 }
 KEPT = {
+    'set_in_lambda': ('var g = nop\nval s = func() { g = f }\ns()', 'g'),
+    'set_by_callee': ('var g = nop\nput(g, f)', 'g'),
+    'in_result_object': ('val k = held(f)', 'k.cb'),
     'pushed': ('var fs = [nop]\nfs.push(f)', 'fs[1]'),
     'field_of_handle': ('val k = shared Job(f)', 'k.cb'),
     'field_of_var': ('var k = Job(nop)\nk.cb = f', 'k.cb'),
