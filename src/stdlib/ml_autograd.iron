@@ -771,13 +771,13 @@ patch object MlNative {
     static func node_name(n: Int) -> String {}
     //iron:summary hands-part(n>result)
     static func node_next_functions(n: Int) -> ([Int], Int, String) {}
-    //iron:summary writes-within(n)
+    //iron:summary none
     static func node_register_hook(n: Int, post: Bool, hook: threadsafe func(Int) -> Int) -> (Int, Int, String) {}
-    //iron:summary writes-within(n)
+    //iron:summary none
     static func node_remove_hook(n: Int, post: Bool, id: Int) -> (Int, String) {}
-    //iron:summary writes-within(t)
+    //iron:summary none
     static func register_post_accumulate_grad_hook(t: Int, hook: threadsafe func(Int) -> Int) -> (Int, Int, String) {}
-    //iron:summary writes-within(t)
+    //iron:summary none
     static func remove_post_accumulate_grad_hook(t: Int, id: Int) -> (Int, String) {}
     static func queue_callback(callback: threadsafe func(Int) -> Int) -> (Int, String) {}
     //iron:summary none
