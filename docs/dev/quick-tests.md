@@ -13,7 +13,7 @@ The script configures `build-quick` (or `--build-dir DIR`), builds only the
 programs the subset runs, runs it with eight workers, prints the time and
 the slowest tests and how the run compares with its record, and fails
 when a test fails or when the tests that ran took more than twice their
-recorded time (#2104). A run over five minutes is warned about and does
+recorded time adjusted for machine speed (#2509). A run over five minutes warns and does
 not fail. `--list` prints the tests; `ctest --test-dir <build> -L
 quick` runs them in a build directory that is already built.
 
@@ -35,8 +35,8 @@ own machine; a test workflow can also be started by hand on the branch
 When `quick` fails, the pull request does not merge. A test that fails on
 unchanged main as well is a bug of main: file it and fix it first, do not
 merge around it. Exit status 3 means every test passed and the tests that
-ran took more than twice their record; that is a failure of the subset or
-of the machine, handled as below, not of the change.
+ran took more than twice their adjusted record. Check which tests grew as
+described below.
 
 ## What is in it
 
@@ -303,22 +303,22 @@ What holds it:
   longer in the list, numbers that are not one run's. It reads no clock.
 - So a test cannot be added to the subset without recording it again, and
   the record cannot be over the limit.
-- `scripts/ci/quick.sh` reports every run against the record:
-
-  ```
-  quick: the 687 tests that ran took 914.6 s; the record has 794.7 s for them (1.15 times; the run fails over 2 times)
-  ```
-
-  It fails (exit status 3) only when every test passed and the tests that
-  ran took more than twice what the record has for those same tests.
-  Both sides are sums of per-test seconds from the JUnit files, so the
-  number of workers does not enter. A test that was skipped, that needed a
-  second pass (its time then holds two runs, often a timeout), or that has
-  no recorded time is left out of both sides and counted in a line of the
-  report. A run faster than its record, as when the record of passes
-  leaves fixtures out, always passes. The factor 2 is the operator's; do
-  not raise it to make a run pass. A recording run (`--record`) is not
-  compared with the record it replaces.
+- The report gives the sum of test times, the sum recorded for the same
+  tests, their ratio, the median factor and the adjusted ratio. A test
+  that was skipped, needed a second pass or has no recorded time is
+  left out of both sums and the median. The report counts these tests.
+- For each compared test, divide its time by its recorded time. The
+  median of those factors estimates the effect of the machine and its
+  load (#2509). A time rounded to zero on either side contributes to the
+  sums only. With no usable factors the median defaults to one.
+- Multiply the recorded sum by that median. Exit status 3 means every
+  test passed but the measured sum exceeded twice this adjusted sum.
+  For five tests recorded at one second each, a run of three seconds
+  each passes. If the fifth takes 19 seconds, the sum is 31 seconds,
+  above twice the adjusted 15 seconds. The same rule catches a growing
+  test on a faster machine. A uniform slowdown is invisible to this
+  comparison. Use the instruction counts to investigate compiler cost.
+  The factor of two stays fixed. Recording a new run skips the comparison.
 - A run whose tests took longer than 300 seconds (`QUICK_LIMIT_SECONDS`)
   is reported and warned about, and does not fail.
 - The 15-minute job limit in `.github/workflows/quick.yml` covers
@@ -326,7 +326,7 @@ What holds it:
 - On GitHub Actions the report also writes annotations to the pull
   request: a warning for a run over five minutes, a warning naming the
   tests that needed a second pass, and an error for a run over twice the
-  record. `scripts/ci/ctest_with_retry.sh` writes the same second-pass
+  adjusted record. `scripts/ci/ctest_with_retry.sh` writes the same second-pass
   warning in the jobs that call it directly. None of the warnings fails
   the job.
 
@@ -372,9 +372,9 @@ next growth of the corpus needs a smaller subset.
 When the subset is over the limit, or close to it, take tests out of
 `tests/quick/tests.txt` or raise `IRON_QUICK_SAMPLE`; do not raise the limit.
 The corpus grows by hundreds of fixtures a month, and the sample grows
-with it: that is the first place to look. When a run fails at twice its
-record and neither the subset nor the corpus grew, the machine was that
-slow: run it again.
+with it: that is the first place to look. If a run exceeds twice its adjusted
+record, look for tests that grew relative to the other tests. Repeat the
+run unchanged if the slowdown appears transient.
 
 ## Unchanged tests are skipped
 

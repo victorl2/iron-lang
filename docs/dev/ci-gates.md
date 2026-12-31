@@ -108,7 +108,8 @@ Every pull request runs the quick subset: the check `quick` of the workflow
 `Quick` (`.github/workflows/quick.yml`, since #1791), on a GitHub-hosted
 Linux runner, with a job limit of 15 minutes. The subset is held to five
 minutes by its record (`test_quick_budget`); the run being checked fails
-only when its tests took more than twice their recorded time (#2104).
+only when its tests took more than twice their recorded time adjusted
+by the median of the individual time ratios (#2104, #2509).
 That ratio is the one comparison with a time left in what a pull request
 runs, by the operator's decision on #2104; a run over five minutes is
 warned about and passes.
