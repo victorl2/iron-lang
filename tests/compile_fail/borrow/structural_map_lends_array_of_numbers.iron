@@ -1,0 +1,14 @@
+-- An array in a value a map lends is read where it is: the map is pinned
+-- although the elements own nothing (#1627).
+nocopy object Row {
+    val cells: [Int; 2]
+}
+//iron:borrow
+func main() {
+    var m: Map[Int, Row] = Map()
+    m.put(1, Row([1, 2]))
+    for c in m.get(1).cells {
+        m.put(1, Row([3, 4]))
+        println("{c}")
+    }
+}
