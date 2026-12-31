@@ -12898,6 +12898,12 @@ These are available everywhere without an import.
 | `assert_eq(actual, expected)`, `assert_ne(a, b)` | abort, naming the source line and both values, unless `actual == expected` (`a != b`); a statement, for values that compare with `==` and have a text form |
 | `read_file(path: String) -> String` | file contents; meant for `comptime` (section 8), which reads the file while compiling. Called outside `comptime` it reads the file when the program runs and panics when the file cannot be read: use `IO.read_file` there (section 9.5) |
 
+<!-- unreleased -->
+A direct call to `assert(cond, msg)` evaluates `cond` once. It evaluates
+`msg` only if the condition is false. This includes calls inside
+interpolated text. Put work that must always run before the assertion.
+<!-- /unreleased -->
+
 `print` and `println` take exactly one `String`; interpolate other values.
 `min`, `max`, `clamp` and `abs` are `Int` only (use `Math` for floats).
 
@@ -15316,6 +15322,11 @@ digit. `Url.build` writes the reference back so that `Url.parse` of the
 result gives the same fields. `Url.resolve` follows RFC 3986 section 5.2;
 an empty query or authority counts as absent (a `Url` cannot tell them
 apart), and an empty reference gives the base without its fragment.
+
+<!-- unreleased -->
+Both `Url.build(u)` and the builder's `build()` panic if the port is below
+0 or above 65535. Use `null` to leave the port out.
+<!-- /unreleased -->
 
 `Url.parse`, `Url.resolve`, `Url.percent_decode` and `Url.parse_port`
 return a `Result` (section 9.1.1) whose error is the enum `UrlError`. The
