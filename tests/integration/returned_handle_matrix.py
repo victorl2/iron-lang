@@ -8,7 +8,8 @@ awaited first, the channel has an object of its own, or both sides take one
 lock. A racing program must be E0379 or E0380, a correct one accepted.
 
 Usage: returned_handle_matrix.py BUILD_DIR [-j N] [--modes M,..] [--keep DIR] [--tsan] [CELL...]
-       CELL is SHAPE.BESIDE.TWIN, where any part may be `*`. --keep and --tsan
+       CELL is SHAPE.BESIDE.TWIN, where any part may be `*`, or `more.` and a
+       name of MORE. --keep and --tsan
        are those of received_places_matrix.py.
 """
 import argparse
@@ -55,6 +56,8 @@ SHAPES = {
 BESIDE = {
     'writes_read': ('[0]', 'return go(c)', 'println("{peek()}")', 1, True),
     'writes_read_here': ('[0]', 'return go(c)', f'var s = 0\nfor i in range({N}) {{ s += cur.v }}\nprintln("{{s}}")', 1, True),
+    # The function reads the object before it starts the task of its element.
+    'next_element': ('[0, 1]', 'return go(c)', '', 1, True),
     'reads_written': ('[0]', 'return see(c)', 'println("{fire()}")', 1, True),
     'read_read': ('[0]', 'return see(c)', 'println("{peek()}")', 1, False),
     'two_tasks': ('[0, 1]', 'if i == 0 { return go(c) }\nreturn peek()', '', 1, True),
@@ -71,6 +74,41 @@ TWINS = {
     'awaited': ('', 'cur', True, False),
     'own_object': ('', 'shared Acc(1)', False, False),
     'one_lock': ('val k = m.lock()', 'cur', False, False),
+}
+
+
+INL = ('func inl(l: shared Mutex[shared Acc]) -> Int {\n    val g = l.lock()\n    return work(g.get())\n}\n'
+       'func hold(l: shared Mutex[shared Acc]) -> Task[Int] {\n    val t = spawn("t") { return inl(l) }\n    return t.take()\n}\n')
+RUN = 'func run(c: shared Channel[shared Acc]%s) -> [Task[Int]] {\n    return [0, 1].map(func(i: Int) -> Task[Int] {\n        %s\n        val t = spawn("t") { return %s }\n        return t.take()\n    })\n}\n'
+SENT = 'val c = shared Channel[shared Acc](8)\nc.send(cur)\nc.send(shared Acc(2))\n'
+STEP = 'func(f: func() -> Int) -> Task[Int] {\n    println("{f()}")\n    val t = spawn("t") { return go(c) }\n    return t.take()\n}'
+ONE = 'val js = [0].map(func(i: Int) -> Task[Int] { return hold(l) })\n'
+TWO = ONE.replace('[0]', '[0, 1]')
+# Programs outside the table. name: (declarations, the body of main, does it race?)
+MORE = {
+    # The channel, or a function, is a parameter of the function around the lambda.
+    'param.channel': (RUN % ('', 'println("{peek()}")', 'go(c)'), SENT + 'val js = run(c)\n' + EACH, True),
+    'param.channel_own': (RUN % ('', 'println("{peek()}")', 'go(c)'), SENT.replace('cur', 'shared Acc(1)') + 'val js = run(c)\n' + EACH, False),
+    'param.lock_of_the_element': (RUN % ('', 'val m = shared Mutex(0)\n        if true {\n            val k = m.lock()\n            println("{peek()}")\n        }', 'go(c)'),
+                                  SENT + 'val js = run(c)\n' + EACH, True),
+    'param.function': (RUN % (', f: func() -> Int', 'println("{f()}")', 'go(c)'), SENT + 'val js = run(c, peek)\n' + EACH, True),
+    'param.function_of_the_task': (RUN % (', f: threadsafe func() -> Int', 'println("{peek()}")', 'f()'),
+                                   SENT + 'val js = run(c, func() -> Int { return go(c) })\n' + EACH, True),
+    'param.beside': (RUN % ('', '', 'go(c)'), SENT + 'val js = run(c)\nprintln("{peek()}")\n' + EACH, True),
+    'param.awaited_there': ('func run(c: shared Channel[shared Acc]) {\n    val js = [0].map(func(i: Int) -> Task[Int] {\n        val t = spawn("t") { return go(c) }\n        return t.take()\n    })\n    for t in js { println("{await t}") }\n}\n',
+                            SENT + 'run(c)\nprintln("{peek()}")', False),
+    # The elements are functions.
+    'functions.lambda': ('', SENT + f'val js = [peek, peek].map({STEP})\n' + EACH, True),
+    'functions.named': ('val c = shared Channel[shared Acc](8)\n' + STEP.replace('func(f', 'func step(f', 1) + '\n', SENT.split('\n', 1)[1] + 'val js = [peek, peek].map(step)\n' + EACH, True),
+    # The object of the global is in a lock that `main` made.
+    'lock.one_task': (INL, 'val l = shared Mutex(cur)\n' + ONE + EACH, False),
+    'lock.two_tasks': (INL, 'val l = shared Mutex(cur)\n' + TWO + EACH, False),
+    'lock.beside': (INL, 'val l = shared Mutex(cur)\n' + ONE + 'println("{inl(l)}")\n' + EACH, False),
+    'lock.two_locks': (INL, 'val l = shared Mutex(cur)\nval l2 = shared Mutex(cur)\n' + ONE + 'println("{inl(l2)}")\n' + EACH, True),
+    'lock.of_the_element': (INL, TWO.replace('{ return', '{\n    val l = shared Mutex(cur)\n    return').replace(' })', '\n})') + EACH, True),
+    'lock.not_taken': (INL, 'val l = shared Mutex(cur)\n' + ONE + 'println("{peek()}")\n' + EACH, True),
+    'lock.not_taken_before': (INL, 'val l = shared Mutex(cur)\n' + TWO.replace('{ return', '{\n    println("{peek()}")\n    return').replace(' })', '\n})') + EACH, True),
+    'lock.of_a_round': (INL, 'var jj: [[Task[Int]]] = []\nfor q in range(2) {\n    val l = shared Mutex(cur)\n    println("{inl(l)}")\n    jj.push([0].map(func(i: Int) -> Task[Int] { return hold(l) }))\n}\nfor js in jj { for t in js { println("{await t}") } }', True),
 }
 
 
@@ -100,17 +138,22 @@ def cells():
                 if made and use:
                     continue
                 do = 'if true {\n' + indent(lock) + '    ' + use.replace('\n', '\n    ') + '\n}' if lock and use else use
-                main = (('val c = gc\n' if 'gc' in decls else 'val c = shared Channel[shared Acc](8)\n') + (f'c.send({sent})\n' if sends == 1 else 'c.send(shared Acc(1))\nc.send(shared Acc(2))\n') +
+                main = (('val c = gc\n' if 'gc' in decls else 'val c = shared Channel[shared Acc](8)\n') + (f'c.send({sent})\n' + ('c.send(shared Acc(2))\n' if beside == 'next_element' else '') if sends == 1 else 'c.send(shared Acc(1))\nc.send(shared Acc(2))\n') +
                         '\n'.join(filter(None, [start, ends, do] if first else [start, do, ends])))
                 text = HEAD + (FIRE if 'fire()' in use else '') + GO + ('val gc = shared Channel[shared Acc](8)\n' if 'gc' in decls else '') + \
                     ('val m = Mutex(0)\n' if twin == 'one_lock' else '') + decls + '@@' + main
                 task = 'spawn("t") {\n' + (indent(lock) if lock else '') + indent(body).rstrip('\n') + '\n}'
                 if made:
                     text = text.replace('val t = TASK', 'val m = shared Mutex(0)\n        val t = TASK' if shape == 'list_of_a_callee_lambda' else 'val m = shared Mutex(0)\n    val t = TASK')
+                if beside == 'next_element':
+                    text = put(text, 'val t = TASK', 'if true {\n' + (indent(lock) if twin == 'one_lock' else '') + '    println("{peek()}")\n}\nval t = TA@K').replace('TA@K', 'TASK')
                 text = put(put(text, 'TASK', task), 'LIST', over)
                 d, b = text.split('@@')
                 full = d + 'func main() {\n' + indent(b) + '}\n'
                 out[f'{shape}.{beside}.{twin}'] = ('\n'.join(ln for ln in full.split('\n') if ln.strip()) + '\n', conflict and race)
+    for name, (decls, body, race) in MORE.items():
+        text = HEAD + GO + decls + 'func main() {\n' + indent(body) + '}\n'
+        out['more.' + name] = ('\n'.join(ln for ln in text.split('\n') if ln.strip()) + '\n', race)
     return out
 
 
@@ -125,7 +168,8 @@ OVER = (
     *(f'{shape}.*.own_object' for shape, (decls, _, _) in SHAPES.items() if 'gc' in decls or shape == 'lambda_val'),
     # The summary of a function that is given by its name has no locks, nor has a
     # lambda's that goes through a parameter.
-    *(f'{shape}.two_tasks*.one_lock' for shape, (decls, _, _) in SHAPES.items() if 'gc' in decls or shape == 'lambda_of_a_param'),
+    *(f'{shape}.{beside}.one_lock' for shape, (decls, _, _) in SHAPES.items() for beside in ('two_tasks*', 'next_element')
+      if 'gc' in decls or shape == 'lambda_of_a_param'),
 )
 
 

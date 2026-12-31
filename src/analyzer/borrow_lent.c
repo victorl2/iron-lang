@@ -3676,6 +3676,9 @@ static void meet_function(Lent *c, const Meeting *m, const Use *got, const Use *
     arrfree(params);
 }
 
+static const Iron_Node *in_one_lock(Lent *c, const Iron_Node *start, const Place *a, const Place *b);
+static bool one_lock(Lent *c, const Iron_Node *d);
+
 /* `got` came out of a channel on one side, `other` is used on the other. */
 static void meet(Lent *c, const Meeting *m, const Use *got, const Use *other, bool task_got) {
     if (!may_be_given(c, got, other)) return;
@@ -3685,6 +3688,9 @@ static void meet(Lent *c, const Meeting *m, const Use *got, const Use *other, bo
     }
     if (other->at.root != ROOT_CALLS && received_meets(c, got, other)) {
         if (channel_of_caller(c, m, got, other, task_got)) return;
+        /* (Neither came out of a channel: both out of the one lock.) */
+        const Iron_Node *lock = m->turns ? NULL : in_one_lock(c, m->start, &got->at, &other->at);
+        if (lock && one_lock(c, lock)) return;
         Pair p = { task_got ? *got : *other, task_got ? *other : *got, m->task_name, m->origin };
         if (m->turns) report_turns(c, m->start, got, other, in_every_build(c, m->locks_seen, got));
         else if (m->again) report_runs(c, m, got, other);
@@ -3729,9 +3735,17 @@ static bool is_call(const Iron_Node *n) {
     return n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT;
 }
 
+/* Is every call of the lambda the one of the list method that it is written in? */
+static bool only_for_elements(Lent *c, const Iron_Node *lambda) {
+    const Iron_Node *call = parent_of(c, lambda);
+    return lambda->kind == IRON_NODE_LAMBDA && call && iron_borrow_element_call(call) == lambda;
+}
+
 /* A task that is left running uses `u`, which it took out of a channel
  * (`received`) or has otherwise: a fact of `to`, or of the lambda whose
- * parameter leads there. */
+ * parameter leads there. A lambda that returns the handle has the fact too when
+ * the parameter is of a function around it: the task is started where the lambda
+ * is called, and what stands beside that call is beside the task (#4127). */
 static void leave(Lent *c, const Meeting *m, const Iron_Node *to, bool handed, const Use *u, bool received) {
     Left l = { .use = *u, .received = received, .by_result = handed, .task_name = m->task_name, .origin = m->origin };
     const Iron_Node **params = NULL;
@@ -3751,10 +3765,35 @@ static void leave(Lent *c, const Meeting *m, const Iron_Node *to, bool handed, c
         const Iron_Node *of = declares(c, m->owner, params[k]);
         l.param = params[k];
         l.by_result = handed && of == to;
-        add_left(c, of, &l);
+        if (!handed || of == to || !only_for_elements(c, to)) add_left(c, of, &l);
+        l.by_result = handed;
+        if (handed && of != to) add_left(c, to, &l);
     }
     if (!arrlen(params)) add_left(c, to, &l);
     arrfree(params);
+}
+
+static void given_as(Lent *c, const Use *u, const Iron_Node *param, const Iron_Node *callee, const Iron_Node *call,
+                     Use **out);
+
+/* `fs.map(run)`, where `run` calls its parameter: what an element of the list
+ * does, a function of its own for each. */
+static void use_elements(Lent *c, const Iron_Node *run, const Iron_Node *call, Use **uses) {
+    Use *does = NULL;
+    for (ptrdiff_t i = arrlen(*uses) - 1; i >= 0; i--) {
+        if ((*uses)[i].at.root != ROOT_CALLS || param_index(run, (*uses)[i].at.id) < 0) continue;
+        arrput(does, (*uses)[i]);
+        arrdel(*uses, i);
+    }
+    const Iron_BorrowSummary *s = run->kind == IRON_NODE_LAMBDA ? NULL : iron_borrow_summary_of(c->summaries, run);
+    const Iron_FuncDecl *fd = run->kind == IRON_NODE_FUNC_DECL ? (const Iron_FuncDecl *)run : NULL;
+    for (int i = 0; s && fd && i < fd->param_count && i < s->param_count; i++) {
+        const char *name = ((const Iron_Param *)fd->params[i])->name;
+        if (s->params[i].calls)
+            arrput(does, ((Use){ .at = { .root = ROOT_CALLS, .id = fd->params[i], .name = name }, .write = true, .span = call->span, .text = name }));
+    }
+    for (ptrdiff_t i = 0; i < arrlen(does); i++) given_as(c, &does[i], does[i].at.id, run, call, uses);
+    arrfree(does);
 }
 
 typedef struct { const Iron_Node *decl; int inside, mentions, awaits; bool kept; } HandleUses;
@@ -3909,10 +3948,19 @@ static const Iron_Node *lock_of_runs(Lent *c, const Iron_Node *start, const Plac
     return NULL;
 }
 
-/* Do both runs have the object out of one lock, which orders them? */
-static bool in_one_lock(Lent *c, const Iron_Node *start, const Place *a, const Place *b) {
+/* Is the lock that `d` names one for the whole run of the function? */
+static bool one_lock(Lent *c, const Iron_Node *d) {
+    if (!d || is_global(d)) return d != NULL;
+    for (const Iron_Node *p = d; p; p = parent_of(c, p))
+        if (p->kind == IRON_NODE_FOR || p->kind == IRON_NODE_WHILE || p->kind == IRON_NODE_LAMBDA) return false;
+    return true;
+}
+
+/* What makes the one lock that both runs have the object out of, which orders
+ * them; NULL when they have it out of two, or of none. */
+static const Iron_Node *in_one_lock(Lent *c, const Iron_Node *start, const Place *a, const Place *b) {
     const Iron_Node *lock = lock_of_runs(c, start, a);
-    return lock && lock == lock_of_runs(c, start, b);
+    return lock && lock == lock_of_runs(c, start, b) ? lock : NULL;
 }
 
 /* What the task of `m->start` takes out of channels (`takes`) and does to other
@@ -3944,11 +3992,15 @@ static void received_beside(Lent *c, const Meeting *m, Iron_Node *const *around,
     arrfree(locks);
     /* `cs.forEach(run)`: what `run` does with one element is beside the task
      * that it left for the one before. */
+    ptrdiff_t of_each = 0;
     if (m->each) {
         Doing d = { c, m->start, &beside, NULL };
         if (m->each->kind == IRON_NODE_LAMBDA) body_uses(c, ((const Iron_LambdaExpr *)m->each)->body, &beside, &beside, &got_beside);
         else use_globals(&d, iron_borrow_summary_of(c->summaries, m->each), m->each);
-        shared_uses(c, m->start, OBJECTS_OPEN, &beside);
+        use_elements(c, m->each, m->start, &beside);
+        of_each = arrlen(beside);
+        /* (The body of a lambda has shown what it does, and out of which lock.) */
+        if (m->each->kind != IRON_NODE_LAMBDA) shared_uses(c, m->start, OBJECTS_OPEN, &beside);
         shared_uses(c, m->start, OBJECTS_LOCKED, &got_beside);
         received_uses(c, m->start, &got_beside);
         /* (a function that is a parameter: taken to be `each`) */
@@ -3998,6 +4050,9 @@ static void received_beside(Lent *c, const Meeting *m, Iron_Node *const *around,
     for (ptrdiff_t i = 0; named_too && i < arrlen(mine); i++)
         for (ptrdiff_t k = 0; k < arrlen(beside); k++) {
             if (!uses_meet(c, &mine[i], &beside[k]) || !uses_global(c, &mine[i]) || !uses_global(c, &beside[k])) continue;
+            /* (Beside the call too, when the function has that lock once.) */
+            const Iron_Node *lock = in_one_lock(c, m->start, &mine[i].at, &beside[k].at);
+            if (lock && (k < of_each || one_lock(c, lock))) continue;
             Pair p = { mine[i], beside[k], m->task_name, m->origin };
             report_here(c, m->start, &p);
         }
@@ -4591,16 +4646,9 @@ static void given_as(Lent *c, const Use *u, const Iron_Node *param, const Iron_N
     Use v = *u;
     v.at = (Place){ .root = ROOT_SHARED, .id = u->at.id, .type = u->at.type, .name = id ? id->name : u->at.name,
                     .base = sym, .from = sym, .from_value = id ? NULL : arg, .open = true, .renamed = true,
-                    .by_pointer = true, .by_handle = true, .of_global = global != NULL, .fresh_in = c->fn };
+                    .by_pointer = true, .by_handle = true, .of_global = global != NULL, .fresh_in = c->fn,
+                    .under = u->at.under };
     arrput(*out, v);
-}
-
-/* Is the lock that `d` names one for the whole run of the function? */
-static bool one_lock(Lent *c, const Iron_Node *d) {
-    if (!d || is_global(d)) return d != NULL;
-    for (const Iron_Node *p = d; p; p = parent_of(c, p))
-        if (p->kind == IRON_NODE_FOR || p->kind == IRON_NODE_WHILE || p->kind == IRON_NODE_LAMBDA) return false;
-    return true;
 }
 
 /* ... with the locks that are the same ones there: one that the callee was

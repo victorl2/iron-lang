@@ -158,7 +158,7 @@ OVER = (
     'lambda_*.other_name.own_object',
     # Two calls of a lambda, under one lock of the function that is around the object.
     *(f'lambda_twice.out_of_a_lock{how}.{twin}' for how in ('', '_in_place', '_in_a_callee') for twin in ('one_lock', 'lock_global')),
-    'lambda_twice.under_its_lock*', 'lambda_in_loop.under_its_lock_in_place.race',
+    'lambda_twice.under_its_lock*',
     # `c.send(cur)`, then an object of its type taken by a name, or a second name of `cur`: compared by type.
     *(f'{at}.{use}.{twin}' for at in STARTS if 'callee' not in at for use in ('by_name', 'by_name_here', 'other_name')
       for twin in ('awaited', 'one_lock', 'lock_global')),
