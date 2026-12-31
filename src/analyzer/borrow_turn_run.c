@@ -3574,6 +3574,7 @@ static bool calls_visit(Iron_Visitor *v, Iron_Node *n) {
 static bool replaced_by(const Iron_Node *callee, Iron_Node *const *args, int argc) {
     const Iron_Ident *id = callee && callee->kind == IRON_NODE_IDENT ? (const Iron_Ident *)callee : NULL;
     if (id && id->resolved_sym && !id->resolved_sym->is_mutable) return false;
+    if (callee && callee->kind == IRON_NODE_LAMBDA) return false;   /* (written there) */
     bool calls = false;
     Iron_Visitor v = { &calls, calls_visit, NULL };
     for (int i = 0; i < argc; i++) iron_ast_walk(args[i], &v);
