@@ -332,6 +332,7 @@ typedef struct {
     int              times;       /* on this way; the rest is of the first */
     Assumed         *assumed;   /* arena */
     int              assumed_count;
+    uint64_t         answers;   /* what it assumed, and what says how many turns there are, as one number (answers_of) */
 } Write;
 
 /* One way of a turn: its writes, and whether it was followed to the end with
@@ -2094,11 +2095,18 @@ static Assumed *keep_assumed(Run *r) {
     return all;
 }
 
+static uint64_t answers_of(const Write *w) {
+    uint64_t h = hash_u64(hash_u64(hash_u64(0x616e7377, w->turns.of), w->turns.from), w->turns.mask);
+    for (int i = 0; i < w->assumed_count; i++) h = hash_u64(hash_u64(h, w->assumed[i].key), (uint64_t)w->assumed[i].value << 1 | w->assumed[i].content);
+    return h;
+}
+
 static bool write_made(Run *r, const Obj *o, const char *path, Write *w) {
     *w = (Write){ .path = path, .global = holder_of(o), .call = r->call ? r->call : r->doing, .callee = r->callee, .global_name = o->global_name,
                   .times = 1, .turn = r->turn, .way = (int)arrlen(r->followed),
                   .turns = r->turns, .assumed_count = (int)arrlen(r->assumed) };
     w->assumed = keep_assumed(r);
+    if (w->assumed) w->answers = answers_of(w);
     return w->assumed && keep_locks(r, w);
 }
 
@@ -8446,18 +8454,24 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by,
     return is;
 }
 
+/* Many writes of two turns have the same answers. (That there is the later turn says
+ * that there is the other one.) */
+static uint64_t answers_of_both(const Write *a, const Write *b) {
+    const uint64_t x = a->answers ? a->answers : answers_of(a), y = b->answers ? b->answers : answers_of(b);
+    const Turns *t = a->turns.over > b->turns.over ? &a->turns : &b->turns;
+    return hash_u64(hash_u64(hash_u64(hash_u64(0x70617468, x), y), (uint64_t)t->over), (uint64_t)t->from_over);
+}
+
+/* What on_some_path said of two such writes; NOT_TOLD: nothing, or it was not asked. */
+static Iron_ClaimsMeet said_before(Run *r, const Write *a, const Write *b) {
+    const ptrdiff_t at = r->on_paths ? hmgeti(r->on_paths, answers_of_both(a, b)) : -1;
+    return at < 0 ? IRON_CLAIMS_NOT_TOLD : (Iron_ClaimsMeet)r->on_paths[at].value;
+}
+
 /* Is there a way to the loop on which both turns make their write? `never`: it is
  * proved for each that there is that they do not. */
 static bool on_some_path(Run *r, const Claims *c, const Write *a, const Write *b, bool *never) {
-    /* (many writes of two turns have the same answers) */
-    uint64_t key = hash_u64(hash_u64(0x70617468, (uint64_t)c->all), c->mask);
-    for (int w = 0; w < 2; w++) {
-        const Write *of = w ? b : a;
-        for (int i = 0; i < of->assumed_count; i++) key = hash_u64(hash_u64(key, of->assumed[i].key), of->assumed[i].value);
-        key = hash_u64(hash_u64(key, of->turns.of), (uint64_t)w);
-    }
-    /* (that there is the later turn says that there is the other one) */
-    key = hash_u64(key, (uint64_t)(a->turns.over > b->turns.over ? a : b)->turns.over);
+    const uint64_t key = answers_of_both(a, b);
     const ptrdiff_t known = hmgeti(r->on_paths, key);
     if (known >= 0) {
         const int is = r->on_paths[known].value;
@@ -8526,12 +8540,12 @@ static void set_aside(Run *r, const Write *a, const Write *b) {
 static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
     Claims c = { .count = 0 };
     bool extra[2][ASSUMED_MAX] = { { false } }, meet = false;
-    if (!few_enough(a, b)) return false;
+    if (!few_enough(a, b) || (r->tries <= 0 && r->on_paths && hmgeti(r->on_paths, answers_of_both(a, b)) >= 0 && said_before(r, a, b) == IRON_CLAIMS_NOT_TOLD)) return false;
+    if (r->tries <= 0 && r->path_tries <= 0) return false;
     claims_of(r, a, b, &c, extra);
     bool never = false;
     if (c.count) meet = on_some_path(r, &c, a, b, &never);
     if (never && !all_followed(r, &a->turns)) never = r->not_ever = false;   /* (a later turn may meet one of these) */
-    /* (what is taken back is looked for once: set_aside) */
     if (!meet && (r->tries <= 0 || (never && r->withheld))) {
         arrfree(c.places);
         return false;
@@ -8644,6 +8658,11 @@ static bool asks_type(const Write *w) {
 static bool both_happen(Run *r, const Write *a, const Write *b) {
     if (asks_type(a) || asks_type(b) || in_doubt(r, a) || in_doubt(r, b)) return false;
     if (strcmp(a->path, a->global_name) == 0) return within(a, b) || within(b, a);
+    /* (what is taken back is looked for once: set_aside) */
+    if (r->withheld && said_before(r, a, b) == IRON_CLAIMS_NEVER && all_followed(r, &a->turns)) {
+        r->not_ever = true;
+        return false;
+    }
     if (!share_answers(r, a, b) || !only_whether(r, a) || !only_whether(r, b)) return false;
     const bool never = never_on_paths(r, a, b);
     if (never) set_aside(r, a, b);
