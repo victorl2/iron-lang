@@ -1,0 +1,13 @@
+enum Opt[T] { None, Some(T) }
+enum Sh {
+    Empty,
+    Circle(Int)
+}
+func main() {
+    val s = Sh.Circle(1)
+    println("{(s, 1) == (Sh.Empty, 1)}")
+    println("{(s, 1) == (Sh.Circle(1), 1)} {(s, 1) != (Sh.Circle(2), 1)}")
+    val a: Opt[Int] = Opt.Some(1)
+    val b: Opt[Int] = Opt.Some(2)
+    println("{(a, 1) == (b, 1)}")
+}

@@ -7,13 +7,13 @@ func exchange(receiver: UdpSocket, sender: UdpSocket) -> String {
     if parsed.is_err() { return "udp address failed" }
     val target = parsed.expect("address")
 
-    if Net.udp_sendto_v4(sender, "datagram", target, 34504, 1000).is_err() {
+    if Net.udp_sendto_v4(sender, "datagram", target, UdpSocket.port(receiver).expect("bound port"), 1000).is_err() {
         return "udp send failed"
     }
     match UdpSocket.recvfrom(receiver, 64, 1000) {
         Result.Ok(packet) -> {
             if packet.data == "datagram" and packet.address == "127.0.0.1" and
-               packet.port > 0 and not packet.truncated {
+               packet.port == UdpSocket.port(sender).expect("sender port") and not packet.truncated {
                 return "udp payload ok"
             }
             return "udp packet mismatch"
@@ -24,7 +24,7 @@ func exchange(receiver: UdpSocket, sender: UdpSocket) -> String {
 }
 
 func main() {
-    match Net.udp_bind("127.0.0.1", 34504) {
+    match Net.udp_bind("127.0.0.1", 0) {
         Result.Ok(receiver) -> {
             match Net.udp_bind("127.0.0.1", 0) {
                 Result.Ok(sender) -> {

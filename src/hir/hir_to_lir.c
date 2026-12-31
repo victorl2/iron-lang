@@ -1394,6 +1394,24 @@ static Iron_Type *handle_cell_type(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
 
 static bool type_keeps_array_inline(const Iron_Type *t, Iron_TypeSeen *seen);
 
+/* `self` of a method or an init that is given its receiver by address is a
+ * pointer in the C (value 1 of the function). Where the object is stored or
+ * given as a value, the bytes it has now are read into a slot: each writer of
+ * a list, a tuple, a field, a payload or an optional wrote the pointer, and a
+ * binding read what the method did to `self` later (#3356). Any other value
+ * is returned as it is. */
+static IronLIR_ValueId read_self_pointer(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v, Iron_Span span) {
+    IronLIR_Func *fn = ctx->current_func;
+    if (v != 1 || !fn || fn->param_count < 1 || !(fn->is_mut_receiver_method || fn->is_init) ||
+        !ctx->current_block || block_is_terminated(ctx->current_block))
+        return v;
+    Iron_Type *t = fn->params[0].type;
+    if (!t || t->kind != IRON_TYPE_OBJECT) return v;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, t, "__self", span);
+    iron_lir_store(fn, ctx->current_block, slot, v, span);
+    return iron_lir_load(fn, ctx->current_block, slot, t, span)->id;
+}
+
 /* A value about to be owned by a new holder (field, element, return
  * value) that has no slot of its own yet: when it was copied out of a
  * place, spill it, fix the copy up, and hand back the fixed-up value. */
@@ -1411,8 +1429,9 @@ static IronLIR_ValueId copy_for_new_owner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *src
         v = iron_lir_ptr_load(ctx->current_func, ctx->current_block,
                               v, gen_source, t, span)->id;
     }
-    if (!iron_hir_expr_is_place(src) || !type_needs_copy_fixup(t, ctx->program))
-        return v;
+    if (!iron_hir_expr_is_place(src)) return v;
+    bool fixup = type_needs_copy_fixup(t, ctx->program);
+    if (!fixup) return read_self_pointer(ctx, v, span);
     if (!ctx->current_block || block_is_terminated(ctx->current_block)) return v;
     IronLIR_ValueId tmp = emit_alloca_in_entry(ctx, t, "__copy", span);
     iron_lir_store(ctx->current_func, ctx->current_block, tmp, v, span);
@@ -7115,6 +7134,43 @@ static IronLIR_InstrKind hir_binop_to_lir(IronHIR_BinOp op) {
 
 /* ── Short-circuit lowering helpers ─────────────────────────────────────── */
 
+/* A literal message already goes straight to iron_assert_text. A computed
+ * one, including a call or interpolation with effects, belongs exclusively
+ * to the failure path of a direct call to the builtin (#3771). */
+static bool assert_has_computed_message(const IronHIR_Expr *e) {
+    return e->kind == IRON_HIR_EXPR_CALL && e->call.arg_count == 2 &&
+           e->call.callee && e->call.callee->kind == IRON_HIR_EXPR_FUNC_REF &&
+           strcmp(e->call.callee->func_ref.func_name, "assert") == 0 &&
+           e->call.args[1]->kind != IRON_HIR_EXPR_STRING_LIT;
+}
+
+static IronLIR_ValueId lower_assert_message(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
+    Iron_Span span = expr->span;
+    IronLIR_ValueId ok = lower_expr_region(ctx, expr->call.args[0]);
+    if (block_is_terminated(ctx->current_block)) return IRON_LIR_VALUE_INVALID;
+    IronLIR_Block *failed = new_block(ctx, make_label(ctx, "assert_failed"));
+    IronLIR_Block *done = new_block(ctx, make_label(ctx, "assert_done"));
+    iron_lir_branch(ctx->current_func, ctx->current_block, ok, done->id, failed->id, span);
+
+    switch_block(ctx, failed);
+    bool outer = ctx->conditional_operand;
+    ctx->conditional_operand = true;
+    ptrdiff_t first = arrlen(ctx->statement_temps);
+    IronLIR_ValueId message = lower_expr_region(ctx, expr->call.args[1]);
+    if (!block_is_terminated(ctx->current_block)) {
+        IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                               "assert", NULL, span);
+        IronLIR_ValueId args[] = { ok, message };
+        iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id,
+                      args, 2, expr->type, span);
+        view_handles_end(ctx, first, span);
+        iron_lir_jump(ctx->current_func, ctx->current_block, done->id, span);
+    }
+    ctx->conditional_operand = outer;
+    switch_block(ctx, done);
+    return IRON_LIR_VALUE_INVALID;
+}
+
 /* Lower `left && right` to multi-block branch+phi pattern */
 static IronLIR_ValueId lower_short_circuit_and(HIR_to_LIR_Ctx *ctx,
                                                  IronHIR_Expr *expr) {
@@ -7314,6 +7370,14 @@ static IronLIR_ValueId coerce_to_optional(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v
     if (!vt || vt->kind == IRON_TYPE_NULLABLE || vt->kind == IRON_TYPE_NULL ||
         vt->kind == IRON_TYPE_ERROR || vt->kind == IRON_TYPE_VOID)
         return v;
+    /* A `heap` or an arena binding has the type of its object and is lowered
+     * to its handle: the optional holds the object the handle leads to. */
+    IronLIR_GenSource gen_source = IRON_LIR_GEN_HEAP;
+    if (vt->kind == IRON_TYPE_OBJECT && target->nullable.inner &&
+        target->nullable.inner->kind == IRON_TYPE_OBJECT &&
+        fat_handle_value_source(ctx, v, &gen_source))
+        v = iron_lir_ptr_load(fn, ctx->current_block, v, gen_source, vt, span)->id;
+    v = read_self_pointer(ctx, v, span);
     return iron_lir_cast(fn, ctx->current_block, v, target, span)->id;
 }
 
@@ -7546,8 +7610,21 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     TempOwned *temps = NULL;
     if (!is_static) {
         IronLIR_ValueId self = lower_expr(ctx, want_handle(obj));
-        if (is_nocopy_object(recv_t) || id == IRON_INTR_KEY_HASH)
+        if (is_nocopy_object(recv_t) || id == IRON_INTR_KEY_HASH) {
             self = note_owned_temp(ctx, &temps, obj, self, span);
+        } else if (id == IRON_INTR_STRING_BYTES || id == IRON_INTR_LIST_VIEW ||
+                   id == IRON_INTR_LIST_VIEW_MUT) {
+            /* A list or a String made in the expression (`mk().view()`, a
+             * literal given to a view parameter, the copy an index took out
+             * of a list): the view is of the temporary, which is kept in a
+             * slot, where the view is taken, and dropped when the statement
+             * ends (#2705). */
+            note_owned_temp(ctx, &temps, obj, self, span);
+            if (arrlen(temps) == 1 && temps[0].is_slot && !temps[0].statement_lifetime)
+                self = iron_lir_load(ctx->current_func, ctx->current_block, temps[0].value,
+                                     obj->type, span)->id;
+            keep_getter_temps(ctx, temps, expr->method_call.scoped_loan, span);
+        }
         arrput(args, self);
     }
     for (int i = 0; i < expr->method_call.arg_count; i++) {
@@ -7866,9 +7943,12 @@ static IronLIR_ValueId read_handle_argument(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **
     Iron_Type *t = ops[i] ? ops[i]->type : NULL;
     IronLIR_GenSource source = IRON_LIR_GEN_HEAP;
     if (!t || t->kind != IRON_TYPE_OBJECT || !ctx->current_block ||
-        block_is_terminated(ctx->current_block) || !fat_handle_value_source(ctx, v, &source))
+        block_is_terminated(ctx->current_block))
         return v;
+    bool handle = fat_handle_value_source(ctx, v, &source);
+    if (!handle && v != 1) return v;
     if (!through_value && !optional && !later_operand_runs(ctx, ops, n, i)) return v;
+    if (!handle) return read_self_pointer(ctx, v, span);   /* (`self`, given by address) */
     return iron_lir_ptr_load(ctx->current_func, ctx->current_block, v, source, t, span)->id;
 }
 
@@ -9401,6 +9481,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
     }
 
     case IRON_HIR_EXPR_CALL: {
+        if (assert_has_computed_message(expr)) return lower_assert_message(ctx, expr);
+
         /* Special case: len(array) -> GET_FIELD .count
          * The builtin len() accepts both String and [T]; for arrays emit .count access. */
         if (expr->call.callee && expr->call.callee->kind == IRON_HIR_EXPR_FUNC_REF &&
@@ -11697,6 +11779,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         IronLIR_ValueId sl = iron_lir_slice(ctx->current_func, ctx->current_block,
                                             arr, start, end, type, span)->id;
         if (hold_list) emit_hold_pin(ctx, "$hold_unpin", arr, span);
+        /* The slice has copies of the elements: a list made for it alone
+         * (`mk()[0..2]`) is dropped once it is made (#2705). */
+        TempOwned *made = NULL;
+        note_owned_temp(ctx, &made, expr->slice.array, arr, span);
+        release_owned_temps(ctx, &made, span);
         return sl;
     }
 
@@ -12530,6 +12617,8 @@ static int try_names(IronHIR_Expr *e, IronHIR_VarId vid, int depth) {
     return n > 2 ? 2 : n;
 }
 
+static IronHIR_Expr *view_source_handle(IronHIR_Expr *e);
+
 /* `e` runs no code and is read where it is used, after the `try`s to its
  * right. Program order (manual 7.5.1) holds when it reads the same value
  * there: a literal, a binding that nothing but a statement naming it can
@@ -12569,6 +12658,23 @@ static bool try_stable(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth) {
 static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
                              bool as_place, bool call_part);
 
+/* The place `e` of a receiver, an indexed list or the object of a field
+ * read is read when the operation runs, after the tried call. The `shared`
+ * handle it is reached through is read before it, where it is written: a
+ * tried call that gives `g` another object left `g.plus(try may(k))` with
+ * the new one (#2063). The handle waits, retained until the statement ends
+ * as any operand in use is (#1522). */
+static void try_hold_place_handle(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    IronHIR_Expr *h = view_source_handle(e);
+    if (!h || !iron_hir_expr_is_place(h) || try_stable(ctx, h, 0)) return;
+    IronLIR_ValueId v = lower_expr(ctx, h);
+    if (v == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block)) return;
+    emit_rc_retain_for_type(ctx, h->type, v, h->span);
+    register_statement_temp(ctx, h->type, v, h->span);
+    try_wait(ctx, h, v, h->type, false, true, h->span);
+}
+
 static void try_walk(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole) {
     try_walk_operand(ctx, e, whole, false, false);
 }
@@ -12585,7 +12691,7 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
         if (ctx->current_block && !block_is_terminated(ctx->current_block)) try_eval(ctx, e);
         return;
     }
-    if (has && try_is_short_circuit(e)) {
+    if (has && (try_is_short_circuit(e) || assert_has_computed_message(e))) {
         try_hoist_value(ctx, e);   /* each side is a region of its own */
         return;
     }
@@ -12623,6 +12729,8 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
                 /* A string, a list or an object that could change before
                  * it is read: refused rather than read out of order. */
                 try_order_error(ctx, e->span);
+            } else {
+                try_hold_place_handle(ctx, e);
             }
             return;
         }
@@ -12691,6 +12799,29 @@ static IronLIR_ValueId lower_expr_region(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
     return v;
 }
 
+/* Whether a loan of `e` that iron_hir_scope_map_loans gave to the scope of a
+ * loop or a match would be made ahead of that scope, with the `try` in `e`:
+ * a table a map lends out of, and the view of a temporary when the `try` is
+ * evaluated after it (`rows().view()[try n()]`). In `(try load()).view()[0]`
+ * only the list is made ahead, and the view where the scope is. */
+static bool loan_before_try(const IronHIR_Expr *e) {
+    bool later_try = false;
+    while (e) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            if (e->index.index && expr_has_try(e->index.index)) later_try = true;
+            e = e->index.array;
+        } else if (e->kind == IRON_HIR_EXPR_METHOD_CALL) {
+            for (int i = 0; i < e->method_call.arg_count; i++)
+                if (e->method_call.args[i] && expr_has_try(e->method_call.args[i])) later_try = true;
+            if (e->method_call.scoped_loan && (later_try || !iron_hir_view_of_temporary(e)))
+                return true;
+            e = e->method_call.object;
+        } else break;
+    }
+    return false;
+}
+
 /* The expression of `stmt` that is evaluated once, first, when the
  * statement starts. */
 static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
@@ -12712,7 +12843,7 @@ static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronHIR_Expr *e = stmt->kind == IRON_HIR_STMT_MATCH ? stmt->match_stmt.scrutinee
                                                             : stmt->for_loop.iterable;
         /* A loan kept for the arms or the body belongs to their scope. */
-        if (expr_has_try(e) && iron_hir_scope_map_loans(e)) { try_unsupported(ctx, stmt->span); return NULL; }
+        if (expr_has_try(e) && iron_hir_scope_map_loans(e) && loan_before_try(e)) { try_unsupported(ctx, stmt->span); return NULL; }
         return e;
     }
     default: return NULL;
@@ -16089,12 +16220,21 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
             } else {
                 if (stmt->let.init) {
-                    IronLIR_ValueId init_val = lower_expr_as(ctx, stmt->let.init, type);
                     /* (A borrowing enum binding is not dropped: a copy of
                      * its cells would leak.) */
-                    if (!init_is_heap_or_rc && !pattern_borrows && !enum_borrows)
-                        init_val = copy_for_new_owner(ctx, stmt->let.init,
-                                                      init_val, type, span);
+                    bool copies = !init_is_heap_or_rc && !pattern_borrows && !enum_borrows;
+                    /* A copy into a `T?` is fixed up as the T it is, and
+                     * wrapped then (#1121). Wrapped first, the optional went
+                     * to a slot of type T, and the C did not compile (#3880). */
+                    bool wrap_after_copy = copies && !type_is_rc_like(type);
+                    IronLIR_ValueId init_val = wrap_after_copy
+                        ? lower_expr(ctx, stmt->let.init) : lower_expr_as(ctx, stmt->let.init, type);
+                    if (copies)
+                        init_val = copy_for_new_owner(ctx, stmt->let.init, init_val,
+                                                      wrap_after_copy
+                                                      ? copy_type_before_wrap(stmt->let.init, type) : type,
+                                                      span);
+                    if (wrap_after_copy) init_val = coerce_to_optional(ctx, init_val, type, span);
                     /* A copy of a place that keeps an array in its bytes
                      * is stored where nothing else writes: bound to the
                      * read alone, a view of the binding was a view of the

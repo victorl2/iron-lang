@@ -822,6 +822,7 @@ bool iron_hir_expr_is_owned_temporary(const IronHIR_Expr *e);
 /* Keeps every table that lends on the way to `e` pinned until the scope
  * its lowering runs in ends; whether there is one. */
 bool iron_hir_scope_map_loans(IronHIR_Expr *e);
+bool iron_hir_view_of_temporary(const IronHIR_Expr *e);
 /* The temporary of a destructuring `val (a, b) = expr` (hir_lower.c names
  * it `__tuple_mv_`). It owns the tuple, moved in when the tuple belongs to
  * nothing else and copied in otherwise: its elements move into the

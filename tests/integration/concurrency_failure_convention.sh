@@ -12,6 +12,9 @@
 #                     given (one run per `-- @case NAME | HEADLINE | DETAIL`
 #                     line). The same for a send on a closed channel and a
 #                     recv on one that is empty too (#3611)
+#   pool_panics.iron  a Pool with a worker count out of range stops the same
+#                     way: what was printed reaches the output (#1989). The
+#                     message names the pool, not a line
 #   spawn_names.iron  the name of a bound spawn is handed to the runtime,
 #                     which names the task when the system refuses its
 #                     thread (the refusal itself is produced in
@@ -107,6 +110,30 @@ if [ -x ./panics_debug ]; then
             || { note "Channel: JSON panic of ${call} on a closed one"; head -3 err.txt; }
     done
 fi
+
+# Pool(name, workers): the output is a file, so what the panic does not flush
+# is lost.
+cp "${SRC}/pool_panics.iron" pool_panics.iron
+for build in debug release; do
+    flag=""; if [ "${build}" = "release" ]; then flag="--release"; fi
+    if ! "${IRONC}" build ${flag} pool_panics.iron -o "${WORK}/pool_${build}" > build.log 2>&1; then
+        note "pool_panics: ${build} build"; head -20 build.log; continue
+    fi
+    for workers in 0 -3 2147483648; do
+        status=0
+        bash -c "./pool_${build} ${workers} > out.txt 2> err.txt" 2> /dev/null || status=$?
+        if [ "${status}" = "0" ]; then note "Pool of ${workers} (${build}): the program did not stop"; fi
+        if [ "$(cat out.txt)" != "before" ]; then
+            note "Pool of ${workers} (${build}): stdout is not just 'before'"; head -5 out.txt
+        fi
+        printf 'iron: Pool("jobs") with workers outside 1 to 2147483647\n  workers: %s\n' "${workers}" > want.txt
+        if ! diff want.txt err.txt > diff.txt; then
+            note "Pool of ${workers} (${build}): message"; head -5 diff.txt
+        fi
+    done
+    if [ "$("./pool_${build}" 2 2>&1)" != "before
+after" ]; then note "Pool of 2 (${build})"; fi
+done
 
 # A bound spawn hands its name to the runtime in each of its three forms.
 cp "${SRC}/spawn_names.iron" spawn_names.iron

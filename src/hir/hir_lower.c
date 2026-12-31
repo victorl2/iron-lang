@@ -1552,6 +1552,22 @@ static bool list_get_reads_handle(const Iron_MethodCallExpr *mc, const IronHIR_E
     return t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC);
 }
 
+/* Is `mc` a `get_unchecked` of an array of fixed size or a bounded vector
+ * that is a temporary (`fx().get_unchecked(1)`), or a part of one? It is
+ * lowered as the subscript as well, which keeps the temporary until its
+ * statement ends and reads the element where it lies: as a call it handed
+ * out a copy of the element that nothing owned, a method that changed it
+ * changed the copy, and neither the array nor what the copy had grown was
+ * released (#2914). */
+static bool unchecked_get_of_temporary(const Iron_MethodCallExpr *mc, const IronHIR_Expr *list,
+                                       int arg_count) {
+    return mc->method && !mc->intrinsic && arg_count == 1 && list &&
+           strcmp(mc->method, "get_unchecked") == 0 && list->type &&
+           list->type->kind == IRON_TYPE_ARRAY &&
+           (list->type->array.size >= 0 || list->type->array.is_bounded) &&
+           !iron_hir_expr_is_place(list);
+}
+
 /* Lower `node` once, bind the result to a synthetic immutable temp (LET is
  * emitted into ctx->current_block), and return an IDENT reference to it.
  * A second, independent IDENT reference is written to *second_out so the
@@ -3685,7 +3701,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         }
         /* `hs.get(i)` of a list of handles reads the element `hs[i]` is
          * (#2549). */
-        if (list_get_reads_handle(mc, obj, arg_count)) {
+        if (list_get_reads_handle(mc, obj, arg_count) ||
+            unchecked_get_of_temporary(mc, obj, arg_count)) {
             IronHIR_Expr *elem = iron_hir_expr_index(mod, obj, args[0], mc->resolved_type, span);
             elem->index.unchecked = strcmp(mc->method, "get_unchecked") == 0;
             arrfree(args);
