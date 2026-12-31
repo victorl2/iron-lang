@@ -1512,7 +1512,6 @@ class Proxy:
         self.held_launch = None  # gdb: launch waits for configurationDone
         self.panic_frames = {}   # threadId -> index of the Iron frame that panicked
         self.panic_text = ""     # the debuggee's last panic message
-        self.panic_text_changed = threading.Condition()
         self.trapped = set()     # threads stopped on a debug trap (their abort follows)
         self.trap_texts = {}       # threadId -> message of the debug trap it stopped on
         self.bp_rules = {}       # (path, line) -> condition / hit count / log message
@@ -2096,9 +2095,7 @@ class Proxy:
             return
         for line in str(body.get("output", "")).splitlines():
             if PANIC_LINE.search(line):
-                with self.panic_text_changed:
-                    self.panic_text = line.strip()
-                    self.panic_text_changed.notify_all()
+                self.panic_text = line.strip()
 
     def note_no_scripting(self, msg):
         """An lldb-dap whose LLDB has no Python cannot load iron_lldb.py:
@@ -2144,15 +2141,13 @@ class Proxy:
                     src = f.get("source") or {}
                     if is_iron_source(src.get("path") or src.get("name")):
                         self.panic_frames[tid] = i
-                        # GDB may forward the abort stop before the stderr
-                        # output event even though the runtime flushed the
-                        # message before aborting. Give its reader thread a
-                        # bounded chance to deliver that already-written line.
-                        with self.panic_text_changed:
-                            if not self.panic_text:
-                                self.panic_text_changed.wait(timeout=1.0)
+                        # An abort can overtake the output event. Read the
+                        # stopped runtime directly while its frame exists.
+                        text = self.panic_text or self.abort_message(frames[:i], f)
                         msg = dict(msg, body=dict(body, reason="exception", description="Panic",
-                                                  text=self.panic_text or "Iron panic"))
+                                                  text=self.panic_text or text or "Iron panic"))
+                        if text:
+                            self.panic_text = self.panic_text or text
                         break
             elif frames and not body.get("hitBreakpointIds") and \
                     is_iron_source((frames[0].get("source") or {}).get("path")):
@@ -2164,13 +2159,27 @@ class Proxy:
                                               text=text))
         self.send(msg)
 
+    def abort_message(self, runtime, iron):
+        """Read an abort's message without waiting for a second DAP event.
+        A foreign abort can have no output at all. The allocation failure
+        path prints its argument directly, before any debug trap (#1855)."""
+        for frame in runtime:
+            name = str(frame.get("name", "")).split("(")[0].strip()
+            if name.rsplit("!", 1)[-1] == "iron_oom_abort":
+                where = self.string_value(frame, "(const char *)where")
+                return "iron: out of memory" + (" at " + where if where else "")
+        return self.panic_text or self.trap_message(iron)
+
     def trap_message(self, frame):
         """The panic message of a stop on a --debug build's debug trap
         (#388), or None. A check that fails under a debugger keeps its
         message in iron_debug_panic_message and runs a breakpoint
         instruction in the Iron function, so the stop is already on the
         Iron line; the panic itself (and its abort) runs on continue."""
-        args = {"expression": "(const char *)iron_debug_panic_message",
+        return self.string_value(frame, "(const char *)iron_debug_panic_message")
+
+    def string_value(self, frame, expression):
+        args = {"expression": expression,
                 "frameId": frame.get("id"), "context": "watch"}
         r = {}
         for _ in range(2):

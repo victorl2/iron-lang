@@ -38,16 +38,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include "support/posix_test.h"
 
 void setUp(void)    {}
 void tearDown(void) {}
-
-static void sleep_ms(int ms) {
-    struct timespec req = { ms / 1000, (long)(ms % 1000) * 1000000L };
-    nanosleep(&req, NULL);
-}
 
 /* ── Test fixture: writer + server + document ────────────────────── */
 
@@ -72,7 +66,7 @@ static void fx_init(fx_t *f, const char *uri, const char *source) {
 }
 
 static void fx_drain(fx_t *f) {
-    sleep_ms(20);
+    /* Shutdown drains every queued frame before join returns. */
     ilsp_writer_shutdown(f->server.writer);
     ilsp_writer_join(f->server.writer);
     fflush(f->sink);
@@ -110,6 +104,35 @@ static yyjson_val *parse_first_frame(fx_t *f, Iron_Arena *arena,
     yyjson_doc *doc = ilsp_json_parse(body, body_len, arena, &err);
     TEST_ASSERT_NOT_NULL_MESSAGE(doc, "body must parse as JSON");
     return yyjson_doc_get_root(doc);
+}
+
+/* A pull can overtake a debounced compile. Run that compile ourselves
+ * after both the open and an edit. Include a push client to prove the
+ * same document, request and writer can deliver diagnostics. */
+static void test_publish_only_without_pull(void) {
+    for (int pulls = 0; pulls <= 1; pulls++) {
+        fx_t f;
+        fx_init(&f, "file:///exclusive.iron", "func main() { missing_open() }\n");
+        f.server.client_pulls_diagnostics = pulls;
+        const char *edit = "func main() { missing_edit() }\n";
+        for (int version = 1; version <= 2; version++) {
+            if (version == 2) {
+                TEST_ASSERT_TRUE(ilsp_document_apply_full_replace(
+                    f.doc, edit, strlen(edit), version));
+            }
+            IronLsp_CompileRequest req = { .version = version };
+            ilsp_facade_compile(&f.server, f.doc, &req);
+        }
+        fx_drain(&f);
+        if (pulls) {
+            TEST_ASSERT_EQUAL_size_t(0, f.sink_len);
+        } else {
+            TEST_ASSERT_NOT_NULL(strstr(f.sink_buf, "publishDiagnostics"));
+            TEST_ASSERT_NOT_NULL(strstr(f.sink_buf, "missing_open"));
+            TEST_ASSERT_NOT_NULL(strstr(f.sink_buf, "missing_edit"));
+        }
+        fx_destroy(&f);
+    }
 }
 
 /* ── Test 1: type-error fixture produces a non-empty items array ─── */
@@ -231,6 +254,7 @@ static void test_pull_clean_source_empty_items(void) {
 
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_publish_only_without_pull);
     RUN_TEST(test_pull_reports_type_error);
     RUN_TEST(test_pull_resultid_matches_version);
     RUN_TEST(test_pull_quarantined_doc_empty_items);

@@ -12,8 +12,6 @@ import os
 import sys
 import subprocess
 import tempfile
-import threading
-import time
 from contextlib import redirect_stdout
 from unittest.mock import Mock
 
@@ -157,36 +155,35 @@ proxy2.note_no_scripting({"type": "event", "event": "output",
                           "body": {"category": "console", "output": "Running initCommands:\n"}})
 expect("no warning for ordinary output", not sent, sent)
 
-# GDB may send the abort stop before the debuggee's already-flushed stderr
-# output. The stopped-event worker waits briefly so the specific runtime panic
-# reaches both the stopped event and exceptionInfo instead of "Iron panic".
+# The worker must be able to finish before the output event arrives.
+# Read the argument of the stopped helper, not the selected Iron frame.
 sent.clear()
 proxy3 = dap.Proxy("iron", None)
 proxy3.send = sent.append
-proxy3.request = lambda command, args: {
-    "success": True,
-    "body": {"stackFrames": [
-        {"name": "abort", "source": {}},
-        {"name": "load", "source": {"path": "/tmp/panic_runtime.iron"}},
-    ]},
-}
+frames = [{"id": 3, "name": "abort", "source": {}},
+          {"id": 4, "name": "iron_oom_abort (where=...)", "source": {}},
+          {"id": 5, "name": "load", "source": {"path": "/tmp/panic_runtime.iron"}}]
+
+def abort_request(command, args):
+    if command == "stackTrace":
+        return {"success": True, "body": {"stackFrames": frames}}
+    if command == "evaluate" and args["frameId"] == 4 and args["expression"] == "(const char *)where":
+        return {"success": True, "body": {"result": '0x123 "test-site"'}}
+    return {"success": False}
+
+proxy3.request = abort_request
 stop = {"type": "event", "event": "stopped",
         "body": {"threadId": 1, "reason": "exception"}}
-# The adapter gives the reader thread one second to deliver the line. Here
-# the line must win whatever the machine is doing (#1825), so the wait of
-# this proxy lasts until the line is noted; the limits end a hang.
-_panic_wait = proxy3.panic_text_changed.wait
-proxy3.panic_text_changed.wait = lambda timeout=None: _panic_wait(timeout=120)
-worker = threading.Thread(target=proxy3.finish_stopped, args=(stop,))
-worker.start()
-time.sleep(0.05)
-proxy3.note_output({"type": "event", "event": "output",
-                    "body": {"category": "stderr",
-                             "output": "iron: out of memory at test-site\n"}})
-worker.join(120)
-expect("panic stop waits for stderr", not worker.is_alive())
-expect("panic stop keeps the runtime message",
+proxy3.finish_stopped(stop)
+expect("abort gets the runtime message before stderr",
        sent and sent[-1]["body"].get("text") == "iron: out of memory at test-site", sent)
+proxy3.note_output({"body": {"category": "stderr", "output": "iron: out of memory at other-site\n"}})
+proxy3.finish_stopped(stop)
+expect("already delivered output wins", sent[-1]["body"]["text"].endswith("other-site"), sent)
+proxy3.panic_text = ""
+del frames[1]
+proxy3.finish_stopped(stop)
+expect("abort without output still stops", sent[-1]["body"]["text"] == "Iron panic", sent)
 
 # LLDB can reject one internal evaluation while it is settling the stopped
 # thread. A second request can read the debug trap message immediately; do not
