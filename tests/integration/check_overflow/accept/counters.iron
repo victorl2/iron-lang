@@ -1,0 +1,19 @@
+-- A common loop end bounds both factors even after inlining (#3640).
+func square(i: Int, j: Int) -> Int {
+    val s = i + j
+    return s * s + i
+}
+
+func grid(n: Int) -> Int {
+    var total = 0
+    for i in range(n) {
+        for j in range(n) {
+            total += square(i, j)
+        }
+    }
+    return total
+}
+
+func main() {
+    println("{grid(-1)} {grid(0)} {grid(4)}")
+}

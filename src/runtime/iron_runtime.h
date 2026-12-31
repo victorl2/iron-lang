@@ -3721,6 +3721,15 @@ const char *iron_fmt_uint(uint64_t v, char *out);
 
 static inline int64_t Iron_range(int64_t n) { return n; }
 
+/* Evaluate each operand once. The guard depends only on the immutable
+ * end of the range so the optimizer can put it outside the loop. */
+#define IRON_CK_RANGE(n, power, op, checked, a, b, ...)                            \
+    __extension__({                                                               \
+        int64_t _range_a = (a), _range_b = (b);                                   \
+        (uint64_t)(n) <= (UINT64_C(1) << (power))                                 \
+            ? _range_a op _range_b : checked(_range_a, _range_b, __VA_ARGS__);      \
+    })
+
 /* The same checks written where the arithmetic is, for a program built with
  * --check-overflow (its C defines IRON_CHECK_OVERFLOW). The C compiler
  * follows ranges through a function before it inlines the helpers above,

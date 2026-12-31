@@ -1,0 +1,12 @@
+-- stops: 4 3 * 3074457345618258603 does not fit in Int
+func visit(n: Int) {
+    for i in range(n) {
+        val x = i * 3074457345618258603
+        println("{i} {x}")
+    }
+}
+func main() {
+    visit(2)
+    visit(4)
+    println("not reached")
+}

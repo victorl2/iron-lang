@@ -288,6 +288,121 @@ static void join_stores(RangeCtx *c, Range *joined, bool *seen) {
     }
 }
 
+static IronLIR_Block *block_by_id(const IronLIR_Func *fn, IronLIR_BlockId id) {
+    for (int i = 0; i < fn->block_count; i++)
+        if (fn->blocks[i]->id == id) return fn->blocks[i];
+    return NULL;
+}
+
+/* A range counter has exactly two stores: its zero and the compiler's
+ * step. The step only runs after the header found i < n, and nobody can
+ * write i in between. Thus 0 <= i <= max(n, 0) even after the last step.
+ * Only use an immutable Int parameter as n. It names the same value at
+ * every operation and survives the later passes that replace locals. */
+static IronLIR_ValueId counter_end(RangeCtx *c, const IronLIR_Block *step, IronLIR_ValueId slot) {
+    IronLIR_Func *fn = c->fn;
+    const IronLIR_Instr *back = step->instrs[step->instr_count - 1];
+    if (back->kind != IRON_LIR_JUMP) return 0;
+    const IronLIR_Block *head = block_by_id(fn, back->jump.target);
+    if (!head || !head->instr_count) return 0;
+    const IronLIR_Instr *br = head->instrs[head->instr_count - 1];
+    if (br->kind != IRON_LIR_BRANCH) return 0;
+    const IronLIR_Instr *test = made_by(fn, br->branch.cond);
+    if (!test || test->kind != IRON_LIR_LT) return 0;
+    const IronLIR_Instr *i = made_by(fn, test->binop.left);
+    if (!i || i->kind != IRON_LIR_LOAD || i->load.ptr != slot) return 0;
+    IronLIR_ValueId n = test->binop.right;
+    const IronLIR_Instr *end = made_by(fn, n);
+    if (end && end->kind == IRON_LIR_CALL && end->call.arg_count == 1) {
+        /* The builtin Iron_range is the identity. */
+        const IronLIR_Instr *f = made_by(fn, end->call.func_ptr);
+        if (!f || f->kind != IRON_LIR_FUNC_REF || !f->func_ref.func_name ||
+            strcmp(f->func_ref.func_name, "range")) return 0;
+        n = end->call.args[0];
+    }
+    if (!n || n > (IronLIR_ValueId)fn->param_count || made_by(fn, n) ||
+        (fn->param_is_var && fn->param_is_var[n - 1]) ||
+        !fn->params[n - 1].type || fn->params[n - 1].type->kind != IRON_TYPE_INT) return 0;
+    return n;
+}
+
+/* Reuse the exact arithmetic of the unconditional proof. A check still
+ * stands where its result may overflow, so a later use can rely on the
+ * operation having returned a value of its type, just as before. */
+static int guarded_ops(RangeCtx *c, IronLIR_ValueId *counters, IronLIR_Instr **ops,
+                       int power, IronLIR_ValueId mark) {
+    for (ptrdiff_t j = 0; j < arrlen(counters); j++)
+        c->slots[counters[j]] = (Range){ 0, INT64_C(1) << power, false };
+    c->round++;
+    int count = 0;
+    for (ptrdiff_t j = 0; j < arrlen(ops); j++) {
+        IronLIR_Instr *op = ops[j];
+        bool fits;
+        (void)arith_range(c, op, 0, &fits);
+        if (!fits) continue;
+        count++;
+        if (mark) {
+            op->binop.overflow_power = (uint8_t)power;
+            op->binop.overflow_param = mark;
+        }
+    }
+    return count;
+}
+
+/* One loop-invariant question for operations on counters with a common
+ * end. Pick a power of two large enough to cover as many iterations as
+ * possible without losing a proof. Only the final pass marks operations.
+ * This runs last: the trial ranges must never enter the ordinary proof. */
+static void guard_counter_ops(RangeCtx *c, bool *zero) {
+    IronLIR_Func *fn = c->fn;
+    IronLIR_ValueId param = 0, *counters = NULL;
+    IronLIR_Instr **ops = NULL;
+    memset(zero, 0, c->count * sizeof(bool));
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        const IronLIR_Block *b = fn->blocks[bi];
+        for (int ii = 0; ii < b->instr_count; ii++) {
+            IronLIR_Instr *in = b->instrs[ii];
+            if (in->overflow_checked && in->type && in->type->kind == IRON_TYPE_INT &&
+                (in->kind == IRON_LIR_ADD || in->kind == IRON_LIR_SUB || in->kind == IRON_LIR_MUL))
+                arrput(ops, in);
+            if (in->kind != IRON_LIR_STORE || in->store.ptr >= c->count) continue;
+            const IronLIR_Instr *v = made_by(fn, in->store.value);
+            if (v && v->kind == IRON_LIR_CONST_INT && v->const_int.value == 0)
+                zero[in->store.ptr] = true;
+        }
+    }
+    for (int bi = 0; ops && bi < fn->block_count; bi++) {
+        const IronLIR_Block *b = fn->blocks[bi];
+        for (int ii = 0; ii < b->instr_count; ii++) {
+            const IronLIR_Instr *in = b->instrs[ii];
+            if (in->kind != IRON_LIR_STORE) continue;
+            IronLIR_ValueId slot = in->store.ptr;
+            if (slot >= c->count || !zero[slot] || !c->tracked[slot] || c->stores[slot] != 2) continue;
+            const IronLIR_Instr *add = made_by(fn, in->store.value);
+            if (!add || add->kind != IRON_LIR_ADD || !step_fits(c, add) ||
+                made_by(fn, add->binop.left)->load.ptr != slot) continue;
+            IronLIR_ValueId n = counter_end(c, b, slot);
+            if (!n || (param && param != n)) continue;
+            param = n;
+            arrput(counters, slot);
+        }
+    }
+    if (param) {
+        int lo = 1, hi = 63;
+        int want = guarded_ops(c, counters, ops, lo, 0);
+        if (want) {
+            while (lo + 1 < hi) {
+                int mid = (lo + hi) / 2;
+                if (guarded_ops(c, counters, ops, mid, 0) >= want) lo = mid;
+                else hi = mid;
+            }
+            guarded_ops(c, counters, ops, lo, param);
+        }
+    }
+    arrfree(ops);
+    arrfree(counters);
+}
+
 static void func_ranges(IronLIR_Func *fn) {
     size_t count = (size_t)fn->next_value_id;
     if ((size_t)arrlen(fn->value_table) > count) count = (size_t)arrlen(fn->value_table);
@@ -369,6 +484,7 @@ static void func_ranges(IronLIR_Func *fn) {
             }
         }
     }
+    guard_counter_ops(&c, seen);
     free(c.slots); free(c.tracked); free(c.stores); free(c.values); free(c.round_of); free(joined); free(seen);
 }
 
@@ -379,12 +495,6 @@ static void func_ranges(IronLIR_Func *fn) {
  * knows that `a` is false when it proves the arithmetic below: with
  * `if n > 1000 or n > xs.len() { return }` it does not see that n is at most
  * 1000. Each side then branches to where the merged value would lead. */
-
-static IronLIR_Block *block_by_id(const IronLIR_Func *fn, IronLIR_BlockId id) {
-    for (int i = 0; i < fn->block_count; i++)
-        if (fn->blocks[i]->id == id) return fn->blocks[i];
-    return NULL;
-}
 
 static bool begins_with_phi(const IronLIR_Func *fn, IronLIR_BlockId id) {
     const IronLIR_Block *b = block_by_id(fn, id);
