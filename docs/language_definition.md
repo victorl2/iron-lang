@@ -1214,8 +1214,9 @@ func main() {
 value is written `(a, b)`; its elements are any expressions, other tuple
 literals and generic constructions with written type arguments included
 (`((Box[Int?](1), false), 2)`). Tuples are used to return several values; they
-are taken apart with a destructuring `val` (section 4.2); `t.copy()` is the
-only other operation (there is no positional access). A list cannot hold tuples
+are taken apart with a destructuring `val` (section 4.2); `t.copy()` <!-- unreleased -->copies a
+tuple. Tuples also compare element by element (section 3.2)<!-- /unreleased --><!-- released: is the
+only other operation --> (there is no positional access). A list cannot hold tuples
 (`E0202`), wherever the list comes from: an annotation, a literal, `map`,
 `fill(n, v)` and the `keys()` / `values()` of a table (section 9.10) alike,
 and an optional tuple is no more an element than a tuple is. An optional
@@ -1744,7 +1745,9 @@ content), enum values and `null`.<!-- unreleased --> Two pointers or two
 handles of the same type are equal when they refer to the same storage.
 Two nullable pointers or handles are also equal when both are `null`.
 A nullable pointer or handle compares equal to its non-nullable form
-when both refer to the same storage.<!-- /unreleased --> Two enum values are equal when they are
+when both refer to the same storage. Two tuples of the same type compare
+when every element type has equality. They are equal when all corresponding
+elements are equal. This rule applies to nested tuples too.<!-- /unreleased --> Two enum values are equal when they are
 the same variant with equal payloads; an enum with an object or list in a
 payload compares only against a unit variant (`shape == Shape.Empty`).
 Objects and lists have no `==`: compare their fields or elements.

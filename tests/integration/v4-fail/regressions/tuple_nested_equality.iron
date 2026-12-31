@@ -1,8 +1,0 @@
--- Undecided, #1667: a tuple inside a tuple is rejected until the owner
--- answers whether a tuple compares element by element. It emitted C that
--- did not compile.
-func main() {
-    val a = ((1, "x"), 2)
-    val b = ((1, "x"), 2)
-    println("{a == b}")
-}
