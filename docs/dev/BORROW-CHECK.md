@@ -3997,8 +3997,9 @@ subject, and a map lends its values of an interface
 a set, `get` of a list and a field behind a handle that have no name (`LEFT` in
 the matrix), and what `try` gave.
 
-A compound assignment ends what its index was read out of with the block: the
-turn is left there. It is left too at a `copy` block of an unnamed value, a
+The turn is left at a compound assignment whose index was read out of an unnamed
+value (that value ended with the block until #4035, and ends with the assignment
+now). It is left too at a `copy` block of an unnamed value, a
 `match` on an interface value in a list or an object, a `try` after an argument
 that was read out of an unnamed value, at an unnamed list that is lent to a
 view (#2705), at a `nocopy` element read out of one (#2543), and at a lambda
@@ -5781,7 +5782,7 @@ wrote freed memory.
   nothing.
 - A store is given a place, as a method that changes its receiver is
   (`xs.push(f(xs))` runs on what `f` left), and the compound assignment
-  already evaluated its index first (`lower_ca_operand_dual` hoists it).
+  already evaluated its index first (`ca_evaluate_place` hoists it).
   So the target is found after the index (`store_target_after`): the
   indexes on the way are evaluated first, in the order written
   (`inline_array_place_after`), then the index, then the array is
