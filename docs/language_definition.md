@@ -9580,7 +9580,11 @@ the program has ("Values that hide state" below).
   the handle names: `val same = slot`, `slot.weak()`, the field of an object
   made by `App(slot)` when `App` has no `init` of its own. A method called on
   a value, or a function given one, takes the lock the value holds when its
-  type has one `val` path to a lock of that type. An access under a lock is
+  type has one `val` path to a lock of that type. A lock that is held around
+  a call orders what the call does, not a task that it leaves running past the end of
+  the guard: that task takes the lock itself, or is awaited while the guard is
+  held. A lock that a loop makes on each round is another lock on each, and orders
+  no two of them. An access under a lock is
   not ordered against a use of the object by a name outside the lock, or
   under another lock: beside a task that reads `cell`, `slot.put()` is
   `E0379` when what `slot.m` holds may have a handle to `cell`. Nor is it ordered
@@ -9591,7 +9595,9 @@ the program has ("Values that hide state" below).
   put in with, or another guard of that lock, is held. A name that is given a new object after
   the store (`self.cur = shared Cell(0)`) may be used. The same holds when the object is
   used under another lock that has it too (`val l = Mutex(c)`, then `l.lock().get().v = 1`), or by the name
-  it is received under after it was sent on a channel of the function. A lock inside what
+  it is received under after it was sent on a channel of the function, by the function itself or by
+  one it calls. A lock that was sent to another thread first is no different: that thread
+  has what is put in the lock later. A lock inside what
   another lock holds is another lock: `val m = pool.lock().get()[i]`, then
   `m.lock()`, is ordered by the inner lock only, and an element has no name.
   An interface value or a function value may have the lock inside
@@ -9613,12 +9619,27 @@ the program has ("Values that hide state" below).
   lock in any other way, anywhere in the program, and each lock needs its name again.
   A function that only puts another value in a lock (`g.set([])`), takes no
   handle out of one and does not go on using what it put there uses none of the
-  objects in it.<!-- /unreleased --> A write through
+  objects in it.
+  A function that takes a value from a channel it is given, or from a global one,
+  uses what that value's lock holds, under a lock with no name: beside a task that
+  reads `cell`, `run(jobs)` is `E0379` when a job may have a handle to `cell`. A
+  channel hands each job to one taker, so there is nothing to order when every
+  job is new: the channel is a local `val` made there, what is sent on it is made in
+  the `send` or held by a local that shares nothing it reaches, and the functions
+  it is given to do no more than send such values, take them and put them back. A pool of
+  workers over a channel of new jobs is accepted, and so is a function that
+  only sends.<!-- /unreleased --> A write through
   what a read guard hands out is not ordered against the other readers.
   Between the tasks of one spawn in a loop the name must also stand for
   one lock on every turn: a lock declared in the loop, in a closure
   around the spawn or in the task itself is another lock each time, and
-  orders the tasks of two turns with nothing.
+  orders the tasks of two turns with nothing.<!-- unreleased --> The same holds for the
+  code around the tasks: with `val m = locks[i]` in the loop, or `m` the parameter of
+  a closure that is called twice, a use under `m` is not ordered against the task of an
+  earlier turn, which has the lock `m` was then. `await` the task before the turn
+  ends, or declare the lock outside the loop. A lock that the turn makes, with
+  everything it holds, is no matter: no other turn has those objects. Nor is a task
+  whose handle ends with the turn, since that waits for the task (7.1).<!-- /unreleased -->
   **A handle taken from a guard ends before the guard.** When what a lock
   holds has a `shared` or `weak` handle in it, `get()` hands out a copy
   of the handle, and a copy that outlives the guard reaches the object
@@ -9764,7 +9785,19 @@ the program has ("Values that hide state" below).
   send that gave it the object. A local holding a new object that is only
   reached through and then sent is handed over: nothing of the sender
   reaches it afterwards. A channel that stays a local of one thread is
-  exempt. **A channel of new objects.** What `ch.recv()` hands out is a
+  exempt.<!-- unreleased --> A call of a function that sends what it is given is a send where
+  the call is written, on a channel it is given or on a global one: after
+  `submit(jobs, order)`, or `desk.submit(order)`, the caller may not use `order`. So is a
+  `drop` block that sends, where the value ends, and a function given by its name
+  (`apply(submit, jobs, order)`). One object may not be given to two values whose blocks
+  send it, and a loop may not send one object on every turn, whether it is a local, a
+  parameter, a field or an element: each turn sends another one, or puts another one there.
+  A turn may send on what it received (`val c = jobs.recv()`, `done.send(c)`). When the
+  function sends only a part of it (`ch.send(order.fill)`), the caller may use the rest.
+  A method that sends a field and puts a new object there in the next statement
+  (`self.q.send(self.batch)`, `self.batch = shared Batch()`) leaves the object that has the
+  field free to be used. A channel that is given only to functions that send on it, receive from it
+  and return what they received stays a local.<!-- /unreleased --> **A channel of new objects.** What `ch.recv()` hands out is a
   new object, as `shared T(...)` is, when the channel only ever carries
   objects made in the send: `ch` is a local `val` made in this function
   (`Channel[T](n)` or `shared Channel[T](n)`), used in it, its closures

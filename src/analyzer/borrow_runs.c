@@ -127,6 +127,8 @@ static bool matters_visit(Iron_Visitor *v, Iron_Node *n) {
             const Iron_Node *f = args[i] && args[i]->kind == IRON_NODE_IDENT ? iron_borrow_function_value(args[i]) : NULL;
             if (f && f->kind == IRON_NODE_FUNC_DECL && code_matters(m->table, f, m->depth + 1)) m->found = true;
         }
+        /* (`self.f()` runs the function the field holds, and has no node of its type.) */
+        if (iron_borrow_value_call(m->table, n, NULL)) m->found = true;
     }
     /* A value it makes, copies or ends may run a block that does. */
     if (t && !m->found && !(sym && sym->name && strcmp(sym->name, "self") == 0)) {

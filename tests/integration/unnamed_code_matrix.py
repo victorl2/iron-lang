@@ -429,8 +429,9 @@ BY_NAME = {
 # `guard_get`, `channel_recv`: what comes out of a lock or a channel of the function
 # is taken to be written. `lambda_send`, `task_send`, `closure_*`: an object a
 # closure or a task sends or keeps. `each.*.same`: a walk of a list uses its elements,
-# as `for a in b.l { g(a) }` does. `filled`: a list given as `var`, and what a block
-# writes that is replaced in a lock.
+# as `for a in b.l { g(a) }` does. `fill_deep`, `closure_put`: what a function
+# sends on a channel it was given is not used after it, and here `Has(a)` ends in
+# the caller, or a closure sends one more; `c.send(h)` in its place is refused too.
 OVER = [
     'task.drop.box.read.writes.own', 'task.drop.box.write.*.own', 'task.drop.channel_recv.read.reads.same',
     '*.drop.chan_in_obj.*.own', 'task.drop.chan_in_obj.read.reads.same',
@@ -438,7 +439,7 @@ OVER = [
     '*.lambda_send.own', '*.task_send.own', 'more.closure_key.own',
     'each.hash_none.same', 'each.drop_[!f]*.same', 'each.chan_fresh.same', 'each.set_fresh.same',
     'each.of_none.same', 'each.result_other.same',
-    'filled.write.*mutex.[!r]*.own',
+    '*.fill_deep.own', '*.closure_put.own',
 ]
 
 

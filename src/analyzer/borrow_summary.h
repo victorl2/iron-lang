@@ -40,6 +40,20 @@ typedef enum {
  * parameter itself is a handle to, or one reached from its value. */
 #define IRON_BORROW_SHARED_OWN    1u
 #define IRON_BORROW_SHARED_WITHIN 2u
+/* `items` of a parameter. TAKEN: it may take one and use it. LOOSE: a channel
+ * that carried only new values, each reached through its item alone, may do so
+ * no longer: something else is sent on it, an item taken is kept, or the
+ * channel itself is. */
+#define IRON_BORROW_ITEMS_TAKEN 1u
+#define IRON_BORROW_ITEMS_LOOSE 2u
+
+/* Iron_BorrowParamSummary.in_lock: an object in a lock the parameter has is read
+ * (written), or an object of the parameter that the function put in a lock. */
+#define IRON_BORROW_IN_LOCK_READS 1u
+#define IRON_BORROW_IN_LOCK_WRITES 2u
+#define IRON_BORROW_IN_OWN_LOCK_READS 4u
+#define IRON_BORROW_IN_OWN_LOCK_WRITES 8u
+#define IRON_BORROW_ITEMS_GIVEN 4u   /* what is returned may be an item: the caller's use of it decides */
 
 /* Where a handle goes: it is the result, it can be reached from the result,
  * or it is stored under a parameter, which has the bit of its slot. */
@@ -48,6 +62,12 @@ typedef enum {
 #define IRON_BORROW_HANDS_OUT_OF    ((uint64_t)1 << 61)   /* the result is a handle found in it */
 #define IRON_BORROW_ANY_FIELD "*"
 #define IRON_BORROW_HANDS_SLOTS     61
+#define IRON_BORROW_SENDS_GLOBAL    ((uint64_t)1 << 63)
+/* The bit of a parameter in `hands`, `receives` and `sends`: the last one is
+ * shared by every parameter past it. */
+static inline uint64_t iron_borrow_hands_bit(int slot) {
+    return slot < 0 ? 0 : (uint64_t)1 << (slot < IRON_BORROW_HANDS_SLOTS ? slot : IRON_BORROW_HANDS_SLOTS - 1);
+}
 /* The steps kept of a place that is read through a handle, and the places
  * kept of one parameter: past either, anything beneath. */
 #define IRON_BORROW_READ_ITEM  "[]"
@@ -128,8 +148,15 @@ typedef struct Iron_BorrowParamSummary {
      * this one. */
     uint64_t    hands_channel;
     /* The parameters on a channel of which the function sends an object that
-     * this one is or leads to. */
+     * this one is or leads to; its own bit when the channel is reached from it
+     * too, and IRON_BORROW_SENDS_GLOBAL for the channel of a global. */
     uint64_t    sends;
+    /* What the function does to an object under a lock, and so not to an object
+     * of the parameter by the rules above (IRON_BORROW_IN_LOCK_*): one that a
+     * lock has which the parameter is or leads to, or one that it leads to and
+     * that the function put in a lock itself (#3972). Inferred only; read by
+     * borrow_handles.c, for the objects of globals. */
+    uint8_t     in_lock;
     /* What it leads to may end with a lock or a channel that another
      * parameter or the result holds: the function put it there, and a `drop`
      * block may then use it where that ends (#3934). Inferred only, and taken
@@ -143,6 +170,12 @@ typedef struct Iron_BorrowParamSummary {
     /* The result may have a lock that it has (`return b`). Inferred only; the
      * thread rule's alone (#3890). */
     bool        lock_out;
+    /* What the function does with the items of a channel the parameter is or
+     * leads to (IRON_BORROW_ITEMS_*), and bit j: it sends slot j there. An
+     * item that threads may share has a lock of its own, and who takes it uses
+     * what that lock holds (#3707). The thread rule's alone, inferred only. */
+    uint8_t     items;
+    uint64_t    items_from;
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
@@ -297,6 +330,14 @@ typedef struct Iron_BorrowSummary {
      * `globals(o: g)` for the first and `globals(h: g)` for the others. */
     const Iron_BorrowGlobal *handed_globals;
     int                      handed_global_count;
+    /* Globals an object of which is in a lock when the function returns: one of
+     * its result, or of a parameter (`hands`, as above). Inferred only (#3972). */
+    const Iron_BorrowGlobal *locked_globals;
+    int                      locked_global_count;
+    /* What it does, itself or through what it calls, to the objects that locks
+     * of globals have: IRON_BORROW_IN_LOCK_READS and _WRITES (#3972). What a
+     * function value does that nothing shows is not in it. Inferred only. */
+    uint8_t                  global_in_lock;
     /* Globals through a handle of which an object is read, by the function
      * or what it calls: the object may have another name, which a write of
      * it by another function has (#3852). The thread rule's alone. In the
@@ -328,6 +369,13 @@ typedef struct Iron_BorrowSummary {
      * a lock holds: it uses none of the objects in it (#3700). Inferred
      * only; meaningful when the summary is complete. */
     bool                     takes_held;
+    /* It takes items, itself or through what it calls, from a channel that no
+     * parameter shows: a global one, or one it was handed some other way.
+     * Inferred only; the thread rule reads it (#3707). */
+    bool                     takes_items;
+    /* The inference asked whether a function that nothing names takes one, and
+     * asks again when one more does. For its loop only, no fact of the function. */
+    bool                     asks_items;
     /* It runs, itself or through what it calls, a function value that
      * nothing in it shows the function of, whatever the value's type
      * (iron_borrow_call_runs_unknown). Inferred only; B7's rule for a lock
@@ -508,6 +556,9 @@ bool iron_borrow_summary_add_renamed_write(Iron_BorrowSummary *s, const Iron_Bor
 /* What the parameter leaves in `self` goes under `field` (NULL: any). */
 bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field);
 /* A handle of the global `g` goes where `g->hands` says. */
+/* The same of an object in a lock (`locked_globals`). */
+bool iron_borrow_summary_lock_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                     Iron_Arena *arena);
 bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
                                      Iron_Arena *arena);
 /* The function assigns the global as a whole (`g = v`): a write that is

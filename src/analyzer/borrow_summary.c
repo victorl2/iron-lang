@@ -443,6 +443,11 @@ bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlo
     return s && add_global(&s->handed_globals, &s->handed_global_count, *g, arena);
 }
 
+bool iron_borrow_summary_lock_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                     Iron_Arena *arena) {
+    return s && add_global(&s->locked_globals, &s->locked_global_count, *g, arena);
+}
+
 bool iron_borrow_summary_read_through(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
                                       const char *way, Iron_Arena *arena) {
     if (!s || (g->decl && iron_borrow_global_is_guarded(g->decl, g->name))) return false;
@@ -528,9 +533,12 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->changes && !d->changes) { d->changes = true; changed = true; }
         if (p->locked && !d->locked) d->locked = changed = true;
         if (p->kept && !d->kept) d->kept = changed = true;
+        if (p->in_lock & ~d->in_lock) { d->in_lock |= p->in_lock; changed = true; }
         if (p->lock_out && !d->lock_out) d->lock_out = changed = true;
         if (p->twins & ~d->twins) { d->twins |= p->twins; changed = true; }
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
+        if (p->items & ~d->items) { d->items |= p->items; changed = true; }
+        if (p->items_from & ~d->items_from) { d->items_from |= p->items_from; changed = true; }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->receives & ~d->receives) { d->receives |= p->receives; changed = true; }
         if (p->hands_channel & ~d->hands_channel) { d->hands_channel |= p->hands_channel; changed = true; }
@@ -566,13 +574,17 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     changed |= iron_borrow_summary_join_globals(dst, src, arena);
     for (int i = 0; i < src->handed_global_count; i++)
         changed |= iron_borrow_summary_hand_global(dst, &src->handed_globals[i], arena);
+    for (int i = 0; i < src->locked_global_count; i++)
+        changed |= iron_borrow_summary_lock_global(dst, &src->locked_globals[i], arena);
     if (src->reads_globals && !dst->reads_globals) { dst->reads_globals = true; changed = true; }
     if (src->writes_globals && !dst->writes_globals) { dst->writes_globals = true; changed = true; }
     if (src->detaches && !dst->detaches) { dst->detaches = true; changed = true; }
     if (src->block_touches > dst->block_touches) { dst->block_touches = src->block_touches; changed = true; }
     if (src->touches_guarded && !dst->touches_guarded) { dst->touches_guarded = true; changed = true; }
     if (src->handle_lock && !dst->handle_lock) { dst->handle_lock = true; changed = true; }
+    if (src->global_in_lock & ~dst->global_in_lock) { dst->global_in_lock |= src->global_in_lock; changed = true; }
     if (src->takes_held && !dst->takes_held) dst->takes_held = changed = true;
+    if (src->takes_items && !dst->takes_items) { dst->takes_items = true; changed = true; }
     if (src->runs_unknown && !dst->runs_unknown) { dst->runs_unknown = true; changed = true; }
     if (src->calls_foreign && !dst->calls_foreign) { dst->calls_foreign = true; changed = true; }
     if (src->main_thread && !dst->main_thread) { dst->main_thread = src->main_thread; changed = true; }

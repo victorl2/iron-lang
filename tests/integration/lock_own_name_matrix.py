@@ -2198,8 +2198,7 @@ func use(m: shared Mutex[shared Lx]) {
 '''
     at = dict(mk='val m = shared Mutex(lx())', put='use(m)', see='use(m)')
     P(REJECT, 'made_around_a_global', text % ('bag.c', 'if bag.c.v < 0 { return }'), **at)
-    # (By its type, what `bag` leads to may be what the lock holds.)
-    P(OVER, 'made_around_a_new_one', text % ('shared Cell(0)', 'if bag.c.v < 0 { return }'), **at)
+    P(ACCEPT, 'made_around_a_new_one', text % ('shared Cell(0)', 'if bag.c.v < 0 { return }'), **at)
     P(ACCEPT, 'global_not_used', text % ('bag.c', 'if i < 0 { return }'), **at)
 
 

@@ -325,8 +325,6 @@ UNPROVEN = (
     'turns_of_a_global_service',
     # When a `var` is given which function is not followed.
     'var_given_it_after_the_task',
-    # A task counts as left where its handle ends, though that end waits for it.
-    'ends_with_the_callee',
     # A lambda that has the channel is called with an object of that type.
     'param_of_a_lambda.*write*.new', 'param_of_an_outer_lambda.*write*.new',
     # One value holds the channel and an object of a global.
@@ -345,6 +343,11 @@ UNPROVEN = (
     'given_beside_a_param.*.both_write.new', 'given_beside_a_param.*.other_writes.new',
     'given_beside_a_callee_task.*.both_write.new', 'given_beside_a_callee_task.*.other_writes.new',
     'given_to_a_method.*.both_write.new', 'given_to_a_method.*.other_writes.new',
+    # `put(c, cur)` is a send where it is written (#3969), and an object that was sent and is
+    # used again is refused as after `c.send(cur)`, also when both sides only read it.
+    'turns_by_name.recv.none.same', 'callee_task_named.recv.none.same', 'callee_task_param.recv.none.same',
+    'param_of_a_lambda.recv.none.same', 'param_of_an_outer_lambda.recv.none.same', 'service.recv.none.same',
+    'callee_awaits', 'given_the_object_too.recv.none.same',
 )
 
 
@@ -359,6 +362,7 @@ CHECKED_ONLY = (
     'global_channel_turns', 'turns_of_a_channel_a_callee_fills', 'given_to_turns.*', 'turns_given_a_lock_*',
     'turns_with_a_lock_*', 'turns_beside_another_lock', 'turns_under_a_lock_of_a_field', 'turns_under_a_lock_by_its_index',
     'turns_in_a_helper_that_locks', 'turns_with_a_lock_around_a_task',
+    'global_channel_turns', 'turns_by_name.recv.none.same',
 )
 
 

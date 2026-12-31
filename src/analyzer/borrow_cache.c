@@ -900,6 +900,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     h = mix_str(h, s->calls_field);
     h = mix(h, (uint64_t)s->take_count);
     h = mix(h, s->takes_only);
+    h = mix(h, s->takes_items ? 0x6974656d73ull : 0u);
     for (int i = 0; i < s->take_count; i++) h = take_sig(h, &s->takes[i]);
     if (s->main_thread) h = mix_str(h, s->main_thread);
     h = mix_str(h, s->unfollowed_call ? s->unfollowed_call : "");
@@ -921,10 +922,13 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));
         h = mix(h, p->changes ? 0x6368616e676573ull : 0u);
         h = mix(h, p->shared_writes);
+        h = mix(h, p->items);
+        h = mix(h, p->items_from);
         h = mix(h, p->hands);
         h = mix(mix(mix(h, p->receives), p->hands_channel), p->sends);
         h = mix(h, (p->locked ? 0x6c6f636b6564ull : 0u) + (p->kept ? 1u : 0u));
         h = mix(h, p->twins);
+        h = mix(h, p->in_lock);
         h = mix(h, p->lock_out ? 0x6c6f636b6f7574ull : 0u);
         if (p->hands_field) h = mix_str(h, p->hands_field);
         h = ways_sig(h, &p->reads);
@@ -968,6 +972,12 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(h, s->handed_globals[i].name);
         h = mix(h, s->handed_globals[i].decl ? 1u : 0u);
         h = mix(h, s->handed_globals[i].hands);
+    }
+    h = mix(mix(h, (uint64_t)s->locked_global_count), s->global_in_lock);
+    for (int i = 0; i < s->locked_global_count; i++) {
+        h = mix_str(h, s->locked_globals[i].name);
+        h = mix(h, s->locked_globals[i].decl ? 1u : 0u);
+        h = mix(h, s->locked_globals[i].hands);
     }
     h = mix(h, (uint64_t)s->through_global_count);
     for (int i = 0; i < s->through_global_count; i++) {

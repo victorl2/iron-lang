@@ -9,6 +9,10 @@
  * the program has a global that can be written or that holds a handle, or
  * is a library, whose consumers may have one. Asked once for a program. */
 bool iron_borrow_handles_matter(const Iron_Program *program);
+/* Does a function that another may call send objects on a channel? What it
+ * sends, and what it takes out, are then the caller's to know (`sends`,
+ * `receives`), in a program with no such global too (#3962). */
+bool iron_borrow_channel_sends_matter(const Iron_Program *program);
 
 /* Adds to the summary `own` of `decl`, a function or a method with a body,
  * what its body does with handles it was given or read from globals: the
@@ -36,6 +40,18 @@ bool iron_borrow_function_writes_given(const Iron_BorrowSummaries *table, const 
 /* Does the callee of summary `s` give a handle of its global `g` to the
  * function it is given in `slot`? */
 bool iron_borrow_global_given_to(const Iron_BorrowGlobal *g, int slot);
+/* What the function `e`, given by its name, sends of what it is given: on the
+ * channel of a global, or on one that it is given too (#3969). A lambda is read
+ * where it is written. */
+typedef struct {
+    const Iron_Node *callee;     /* NULL: nothing */
+    bool             globally, on_a_channel;
+    bool             global_globally, global_on_a_channel;   /* the same of an object of a global */
+} Iron_BorrowGivenSends;
+Iron_BorrowGivenSends iron_borrow_given_sends(const Iron_BorrowSummaries *table, const Iron_Node *e);
+/* Is a value of the type a channel of what threads may share, or does it lead
+ * to one? */
+bool iron_borrow_type_has_channel(const Iron_Type *t);
 /* What a call reads through the handles in the values it is given (#3852):
  * the receiver or an argument, and the way from it to a handle whose object
  * is read, as in the `reads` of a parameter. */

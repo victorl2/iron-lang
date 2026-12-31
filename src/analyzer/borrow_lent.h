@@ -18,13 +18,25 @@
 void iron_borrow_lent_check(Iron_Program *program, Iron_BorrowResult *result, Iron_Arena *arena,
                             Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 
+/* A node that runs while a task may, and a lock of the function (`name` of
+ * `decl`) that the name may no longer stand for there: a round of a loop made
+ * another one since the task started (#4028). */
+typedef struct {
+    const Iron_Node *at;
+    const Iron_Node *decl;
+    const char      *name;
+} Iron_LockRenewed;
+
 /* The nodes that run while the task of `spawn` may (stb_ds, added to
  * `*beside`): in `root`, the body the spawn is written in, in the lambdas
- * called there and in the tasks started there (borrow_threads.c). */
+ * called there and in the tasks started there (borrow_threads.c). `*renewed`
+ * (stb_ds, added to) says where which of `locks` (stb_ds) is another one.
+ * `*again`: as below. */
 void iron_borrow_spawn_window(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               const _Atomic bool *cancel_flag, Iron_Node *root, Iron_Node *spawn,
-                              Iron_Node ***beside);
+                              Iron_Node ***beside, const Iron_Symbol *const *locks, Iron_LockRenewed **renewed,
+                              bool *again);
 
 /* The same for the tasks that `start` leaves running, a `spawn` or a call of
  * a function that starts one, whose handle is its result when `by_result`.
@@ -32,12 +44,14 @@ void iron_borrow_spawn_window(Iron_BorrowFunc *fn, Iron_Program *program,
  * and `start`: what runs after the call of such a lambda is beside the task
  * too, but for one that returns the handle, whose calls start the task. True
  * when a task may still run when the function, or the task around it, is over;
- * `*handed`: only when its handle is what is returned (#3968). `beside` may be
- * NULL. */
+ * `*handed`: only when its handle is what is returned (#3968). `*again`: `start`
+ * may be reached while a task it started before runs, so that two of them do;
+ * `*renewed` has `start` itself then (#4048). `beside` may be NULL. */
 bool iron_borrow_start_window(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               const _Atomic bool *cancel_flag, Iron_Node *const *around, const Iron_Node *start,
-                              bool by_result, bool *handed, Iron_Node ***beside);
+                              bool by_result, bool *handed, Iron_Node ***beside, const Iron_Symbol *const *locks,
+                              Iron_LockRenewed **renewed, bool *again);
 
 /* The place an assignment, or a method that changes a list, a map or a
  * set, writes; NULL for any other node (borrow_threads.c). */
@@ -55,6 +69,9 @@ typedef struct {
     const void             *decl;
     const struct Iron_Type *table;
     const Iron_Node        *from;    /* the value a call reaches it from, or NULL */
+    const Iron_Node        *lock;    /* the lock global that has it (`lock_name` of it), or NULL */
+    const char             *lock_name;
+    bool                    under;   /* `from` has it in a lock */
 } Iron_SharedObject;
 
 /* The objects a call may write through a `shared` handle that its receiver
