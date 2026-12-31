@@ -5,6 +5,10 @@
 #   run_ml_tests.sh IRON SRC_DIR --asan     the same under AddressSanitizer
 #   run_ml_tests.sh IRON SRC_DIR --tsan     the data loader's workers under
 #                                           ThreadSanitizer
+#   run_ml_tests.sh IRON SRC_DIR --big      an archive with a record over
+#                                           4 GiB; by hand only, it takes
+#                                           10 GB of memory and 5 GB of
+#                                           TMPDIR
 #   run_ml_tests.sh IRON SRC_DIR --gpu      GPU acceptance (CUDA package)
 #   run_ml_tests.sh IRON SRC_DIR --gpu --asan   the GPU programs under
 #                                           AddressSanitizer
@@ -25,7 +29,7 @@ MODE=${3:-cpu}
 # The sanitizer of a GPU pass: --asan, --tsan or none.
 GPU_SAN=${4:-}
 if [ -n "$GPU_SAN" ] && { [ "$MODE" != "--gpu" ] || { [ "$GPU_SAN" != "--asan" ] && [ "$GPU_SAN" != "--tsan" ]; }; }; then
-    echo "usage: run_ml_tests.sh IRON SRC_DIR [--asan|--tsan|--gpu [--asan|--tsan]]" >&2
+    echo "usage: run_ml_tests.sh IRON SRC_DIR [--asan|--tsan|--big|--gpu [--asan|--tsan]]" >&2
     exit 2
 fi
 HERE="$SRC/tests/integration/ml"
@@ -754,6 +758,47 @@ cpu)
         fi
     done
     ;;
+--big)
+    # The zip64 fields of an archive (#2815): sizes and offsets that do not
+    # fit 32 bits. Writing and reading are two processes. The bridge's own
+    # check of the records reads those fields too, and leaves a file it
+    # cannot follow to LibTorch, which checks nothing: one changed byte past
+    # 4 GiB, in the big record and then in the small one after it, shows
+    # that it followed them.
+    if build big_archive "$HERE/big_archive.iron"; then
+        big="$WORK/big.pt"
+        # change_byte OFFSET: add 1 to a byte of $big.
+        change_byte() {
+            byte=$(od -An -tu1 -j"$1" -N1 "$big" | tr -d ' ')
+            # shellcheck disable=SC2059
+            printf "$(printf '\\%03o' $(((byte + 1) % 256)))" | dd of="$big" bs=1 seek="$1" conv=notrunc 2>/dev/null
+        }
+        (
+            cd / || exit 1
+            "$WORK/elsewhere/big_archive" write "$big" || echo "write: exit $?"
+            "$WORK/elsewhere/big_archive" read "$big" || echo "read: exit $?"
+            # Inside the big record, whose bytes start at 192, and below
+            # inside those of "after", which start at 4600000320.
+            change_byte 4500000000
+            "$WORK/elsewhere/big_archive" read "$big" || echo "read: exit $?"
+        ) >"$WORK/big_archive.actual" 2>"$WORK/big_archive.stderr"
+        rm -f "$big"
+        (
+            cd / || exit 1
+            "$WORK/elsewhere/big_archive" write "$big" >/dev/null || echo "write: exit $?"
+            change_byte 4600000325
+            "$WORK/elsewhere/big_archive" read "$big" || echo "read: exit $?"
+        ) >>"$WORK/big_archive.actual" 2>>"$WORK/big_archive.stderr"
+        rm -f "$big"
+        if diff -u "$HERE/big_archive.out" "$WORK/big_archive.actual"; then
+            echo "ok big_archive"
+        else
+            echo "FAIL big_archive"
+            cat "$WORK/big_archive.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
+    ;;
 --gpu)
     case "$GPU_SAN" in
     --asan)
@@ -1016,7 +1061,7 @@ cpu)
     fi
     ;;
 *)
-    echo "usage: run_ml_tests.sh IRON SRC_DIR [--asan|--tsan|--gpu [--asan|--tsan]]" >&2
+    echo "usage: run_ml_tests.sh IRON SRC_DIR [--asan|--tsan|--big|--gpu [--asan|--tsan]]" >&2
     exit 2
     ;;
 esac
