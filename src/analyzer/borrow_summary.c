@@ -698,7 +698,7 @@ static void text_handed(Text *t, const Iron_BorrowSummary *s) {
 /* `tensors(g: locked-writes hands-locked>result beside>0)`: a slot by its
  * number, since a name could be one of the words. */
 static void text_tensor_global(Text *t, const Iron_BorrowSummary *s, const Iron_BorrowGlobal *g) {
-    size_t need = strlen(g->name) + 256 + (size_t)GLOBAL_ROUTES * (size_t)(s->param_count + 1) * 24;
+    size_t need = strlen(g->name) + 512 + (size_t)GLOBAL_ROUTES * (size_t)(s->param_count + 1) * 32;
     char *item = BORROW_ARRAY(t->arena, char, need);
     size_t at = (size_t)snprintf(item, need, "tensors(%s:", g->name);
     for (int j = 0; BEHIND[j].word; j++)

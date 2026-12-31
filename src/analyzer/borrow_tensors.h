@@ -79,7 +79,7 @@ void iron_tensors_result(const Iron_Node *n, bool write, Iron_TensorUse **uses);
  * `runs_given` by the types of the function, `tells` by a node of its body
  * (`s`: the summary of what it calls). */
 bool iron_tensors_hidden(const Iron_Node *decl, const Iron_BorrowSummary *own);
-bool iron_tensors_runs_given(const Iron_Node *decl);
+bool iron_tensors_runs_given(const Iron_Node *decl, const Iron_BorrowSummary *own);
 bool iron_tensors_tells(const Iron_BorrowSummary *s, const Iron_Node *n);
 bool iron_tensors_infer(Iron_Tensors *t, Iron_BorrowSummary *own, Iron_Arena *arena);
 

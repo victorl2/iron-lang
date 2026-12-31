@@ -117,6 +117,43 @@ void test_handle_items_are_read_and_printed(void) {
                              iron_borrow_summary_text(s, &arena));
 }
 
+/* What a function does with tensors behind its parameters and behind globals
+ * (#4184, #4196): every word is read back as it is printed. */
+void test_tensor_items_are_read_and_printed(void) {
+    static const char LINE[] =
+        "updates(a), locked(a), locked-writes(a), unlocked(a), unlocked-writes(a), open(a), open-writes(a), runs(a), "
+        "adds-gradients(a), gradient(a), gains(a), apart(a), reads-given(a), runs-locked(a), adds-gradients-locked(a), "
+        "gradient-locked(a), writes-now(a), uses-now(a), reads-given-each(a), hands-locked(a>result), hands-locked(a>b), "
+        "hands-run(a>b), hands-run-locked(a>result), hands-caught(a>b), hands-caught-locked(a>b), beside(a>b), "
+        "hands-graph(a>result), "
+        "tensors(g: locked-writes runs adds-gradients-locked hands-locked>result beside>0 hands-graph>result gets>1 "
+        "gets-run>0 gets-caught>1), result-gains, result-tangled, result-writes-given";
+    char src[2048];
+    snprintf(src, sizeof(src),
+             "object Cell { var v: Int\n init(v: Int) { self.v = v } }\n"
+             "val g = shared Cell(1)\n"
+             "//iron:summary %s\n"
+             "extern func mix(a: shared Cell, b: shared Cell) -> shared Cell\n"
+             "func main() {}\n", LINE);
+    Iron_BorrowResult *res = analyze(src, STDLIB_FILE);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, diags.error_count, diags.count ? diags.items[0].message : "");
+    const Iron_BorrowSummary *s = summary(res, "mix");
+    const char *text = iron_borrow_summary_text(s, &arena);
+    for (const char *at = LINE; *at;) {
+        /* (the items are those of the line, in an order of their own) */
+        int depth = 0;
+        size_t n = 0;
+        for (; at[n] && (depth || at[n] != ','); n++) depth += at[n] == '(' ? 1 : at[n] == ')' ? -1 : 0;
+        TEST_ASSERT_TRUE(n < 200);
+        char item[200];
+        memcpy(item, at, n);
+        item[n] = '\0';
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, item), item);
+        at += n + (at[n] ? 2 : 0);
+    }
+    TEST_ASSERT_EQUAL_size_t(strlen(LINE), strlen(text));
+}
+
 void test_handle_items_are_inferred(void) {
     Iron_BorrowResult *res = analyze(
         "object Cell { var v: Int\n init(v: Int) { self.v = v } }\n"
@@ -1802,6 +1839,7 @@ int main(void) {
     RUN_TEST(test_a_method_that_assigns_a_field_writes_the_global_it_is_called_on);
     RUN_TEST(test_writes_and_lent_are_read_and_printed);
     RUN_TEST(test_handle_items_are_read_and_printed);
+    RUN_TEST(test_tensor_items_are_read_and_printed);
     RUN_TEST(test_handle_items_are_inferred);
     RUN_TEST(test_fixed_ways_are_inferred);
     RUN_TEST(test_parts_and_choices_are_inferred);

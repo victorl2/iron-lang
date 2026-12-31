@@ -5869,7 +5869,7 @@ bool iron_borrow_task_objects_infer(const Iron_Node *decl, Iron_Program *program
     Iron_Visitor sv = { &st, starts_visit, NULL };
     iron_ast_walk((Iron_Node *)decl, &sv);
     if (!st.found) {
-        if (!tensors || !(st.tells || iron_tensors_hidden(decl, own) || iron_tensors_runs_given(decl))) return false;
+        if (!tensors || !(st.tells || iron_tensors_hidden(decl, own) || iron_tensors_runs_given(decl, own))) return false;
         Iron_Tensors *t = iron_tensors_read(decl, program, table);
         bool grew = iron_tensors_infer(t, own, arena);
         iron_tensors_free(t);

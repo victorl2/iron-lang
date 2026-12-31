@@ -2956,8 +2956,14 @@ static bool may_run(const Iron_Type *type) { return type && type->kind != IRON_T
 
 /* Is it a function of the program that is given tensors? It says what the graph
  * of what it returns goes back to. */
-static bool is_given_tensors(const Iron_Node *decl) {
+static bool is_given_tensors(const Iron_Node *decl, const Iron_BorrowSummary *own) {
     if (iron_origin_is_standard(decl->span.filename)) return false;
+    /* (a graph goes to the result, or to an argument that is changed) */
+    const void **in = NULL;
+    bool to = holds_in(result_type(decl), &in, 0);
+    arrfree(in);
+    for (int i = 0; own && !to && i < own->param_count; i++) to = own->params[i].shared_writes || own->params[i].hands;
+    if (!to) return false;
     const bool method = decl->kind == IRON_NODE_METHOD_DECL;
     const Iron_MethodDecl *md = method ? (const Iron_MethodDecl *)decl : NULL;
     Iron_Node *const *params = method ? md->params : ((const Iron_FuncDecl *)decl)->params;
@@ -2973,10 +2979,10 @@ static bool is_given_tensors(const Iron_Node *decl) {
     return yes;
 }
 
-bool iron_tensors_runs_given(const Iron_Node *decl) {
+bool iron_tensors_runs_given(const Iron_Node *decl, const Iron_BorrowSummary *own) {
     const bool method = decl->kind == IRON_NODE_METHOD_DECL;
     if (!method && decl->kind != IRON_NODE_FUNC_DECL) return false;
-    if (is_given_tensors(decl)) return true;
+    if (is_given_tensors(decl, own)) return true;
     const Iron_MethodDecl *md = method ? (const Iron_MethodDecl *)decl : NULL;
     if (method && md->owner_sym && may_run(md->owner_sym->type)) return true;
     Iron_Node *const *params = method ? md->params : ((const Iron_FuncDecl *)decl)->params;
