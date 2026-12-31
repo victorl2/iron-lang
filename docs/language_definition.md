@@ -5349,25 +5349,7 @@ cover a `var` binding, which a closure shares through its counted cell
 (3.7), a `heap` binding, `shared` values and pointers, or a binding that is
 itself a `Mutex`, a `Channel`, an `RWLock` or an `Arena` (or an optional of
 one): these are reference counted handles, and a closure or
-thread holds its own reference to them (7.1).<!-- unreleased --> A closure
-that is stored in the handle it captured makes a cycle, as two `shared`
-values that hold each other do (6.3): it keeps the lock or the channel alive
-until the program stores another value there or receives the closure. The
-direct form ends by itself: a function value that is the value of the
-`Mutex` or `RWLock` it captured, or an item of the `Channel` it captured,
-ends with the handle once nothing else has either of the two. The other
-forms stay until the program takes the closure out:
-
-- the closure lies deeper than the value itself: in an optional
-  (`Mutex[(func() -> Int)?]`), or in a field of the object the lock holds;
-- it captured a `var` that holds the lock or the channel, or it captured
-  the handle under two names;
-- it is queued twice, or stored in two handles that it captured;
-- two closures are each stored in the lock that the other one captured;
-- two threads let go of the closure and the handle at the same moment, or
-  one lets go while another is inside the lock: the pair then may stay.<!-- /unreleased -->
-
-A lock or a channel held
+thread holds its own reference to them (7.1). A lock or a channel held
 inside another value (`object Counter { val n: Mutex[Int] }`) is covered
 like any other `nocopy` part: the object has a single owner, so a closure
 or a thread can only borrow it, and `val d = c`, `xs.push(c)` and a stored
@@ -5379,6 +5361,25 @@ when the last holder is gone. Two threads that both use it guard the
 reference with a lock, `Mutex(shared Hasher.new(alg))`. Each object has at most
 one `drop` and one `copy` block (`E0284`, `E0285`); `drop` may not be
 `readonly` (`E0287`) and may not `return` early (`E0288`).
+
+<!-- unreleased -->
+A closure that is stored in the `Mutex`, the `RWLock` or the `Channel` it
+captured (7.1) makes a cycle, as two `shared` values that hold each other do
+(6.3): it keeps the lock or the channel alive until the program stores
+another value there or receives the closure. The direct form ends by itself:
+a function value that is the value of the `Mutex` or `RWLock` it captured, or
+an item of the `Channel` it captured, ends with the handle once nothing else
+has either of the two. The other forms stay until the program takes the closure out:
+
+- the closure lies deeper than the value itself: in an optional
+  (`Mutex[(func() -> Int)?]`), or in a field of the object the lock holds;
+- it captured a `var` that holds the lock or the channel, or it captured
+  the handle under two names;
+- it is queued twice, or stored in two handles that it captured;
+- two closures are each stored in the lock that the other one captured;
+- two threads let go of the closure and the handle at the same moment, or
+  one lets go while another is inside the lock: the pair then may stay.
+<!-- /unreleased -->
 
 A closure may capture a `nocopy` value only as a borrow: the lambda must be
 passed directly as a call argument and the callee must not keep it. A spawn
