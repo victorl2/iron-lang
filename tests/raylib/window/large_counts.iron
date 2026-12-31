@@ -1,0 +1,60 @@
+-- A count of segments, sides, rings or slices near the largest Int32, and a
+-- radius or an angle from which raylib computes one, draw a shape and
+-- return. They ran for hours (#1974).
+
+import raylib
+
+func main() {
+    Window.set_trace_log_level(TraceLogLevel.NONE)
+    Window.init(Int32(160), Int32(120), "large_counts").expect("Window.init")
+    val most = Int32(2147483647)
+    val at = Vector2.of(Float32(80.0), Float32(60.0))
+    val r = Float32(20.0)
+    val from = Float32(0.0)
+    val to = Float32(300.0)
+    val one = Float32(1.0)
+    val box = Rectangle(Float32(10.0), Float32(10.0), Float32(60.0), Float32(40.0))
+
+    Draw.begin()
+    Draw.clear(BLACK)
+    Draw.circle_sector(at, r, from, to, most, RED)
+    Draw.circle_sector_lines(at, r, from, to, most, RED)
+    Draw.ring(at, Float32(10.0), r, from, to, most, RED)
+    Draw.ring_lines(at, Float32(10.0), r, from, to, most, RED)
+    Draw.poly(at, most, r, from, RED)
+    Draw.poly_lines(at, most, r, from, RED)
+    Draw.poly_lines_ex(at, most, r, from, one, RED)
+    Draw.rectangle_rounded(box, Float32(0.5), most, RED)
+    Draw.rectangle_rounded_lines(box, Float32(0.5), most, RED)
+    Draw.rectangle_rounded_lines_ex(box, Float32(0.5), most, one, RED)
+    println("flat shapes")
+
+    -- With no segments asked for, raylib computes them.
+    val far = Float32(100000000000.0)
+    val wide = Rectangle(from, from, far, far)
+    Draw.circle_sector(at, far, from, to, Int32(0), RED)
+    Draw.circle_sector_lines(at, r, from, far, Int32(0), RED)
+    Draw.ring(at, r, far, from, to, Int32(0), RED)
+    Draw.ring_lines(at, r, far, from, far, Int32(0), RED)
+    Draw.rectangle_rounded(wide, one, Int32(0), RED)
+    Draw.rectangle_rounded_lines_ex(wide, one, Int32(0), one, RED)
+    println("computed counts")
+
+    val up = Vector3.of(Float32(0.0), Float32(1.0), Float32(0.0))
+    val zero = Vector3.zero()
+    Draw.begin_mode_3d(Camera3D(Vector3.of(Float32(4.0), Float32(4.0), Float32(4.0)), zero, up, Float32(45.0), CameraProjection.PERSPECTIVE))
+    Draw.cylinder(zero, one, one, one, most, RED)
+    Draw.cylinder_ex(zero, up, one, one, most, RED)
+    Draw.cylinder_wires(zero, one, one, one, most, RED)
+    Draw.cylinder_wires_ex(zero, up, one, one, most, RED)
+    Draw.grid(most, one)
+    println("cylinders and a grid")
+    Draw.sphere_ex(zero, one, most, most, RED)
+    Draw.sphere_wires(zero, one, most, most, RED)
+    Draw.capsule(zero, up, one, most, most, RED)
+    Draw.capsule_wires(zero, up, one, most, most, RED)
+    println("spheres and capsules")
+    Draw.end_mode_3d()
+    Draw.end()
+    Window.close()
+}

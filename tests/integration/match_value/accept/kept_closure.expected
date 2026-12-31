@@ -71,6 +71,8 @@ kept 1
 got 39
 -- returned_tuple
 kept 1
+-- shared_cell
+kept
 -- heap_cell
 kept
 -- box

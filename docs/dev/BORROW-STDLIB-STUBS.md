@@ -1,6 +1,6 @@
 # Borrow checking: the standard library's runtime stubs
 
-About a thousand functions of the standard library are implemented in C.
+Several thousand functions of the standard library are implemented in C.
 They are stamped `foreign` and nothing is claimed about their safety
 (`docs/dev/BORROW-CHECK.md`). What a caller is told about each of them is
 its summary: the default (it uses its arguments during the call and keeps,
@@ -10,8 +10,8 @@ that implements it as the source of truth.
 
 ## Per module
 
-"Foreign" is the module's count in `tests/integration/borrow_stdlib/baseline.txt`:
-every stub, plus the `drop` blocks the compiler fills in. "Read closely" is
+"Foreign" records the module's count at review time in `tests/integration/borrow_stdlib/baseline.txt`:
+every stub, plus the initializers and `drop` blocks the compiler fills in. "Read closely" is
 the number of those whose signature has anything but numbers, strings and
 booleans in it (a list, a pointer, a view, a function value, a `var`
 parameter, an object), which are the only ones a non-default summary can
@@ -38,12 +38,15 @@ apply to; the rest were checked by signature.
 | `net` | 18 | 17 | 0 | #969, 2026-12-06 | sockets are file descriptors held by value; a closed one fails with an error. `lookup_host` uses a worker of the runtime's own pool and waits for it |
 | `http` | 54 | 42 | 0 | #969, 2026-12-06 | servers, connections and clients are descriptors or `Int` handles; requests and responses are new values. The poller is an `Int` handle |
 | `websocket` | 19 | 19 | 0 | #969, 2026-12-06 | as `http` |
-| `crypto` | 26 | 12 | 0 | #969, 2026-12-06 | results are new values. A hasher is an `Int` handle |
+| `crypto` | 28 | 12 | 0 | #969, 2026-12-06; #1886 | 27 stubs and `Crypto.init`. The results are new values. A hasher is an `Int` handle |
 | `mysql` | 51 | 25 | 0 | #969, 2026-12-06; #1885, 2026-12-17 | connections, statements, results and pools are `Int` handles; parameters are read during the call. The failure records (`MysqlFailure`) and the `(value, status)` pairs of the readers are new values |
 | `raylib` | 690 | 679 | 328 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 265 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. 72 stubs consume a resource: see "Handles" |
 | `ml` | not counted | 2 | 2 | #2176, 2026-12-30 | a program has the stubs of the operators it names. `function_apply` runs `forward` and `optimizer_step_closure` runs its closure during the call. The `backward` of the first and the hook of `register_hook` run later, in `Tensor.backward`, and the rest of the module has not been read |
 
-1,082 foreign functions in all without `ml`; 354 declare a summary, and two of `ml`. The count of foreign
+At `605d27f5f` the full baseline, including the generated ml operators, records
+3,684 foreign functions. The library declares 362 summaries. The rows above
+record individual reviews and cover a subset of the baseline. The two
+summaries of `ml` were declared after that count. The count of foreign
 functions is reported (`--report-borrow`), never driven down.
 
 `tests/integration/borrow_stdlib_summaries.sh` pins the number of stubs

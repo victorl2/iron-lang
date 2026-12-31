@@ -681,8 +681,11 @@ static Iron_Deadline wait_slice(Iron_Deadline deadline) {
  * holds the session and its descriptor for as long as it runs (it is
  * pinned), so a close or an abort in another task has to get it out: the
  * wait runs in slices, and once the socket is being closed a read or a
- * write that could not finish answers IRON_ERR_NET_CLOSED. An abort also
- * shuts the socket down, and what the call then sees (an end of stream,
+ * write that could not finish answers IRON_ERR_NET_CLOSED. A write with
+ * part of its frame out (`inside`) is the exception: it goes on, since the
+ * close frame can only follow a whole frame, until the close cuts the
+ * connection at its own deadline (ws_wait_idle). An abort shuts the socket
+ * down at once, and what the call then sees (an end of stream,
  * a reset) is that abort, not something the peer did. `session` NULL (the
  * opening handshake, before a session exists) is a plain read or write. */
 static Iron_Result_Int_Error session_read(WsSession *session,
@@ -707,7 +710,7 @@ static Iron_Result_Int_Error session_read(WsSession *session,
 static Iron_Result_Int_Error session_write(WsSession *session,
                                             WsTransport transport,
                                             const uint8_t *buffer,
-                                            int64_t length,
+                                            int64_t length, bool inside,
                                             Iron_Deadline deadline) {
     if (!session) return transport_write(transport, buffer, length, deadline);
     for (;;) {
@@ -716,12 +719,13 @@ static Iron_Result_Int_Error session_write(WsSession *session,
         /* What went out is reported with the error, as the transport
          * does. */
         if (write.v1.code == 0 || write.v0 > 0) return write;
-        if (session_closing(session)) {
+        bool over = write.v1.code != IRON_ERR_NET_TIMEOUT ||
+                    Iron_deadline_remaining_ms(deadline) <= 0;
+        if (session_closing(session) && (over || !inside)) {
             write.v1.code = IRON_ERR_NET_CLOSED;
             return write;
         }
-        if (write.v1.code != IRON_ERR_NET_TIMEOUT ||
-            Iron_deadline_remaining_ms(deadline) <= 0) return write;
+        if (over) return write;
     }
 }
 
@@ -787,17 +791,17 @@ static int64_t write_all(WsSession *session, WsTransport transport,
     while (sent < length) {
         size_t remaining = length - sent;
         int64_t request = remaining > INT_MAX ? INT_MAX : (int64_t)remaining;
+        /* A TLS record that could not go out whole may be part on the
+         * wire: nothing tells, so the stream counts as cut. */
+        bool inside = transport.tls || (written ? *written > 0 : sent > 0);
         Iron_Result_Int_Error write = session_write(
-            session, transport, bytes + sent, request, deadline);
+            session, transport, bytes + sent, request, inside, deadline);
         if (write.v0 > 0) {
             sent += (size_t)write.v0;
             if (written) *written += (size_t)write.v0;
         }
         if (write.v1.code != 0) {
-            bool inside = written ? *written > 0 : sent > 0;
-            /* A TLS record that could not go out whole may be part on the
-             * wire: nothing tells, so the stream counts as cut. */
-            if (transport.tls) inside = true;
+            if (write.v0 > 0) inside = true;
             /* Stopped because the socket is being closed by another
              * task: the flag says nothing of the frame went out, so the
              * stream is in step for the close frame of that close. */
@@ -896,9 +900,11 @@ static void session_free(WsSession *session) {
  *     closed: within one slice of its wait after a close, at once after
  *     an abort, which also shuts the socket down. A call stopped before
  *     it consumed or sent any byte of a frame leaves the stream in step
- *     for the closing handshake; one stopped inside a frame fails the
- *     session. A call that is still inside a frame when the time limit
- *     of the close has passed is cut off the same way as by an abort;
+ *     for the closing handshake. A send that has part of its frame out
+ *     finishes the frame first, and succeeds (#3086); a receive that
+ *     stalls inside a frame fails the session. A call that is still
+ *     inside a frame when the time limit of the close has passed is cut
+ *     off the same way as by an abort;
  *   - one call at a time reads frames (ws_receive_enter): a second
  *     receive waits for the first, within its own deadline, instead of
  *     reading the same bytes into the same buffers. */
@@ -1014,8 +1020,8 @@ static WsSession *ws_begin_close(int64_t handle) {
  * `wake` shuts the socket down when a call is in progress, so that one
  * blocked in a read or a write returns at once (abort). A close that goes
  * on to send its close frame cannot do that: the calls leave on their
- * own, within a slice of their wait when nothing moves. One that keeps
- * making progress inside a frame (a large message from a slow peer)
+ * own, within a slice of their wait when nothing moves. One inside a
+ * frame (a send that finishes it, a large message from a slow peer)
  * could stay for as long as its own deadline allows, so the wait is
  * bounded by `deadline`, the close's, and by two slices at least: then
  * the socket is shut down all the same. True when that happened: the
@@ -2191,7 +2197,7 @@ int64_t Iron_websocket__close(Iron_WebSocket socket, int64_t code,
     /* A task inside a receive or a send on a copy of the value leaves
      * first, failing as closed: a receive between two frames, so the
      * handshake below reads on where it stopped; a send once it would
-     * wait. The socket is not shut down for it, since the close frame
+     * wait, or once the frame it has begun is out. The socket is not shut down for it, since the close frame
      * still has to go out. */
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     if (ws_wait_idle(session, 0, deadline)) {

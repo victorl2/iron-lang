@@ -84,6 +84,14 @@ static Rectangle texShapesRec = { 0.0f, 0.0f, 1.0f, 1.0f };    // Texture source
 //----------------------------------------------------------------------------------
 static float EaseCubicInOut(float t, float b, float c, float d);    // Cubic easing
 
+// Iron: a number of segments computed from a radius or an angle, which may be endless or no number; it is
+// held to 4096, as the counts a program gives are (iron_raylib.c)
+static int WholeSegments(float segments)
+{
+    if (isnan(segments)) return 0;
+    return (segments < 4096.0f)? (int)segments : 4096;
+}
+
 //----------------------------------------------------------------------------------
 // Module Functions Definition
 //----------------------------------------------------------------------------------
@@ -355,13 +363,13 @@ void DrawCircleSector(Vector2 center, float radius, float startAngle, float endA
         endAngle = tmp;
     }
 
-    int minSegments = (int)ceilf((endAngle - startAngle)/90);
+    int minSegments = WholeSegments(ceilf((endAngle - startAngle)/90));
 
     if (segments < minSegments)
     {
         // Calculate the maximum angle between segments based on the error rate (usually 0.5f)
         float th = acosf(2*powf(1 - SMOOTH_CIRCLE_ERROR_RATE/radius, 2) - 1);
-        segments = (int)((endAngle - startAngle)*ceilf(2*PI/th)/360);
+        segments = WholeSegments((endAngle - startAngle)*ceilf(2*PI/th)/360);
 
         if (segments <= 0) segments = minSegments;
     }
@@ -447,13 +455,13 @@ void DrawCircleSectorLines(Vector2 center, float radius, float startAngle, float
         endAngle = tmp;
     }
 
-    int minSegments = (int)ceilf((endAngle - startAngle)/90);
+    int minSegments = WholeSegments(ceilf((endAngle - startAngle)/90));
 
     if (segments < minSegments)
     {
         // Calculate the maximum angle between segments based on the error rate (usually 0.5f)
         float th = acosf(2*powf(1 - SMOOTH_CIRCLE_ERROR_RATE/radius, 2) - 1);
-        segments = (int)((endAngle - startAngle)*ceilf(2*PI/th)/360);
+        segments = WholeSegments((endAngle - startAngle)*ceilf(2*PI/th)/360);
 
         if (segments <= 0) segments = minSegments;
     }
@@ -573,13 +581,13 @@ void DrawRing(Vector2 center, float innerRadius, float outerRadius, float startA
         endAngle = tmp;
     }
 
-    int minSegments = (int)ceilf((endAngle - startAngle)/90);
+    int minSegments = WholeSegments(ceilf((endAngle - startAngle)/90));
 
     if (segments < minSegments)
     {
         // Calculate the maximum angle between segments based on the error rate (usually 0.5f)
         float th = acosf(2*powf(1 - SMOOTH_CIRCLE_ERROR_RATE/outerRadius, 2) - 1);
-        segments = (int)((endAngle - startAngle)*ceilf(2*PI/th)/360);
+        segments = WholeSegments((endAngle - startAngle)*ceilf(2*PI/th)/360);
 
         if (segments <= 0) segments = minSegments;
     }
@@ -664,13 +672,13 @@ void DrawRingLines(Vector2 center, float innerRadius, float outerRadius, float s
         endAngle = tmp;
     }
 
-    int minSegments = (int)ceilf((endAngle - startAngle)/90);
+    int minSegments = WholeSegments(ceilf((endAngle - startAngle)/90));
 
     if (segments < minSegments)
     {
         // Calculate the maximum angle between segments based on the error rate (usually 0.5f)
         float th = acosf(2*powf(1 - SMOOTH_CIRCLE_ERROR_RATE/outerRadius, 2) - 1);
-        segments = (int)((endAngle - startAngle)*ceilf(2*PI/th)/360);
+        segments = WholeSegments((endAngle - startAngle)*ceilf(2*PI/th)/360);
 
         if (segments <= 0) segments = minSegments;
     }
@@ -960,7 +968,7 @@ void DrawRectangleRounded(Rectangle rec, float roundness, int segments, Color co
     {
         // Calculate the maximum angle between segments based on the error rate (usually 0.5f)
         float th = acosf(2*powf(1 - SMOOTH_CIRCLE_ERROR_RATE/radius, 2) - 1);
-        segments = (int)(ceilf(2*PI/th)/4.0f);
+        segments = WholeSegments(ceilf(2*PI/th)/4.0f);
         if (segments <= 0) segments = 4;
     }
 
@@ -1195,7 +1203,7 @@ void DrawRectangleRoundedLinesEx(Rectangle rec, float roundness, int segments, f
     {
         // Calculate the maximum angle between segments based on the error rate (usually 0.5f)
         float th = acosf(2*powf(1 - SMOOTH_CIRCLE_ERROR_RATE/radius, 2) - 1);
-        segments = (int)(ceilf(2*PI/th)/2.0f);
+        segments = WholeSegments(ceilf(2*PI/th)/2.0f);
         if (segments <= 0) segments = 4;
     }
 
