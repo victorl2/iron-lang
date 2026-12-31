@@ -530,7 +530,11 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                 const Iron_Node *recv = ((const Iron_MethodCallExpr *)n)->object;
                 const Iron_Type *rt = recv ? ((const Iron_ExprNode *)recv)->resolved_type : NULL;
                 while (rt && rt->kind == IRON_TYPE_NULLABLE) rt = rt->nullable.inner;
-                if (!rt || rt->kind == IRON_TYPE_INTERFACE || rt->kind == IRON_TYPE_GENERIC_PARAM)
+                /* (`copy()` of an interface value runs the `copy` blocks of the
+                 * implementors, which are asked above.) */
+                bool copy = ((const Iron_MethodCallExpr *)n)->is_builtin_copy && rt &&
+                            rt->kind == IRON_TYPE_INTERFACE;
+                if (!copy && (!rt || rt->kind == IRON_TYPE_INTERFACE || rt->kind == IRON_TYPE_GENERIC_PARAM))
                     add_use(p, n, true, false);
             }
             break;
@@ -762,6 +766,15 @@ unsigned iron_lock_places_open_later(const Iron_LockPlaces *p, unsigned bits) {
     return open_both(p, NULL, NULL, bits);
 }
 
+unsigned iron_lock_places_open_block(const Iron_LockPlaces *p, const Iron_Node *at,
+                                     const Iron_BlockReads *reads, const Iron_Node *block,
+                                     unsigned bits) {
+    Iron_CopyTime when = iron_borrow_copy_time(at, reads, block);
+    if (when == IRON_COPY_NOT_SHOWN) return iron_lock_places_open_later(p, bits);
+    if (when == IRON_COPY_MAYBE_HERE) bits &= ~(IRON_OPEN_ALWAYS | IRON_OPEN_OWN(IRON_OPEN_ALWAYS));
+    return iron_lock_places_open(p, at, bits);
+}
+
 /* ── The facts of a summary ──────────────────────────────────────────────── */
 
 bool iron_lock_uses_infer(const Iron_Node *decl, Iron_Node *body, const Iron_BorrowSummaries *table,
@@ -834,7 +847,9 @@ static void scan_renamed(void *ctx, const Iron_Node *at, const Iron_Node *global
     mark(x, global, name, true, iron_lock_places_open(x->p, at, changes_open(x, at)));
 }
 
-static void scan_callee(OpenScan *x, const Iron_Node *n, const Iron_Node *callee, bool later) {
+typedef enum { RUNS_THERE, RUNS_LATER, RUNS_AS_BLOCK } RunsWhen;
+
+static void scan_callee(OpenScan *x, const Iron_Node *n, const Iron_Node *callee, RunsWhen when) {
     const Iron_BorrowSummary *s = iron_borrow_summary_of(x->table, callee);
     if (!s || s == x->own) return;
     for (int set = 0; set < 3; set++) {
@@ -845,7 +860,9 @@ static void scan_callee(OpenScan *x, const Iron_Node *n, const Iron_Node *callee
         for (int i = 0; i < count; i++) {
             unsigned bits = s->declared ? IRON_OPEN_ALL : g[i].open;
             mark(x, g[i].decl, g[i].name, set != 2,
-                 later ? iron_lock_places_open_later(x->p, bits) : iron_lock_places_open(x->p, n, bits));
+                 when == RUNS_LATER ? iron_lock_places_open_later(x->p, bits)
+                 : when == RUNS_AS_BLOCK ? iron_lock_places_open_block(x->p, n, x->reads, callee, bits)
+                                         : iron_lock_places_open(x->p, n, bits));
         }
     }
 }
@@ -859,16 +876,16 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_Node **blocks = NULL;
         iron_borrow_shown_blocks_at(n, x->reads, &blocks);
         for (int i = 0; i < (int)arrlen(blocks); i++)
-            if (blocks[i] != x->decl) scan_callee(x, n, blocks[i], true);
+            if (blocks[i] != x->decl) scan_callee(x, n, blocks[i], RUNS_AS_BLOCK);
         arrfree(blocks);
     }
     if (is_call(n)) {
-        scan_callee(x, n, iron_borrow_call_target(x->table, n), false);
+        scan_callee(x, n, iron_borrow_call_target(x->table, n), RUNS_THERE);
     } else if (n->kind == IRON_NODE_IDENT) {
         const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
         if (sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node &&
             hmgeti(((Iron_LockPlaces *)x->p)->callees, (const Iron_Node *)n) < 0)
-            scan_callee(x, n, sym->decl_node, true);
+            scan_callee(x, n, sym->decl_node, RUNS_LATER);
         else if (sym && sym->sym_kind == IRON_SYM_VARIABLE)
             mark(x, sym->decl_node, sym->name, false, iron_lock_places_open(x->p, n, IRON_OPEN_ALL));
     }
