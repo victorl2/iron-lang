@@ -1214,8 +1214,9 @@ func main() {
 value is written `(a, b)`; its elements are any expressions, other tuple
 literals and generic constructions with written type arguments included
 (`((Box[Int?](1), false), 2)`). Tuples are used to return several values; they
-are taken apart with a destructuring `val` (section 4.2); `t.copy()` is the
-only other operation (there is no positional access). A list cannot hold tuples
+are taken apart with a destructuring `val` (section 4.2); `t.copy()` <!-- unreleased -->copies a
+tuple. Tuples also compare element by element (section 3.2)<!-- /unreleased --><!-- released: is the
+only other operation --> (there is no positional access). A list cannot hold tuples
 (`E0202`), wherever the list comes from: an annotation, a literal, `map`,
 `fill(n, v)` and the `keys()` / `values()` of a table (section 9.10) alike,
 and an optional tuple is no more an element than a tuple is. An optional
@@ -1744,7 +1745,9 @@ content), enum values and `null`.<!-- unreleased --> Two pointers or two
 handles of the same type are equal when they refer to the same storage.
 Two nullable pointers or handles are also equal when both are `null`.
 A nullable pointer or handle compares equal to its non-nullable form
-when both refer to the same storage.<!-- /unreleased --> Two enum values are equal when they are
+when both refer to the same storage. Two tuples of the same type compare
+when every element type has equality. They are equal when all corresponding
+elements are equal. This rule applies to nested tuples too.<!-- /unreleased --> Two enum values are equal when they are
 the same variant with equal payloads; an enum with an object or list in a
 payload compares only against a unit variant (`shape == Shape.Empty`).
 Objects and lists have no `==`: compare their fields or elements.
@@ -4343,7 +4346,11 @@ temporary.<!-- unreleased --> A method called on a part of a temporary
 (`show(make().orders[1])`) use the part where it lies in the temporary: a
 change the method makes is made there, nothing is copied, and the
 temporary lives until the full expression is done, since what the call
-returns may still read it. A value read through several steps
+returns may still read it. A list or a String made in an expression whose
+view is taken there (`make().view()[0]`, `name().bytes().len()`,
+`total([1.5, 2.5])` with a `View` parameter) is dropped when the statement
+ends, or when the loop is left for one a `for` loop reads a part of
+(`for s in rows().view()[0]`). A value read through several steps
 (`make().desk.lead.id`) is read where it lies too: only that value is
 copied out. The same holds for a part of the object behind a `shared`
 handle a call returns (`show(session().user)`, `session().desk.lead.id`,
@@ -9586,7 +9593,8 @@ the program has ("Values that hide state" below).
   itself, one that is given to a function that takes it, a `defer` and a
   `drop` block are left to the checked modes when the turn uses any lock.
   Unless two turns are seen, with the numbers and the locks they have, to
-  write the global at once: turn 0 under a guard of `a` and turn 1 under one
+  write the global at once, or one to write what the other one reads (an
+  object of the global that it took out of a channel): turn 0 under a guard of `a` and turn 1 under one
   of `b`, both under locks of their own, or both behind
   `for k in range(m.lock().get())`, whose guard has ended when the body runs.
   The message names the turns, and the locks when they hold different ones.<!-- /unreleased --><!-- released: A function that is not borrow-checked does not
@@ -12898,6 +12906,12 @@ These are available everywhere without an import.
 | `assert_eq(actual, expected)`, `assert_ne(a, b)` | abort, naming the source line and both values, unless `actual == expected` (`a != b`); a statement, for values that compare with `==` and have a text form |
 | `read_file(path: String) -> String` | file contents; meant for `comptime` (section 8), which reads the file while compiling. Called outside `comptime` it reads the file when the program runs and panics when the file cannot be read: use `IO.read_file` there (section 9.5) |
 
+<!-- unreleased -->
+A direct call to `assert(cond, msg)` evaluates `cond` once. It evaluates
+`msg` only if the condition is false. This includes calls inside
+interpolated text. Put work that must always run before the assertion.
+<!-- /unreleased -->
+
 `print` and `println` take exactly one `String`; interpolate other values.
 `min`, `max`, `clamp` and `abs` are `Int` only (use `Math` for floats).
 
@@ -15320,6 +15334,11 @@ digit. `Url.build` writes the reference back so that `Url.parse` of the
 result gives the same fields. `Url.resolve` follows RFC 3986 section 5.2;
 an empty query or authority counts as absent (a `Url` cannot tell them
 apart), and an empty reference gives the base without its fragment.
+
+<!-- unreleased -->
+Both `Url.build(u)` and the builder's `build()` panic if the port is below
+0 or above 65535. Use `null` to leave the port out.
+<!-- /unreleased -->
 
 `Url.parse`, `Url.resolve`, `Url.percent_decode` and `Url.parse_port`
 return a `Result` (section 9.1.1) whose error is the enum `UrlError`. The

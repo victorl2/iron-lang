@@ -1,0 +1,459 @@
+// `self` used as a value in a method that changes its receiver: what holds it is a
+// copy of the receiver as it is at that moment. The object that is copied as its
+// bytes gave a pointer to each of these places, and a binding of it (`val a = self`)
+// showed what the method did to the receiver afterwards (#3356).
+object Plain {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func show() -> String { return "{self.n}" }
+    func up() { self.n = self.n + 1 }
+    func tuple() {
+        self.up()
+        val (a, b) = (self, 5)
+        self.up()
+        println("tuple {a.show()} {b}")
+    }
+    func whole_tuple() {
+        self.up()
+        val t = (self, 5)
+        self.up()
+        val (a, b) = t
+        println("whole tuple {a.show()} {b}")
+    }
+    func field() {
+        self.up()
+        val p = PairPlain(self)
+        self.up()
+        println("field {p.p.show()}")
+    }
+    func list() {
+        self.up()
+        val xs = [self, self]
+        self.up()
+        println("list {xs[0].show()} {xs[1].show()}")
+    }
+    func push() {
+        self.up()
+        var xs: [Plain] = []
+        xs.push(self)
+        self.up()
+        xs.push(self)
+        xs.insert(0, self)
+        self.up()
+        println("push {xs[0].show()} {xs[1].show()} {xs[2].show()}")
+        xs[1] = self
+        self.up()
+        println("element {xs[1].show()}")
+    }
+    func payload() {
+        self.up()
+        val e = HasPlain.Has(self)
+        self.up()
+        match e {
+            HasPlain.Has(p) -> println("payload {p.show()}")
+            HasPlain.Nil -> println("nil")
+        }
+    }
+    func optional() {
+        self.up()
+        val a: Plain? = self
+        var b: Plain? = self
+        var c: Plain? = null
+        c = self
+        self.up()
+        if a != null and b != null and c != null {
+            println("optional {a.show()} {b.show()} {c.show()}")
+        }
+    }
+    func names() {
+        self.up()
+        val a = self
+        var b = self
+        var c = Plain(0)
+        c = self
+        self.up()
+        println("names {a.show()} {b.show()} {c.show()}")
+    }
+    func copied() {
+        self.up()
+        val a = self.copy()
+        val xs = [self.copy()]
+        self.up()
+        println("copied {a.show()} {xs[0].show()}")
+    }
+    func map() {
+        self.up()
+        var m = Map[Int, Plain]()
+        m.put(1, self)
+        m.put(2, self)
+        self.up()
+        println("map {m.get(1).show()} {m.get(2).show()}")
+    }
+    func channel() {
+        self.up()
+        val c = Channel[Plain](2)
+        c.send(self)
+        self.up()
+        println("channel {c.recv().show()}")
+    }
+    func lock() {
+        self.up()
+        val m = Mutex(self)
+        self.up()
+        val g = m.lock()
+        println("lock {g.get().show()}")
+    }
+    func boxed() {
+        self.up()
+        val h = heap CellPlain(self)
+        val s = shared CellPlain(self)
+        self.up()
+        println("boxed {h.p.show()} {s.p.show()}")
+        free h
+    }
+    func bounded() {
+        self.up()
+        var xs: [Plain; <=4] = []
+        xs.push(self)
+        val ys: [Plain; 2] = [self, self]
+        self.up()
+        println("bounded {xs[0].show()} {ys[1].show()}")
+    }
+    func result() -> Plain {
+        self.up()
+        return self
+    }
+    func maybe() -> Plain? {
+        self.up()
+        return self
+    }
+    func pair() -> (Plain, Int) {
+        self.up()
+        return (self, 7)
+    }
+    func ok() -> Result[Plain, Int] {
+        self.up()
+        return Result.Ok(self)
+    }
+    func lambda() -> Int {
+        self.up()
+        val f = func(p: Plain) -> [Plain] { return [p] }
+        val got = f(self)
+        self.up()
+        println("lambda {got[0].show()}")
+        return got.len()
+    }
+    func assigned(var into: HoldPlain) {
+        self.up()
+        into.p = self
+        into.o = self
+        into.xs = [self]
+        self.up()
+    }
+}
+object PairPlain { val p: Plain }
+object CellPlain { val p: Plain }
+object HoldPlain {
+    var p: Plain
+    var o: Plain?
+    var xs: [Plain]
+    init(p: Plain) {
+        self.p = p
+        self.o = null
+        self.xs = []
+    }
+}
+enum HasPlain {
+    Nil,
+    Has(Plain)
+}
+func run_plain() {
+    var w = Plain(3)
+    w.tuple()
+    w.whole_tuple()
+    w.field()
+    w.list()
+    w.push()
+    w.payload()
+    w.optional()
+    w.names()
+    w.copied()
+    w.map()
+    w.channel()
+    w.lock()
+    w.boxed()
+    w.bounded()
+    val r = w.result()
+    val m = w.maybe()
+    val (a, b) = w.pair()
+    val k = w.ok().expect("no value")
+    println("results {r.show()} {a.show()} {b} {k.show()} {w.lambda()}")
+    if m != null { println("maybe {m.show()}") }
+    var h = HoldPlain(w)
+    w.assigned(h)
+    println("assigned {h.p.show()} {h.xs[0].show()}")
+    if h.o != null { println("assigned {h.o.show()}") }
+    w.up()
+    var v = [w]
+    byvar_plain(v[0], w)
+    println("{w.n}")
+}
+func byvar_plain(var a: Plain, var b: Plain) {
+    val xs = [a, b]
+    val o: Plain? = a
+    a.up()
+    b.up()
+    println("byvar {xs[0].show()} {xs[1].show()}")
+    if o != null { println("byvar {o.show()}") }
+}
+object Text {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = "a text too long to lie inside the string itself {n}"
+    }
+    readonly func show() -> String { return "{self.n} {self.s}" }
+    func up() { self.n = self.n + 1 }
+    func tuple() {
+        self.up()
+        val (a, b) = (self, 5)
+        self.up()
+        println("tuple {a.show()} {b}")
+    }
+    func whole_tuple() {
+        self.up()
+        val t = (self, 5)
+        self.up()
+        val (a, b) = t
+        println("whole tuple {a.show()} {b}")
+    }
+    func field() {
+        self.up()
+        val p = PairText(self)
+        self.up()
+        println("field {p.p.show()}")
+    }
+    func list() {
+        self.up()
+        val xs = [self, self]
+        self.up()
+        println("list {xs[0].show()} {xs[1].show()}")
+    }
+    func push() {
+        self.up()
+        var xs: [Text] = []
+        xs.push(self)
+        self.up()
+        xs.push(self)
+        xs.insert(0, self)
+        self.up()
+        println("push {xs[0].show()} {xs[1].show()} {xs[2].show()}")
+        xs[1] = self
+        self.up()
+        println("element {xs[1].show()}")
+    }
+    func payload() {
+        self.up()
+        val e = HasText.Has(self)
+        self.up()
+        match e {
+            HasText.Has(p) -> println("payload {p.show()}")
+            HasText.Nil -> println("nil")
+        }
+    }
+    func optional() {
+        self.up()
+        val a: Text? = self
+        var b: Text? = self
+        var c: Text? = null
+        c = self
+        self.up()
+        if a != null and b != null and c != null {
+            println("optional {a.show()} {b.show()} {c.show()}")
+        }
+    }
+    func names() {
+        self.up()
+        val a = self
+        var b = self
+        var c = Text(0)
+        c = self
+        self.up()
+        println("names {a.show()} {b.show()} {c.show()}")
+    }
+    func copied() {
+        self.up()
+        val a = self.copy()
+        val xs = [self.copy()]
+        self.up()
+        println("copied {a.show()} {xs[0].show()}")
+    }
+    func map() {
+        self.up()
+        var m = Map[Int, Text]()
+        m.put(1, self)
+        m.put(2, self)
+        self.up()
+        println("map {m.get(1).show()} {m.get(2).show()}")
+    }
+    func channel() {
+        self.up()
+        val c = Channel[Text](2)
+        c.send(self)
+        self.up()
+        println("channel {c.recv().show()}")
+    }
+    func lock() {
+        self.up()
+        val m = Mutex(self)
+        self.up()
+        val g = m.lock()
+        println("lock {g.get().show()}")
+    }
+    func boxed() {
+        self.up()
+        val h = heap CellText(self)
+        val s = shared CellText(self)
+        self.up()
+        println("boxed {h.p.show()} {s.p.show()}")
+        free h
+    }
+    func bounded() {
+        self.up()
+        var xs: [Text; <=4] = []
+        xs.push(self)
+        val ys: [Text; 2] = [self, self]
+        self.up()
+        println("bounded {xs[0].show()} {ys[1].show()}")
+    }
+    func result() -> Text {
+        self.up()
+        return self
+    }
+    func maybe() -> Text? {
+        self.up()
+        return self
+    }
+    func pair() -> (Text, Int) {
+        self.up()
+        return (self, 7)
+    }
+    func ok() -> Result[Text, Int] {
+        self.up()
+        return Result.Ok(self)
+    }
+    func lambda() -> Int {
+        self.up()
+        val f = func(p: Text) -> [Text] { return [p] }
+        val got = f(self)
+        self.up()
+        println("lambda {got[0].show()}")
+        return got.len()
+    }
+    func assigned(var into: HoldText) {
+        self.up()
+        into.p = self
+        into.o = self
+        into.xs = [self]
+        self.up()
+    }
+}
+object PairText { val p: Text }
+object CellText { val p: Text }
+object HoldText {
+    var p: Text
+    var o: Text?
+    var xs: [Text]
+    init(p: Text) {
+        self.p = p
+        self.o = null
+        self.xs = []
+    }
+}
+enum HasText {
+    Nil,
+    Has(Text)
+}
+func run_text() {
+    var w = Text(3)
+    w.tuple()
+    w.whole_tuple()
+    w.field()
+    w.list()
+    w.push()
+    w.payload()
+    w.optional()
+    w.names()
+    w.copied()
+    w.map()
+    w.channel()
+    w.lock()
+    w.boxed()
+    w.bounded()
+    val r = w.result()
+    val m = w.maybe()
+    val (a, b) = w.pair()
+    val k = w.ok().expect("no value")
+    println("results {r.show()} {a.show()} {b} {k.show()} {w.lambda()}")
+    if m != null { println("maybe {m.show()}") }
+    var h = HoldText(w)
+    w.assigned(h)
+    println("assigned {h.p.show()} {h.xs[0].show()}")
+    if h.o != null { println("assigned {h.o.show()}") }
+    w.up()
+    var v = [w]
+    byvar_text(v[0], w)
+    println("{w.n}")
+}
+func byvar_text(var a: Text, var b: Text) {
+    val xs = [a, b]
+    val o: Text? = a
+    a.up()
+    b.up()
+    println("byvar {xs[0].show()} {xs[1].show()}")
+    if o != null { println("byvar {o.show()}") }
+}
+interface Sink { readonly func put(p: Given, k: Int) -> Int }
+object A impl Sink {
+    val z: Int
+    readonly func put(p: Given, k: Int) -> Int { return p.n * 1000 + k }
+}
+object B impl Sink {
+    val z: Int
+    readonly func put(p: Given, k: Int) -> Int { return 0 }
+}
+interface Shown { readonly func show() -> String }
+func free_put(p: Given, k: Int) -> Int { return p.n * 1000 + k }
+func shown(s: Shown) -> String { return s.show() }
+object Given impl Shown {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func show() -> String { return "{self.n}" }
+    func up() -> Int {
+        self.n = self.n + 1
+        return self.n
+    }
+    readonly func put(p: Given, k: Int) -> Int { return p.n * 1000 + k }
+    func run(s: Sink, f: func(Given, Int) -> Int) {
+        println("function {free_put(self, self.up())} {free_put(self, 0)}")
+        println("method {self.put(self, self.up())}")
+        println("value {f(self, 0)} {f(self, self.up())}")
+        println("interface {shown(self)}")
+        val g: Shown = self
+        val b = self.up()
+        println("interface {g.show()} {b}")
+    }
+}
+func run_given() {
+    var w = Given(3)
+    var s: Sink = A(1)
+    if w.n == 9 { s = B(1) }
+    w.run(s, func(p: Given, k: Int) -> Int { return p.n * 1000 + k })
+    println("local {free_put(w, w.up())}")
+}
+func main() {
+    run_plain()
+    run_text()
+    run_given()
+}

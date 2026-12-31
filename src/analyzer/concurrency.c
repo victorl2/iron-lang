@@ -2284,7 +2284,10 @@ static bool turn_elements_inline(const Iron_Type *t) {
 }
 
 static const Iron_Type *turn_expr_type(const Iron_Node *n) {
-    return n ? ((const Iron_ExprNode *)n)->resolved_type : NULL;
+    /* `val t = spawn("w") { ... }`: a spawn is a statement, with its name
+     * where an expression has its type. The declaration has the type. */
+    if (!n || n->kind == IRON_NODE_SPAWN) return NULL;
+    return ((const Iron_ExprNode *)n)->resolved_type;
 }
 
 /* A value whose bytes are all of it: a number, a Bool, and an object, a
