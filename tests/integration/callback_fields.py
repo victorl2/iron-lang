@@ -205,7 +205,8 @@ if __name__ == "__main__":
     compiler = str(Path(sys.argv[2]).resolve())
     with tempfile.TemporaryDirectory() as tmp:
         check_package(iron, Path(tmp))
-    for mode in ("off", "on", "strict"):
+    # `iron build` of a library is not there on Windows yet (#3736).
+    for mode in ("off", "on", "strict") if sys.platform != "win32" else ():
         with tempfile.TemporaryDirectory() as tmp:
             check_library(iron, compiler, Path(tmp), mode)
     with tempfile.TemporaryDirectory() as tmp:

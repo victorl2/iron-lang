@@ -35,7 +35,7 @@ apply to; the rest were checked by signature.
 | `concurrency` | 11 | 9 | 0 | #969, 2026-12-06; #3348, 2026-12-28 | two `extern` functions open and close the worker pool, called by the vouched `Pool.init` and `Pool.drop`; the pool's threads run only what is submitted to them. Nine serve `TaskGroup` and `Tasks`, whose methods are vouched: they keep pointers of the runtime and the tickets of tasks, and no Iron value |
 | `box` | 6 | 3 | 2 | #969, 2026-12-06 | `new`, `unwrap`. `free` ends the box: B2 knows it by name (`E0375`) |
 | `ptr` | 1 | 1 | 1 | #969, 2026-12-06 | `of` |
-| `net` | 18 | 17 | 0 | #969, 2026-12-06 | sockets are file descriptors held by value; a closed one fails with an error. `lookup_host` uses a worker of the runtime's own pool and waits for it |
+| `net` | 36 | 19 | 0 | #969, 2026-12-06, #1854 | both `_port` methods read a bound address and keep nothing. sockets are file descriptors held by value; a closed one fails with an error. `lookup_host` uses a worker of the runtime's own pool and waits for it |
 | `http` | 54 | 42 | 0 | #969, 2026-12-06 | servers, connections and clients are descriptors or `Int` handles; requests and responses are new values. The poller is an `Int` handle |
 | `websocket` | 19 | 19 | 0 | #969, 2026-12-06 | as `http` |
 | `crypto` | 28 | 12 | 0 | #969, 2026-12-06; #1886 | 27 stubs and `Crypto.init`. The results are new values. A hasher is an `Int` handle |
