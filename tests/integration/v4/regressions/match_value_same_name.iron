@@ -1,0 +1,48 @@
+-- The binding of a pattern may have the name of the `val` its match gives
+-- the value of (#2089): the `val` is not in scope in its own initializer. A
+-- list was E0328 there, where a number and a string were accepted.
+object Row {
+    val cells: [Int]
+}
+func parts(text: String) -> Result[[String], String] {
+    if text.len() == 0 { return Result.Err("empty") }
+    return Result.Ok(text.split(","))
+}
+func count(text: String) -> Result[Int, String] {
+    val fields = match parts(text) {
+        Result.Ok(fields) -> fields.copy()
+        Result.Err(why) -> return Result.Err(why)
+    }
+    return Result.Ok(fields.len())
+}
+func grown(text: String) -> Int {
+    var fields = match parts(text) {
+        Result.Ok(fields) -> fields.copy()
+        Result.Err(_) -> [""]
+    }
+    fields.push("more")
+    return fields.len()
+}
+func row(r: Result[Row, String]) -> Int {
+    val r2 = match r {
+        Result.Ok(r2) -> r2.copy()
+        Result.Err(_) -> Row([])
+    }
+    return r2.cells.len()
+}
+func table(r: Result[Map[String, Int], String]) -> Int {
+    val m = match r {
+        Result.Ok(m) -> m.copy()
+        Result.Err(_) -> return -1
+    }
+    return m.len()
+}
+
+func main() {
+    println("{count("a,b").value_or(-1)} {count("").value_or(-1)}")
+    println("{grown("a,b")} {grown("")}")
+    println("{row(Result.Ok(Row([1, 2, 3])))}")
+    var m: Map[String, Int] = Map()
+    m.put("a", 1)
+    println("{table(Result.Ok(m.take()))} {table(Result.Err("no"))}")
+}
