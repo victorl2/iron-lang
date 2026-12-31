@@ -258,6 +258,8 @@ typedef struct Iron_BorrowGlobal {
     /* In `tensor_globals`: as of a parameter. */
     uint32_t         behind;
     uint64_t         behind_hands, run_hands, run_hands_locked, caught_hands, caught_hands_locked, beside, graph_hands;
+    /* slots of tensors that a function value sent on it, or put in its lock, changes or uses */
+    uint64_t         gets_run, gets_caught;
     /* And the slots of the parameters whose tensors are put in its lock, or
      * sent on it. */
     uint64_t         gets;

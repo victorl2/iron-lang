@@ -671,6 +671,8 @@ static void read_left(Iron_Tensors *t, const Iron_Node *n, const Call *c) {
             if (from == to) continue;
             const Iron_Node *into = root_decl(c->args[to].expr);
             if (p && is_channels(type_of(c->args[to].expr))) {
+                const Iron_Type *ft = type_of(c->args[from].expr);
+                if (ft && ft->kind == IRON_TYPE_FUNC && (p->behind_hands & slot_bit(c->args[to].slot))) continue; /* (itself) */
                 /* A function value over it was sent. */
                 const uint64_t bit = slot_bit(c->args[to].slot);
                 const Iron_Node *channel = channel_of(c->args[to].expr), *x = c->args[from].expr;
@@ -694,11 +696,16 @@ static void read_left(Iron_Tensors *t, const Iron_Node *n, const Call *c) {
     }
     for (int g = 0; g < c->s->tensor_global_count; g++) {
         const Iron_BorrowGlobal *to = &c->s->tensor_globals[g];
-        for (ptrdiff_t i = 0; to->decl && to->gets && i < count; i++) {
-            if (!(to->gets & slot_bit(c->args[i].slot))) continue;
-            if (is_sync(iron_borrow_type_of_global(to->decl, to->name), "Channel"))
-                arrput(t->sends, ((Send){ to->decl, c->args[i].expr, n, NULL, GIVEN_ITSELF }));
-            else give_as(t, to->decl, c->args[i].expr, to->name, true, true);
+        const bool channel = to->decl && is_sync(iron_borrow_type_of_global(to->decl, to->name), "Channel");
+        for (int form = 0; to->decl && form < 3; form++) {
+            const uint64_t slots = form == 0 ? to->gets : form == 1 ? to->gets_run : to->gets_caught;
+            const int how = form == 0 ? GIVEN_ITSELF : form == 1 ? GIVEN_RUN : GIVEN_CAUGHT;
+            for (ptrdiff_t i = 0; slots && i < count; i++) {
+                if (!(slots & slot_bit(c->args[i].slot))) continue;
+                if (channel) arrput(t->sends, ((Send){ to->decl, c->args[i].expr, n, NULL, how }));
+                else if (form) give_how(t, to->decl, c->args[i].expr, true, how);
+                else give_as(t, to->decl, c->args[i].expr, to->name, true, true);
+            }
         }
     }
 }
@@ -2219,11 +2226,34 @@ void iron_tensors_given(Iron_Tensors *t, const Iron_Node *n, bool write, Iron_Te
     arrfree(c.args);
 }
 
-void iron_tensors_left(Iron_Tensors *t, const Iron_Node *n, int what, Iron_TensorUse **uses) {
+bool iron_tensors_behind_param(const Iron_TensorUse *u, bool *locked) {
+    const From *from = u->from;
+    bool any = false;
+    *locked = true;
+    for (ptrdiff_t i = 0; i < arrlen(from); i++) {
+        const Lock *lock = &from[i].way.lock;
+        if (lock->root ? lock->root->kind != IRON_NODE_PARAM && lock->root->kind != IRON_NODE_METHOD_DECL
+                       : !(from[i].node && from[i].node->kind == IRON_NODE_PARAM &&
+                           (from[i].kind == FROM_CHANNEL || (from[i].kind == FROM_PARAM && from[i].way.loose))))
+            continue;
+        any = true;
+        if (!lock->root || (lock->read && u->write)) *locked = false;
+    }
+    return any;
+}
+
+void iron_tensors_left(Iron_Tensors *t, const Iron_Node *n, int what, bool write, Iron_TensorUse **uses) {
     if (!is_call(n)) return;
     Call c;
     call_of(t, n, &c);
     used_nothing(t);
+    if (what == IRON_TENSORS_LOCKED || what == IRON_TENSORS_UNLOCKED) {
+        const uint32_t does = what == IRON_TENSORS_LOCKED ? IRON_BORROW_BEHIND_LOCKED_READS : IRON_BORROW_BEHIND_READS;
+        for (ptrdiff_t i = 0; i < arrlen(c.args); i++)
+            if (hides(type_of(c.args[i].expr))) behind_uses(t, n, c.args[i].expr, write ? does << 1 : does, uses);
+        arrfree(c.args);
+        return;
+    }
     for (ptrdiff_t i = 0; what != IRON_TENSORS_GLOBALS && i < arrlen(c.args); i++) {
         const uint32_t bit = what == IRON_TENSORS_RUN ? IRON_BORROW_TENSOR_RUNS | IRON_BORROW_TENSOR_RUNS_LOCKED
                                                       : IRON_BORROW_TENSOR_ADDS | IRON_BORROW_TENSOR_ADDS_LOCKED;
@@ -3241,6 +3271,23 @@ static void tell_stores(Found *f, const Param *q) {
     }
 }
 
+/* The function value `s` that it puts there: over what of its parameters? */
+static void tell_gets_run(Found *f, const Iron_Node *global, const Send *s) {
+    if (!may_hide(type_of(s->value))) return;
+    Iron_TensorUse *uses = sent_uses(f->t, s);
+    for (ptrdiff_t i = 0; i < arrlen(uses); i++) {
+        const From *from = uses[i].from;
+        for (ptrdiff_t k = 0; k < arrlen(from); k++) {
+            const int at = from[k].way.lock.root ? -1 : slot_from(f->params, &from[k]);
+            if (at < 0 || f->params[at].hides || is_function(&from[k])) continue;
+            Iron_BorrowGlobal g = { 0 };
+            *(uses[i].write ? &g.gets_run : &g.gets_caught) = slot_bit(f->params[at].slot);
+            tell_global(f, global, NULL, g);
+        }
+    }
+    iron_tensors_uses_free(uses);
+}
+
 /* What it puts in the lock of a global, or sends on its channel. */
 static void tell_gets(Found *f, const Iron_Node *global, const From *from) {
     for (ptrdiff_t k = 0; k < arrlen(from); k++) {
@@ -3275,15 +3322,23 @@ bool iron_tensors_infer(Iron_Tensors *t, Iron_BorrowSummary *own, Iron_Arena *ar
             From *from = origins_of(t, g.expr);
             tell_gets(&f, d, from);
             arrfree(from);
+            tell_gets_run(&f, d, &(Send){ .value = g.expr, .at = g.expr, .how = GIVEN_ITSELF });
         }
     }
     read_sends(t);
     for (ptrdiff_t i = 0; i < arrlen(t->sends); i++) {
         const Iron_Node *channel = t->sends[i].channel;
-        if (channel && is_global(channel)) tell_gets(&f, channel, t->sends[i].from);
+        if (channel && is_global(channel)) {
+            if (t->sends[i].how == GIVEN_ITSELF) tell_gets(&f, channel, t->sends[i].from);
+            tell_gets_run(&f, channel, &t->sends[i]);
+        }
         From to = { .kind = FROM_CHANNEL, .node = channel };
         const int q = channel ? slot_from(f.params, &to) : -1;
-        for (ptrdiff_t k = 0; q >= 0 && k < arrlen(t->sends[i].from); k++) {
+        if (q >= 0 && t->sends[i].how == GIVEN_ITSELF && may_hide(type_of(t->sends[i].value))) {
+            uint32_t gains = 0;
+            tell_values(&f, t->sends[i].value, slot_bit(f.params[q].slot), &gains);
+        }
+        for (ptrdiff_t k = 0; q >= 0 && t->sends[i].how == GIVEN_ITSELF && k < arrlen(t->sends[i].from); k++) {
             const int at = slot_from(f.params, &t->sends[i].from[k]);
             if (at >= 0 && at != q)
                 f.changed |= grown64(&own->params[f.params[at].slot].behind_hands, slot_bit(f.params[q].slot));

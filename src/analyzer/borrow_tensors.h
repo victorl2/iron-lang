@@ -36,8 +36,12 @@ void iron_tensors_given(Iron_Tensors *t, const Iron_Node *n, bool write, Iron_Te
 
 /* The same of tasks that do more than read and write what the call is given:
  * they run what is in it, compute gradients, or use what globals hide. */
-enum { IRON_TENSORS_RUN, IRON_TENSORS_GRADIENT, IRON_TENSORS_GLOBALS };
-void iron_tensors_left(Iron_Tensors *t, const Iron_Node *n, int what, Iron_TensorUse **uses);
+enum { IRON_TENSORS_RUN, IRON_TENSORS_GRADIENT, IRON_TENSORS_GLOBALS, IRON_TENSORS_LOCKED, IRON_TENSORS_UNLOCKED };
+void iron_tensors_left(Iron_Tensors *t, const Iron_Node *n, int what, bool write, Iron_TensorUse **uses);
+
+/* Does the task reach it behind a lock (`*locked`: only under it) or on a
+ * channel that the function was given? */
+bool iron_tensors_behind_param(const Iron_TensorUse *u, bool *locked);
 
 /* May the two be of one storage, one of them a write? `a`
  * and `b` are uses of two tasks that `start`, a node of a loop, started: what

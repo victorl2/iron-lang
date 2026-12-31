@@ -5174,6 +5174,8 @@ static const struct { const char *name; int what; } TENSOR_MORE[] = {
     { "MlTensorOwner.run", IRON_TENSORS_RUN },
     { "MlTensorOwner.gradient", IRON_TENSORS_GRADIENT },
     { "MlTensorOwner.global", IRON_TENSORS_GLOBALS },
+    { "MlTensorOwner.locked", IRON_TENSORS_LOCKED },
+    { "MlTensorOwner.unlocked", IRON_TENSORS_UNLOCKED },
     { NULL, 0 },
 };
 
@@ -5197,13 +5199,33 @@ static Iron_Node *task_body(Iron_Node *task) {
          : task->kind == IRON_NODE_FOR ? ((Iron_ForStmt *)task)->body : NULL;
 }
 
+/* `backward`, a write, or a read: the label of the place. */
+static const char *tensor_label(const Iron_TensorUse *u, const char *by, char *out, size_t size) {
+    if (u->adds) snprintf(out, size, "`backward`%s runs here", by[0] ? strstr(by, "other") ? " of the other" : " of the task" : "");
+    else snprintf(out, size, "%s%s here", u->write ? "changed" : "read", by);
+    return out;
+}
+
 static void tensor_report(Ctx *c, const Iron_Node *task, const char *who, const Iron_TensorUse *u,
                           const Iron_TensorUse *other, const Iron_Node *again) {
     const Iron_Node *key = again ? task : other->at;
     if (!report_once(c, key)) return;
-    char msg[640], what[160] = "a tensor";
+    char msg[640], what[160] = "a tensor", label[64], more[64];
     if (u->name) snprintf(what, sizeof(what), "a tensor of `%s`", u->name);
-    if (again)
+    if (u->adds || other->adds) {
+        const Iron_TensorUse *plain = u->adds ? other : u;
+        const char *of = u->adds ? u->name : other->name;
+        char loss[120] = "a tensor";
+        if (of) snprintf(loss, sizeof(loss), "`%s`", of);
+        if (u->adds)
+            snprintf(msg, sizeof(msg), "%s runs `backward` of %s, which adds to the gradients of all that it was computed from, "
+                     "and one of those tensors, or its gradient, may be %s %s", who, loss, plain->write ? "changed" : "read",
+                     again ? "by another one that runs at the same time" : "here while it runs");
+        else
+            snprintf(msg, sizeof(msg), "%s %s %s, or its gradient, and `backward` of %s, which adds to the gradients of all "
+                     "that it was computed from, may run %s", who, plain->write ? "changes" : "reads", what, loss,
+                     again ? "in another one at the same time" : "here at the same time");
+    } else if (again)
         snprintf(msg, sizeof(msg), "%s %s %s, and another one that runs at the same time may %s the same tensor", who,
                  u->write ? "changes" : "reads", what, u->write && !other->write ? "read" : "change");
     else
@@ -5211,11 +5233,10 @@ static void tensor_report(Ctx *c, const Iron_Node *task, const char *who, const 
                  what, other->write ? "changed" : "read");
     iron_borrow_violation_labeled(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, again ? u->at->span : other->at->span, msg,
-        again ? (u->write ? "changed here" : "read here") : other->write ? "changed here" : "read here",
+        tensor_label(again ? u : other, "", label, sizeof(label)),
         again ? other->at->span : u->at->span,
         again && other->at == u->at ? NULL : other == u ? NULL
-            : again ? (other->write ? "changed by the other here" : "read by the other here")
-                    : u->write ? "changed by the task here" : "read by the task here",
+            : tensor_label(again ? other : u, again ? " by the other" : " by the task", more, sizeof(more)),
         "nothing orders the two: `await` the task first, give it a tensor of its own (`clone()`), or keep the "
         "tensor in a `Mutex`");
 }
@@ -5609,7 +5630,7 @@ static Iron_TensorUse *left_tensors(Ctx *c, const Iron_Node *n, const Iron_TaskF
     bool writes = f->kind != IRON_TASK_READS && f->kind != IRON_TASK_RESULT_READS;
     for (int i = 0; TENSOR_MORE[i].name; i++)
         if (strcmp(f->name, TENSOR_MORE[i].name) == 0) {
-            iron_tensors_left(c->tensors, n, TENSOR_MORE[i].what, &uses);
+            iron_tensors_left(c->tensors, n, TENSOR_MORE[i].what, writes, &uses);
             return uses;
         }
     if (strcmp(f->name, TENSOR_RESULT_FACT) == 0) iron_tensors_result(n, writes, &uses);
@@ -5739,6 +5760,8 @@ static void tensor_facts(Objects *o, const Iron_Node *start, const Iron_TensorUs
         if (outside && uses[i].runs) object_fact(o, TENSOR_MORE[0].name, &u, result, at);
         if (outside && uses[i].adds) object_fact(o, TENSOR_MORE[1].name, &u, result, at);
         if (iron_tensors_of_global(&uses[i])) object_fact(o, TENSOR_MORE[2].name, &u, result, at);
+        bool locked = false;
+        if (iron_tensors_behind_param(&uses[i], &locked)) object_fact(o, TENSOR_MORE[locked ? 3 : 4].name, &u, result, at);
     }
 }
 

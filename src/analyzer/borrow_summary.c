@@ -59,9 +59,9 @@ static const struct { const char *word; uint32_t bit; } OF_RESULT[] = {
 };
 
 /* The words for the masks of slots beside `hands`. */
-enum { ROUTES = 7, GLOBAL_ROUTES = 8 };   /* (`gets`: of a global alone) */
+enum { ROUTES = 7, GLOBAL_ROUTES = 10 };   /* (`gets`: of a global alone) */
 static const char *const ROUTE[GLOBAL_ROUTES] = { "hands-locked", "hands-run", "hands-run-locked", "hands-caught",
-                                                 "hands-caught-locked", "beside", "hands-graph", "gets" };
+                                                 "hands-caught-locked", "beside", "hands-graph", "gets", "gets-run", "gets-caught" };
 
 static uint64_t *param_route(Iron_BorrowParamSummary *p, int route) {
     return route == 0 ? &p->behind_hands : route == 1 ? &p->run_hands : route == 2 ? &p->run_hands_locked
@@ -71,7 +71,8 @@ static uint64_t *param_route(Iron_BorrowParamSummary *p, int route) {
 static uint64_t *global_route(Iron_BorrowGlobal *g, int route) {
     return route == 0 ? &g->behind_hands : route == 1 ? &g->run_hands : route == 2 ? &g->run_hands_locked
          : route == 3 ? &g->caught_hands : route == 4 ? &g->caught_hands_locked
-         : route == 5 ? &g->beside : route == 6 ? &g->graph_hands : &g->gets;
+         : route == 5 ? &g->beside : route == 6 ? &g->graph_hands : route == 7 ? &g->gets
+         : route == 8 ? &g->gets_run : &g->gets_caught;
 }
 
 static uint64_t hands_bit(int slot) {

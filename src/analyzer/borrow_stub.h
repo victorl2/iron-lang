@@ -109,8 +109,8 @@
  * `beside(a>b)` and `reads-given(a)`; of the result: `result-gains`,
  * `result-tangled` and `result-writes-given`; of a global, `tensors(g: ..)`
  * with the same words; and the task fact names `MlTensorOwner.run`,
- * `MlTensorOwner.gradient` and `MlTensorOwner.global`. In a stub of an older
- * format nothing is said: the call is accepted, as it was. */
+ * `MlTensorOwner.gradient`, `.global`, `.locked` and `.unlocked`. In a stub of
+ * an older format nothing is said: the call is accepted, as it was. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
