@@ -149,7 +149,9 @@ static bool bvec_lifecycle(Iron_Type *t, Iron_Program *program, bool want_copy,
 static bool type_lifecycle_rec(Iron_Type *t, Iron_Program *program,
                                bool want_copy, bool inside, Iron_TypeSeen *seen) {
     IRON_TYPE_WALK_START(bool, seen, type_lifecycle_rec(t, program, want_copy, inside, &start));
-    if (t && t->kind == IRON_TYPE_ARRAY && t->array.is_bounded && t->array.size >= 0)
+    /* (Until the types are lowered, an array of fixed size is not marked
+     * as a bounded one: iron_type_fixed_arrays_as_bounded.) */
+    if (t && t->kind == IRON_TYPE_ARRAY && t->array.size >= 0)
         return bvec_lifecycle(t, program, want_copy, seen);
     /* A tuple owns its elements like an object its fields (#450): it
      * needs glue when one of them does. */
@@ -171,7 +173,7 @@ static bool type_lifecycle_rec(Iron_Type *t, Iron_Program *program,
         if (in->kind == IRON_TYPE_FUNC || type_is_owned_list(in) || type_is_counted_lock(in)) return true;
         if (in->kind == IRON_TYPE_OBJECT || in->kind == IRON_TYPE_INTERFACE ||
             in->kind == IRON_TYPE_ENUM || in->kind == IRON_TYPE_TUPLE ||
-            (in->kind == IRON_TYPE_ARRAY && in->array.is_bounded))
+            (in->kind == IRON_TYPE_ARRAY && in->array.size >= 0))
             return type_lifecycle_rec(in, program, want_copy, true, seen);
         return false;
     }
@@ -255,7 +257,7 @@ static bool type_lifecycle_rec(Iron_Type *t, Iron_Program *program,
         if ((ft->kind == IRON_TYPE_OBJECT || ft->kind == IRON_TYPE_INTERFACE ||
              ft->kind == IRON_TYPE_NULLABLE || ft->kind == IRON_TYPE_ENUM ||
              ft->kind == IRON_TYPE_TUPLE ||
-             (ft->kind == IRON_TYPE_ARRAY && ft->array.is_bounded)) &&
+             (ft->kind == IRON_TYPE_ARRAY && ft->array.size >= 0)) &&
             type_lifecycle_rec(ft, program, want_copy, true, seen))
             return true;
     }
@@ -288,6 +290,10 @@ static bool type_is_closure(const Iron_Type *t) {
 static bool type_needs_drop(Iron_Type *t, Iron_Program *program) {
     return type_is_owned_list(t) || type_is_counted_string(t) || type_is_closure(t) ||
            type_lifecycle_rec(t, program, false, false, NULL);
+}
+
+bool iron_hir_to_lir_type_owns(const Iron_Type *t, const Iron_Program *program) {
+    return type_is_rc_like((Iron_Type *)t) || type_needs_drop((Iron_Type *)t, (Iron_Program *)program);
 }
 
 static bool type_needs_copy_fixup(Iron_Type *t, Iron_Program *program) {

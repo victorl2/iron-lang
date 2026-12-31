@@ -357,9 +357,8 @@ MORE = {
     "s arg": "var m: Set[Ky] = Set()\nm.add(Ky(n + 1))\nval z = slen(m)",
 }
 
-# A field of an element of a list in a value with no name, and an arm that
-# binds an interface value which is no name, are not followed.
-LEFT = ("wr field list a", "iface elem match", "iface match temp")
+# An arm that binds an interface value which is no name is not followed.
+LEFT = ("iface elem match", "iface match temp")
 
 BLOCK = """copy {
         self.g += 1

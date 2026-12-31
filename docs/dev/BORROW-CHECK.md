@@ -3995,9 +3995,16 @@ copied, and when:
   `for (k, v) in m`, the parts of a named tuple, what a lock gives with `get()`,
   and a `val` that a lambda or a task captures. When a block changed that copy,
   the lambda has it under the name (`captured_own`);
-- the payload that `try` takes out of a result with a name, a field behind a
-  handle that has none, and an element of a list that has none. A field of an
-  object with no name, and the payload of a result with none, are moved out.
+- the payload that `try` takes out of a result with a name (that of one with
+  none is moved out), and a part behind a handle that has no name;
+- a part of another value with no name, when that value owns something: a
+  String, a list, a handle, a function, a `drop` block (`copied_out`, #4126).
+  `Named(Cp(3), "b").c` runs the block of `Cp` and `Plain(Cp(3)).c` moves the
+  part. Lowering asks the same function (`iron_hir_to_lir_type_owns`). However
+  deep the part lies, only the part is copied; but an element of a list with no
+  name (`[Named(Cp(3), "b")][0].c`) is copied out whole first, and is then the
+  value that the rest is read out of. `turn_part_copy_matrix.py` counts what
+  each kind of value does in each use, and what lies beside the part.
 
 An argument, the receiver of a method, the variable of a loop over a list and
 what is moved are not copied (`lent_copy`): the turn goes on with them. A list
@@ -4017,9 +4024,8 @@ turn puts into a table that others have too is not followed at such a key.
 
 A compound assignment ends what its index was read out of with the block: the
 turn is left there. It is left too at a `match` with a `copy` block on an
-interface value that is no name, at a field of an element of a list in a value
-with no name (`LEFT` in `turn_copy_order_matrix.py`), and, where a `drop` block
-can be seen, at a `try`, after an argument that was read out of an unnamed
+interface value that is no name (`LEFT` in `turn_copy_order_matrix.py`), and,
+where a `drop` block can be seen, at a `try`, after an argument that was read out of an unnamed
 value, at an unnamed list that is lent to a view (#2705), at a `nocopy` element
 read out of one (#2543), and at a lambda with two captured values that have a
 block.
