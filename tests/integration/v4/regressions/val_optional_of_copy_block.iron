@@ -1,0 +1,104 @@
+// An immutable `T?` bound to a value read out of a place, where T has a `copy`
+// block: the copy is made as a T, and wrapped then. Each line is one place (#3880).
+object In {
+    var k: Int
+    init(k: Int) { self.k = k }
+    copy { self.k += 1 }
+    readonly func get_in() -> In { return self }
+}
+object Out {
+    val a: In
+    val o: In?
+    init(a: In) {
+        self.a = a
+        self.o = a
+    }
+    readonly func own() -> Int {
+        val p: In? = self.a
+        if p != null { return p.k }
+        return 0
+    }
+}
+enum E {
+    Nil,
+    Has(In) 
+}
+func par(c: In) {
+    val p: In? = c
+    if p != null { println("par {p.k} {c.k}") }
+}
+func vpar(var c: In) {
+    val p: In? = c
+    c.k = 50
+    if p != null { println("vpar {p.k} {c.k}") }
+}
+func back(c: In) -> In? {
+    val p: In? = c
+    return p
+}
+val g = In(100)
+func main() {
+    var h = In(1)
+    val o: In? = h
+    h.k = 9
+    if o != null { println("local {o.k}") }
+    if o == null { return }
+    println("after {o.k}")
+    par(h)
+    vpar(h)
+    val xs = [In(20), In(30)]
+    val e: In? = xs[1]
+    if e != null { println("element {e.k} {xs[1].k}") }
+    val w = Out(h)
+    val f: In? = w.a
+    if f != null { println("field {f.k} {w.a.k} {w.own()}") }
+    val fo: In? = w.o
+    if fo != null and w.o != null { println("optional field {fo.k} {w.o.k}") }
+    val u: In? = g
+    if u != null { println("global {u.k} {g.k}") }
+    val t = (In(5), 6)
+    val tt: (In, Int)? = t
+    if tt != null {
+        val (ta, tb) = tt
+        println("whole tuple {ta.k} {tb}")
+    }
+    val b = back(h)
+    if b != null { println("back {b.k}") }
+    val fresh: In? = In(7)
+    if fresh != null { println("fresh {fresh.k}") }
+    val cp: In? = h.copy()
+    if cp != null { println("copy {cp.k}") }
+    val n: In? = null
+    println("{n == null}")
+    val sh = shared In(60)
+    val r: In? = sh.get_in()
+    if r != null { println("behind {r.k}") }
+    var m = Map[Int, In]()
+    m.put(1, h)
+    val got: In? = m.get(1)
+    if got != null { println("map {got.k}") }
+    val ev: E? = E.Has(h)
+    if ev != null {
+        val ec: E? = ev
+        if ec != null {
+            match ec {
+                E.Has(i) -> println("enum {i.k}")
+                E.Nil -> println("nil")
+            }
+        }
+    }
+    val hp = heap In(70)
+    val hv: In? = hp
+    if hv != null { println("heap {hv.k}") }
+    free hp
+    for x in xs {
+        val lx: In? = x
+        if lx != null { println("loop {lx.k}") }
+    }
+    val fv = func() -> Int {
+        val ip: In? = h
+        if ip != null { return ip.k }
+        return 0
+    }
+    println("lambda {fv()}")
+}

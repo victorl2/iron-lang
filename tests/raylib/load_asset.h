@@ -68,7 +68,7 @@ static bool use_glyphs(Iron_List_Iron_GlyphInfo glyphs) {
         if (image->_data) read_bytes(image->_data, (size_t)image->width * (size_t)image->height);
     }
     bool some = glyphs.count > 0;
-    Iron_font_unload_data((struct Iron_Font){0}, glyphs);
+    Iron_font_unload_data(glyphs);
     free(glyphs.items);
     return some;
 }
@@ -125,7 +125,7 @@ static bool use_model(Iron_String name) {
             Iron_model_update_animation(model, animation, (float)f + 0.5f);
     }
     bool some = valid || animations.count > 0;
-    Iron_modelanimation_unload_all((struct Iron_ModelAnimation){0}, animations);
+    Iron_modelanimation_unload_all(animations);
     free(animations.items);
     Iron_model_unload(model);
     return some;

@@ -255,7 +255,6 @@ void iron_allocator_init(void) {
 void iron_out_write(const char *bytes, size_t n) { fwrite(bytes, 1, n, stdout); }
 void iron_err_write(const char *bytes, size_t n) { fwrite(bytes, 1, n, stderr); }
 void iron_out_flush(void)                        { fflush(stdout); }
-void iron_exit(int code)                         { exit(code); }
 void iron_abort(void)                            { fflush(stdout); fflush(stderr); abort(); }
 void iron_panic_null_box(void) {
     fflush(stdout);
@@ -2389,12 +2388,27 @@ void *iron_mem_realloc_aligned(void *p, size_t old_size, size_t new_size, size_t
  *   Windows: a console control handler runs in a thread of its own and
  *     interrupts nothing, so the handler sets an event and the sleep of
  *     the main thread waits on that event with the time as its limit
- *     (iron_os_sleep_ns). */
+ *     (iron_os_sleep_ns).
+ *
+ * A signal that arrived while the main thread was awake, and that the
+ * program has not read yet, ends its next sleep as that sleep begins
+ * (#2531): a loop that polls and then sleeps does not sleep through a
+ * signal that came between the two. One sleep at most: the sleep that a
+ * signal ended has noticed it, as OS.shutdown_signal() has. */
 /* Written by a handler in any thread and read by any thread: only through
  * the atomic builtins, which are safe in a signal handler. */
 static int os_shutdown_signo = 0;
 #define OS_SIGNO_LOAD()   __atomic_load_n(&os_shutdown_signo, __ATOMIC_SEQ_CST)
 #define OS_SIGNO_STORE(v) __atomic_store_n(&os_shutdown_signo, (v), __ATOMIC_SEQ_CST)
+/* The recorded signal was read, or has ended a sleep of the main thread. */
+static int os_signal_noticed = 0;
+static void os_notice_signal(void) {
+    if (OS_SIGNO_LOAD() != 0) __atomic_store_n(&os_signal_noticed, 1, __ATOMIC_SEQ_CST);
+}
+/* Whether a signal is recorded that nothing has noticed; it is now. */
+static bool os_take_unnoticed_signal(void) {
+    return OS_SIGNO_LOAD() != 0 && __atomic_exchange_n(&os_signal_noticed, 1, __ATOMIC_SEQ_CST) == 0;
+}
 
 #ifdef _WIN32
 static volatile LONG os_main_thread_id = 0;
@@ -2441,8 +2455,10 @@ static BOOL WINAPI os_console_handler(DWORD kind) {
 
 /* Time.sleep and Time.sleep_ns on Windows, ns > 0. A sleep of the main thread ends when the
  * console handler records a signal during it; every other sleep is whole.
- * As on POSIX, a signal that was recorded while the main thread was awake
- * cuts no later sleep: the event is cleared when the sleep begins.
+ * A signal that was recorded while the main thread was awake ends the
+ * sleep at its beginning when nothing has noticed it yet, and otherwise
+ * cuts no later sleep: the event is cleared when the sleep begins. The
+ * lock makes that exact, a signal is before the sleep or in it.
  *
  * The sleep waits on a high-resolution timer (Windows 10 1803 and later).
  * Sleep and a wait with a limit count in ticks of the system timer, 15.6 ms
@@ -2473,11 +2489,14 @@ static bool os_sleep_by_timer(void) {
 }
 void iron_os_sleep_ns(int64_t ns) {
     HANDLE ev = (HANDLE)InterlockedCompareExchangePointer(&os_wake_event, NULL, NULL);
-    if (ev && (LONG)GetCurrentThreadId() != os_main_thread_id) ev = NULL;
-    if (ev) {
+    if ((LONG)GetCurrentThreadId() != os_main_thread_id) {
+        ev = NULL;
+    } else {
         AcquireSRWLockExclusive(&os_wake_lock);
-        ResetEvent(ev);
+        bool unnoticed = os_take_unnoticed_signal();
+        if (ev) ResetEvent(ev);
         ReleaseSRWLockExclusive(&os_wake_lock);
+        if (unnoticed) return;
     }
     /* A timer of this sleep alone: nothing is kept for the thread, so a
      * thread the program did not start leaves nothing behind. */
@@ -2510,7 +2529,10 @@ void iron_os_sleep_ns(int64_t ns) {
             if (SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) {
                 DWORD woke = WaitForMultipleObjects(ev ? 2 : 1, both, FALSE, INFINITE);
                 if (woke == WAIT_OBJECT_0) continue;       /* the timer */
-                if (woke == WAIT_OBJECT_0 + 1) break;      /* a signal */
+                if (woke == WAIT_OBJECT_0 + 1) {           /* a signal */
+                    os_notice_signal();
+                    break;
+                }
             }
             /* The timer cannot be set or waited on: sleep the old way. */
             CloseHandle(timer);
@@ -2524,6 +2546,7 @@ void iron_os_sleep_ns(int64_t ns) {
             /* WAIT_OBJECT_0: a signal. WAIT_FAILED cannot happen with a
              * handle that is never closed; it must not become a loop that
              * does not sleep, so it ends the sleep too. */
+            os_notice_signal();
             break;
         }
     }
@@ -2556,15 +2579,36 @@ void iron_os_note_main_thread(void) {
     os_main_thread_known = 1;
 }
 
+static bool os_on_main_thread(void) {
+#ifdef __EMSCRIPTEN__
+    return true;
+#else
+    return !os_main_thread_known || pthread_equal(pthread_self(), os_main_thread);
+#endif
+}
+
+/* Time.sleep and Time.sleep_ns, ns > 0. The result of nanosleep is ignored
+ * but for the signal: with a positive time its only failure is EINTR. A
+ * signal that arrives between the check and the system call is not seen
+ * by this sleep: a few instructions, which only a sleep that swaps the
+ * signal mask would close. */
+void iron_os_sleep_ns(int64_t ns) {
+    bool on_main = os_on_main_thread();
+    if (on_main && os_take_unnoticed_signal()) return;
+    struct timespec ts;
+    ts.tv_sec  = (time_t)(ns / 1000000000);
+    ts.tv_nsec = (long)(ns % 1000000000);
+    if (nanosleep(&ts, NULL) != 0 && on_main) os_notice_signal();
+}
+
 /* Set by a thread that sent the signal on to the main thread, cleared by
  * the main thread's handler when that copy arrives. */
 static int os_wake_forwarded = 0;
 
 static void os_shutdown_handler(int signo) {
     int saved_errno = errno;
-    bool on_main = true;
+    bool on_main = os_on_main_thread();
 #ifndef __EMSCRIPTEN__
-    on_main = !os_main_thread_known || pthread_equal(pthread_self(), os_main_thread);
     /* The copy another thread sent on: it has done its work by running
      * here, and is not a second signal. */
     if (on_main && __atomic_exchange_n(&os_wake_forwarded, 0, __ATOMIC_SEQ_CST) != 0) {
@@ -2618,7 +2662,11 @@ void Iron_os_trap_shutdown_signals(void) {
 #endif
 
 /* The first signal, or 0 for none; os.iron turns the 0 into null. */
-int64_t Iron_os__shutdown_signal(void) { return (int64_t)OS_SIGNO_LOAD(); }
+int64_t Iron_os__shutdown_signal(void) {
+    int signo = OS_SIGNO_LOAD();
+    if (signo != 0) os_notice_signal();
+    return (int64_t)signo;
+}
 
 int64_t Iron_os_pid(void) {
 #ifdef _WIN32
