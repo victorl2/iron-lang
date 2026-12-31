@@ -790,10 +790,76 @@ no gradient is passed on as if the hook had kept it.
   error. Removing a hook that was already removed does nothing, as
   upstream.
 
+<!-- unreleased -->
+**Hooks on the graph.** Besides a tensor's gradient, a hook can watch a node
+of the graph, a leaf after its gradient is accumulated, and the end of a
+backward:
+
+| Iron | Upstream |
+| --- | --- |
+| `t.grad_fn() -> MlResult[MlNode?]`, `node.name()`, `node.next_functions()` | `grad_fn()`, `Node::name`, `Node::next_edges` |
+| `node.register_hook(hook) -> MlResult[Int]`, `node.remove_hook(id)` | `Node::add_post_hook`, `del_post_hook` |
+| `node.register_prehook(hook) -> MlResult[Int]`, `node.remove_prehook(id)` | `Node::add_pre_hook` |
+| `t.register_post_accumulate_grad_hook(hook) -> MlResult[Int]`, `t.remove_post_accumulate_grad_hook(id)` | `Tensor.register_post_accumulate_grad_hook` of PyTorch |
+| `Ml.queue_callback(callback)` | `Engine::queue_callback` |
+
+- A node's hook runs after the node, with the gradients it computed for its
+  inputs and the ones it was given:
+  `threadsafe func([Tensor?], [Tensor?]) -> MlResult[[Tensor?]?]`. A
+  pre-hook runs before it, with the ones it is given. Null in a list is an
+  undefined gradient.
+- `Ok(null)` keeps the gradients. A list replaces what the node computed
+  (or, for a pre-hook, what it is given). It has as many gradients, null
+  where they were null, each of the same sizes, element type and device;
+  any other is an `InvalidArgument` error of the backward.
+- Hooks of a node run in the order they were registered, each with what the
+  one before it returned. A backward calls the hooks a node has when it
+  gets there: one added or removed by a hook of that run counts from the
+  next.
+- A post-accumulate hook is for a leaf that requires a gradient. `t.grad()`
+  is the new total when it runs, so it can step that parameter alone or
+  free its gradient (`t.set_grad(null)`) before the backward ends. `Ml.grad`
+  accumulates nothing and does not run it.
+- `Ml.queue_callback` works inside a hook or a custom `backward` only. The
+  callback runs when every gradient of that backward is there, before
+  `backward()` returns, and its error is the backward's.
+- They run on the threads described above, and all of them are `threadsafe
+  func`s. Register a node's first hook before a backward reaches the node
+  from another thread: LibTorch reads its list of hooks without a lock.
+- `grad_fn()` is null for a leaf. It is an error for a view autograd has
+  lost track of (made with grad mode off, its base then changed in place).
+  Tasks may register hooks on the same tensor or node at the same time.
+- What a hook captured is let go when the hook is removed, with no lock of
+  the library held, so its `drop` blocks may take the program's locks.
+- A hook that captures its own node, or a tensor whose graph holds it,
+  keeps both alive until the hook is removed.
+
+This takes one step per parameter as soon as its gradient is complete:
+
+<!-- doctest-skip: building installs the ml backend (LibTorch) -->
+```iron
+val id = w.register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
+    val off = MlNoGradGuard.new()
+    val g = t.grad()
+    if g != null {
+        match t.add_tensor_with_(g, MlAddTensorOpOptions(MlScalar.float(-0.1))) {
+            MlResult.Ok(stepped) -> {}
+            MlResult.Err(e) -> return e
+        }
+    }
+    return t.set_grad(null)
+})
+```
+
+Not bound, and listed as missing in the inventory: `setup_context`-style
+functions. C++ modules have no forward hooks.
+<!-- /unreleased -->
+<!-- released:
 Not bound yet, and listed as missing in the inventory: hooks on a `grad_fn`
 node (pre- and post-hooks), post-accumulate-grad hooks,
 `Engine::queue_callback`, and `setup_context`-style functions. C++ modules
 have no forward hooks.
+-->
 
 ## Serialization
 
@@ -1743,7 +1809,7 @@ With a backend package, `test_ml_frontend_inventory_pin` also checks that the mo
 | `nn.init`, `nn.utils` | 18 | | | |
 | `serialize` | <!-- unreleased -->8<!-- /unreleased --><!-- released: 6 --> | | | |
 | `data` | 15 |  | 9 | |
-| `autograd` | 12 |  | 4 | |
+| `autograd` | <!-- unreleased -->16<!-- /unreleased --><!-- released: 12 --> |  | <!-- unreleased -->1<!-- /unreleased --><!-- released: 4 --> | |
 | `optim` | 12 |  | | |
 | `device` | 6 | | 1 | 2 unavailable (MPS, XPU) |
 | `runtime` | <!-- unreleased -->18<!-- /unreleased --><!-- released: 16 --> | | <!-- released: 1 --> | |
@@ -1762,7 +1828,7 @@ runs on a CUDA device:
 | `test_ml_frontend_gpu` | 186 | the row's program in `tests/integration/ml/frontend` and its C++ twin run on `cuda:0` and print the same lines: every module, loss, initialization and parameter utility, the optimizers and their checkpoints, autograd, hooks and custom functions, archives, the gradient scaler, a TorchScript module PyTorch saved, and the twelve element types |
 | `test_ml_gpu` | 23 | a program of the GPU pass checks it on `cuda:0` against its own expected output, not against native C++: device calls, memory counters, determinism and cuDNN switches, the CUDA generator, checkpoints across devices, TorchScript methods and values against what PyTorch printed |
 | `host` | 20 | not a device surface: datasets, samplers, loaders and their workers, thread counts, the CPU generator, the archive fixture |
-| `none` | 2 | checked on the CPU only: files `torch.save` wrote (`Ml.pickle_load`, `pickle_save`), whose CUDA programs exist and have not run |
+| `none` | 6 | checked on the CPU only: files `torch.save` wrote (`Ml.pickle_load`, `pickle_save`) and hooks on the graph, whose CUDA programs exist and have not run |
 
 Both sides of a frontend program draw initial parameters and inputs on the
 CPU from the same seed and move them, so they start from the same bits on
@@ -2243,7 +2309,9 @@ the package's `libtorch/lib` is on `LD_LIBRARY_PATH`.
   compares its forward, a training step's gradients and a frozen copy with
   `torch::jit::load` in C++, and each side loads the file the other
   saved. `pickle` writes a nested value with `Ml.pickle_save` and
-  `torch::pickle_save`, and each side reads both.<!-- /unreleased --> Every comparison is of bits, without a tolerance: both sides
+  `torch::pickle_save`, and each side reads both. `nodes` puts hooks on
+  autograd nodes and on leaves and queues callbacks, against
+  `Node::add_pre_hook`, `add_post_hook` and `Engine::queue_callback`.<!-- /unreleased --> Every comparison is of bits, without a tolerance: both sides
   run the same LibTorch kernels on one thread from the same seeds.
   For `serialize`, each side writes an archive and reads both, so a C++
   archive reads in Iron and the reverse. `nn` builds an Iron-defined model

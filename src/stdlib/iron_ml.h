@@ -144,6 +144,16 @@ Iron_MlHandleResult Iron_mlnative_register_hook(int64_t t, Iron_Closure hook);
 Iron_MlStatusResult Iron_mlnative_remove_hook(int64_t t, int64_t id);
 Iron_MlHandlesResult Iron_mlnative_function_apply(Iron_Closure forward, Iron_Closure backward,
                                                   Iron_List_int64_t inputs);
+Iron_MlHandleResult Iron_mlnative_grad_fn(int64_t t);
+void Iron_mlnative_node_release(int64_t n);
+Iron_String Iron_mlnative_node_name(int64_t n);
+Iron_MlHandlesResult Iron_mlnative_node_next_functions(int64_t n);
+Iron_MlHandleResult Iron_mlnative_node_register_hook(int64_t n, bool post, Iron_Closure hook);
+Iron_MlStatusResult Iron_mlnative_node_remove_hook(int64_t n, bool post, int64_t id);
+Iron_MlHandleResult Iron_mlnative_register_post_accumulate_grad_hook(int64_t t, Iron_Closure hook);
+Iron_MlStatusResult Iron_mlnative_remove_post_accumulate_grad_hook(int64_t t, int64_t id);
+Iron_MlStatusResult Iron_mlnative_queue_callback(Iron_Closure callback);
+Iron_MlHandlesResult Iron_mlnative_call_outputs(int64_t c);
 Iron_MlHandlesResult Iron_mlnative_call_inputs(int64_t c);
 Iron_MlStatusResult Iron_mlnative_call_set_results(int64_t c, Iron_List_int64_t items);
 Iron_MlStatusResult Iron_mlnative_call_save_for_backward(int64_t c, Iron_List_int64_t items);
