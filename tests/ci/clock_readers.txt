@@ -16,7 +16,7 @@ tests/fuzz/pf_iofs.py 2
 tests/fuzz/pf_mathlib.py 8
 tests/fuzz/pf_net.py 3
 tests/fuzz/pf_ws.py 4
-tests/fuzz/turn_unknown_fuzz.py 1
+tests/fuzz/turn_unknown_fuzz.py 4
 tests/hir/test_hir_to_lir.c 1
 tests/integration/accepted_c.py 2
 tests/integration/borrow_corpora.py 4
@@ -38,6 +38,7 @@ tests/integration/sqlite/sqlite_read.py 2
 tests/integration/time_failure/signal_awake.iron 2
 tests/integration/time_failure/sleep_signal.iron 11
 tests/integration/turn_outer_handle_matrix.py 4
+tests/integration/turn_past_clock_matrix.py 4
 tests/integration/v3-archive/smoke_test.iron 1
 tests/integration/v3-archive/test_time.iron 1
 tests/integration/v3-archive/time_additions.iron 2

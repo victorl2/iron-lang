@@ -600,8 +600,10 @@ static bool reaches_out(const Run *r, const Iron_Node *block) {
     return scan.ends;
 }
 
-/* Does a `copy` block of the type change the copy itself? */
+/* Does a `copy` block of the type change the copy itself? (A function value and
+ * its copy share what they captured.) */
 static bool changes_copy(const Run *r, const Iron_Type *t) {
+    if (bare(t) && bare(t)->kind == IRON_TYPE_FUNC) return false;
     const Iron_Node **run = r->blocks && t ? iron_borrow_operand_blocks_of(t) : NULL;
     for (ptrdiff_t i = 0; i < arrlen(run); i++) {
         if (run[i]->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)run[i])->is_copy || iron_borrow_decl_is_foreign(run[i])) continue;
@@ -4171,6 +4173,10 @@ static Val eval_method(Run *r, const Iron_Node *e) {
         if (copies) copy_made(r, e, recv, type_of(object));
         const bool moved = !copies && of->kind == IRON_NODE_FIELD_ACCESS && copies_out(r, type_of(object));   /* out of what has no name */
         Val own = moved ? lent_copy(r, recv, true) : copied(r, recv, true);
+        if (moved && own.kind == V_OBJ && changes_copy(r, type_of(object))) {   /* (it is copied when the whole owns something: #4126) */
+            arrsetlen(r->objs[own.obj].slots, 0);
+            r->objs[own.obj].lost = true;
+        }
         /* What a part was copied out of ends there. It was made last, and what
          * was lent to make it lasts as long as the whole expression. */
         if (arrlen(r->temps) > temps + 1 && by_number(object)) return stop(r);
