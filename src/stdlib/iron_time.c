@@ -73,18 +73,16 @@ int64_t Iron_time_now_ns(void) {
  * system call: the Windows shim (util/os.h) hands the time to Sleep as an
  * unsigned count, where a negative one is a sleep of weeks.
  *
- * The result of nanosleep is ignored on purpose (manual 9.6). With a
- * positive time its only failure is EINTR: a signal whose handler ran in
- * this thread ends the sleep early, and the sleep is not resumed. The
- * handler of OS.trap_shutdown_signals() always runs in the main thread
- * (iron_os.c sends the signal on to it from any other thread), so the
- * loop of the main thread that sleeps and polls OS.shutdown_signal()
- * wakes at once. On Windows a console control handler interrupts nothing:
- * the sleep is iron_os_sleep_ns (iron_os.c), which for the main thread
- * waits on the event that handler sets (#2224). */
-#ifdef _WIN32
+ * The sleep is iron_os_sleep_ns (iron_os.c), beside the trap of the
+ * shutdown signals, and it does not say that it was short (manual 9.6). On
+ * POSIX a signal whose handler ran in this thread ends the sleep early,
+ * and the sleep is not resumed. The handler of OS.trap_shutdown_signals()
+ * always runs in the main thread (iron_os.c sends the signal on to it from
+ * any other thread), so the loop of the main thread that sleeps and polls
+ * OS.shutdown_signal() wakes at once. On Windows a console control handler
+ * interrupts nothing, and the main thread waits on the event that handler
+ * sets (#2224). */
 void iron_os_sleep_ns(int64_t ns);
-#endif
 void Iron_time_sleep_ns(int64_t ns) {
     /* A task of a TaskGroup wakes when it is asked to stop (#3348): it waits
      * for that until the last two milliseconds, which it sleeps. */
@@ -104,14 +102,7 @@ void Iron_time_sleep_ns(int64_t ns) {
 #endif
     if (iron_sched_sleep_ns(ns)) return;
     if (ns <= 0) return;
-#ifdef _WIN32
     iron_os_sleep_ns(ns);
-#else
-    struct timespec ts;
-    ts.tv_sec  = (time_t)(ns / 1000000000);
-    ts.tv_nsec = (long)(ns % 1000000000);
-    (void)nanosleep(&ts, NULL);
-#endif
 }
 
 /* A count of milliseconds past what nanoseconds hold is 292 years. */
