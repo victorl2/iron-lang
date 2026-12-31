@@ -5171,9 +5171,9 @@ static bool emit_narrowed_value_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *
         /* (A descriptor that lends an object kept elsewhere cannot take
          * another implementor.) */
         const char *pl = iron_strbuf_get(&at), *v = iface_null ? ".value" : "";
-        iron_strbuf_appendf(sb, "((*%s)%s.tag & IRON_IFACE_REF ? ", pl, v);
+        iron_strbuf_appendf(sb, "((*%s)%s.tag & IRON_IFACE_REF ? iron_gen_source(", pl, v);
         emit_container_gen(sb, fn, ctx, place, depth);
-        iron_strbuf_appendf(sb, " : iron_payload_gen((const void *)&(*%s)%s, ", pl, v);
+        iron_strbuf_appendf(sb, ") : iron_payload_gen((const void *)&(*%s)%s, ", pl, v);
         emit_container_gen(sb, fn, ctx, place, depth);
         iron_strbuf_appendf(sb, "))");
     } else {
@@ -15258,20 +15258,27 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
              * pointer: a copy the callee keeps must not outlive the next
              * assignment to the binding. */
             bool narrowed = false;
+            bool iface_source = false;
             if (instr->call.self_by_addr && i == 0) {
                 if (instr->call.pin_recv) lv = emit_elem_list(ctx, fn, av, 0);
-                if (lv == IRON_LIR_VALUE_INVALID && instr->call.pass_self_gen)
+                /* (A receiver behind a handle is the object, which is not
+                 * in the element or the binding the handle is read from.) */
+                if (lv == IRON_LIR_VALUE_INVALID && instr->call.pass_self_gen &&
+                    !emit_val_is_handle(fn, av))
                     narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0) ||
-                               /* (A receiver behind a handle is the object,
-                                * which is not in the element.) */
-                               (may_keep && !emit_val_is_handle(fn, av) &&
-                                emit_elem_in_view(fn, av, 0));
+                               (may_keep && emit_elem_in_view(fn, av, 0));
             } else if (instr->call.var_scopes && instr->call.var_scopes[i] >= 0) {
                 lv = emit_elem_list(ctx, fn, av, 0);
                 narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0);
-                if (iface_refs && iface_refs[i]) narrowed = true;
                 if (lv == IRON_LIR_VALUE_INVALID && may_keep && emit_elem_in_view(fn, av, 0))
                     narrowed = true;
+                if (iface_refs && iface_refs[i]) {
+                    /* The descriptor of the call ends with it; the object
+                     * it refers to may not (#2125). */
+                    iface_source = lv == IRON_LIR_VALUE_INVALID && !narrowed &&
+                                   !(i < 64 && (instr->call.var_nogen_mask >> i) & 1);
+                    narrowed = true;
+                }
             } else {
                 IronLIR_Instr *ad = emit_lent_addr_arg(fn, av, &lopt[i]);
                 if (ad) {
@@ -15304,6 +15311,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * other: that list is pinned below. */
                 iron_strbuf_appendf(sb, "const void *_lpb%u_%d = NULL; uint64_t _lpg%u_%d = iron_list_pin(NULL);\n",
                                     (unsigned)instr->id, i, (unsigned)instr->id, i);
+                if (iface_source) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "iron_gen_set_source(_lpg%u_%d, ", (unsigned)instr->id, i);
+                    g_addr_scope = instr->call.var_scopes[i];
+                    g_bvec_gen_plain = instr->call.keeps_no_pointer;
+                    emit_place_gen(sb, fn, ctx, av, 0);
+                    g_bvec_gen_plain = false;
+                    iron_strbuf_appendf(sb, ");\n");
+                }
                 continue;
             }
             iron_strbuf_appendf(sb, "const void *_lpb%u_%d = ", (unsigned)instr->id, i);
@@ -15594,7 +15610,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_self_gen = ");
             g_bvec_gen_plain = instr->call.keeps_no_pointer;
-            if (lpinned[0])
+            /* (The pin of a list a handle was read out of keeps the handle
+             * where it is; the receiver is the object behind it, #2125.) */
+            bool recv_lent = lpinned[0] && !emit_val_is_handle(fn, instr->call.args[0]);
+            if (recv_lent)
                 iron_strbuf_appendf(sb, "_lpg%u_0", (unsigned)instr->id);
             else
                 emit_container_gen(sb, fn, ctx, instr->call.args[0], 0);
@@ -15607,19 +15626,20 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
              * the payload generation of the place (#2105; the generation
              * of the place itself outlives the value). A value that only
              * refers to a concrete object (a `var` parameter given one)
-             * cannot take another implementor, and an element of a list
-             * lent for this call ends with the call. An element lent by
+             * cannot take another implementor: the pointer is good for as
+             * long as that object is (iron_gen_source, #2125). An element of
+             * a list lent for this call ends with the call. An element lent by
              * position is known by its place in its implementor's array,
              * as its receiver pin is. */
             Iron_Type *srt = emit_get_value_type(fn, instr->call.args[0]);
             if (srt && srt->kind == IRON_TYPE_PTR) srt = srt->ptr.pointee;
-            if (srt && srt->kind == IRON_TYPE_INTERFACE && !lpinned[0]) {
+            if (srt && srt->kind == IRON_TYPE_INTERFACE && !recv_lent) {
                 const char *sic = emit_type_to_c(srt, ctx);
                 bool rows = shgeti(ctx->iface_elem_lent, sic) >= 0;
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "{ %s *_pl%u = (%s *)(", sic, (unsigned)instr->id, sic);
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
-                iron_strbuf_appendf(sb, "); if (!(_pl%u->tag & IRON_IFACE_REF)) iron_self_gen = "
+                iron_strbuf_appendf(sb, "); iron_self_gen = _pl%u->tag & IRON_IFACE_REF ? iron_gen_source(iron_self_gen) : "
                                         "iron_payload_gen%s(", (unsigned)instr->id, rows ? "_at" : "");
                 if (rows) iron_strbuf_appendf(sb, "%s_pin_place(_pl%u)", sic, (unsigned)instr->id);
                 else iron_strbuf_appendf(sb, "_pl%u", (unsigned)instr->id);
@@ -22476,6 +22496,12 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     if (fn->needs_self_gen) {
         emit_indent(sb, 1);
         iron_strbuf_appendf(sb, "uint64_t _iron_self_gen = iron_self_gen ? iron_self_gen : _iron_sg0;\n");
+        emit_indent(sb, 1);
+        iron_strbuf_appendf(sb, "iron_self_gen = 0;\n");
+    } else if (fn->is_mut_receiver_method && iron_lir_archive_abi()) {
+        /* A program that links the library hands every method its receiver's
+         * generation (#2125): one with no use for it takes it all the same,
+         * so that no later call reads it. */
         emit_indent(sb, 1);
         iron_strbuf_appendf(sb, "iron_self_gen = 0;\n");
     }

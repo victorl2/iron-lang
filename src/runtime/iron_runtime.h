@@ -2002,6 +2002,14 @@ extern _Atomic(iron_atomic_u64 *) iron_gen_chunks[IRON_GEN_CHUNKS];
 /* A fresh live generation (a new slot, or a recycled one with the next
  * sequence number). arena: the arena bit of the result. */
 uint64_t iron_gen_new(bool arena);
+/* The storage behind an interface descriptor made for one call (#2125): a
+ * concrete object given to a `var` parameter of an interface type is lent by
+ * a descriptor (IRON_IFACE_REF) whose generation `gen` ends with the call,
+ * while the object lives on. iron_gen_source answers the generation of the
+ * object, for a pointer made into it, and `gen` itself when no source was set
+ * for it. */
+void     iron_gen_set_source(uint64_t gen, uint64_t source);
+uint64_t iron_gen_source(uint64_t gen);
 /* End a generation: every pointer carrying it goes stale. Returns false
  * when gen was not live (already ended: a double free). */
 bool     iron_gen_end(uint64_t gen);

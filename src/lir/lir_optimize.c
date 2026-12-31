@@ -8336,64 +8336,6 @@ static bool self_gen_dispatch_target(IronLIR_Module *module, const char *name) {
     return false;
 }
 
-/* Receiver provenance (#542): which pointer-receiver methods need their
- * receiver's generation, to the fixed point (a method passing self to such
- * a method needs it too), and which calls hand it over. */
-static void mark_self_gen(IronLIR_Module *module) {
-    for (int fi = 0; fi < module->func_count; fi++) {
-        IronLIR_Func *fn = module->funcs[fi];
-        if (fn->is_extern || fn->block_count == 0 || !fn->is_mut_receiver_method) continue;
-        for (int bi = 0; bi < fn->block_count && !fn->needs_self_gen; bi++) {
-            IronLIR_Block *blk = fn->blocks[bi];
-            for (int ii = 0; ii < blk->instr_count; ii++) {
-                IronLIR_Instr *in = blk->instrs[ii];
-                if (in->kind == IRON_LIR_ADDR_OF && place_from_self(fn, in->addr_of.target, 0)) {
-                    fn->needs_self_gen = true;
-                    break;
-                }
-            }
-        }
-    }
-    for (bool changed = true; changed; ) {
-        changed = false;
-        for (int fi = 0; fi < module->func_count; fi++) {
-            IronLIR_Func *fn = module->funcs[fi];
-            if (fn->is_extern || fn->block_count == 0 || !fn->is_mut_receiver_method ||
-                fn->needs_self_gen) continue;
-            for (int bi = 0; bi < fn->block_count && !fn->needs_self_gen; bi++) {
-                IronLIR_Block *blk = fn->blocks[bi];
-                for (int ii = 0; ii < blk->instr_count; ii++) {
-                    IronLIR_Instr *in = blk->instrs[ii];
-                    if (in->kind != IRON_LIR_CALL || !in->call.self_by_addr || in->call.arg_count < 1)
-                        continue;
-                    IronLIR_Func *cf = gencheck_find_func(module, call_callee_name(fn, in));
-                    if (cf && cf->needs_self_gen && place_from_self(fn, in->call.args[0], 0)) {
-                        fn->needs_self_gen = true;
-                        changed = true;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    for (int fi = 0; fi < module->func_count; fi++) {
-        IronLIR_Func *fn = module->funcs[fi];
-        if (fn->is_extern || fn->block_count == 0) continue;
-        for (int bi = 0; bi < fn->block_count; bi++) {
-            IronLIR_Block *blk = fn->blocks[bi];
-            for (int ii = 0; ii < blk->instr_count; ii++) {
-                IronLIR_Instr *in = blk->instrs[ii];
-                if (in->kind != IRON_LIR_CALL || !in->call.self_by_addr || in->call.arg_count < 1)
-                    continue;
-                const char *cname = call_callee_name(fn, in);
-                IronLIR_Func *cf = gencheck_find_func(module, cname);
-                if (cf ? cf->needs_self_gen : self_gen_dispatch_target(module, cname))
-                    in->call.pass_self_gen = true;
-            }
-        }
-    }
-}
-
 /* Whether place `v` is (a field or inline element of) an element of a
  * growable list. */
 static bool place_in_list_elem(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
@@ -11580,43 +11522,104 @@ static bool var_gen_mark(IronLIR_Func *fn, bool *need, IronLIR_ValueId v) {
     return true;
 }
 
-static EscSummary *var_gen_summaries(IronLIR_Module *module) {
+/* One pass over the module for the summaries of the var parameters; true when
+ * it changed one. */
+static bool var_gen_step(IronLIR_Module *module, EscSummary *sums) {
+    bool changed = false;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0 || !fn->name || !fn->param_is_var) continue;
+        bool *need = shget(sums, (char *)fn->name);
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind == IRON_LIR_ADDR_OF) {
+                    changed |= var_gen_mark(fn, need, in->addr_of.target);
+                    continue;
+                }
+                if (in->kind != IRON_LIR_CALL) continue;
+                if (in->call.pass_self_gen && in->call.arg_count > 0)
+                    changed |= var_gen_mark(fn, need, in->call.args[0]);
+                if (!in->call.var_scopes || var_gen_native(module, fn, in)) continue;
+                IronLIR_Func *cf = var_gen_callee(module, fn, in);
+                bool *cneed = cf ? shget(sums, (char *)cf->name) : NULL;
+                for (int ai = 0; ai < in->call.arg_count; ai++) {
+                    if (in->call.var_scopes[ai] < 0) continue;
+                    if (cneed && ai < cf->param_count && ai < 64 && !cneed[ai]) continue;
+                    changed |= var_gen_mark(fn, need, in->call.args[ai]);
+                }
+            }
+        }
+    }
+    return changed;
+}
+
+/* Receiver provenance (#542): which pointer-receiver methods need their
+ * receiver's generation (needs_self_gen), and which calls hand it over
+ * (pass_self_gen). A method needs it that takes the address of a place in
+ * `self`, and one that gives such a place to code that needs its generation
+ * (#2125): as the receiver of such a method, called by its name or through
+ * an interface, or for a `var` parameter whose generation the callee reads.
+ * One pass over the module; true when it marked a method or a call. */
+static bool self_gen_step(IronLIR_Module *module, EscSummary *sums) {
+    bool changed = false;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0) continue;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                bool open = fn->is_mut_receiver_method && !fn->needs_self_gen;
+                bool need = false;
+                if (in->kind == IRON_LIR_ADDR_OF) {
+                    need = open && place_from_self(fn, in->addr_of.target, 0);
+                } else if (in->kind == IRON_LIR_CALL) {
+                    if (in->call.self_by_addr && in->call.arg_count > 0) {
+                        if (!in->call.pass_self_gen) {
+                            const char *cname = call_callee_name(fn, in);
+                            IronLIR_Func *cf = gencheck_find_func(module, cname);
+                            if (cf ? cf->needs_self_gen : self_gen_dispatch_target(module, cname))
+                                in->call.pass_self_gen = changed = true;
+                        }
+                        need = open && in->call.pass_self_gen && place_from_self(fn, in->call.args[0], 0);
+                    }
+                    if (open && !need && in->call.var_scopes && !var_gen_native(module, fn, in)) {
+                        IronLIR_Func *cf = var_gen_callee(module, fn, in);
+                        bool *cneed = cf ? shget(sums, (char *)cf->name) : NULL;
+                        for (int ai = 0; ai < in->call.arg_count && !need; ai++)
+                            need = in->call.var_scopes[ai] >= 0 &&
+                                   !(cneed && ai < cf->param_count && ai < 64 && !cneed[ai]) &&
+                                   place_from_self(fn, in->call.args[ai], 0);
+                    }
+                }
+                if (need) fn->needs_self_gen = changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
+/* Both to their least fixpoint: each asks the other. Returns the summaries
+ * of the var parameters. */
+static EscSummary *mark_self_and_var_gens(IronLIR_Module *module) {
     EscSummary *sums = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
+        /* A library was built without the calls of the program: each of its
+         * methods takes what it is handed (emit_c.c), and which of them make
+         * a pointer from it is not known here. */
+        if (fn->is_library_decl && fn->is_mut_receiver_method) fn->needs_self_gen = true;
         if (fn->is_extern || fn->block_count == 0 || !fn->name) continue;
         bool *v = (bool *)calloc((size_t)(fn->param_count > 0 ? fn->param_count : 1), sizeof(bool));
-        if (!v) iron_oom_abort("lir_optimize.c:var_gen_summaries");
+        if (!v) iron_oom_abort("lir_optimize.c:mark_self_and_var_gens");
         shput(sums, (char *)fn->name, v);
     }
     for (bool changed = true; changed; ) {
         changed = false;
-        for (int fi = 0; fi < module->func_count; fi++) {
-            IronLIR_Func *fn = module->funcs[fi];
-            if (fn->is_extern || fn->block_count == 0 || !fn->name || !fn->param_is_var) continue;
-            bool *need = shget(sums, (char *)fn->name);
-            for (int bi = 0; bi < fn->block_count; bi++) {
-                IronLIR_Block *blk = fn->blocks[bi];
-                for (int ii = 0; ii < blk->instr_count; ii++) {
-                    IronLIR_Instr *in = blk->instrs[ii];
-                    if (in->kind == IRON_LIR_ADDR_OF) {
-                        changed |= var_gen_mark(fn, need, in->addr_of.target);
-                        continue;
-                    }
-                    if (in->kind != IRON_LIR_CALL) continue;
-                    if (in->call.pass_self_gen && in->call.arg_count > 0)
-                        changed |= var_gen_mark(fn, need, in->call.args[0]);
-                    if (!in->call.var_scopes || var_gen_native(module, fn, in)) continue;
-                    IronLIR_Func *cf = var_gen_callee(module, fn, in);
-                    bool *cneed = cf ? shget(sums, (char *)cf->name) : NULL;
-                    for (int ai = 0; ai < in->call.arg_count; ai++) {
-                        if (in->call.var_scopes[ai] < 0) continue;
-                        if (cneed && ai < cf->param_count && ai < 64 && !cneed[ai]) continue;
-                        changed |= var_gen_mark(fn, need, in->call.args[ai]);
-                    }
-                }
-            }
-        }
+        while (self_gen_step(module, sums)) changed = true;
+        while (var_gen_step(module, sums)) changed = true;
     }
     return sums;
 }
@@ -14255,11 +14258,10 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
     prune_match_holds(module, true);
     prune_iter_pins(module);
     prune_match_holds(module, false);
-    mark_self_gen(module);
+    EscSummary *var_sums = mark_self_and_var_gens(module);
     mark_pinned_receivers(module);
     mark_optional_pins(module);
     EscSummary *esc_sums = esc_param_summaries(module);
-    EscSummary *var_sums = var_gen_summaries(module);
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
