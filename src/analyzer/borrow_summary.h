@@ -706,6 +706,12 @@ const Iron_Node *iron_borrow_called_lambda(const Iron_Node *callee);
  * call that names its function itself. */
 const Iron_Node *iron_borrow_bound_callee(const Iron_Node *call);
 const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, const Iron_Node *n);
+/* Where the table keeps what borrow_shared_code.c found out about its
+ * program, asked once the summaries are final; freed with the table. NULL
+ * when there is no place for it. */
+typedef struct Iron_SharedCode Iron_SharedCode;
+Iron_SharedCode **iron_borrow_summaries_shared_code(const Iron_BorrowSummaries *table);
+void iron_shared_code_free(Iron_SharedCode *code);
 /* Is the declaration code that is not in view and may take a lock: code
  * that is not Iron and not the standard library's runtime (an `extern
  * func`, a function or method of a library's `.iron-stub`), or one of the

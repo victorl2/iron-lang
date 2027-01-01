@@ -381,8 +381,16 @@ bool iron_borrow_call_releases(const Iron_Node *call, const struct Iron_Symbol *
                                const char *field, Iron_Span *cause, bool *kept);
 /* The global and scalar field written at entry through a local raw pointer. */
 const Iron_Field *iron_borrow_stored_global_write(const Iron_Node *decl, const Iron_Ident **id);
-/* B7: a hash of every write of a global by a function or a method, with its
- * position and the writer's name (borrow_threads.c). */
+/* Every node of the code that may run while a task does: the functions and
+ * the methods, and of the initializer of a global what runs later or beside
+ * a task (borrow_shared_code.c). `writer` is the name of the
+ * function or the global it is written in. */
+typedef void (*Iron_BorrowCodeSeen)(void *ctx, const Iron_Node *node, const char *writer);
+void iron_borrow_each_shared_code(Iron_Program *program,
+                                  const struct Iron_BorrowSummaries *summaries,
+                                  Iron_BorrowCodeSeen see, void *ctx);
+/* B7: a hash of every write of a global by that code, with its position and
+ * the writer's name (borrow_threads.c). */
 uint64_t iron_borrow_global_writes_hash(Iron_Program *program,
                                        const struct Iron_BorrowSummaries *summaries);
 

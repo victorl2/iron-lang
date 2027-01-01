@@ -1346,6 +1346,41 @@ as a `var` argument in a task counts as a write to that global
 the touching function are part of the summary's signature in the cache
 key.
 
+What `build_written` scans is the code that may run while a task does
+(`borrow_shared_code.c`, #4279): every function and method, and of the
+initializer of a global the bodies of its lambdas and tasks. All of an
+initializer is scanned when it, or one that runs before it in the order of
+`iron_global_init_order`, may leave a task running. The body of a lambda is
+left out when it is an argument of a call that is over with it: `map`,
+`filter`, `reduce` and `forEach` of a list, and a callee with a body that
+calls the parameter, keeps it nowhere and starts no task, awaited or not,
+since the lambda may run beside one that is. A lambda with a task or a
+parallel `for` in it is never left out.
+
+Whether a call may leave a task running, or start one, is asked of a graph
+made once for each table of summaries: functions, the values of globals and
+their initializers, each with what it calls and what it names, since a callee
+may run a function it is given (`g1(put)`). A function value nothing shows the
+function of stands for every function whose value is taken and every lambda
+of the program. That is what is taken out of a field, an element, the result
+of a built-in method or a pattern, and what `map` and the others run over when
+the elements may hold functions; putting a function into a list or an object
+runs nothing. A `drop` or `copy` block that leaves a task running counts for
+every initializer. Casts, built-in functions and constructions without an
+`init` start nothing.
+
+The hash in the cache key and `global_written` in `borrow_lent.c` ask the same
+walk; `follow_global` and the two scans of what closures capture
+(`hidden_build`, `hidden_parts_make`) read initializers as they read
+functions. `initializer_writes.py` has the ways to write by what holds the
+code, and the ways to start a task.
+
+Refused although it is right: a write before the start in the initializer that
+starts the task (`val t = start(words.pop())`), a write after a call of a
+function that only stores one which leaves a task running (its summary says
+`detaches`), and, as for a function, a write
+by a lambda that is only called before the task starts or after its `await`.
+
 A global of a library reached through its stub (#1721) has no declaration
 in the consumer and no body that writes it, so `build_written` knows
 nothing of it. An entry with no declaration is therefore taken as written:

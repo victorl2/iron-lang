@@ -438,7 +438,8 @@ static void hidden_parts_make(void) {
                                (g_hidden_parts[h].pointer || !pointer);
                     if (name && !had) hidden_add(&k, NULL, name, why, pointer);
                 }
-            } else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) {
+            } else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL ||
+                       d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL) {
                 Iron_Visitor v = { &k, hidden_lambda_visit, NULL };
                 iron_ast_walk(d, &v);
             }

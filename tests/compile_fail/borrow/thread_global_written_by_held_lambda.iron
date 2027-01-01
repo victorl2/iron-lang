@@ -1,0 +1,17 @@
+-- @expected-error: E0380
+-- A lambda that a global holds runs whenever the global is called, so what
+-- it writes counts as written, as with a function in its place (#4279).
+var words: [String] = ["a"]
+
+val grow: func(Int) -> Void = func(i: Int) { words.push("w{i}") }
+
+func peek() -> Int {
+    return words.len()
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("reader") { return peek() }
+    grow(1)
+    println("{await t}")
+}

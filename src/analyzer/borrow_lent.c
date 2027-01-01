@@ -42,6 +42,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_runs.h"
 #include "analyzer/borrow_stub.h"
+#include "analyzer/borrow_turn_locks.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/method_index.h"
@@ -628,8 +629,8 @@ static bool global_stores_visit(Iron_Visitor *v, Iron_Node *n) {
 }
 
 /* What the pointers to `to` that the global holds may point to: what it is
- * declared with, and what any function assigns to it. False when nothing
- * shows. */
+ * declared with, and what any function, or a lambda of an
+ * initializer, assigns to it. False when nothing shows. */
 static bool follow_global(Lent *c, const Iron_Node *decl, const Iron_Type *to, int depth, Place **out) {
     ptrdiff_t first = arrlen(*out);
     if (depth > 24) return false;
@@ -643,7 +644,9 @@ static bool follow_global(Lent *c, const Iron_Node *decl, const Iron_Type *to, i
     int total = c->program->decl_count + c->program->prelude_decl_count;
     for (int i = 0; var && i < total; i++) {
         Iron_Node *f = c->program->decls[i];
-        if (!f || (f->kind != IRON_NODE_FUNC_DECL && f->kind != IRON_NODE_METHOD_DECL)) continue;
+        if (!f ||
+            (f->kind != IRON_NODE_FUNC_DECL && f->kind != IRON_NODE_METHOD_DECL &&
+             f->kind != IRON_NODE_VAL_DECL && f->kind != IRON_NODE_VAR_DECL)) continue;
         c->scope = f;
         Iron_Visitor v = { &g, global_stores_visit, NULL };
         iron_ast_walk(f, &v);
@@ -1519,6 +1522,15 @@ static void written_of(Lent *c, const Iron_BorrowGlobal *g, int n) {
     }
 }
 
+static void shared_write(void *ctx, const Iron_Node *global, const char *name) {
+    written_of(ctx, &(Iron_BorrowGlobal){ .name = name, .decl = global }, 1);
+}
+
+static void shared_write_seen(void *ctx, const Iron_Node *n, const char *writer) {
+    (void)writer;
+    iron_borrow_global_writes_at(((Lent *)ctx)->summaries, n, shared_write, ctx);
+}
+
 static void build_written(Lent *c) {
     if (c->written_built) return;
     c->written_built = true;
@@ -1537,6 +1549,8 @@ static void build_written(Lent *c) {
         written_of(c, s->written_globals, s->written_global_count);
         written_of(c, s->changed_globals, s->changed_global_count);
     }
+    /* An initializer has no summary. */
+    iron_borrow_each_shared_code((Iron_Program *)c->program, c->summaries, shared_write_seen, c);
 }
 
 static bool global_written(Lent *c, const Iron_Node *g) {
