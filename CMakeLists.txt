@@ -336,6 +336,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_stretch.c
     src/analyzer/borrow_sure.c
     src/analyzer/borrow_operands.c
+    src/analyzer/borrow_runs.c
     src/analyzer/borrow_origins.c
     src/analyzer/thread_safety.c
     src/analyzer/borrow_tasks.c
@@ -4538,6 +4539,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Short, damaged and misleading fonts, pictures, sounds and 3D models (#1972, #3495).
     add_executable(test_raylib_assets tests/unit/test_raylib_assets.c)
     target_link_libraries(test_raylib_assets PRIVATE raylib_headless)
+    target_link_options(test_raylib_assets PRIVATE -Wl,--wrap=iron_raylib_malloc
+        -Wl,--wrap=iron_raylib_calloc -Wl,--wrap=iron_raylib_realloc)
     add_test(NAME test_stdlib_raylib_assets COMMAND test_raylib_assets ${CMAKE_SOURCE_DIR}/tests/raylib/assets)
     foreach(_way short damaged)
         add_test(NAME test_stdlib_raylib_assets_${_way}
@@ -5082,6 +5085,31 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "handle_route_matrix OK")
 
+    # Three routes no name follows (#3673): a function value held by a global
+    # or given as a parameter, a `drop` or `copy` block (#3684), and a handle
+    # to an interface value (#3685), each with code that starts a task, that
+    # reads and that writes. The race is E0379 or E0380 in a marked function,
+    # with `on` and `strict`; the neighbours are accepted, but for the correct
+    # programs the script lists with the rule that refuses them.
+    add_test(NAME test_unnamed_route_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/unnamed_route_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_unnamed_route_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "unnamed_route_matrix OK")
+
+    # An object under a lock that is also named outside it (#3700): the lock
+    # behind a `shared` handle, the guard a parameter. The race is E0379 or
+    # E0380 with `on` and `strict`; one lock on both sides is accepted. The
+    # turns of a parallel `for` are checked with no marker as well. So is a
+    # lock inside an interface value or a `threadsafe func` (#3702).
+    add_test(NAME test_inner_lock_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/inner_lock_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_inner_lock_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "inner_lock_matrix OK")
+
     # The same change made by a `drop` block that runs as the task ends
     # (#3182): the task came out of a call, so no expression names it, and the
     # view is pinned while it is read (#3004). What the task holds, what the
@@ -5344,7 +5372,7 @@ if(Python3_EXECUTABLE)
     # stays within its limit on the sanitized macOS job as groups are added.
     # thread_fuzz_parts fails when the table needs more parts than are
     # registered here; raise the count with it.
-    set(IRON_THREAD_FUZZ_PARTS 12)
+    set(IRON_THREAD_FUZZ_PARTS 13)
     foreach(k RANGE 0 ${IRON_THREAD_FUZZ_PARTS})
         add_test(NAME thread_fuzz_${k}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/thread_fuzz.py
@@ -9573,7 +9601,7 @@ install(PROGRAMS src/ml/build_backend.sh DESTINATION lib/ml COMPONENT iron)
 file(GLOB _ml_ops_sources ${CMAKE_SOURCE_DIR}/src/ml/bridge/iron_ml_ops_*.cpp)
 install(FILES src/ml/bridge/CMakeLists.txt src/ml/bridge/iron_ml_bridge.cpp src/ml/bridge/iron_ml_frontend.cpp
               src/ml/bridge/iron_ml_module.cpp src/ml/bridge/iron_ml_layers.cpp src/ml/bridge/iron_ml_optim.cpp
-              src/ml/bridge/iron_ml_data.cpp src/ml/bridge/iron_ml_function.cpp
+              src/ml/bridge/iron_ml_data.cpp src/ml/bridge/iron_ml_function.cpp src/ml/bridge/iron_ml_jit.cpp
               src/ml/bridge/iron_ml_bridge_internal.h src/ml/bridge/iron_ml_module_internal.h ${_ml_ops_sources}
         DESTINATION lib/ml/bridge COMPONENT iron)
 # #312, #347: `iron dap`, the debug adapter editors run, driven by a DAP
