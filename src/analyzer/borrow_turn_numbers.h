@@ -90,6 +90,17 @@ void iron_turn_numbers_free(Iron_TurnNumbers *t);
  * be looked at. */
 Iron_NumbersEnd iron_turn_numbers_run(Iron_TurnNumbers *t, const Iron_NumberSource *source, long long from, long long to, long long *left);
 
+/* The same for a loop that also does something else, which is where the rounds end that are
+ * run: a `for` over a range, or a `while`. */
+Iron_TurnNumbers *iron_turn_numbers_part(const Iron_BorrowSummaries *table, const Iron_Node *loop);
+
+/* Runs the rounds from `from` on. The first one that does something else, or for which it is
+ * not told what it does; `to`: there is none. What is left is right only when all rounds were
+ * run to their end (iron_turn_numbers_sure), so a second run ends before that one. For a
+ * `while`, `from` is 0, and the rounds are counted. */
+long long iron_turn_numbers_until(Iron_TurnNumbers *t, const Iron_NumberSource *source, long long from, long long to, long long *left);
+bool iron_turn_numbers_sure(const Iron_TurnNumbers *t);
+
 /* The numbers and the lists that it named (stb_ds; the lists have what is in
  * them until `t` is freed). */
 void iron_turn_numbers_left(const Iron_TurnNumbers *t, Iron_NumberLeft **numbers, Iron_ListLeft **lists);
