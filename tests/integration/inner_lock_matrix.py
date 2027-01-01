@@ -465,7 +465,7 @@ def neighbours():
 
     turns = 'for i in range(4) parallel { if i %% 2 == 0 { b1.put() } else { %s } }'
     EVERY['turn_outside'] = program(B, TWO, turns % 'println("{rd(c)}")')
-    UNMARKED['turn_two_locks'] = program(B, TWO, turns % 'b2.put()')
+    EVERY['turn_two_locks'] = program(B, TWO, turns % 'b2.put()')
     UNMARKED['turn_elements'] = program(B, 'val bs = [shared Bx(D(shared Cell(0), 1)), shared Bx(D(shared Cell(0), 1))]',
                                         'for i in range(2) parallel { bs[i].put() }')
 

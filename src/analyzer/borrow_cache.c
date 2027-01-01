@@ -900,7 +900,8 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->shared_lock ? 262144u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
-                   (s->returns_pointer_arg ? 2048u : 0u) | (s->steady ? 524288u : 0u));
+                   (s->returns_pointer_arg ? 2048u : 0u) | (s->steady ? 524288u : 0u) |
+                   (s->passes ? 1048576u : 0u));
     /* The label is in the text of the report. */
     h = mix(h, s->block_touches);
     h = mix_str(h, s->calls_field);

@@ -2634,8 +2634,15 @@ static bool holds_none(Handles *h, const Iron_Node *e, const Iron_Node *block, i
     return true;
 }
 
+/* Is it no fixed place that the block writes? A caller is not told of one:
+ * which value the block runs on, and whether there is one, is told by
+ * following the turns (borrow_turn_run.c). Nor is it one for the entries a
+ * `for` copies out of a map, each in a round of its own. */
 static bool runs_on_none(Handles *h, const Iron_BlockRun *run) {
     const Iron_Node *block = iron_borrow_run_block(run->run);
+    if (h->own) return true;
+    if (run->when == IRON_RUN_AFTER && block && block->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)block)->is_copy)
+        return true;
     return block && run->run->kind == IRON_NODE_METHOD_CALL &&
            holds_none(h, ((const Iron_MethodCallExpr *)run->run)->object, block,
                       run->when == IRON_RUN_AT ? h->seq : NOWHERE, 0);
@@ -2879,6 +2886,10 @@ bool iron_borrow_handles_matter(const Iron_Program *program) {
         if (d->kind == IRON_NODE_FUNC_DECL) {
             const char *name = ((const Iron_FuncDecl *)d)->name;
             has_main = has_main || (name && strcmp(name, "main") == 0);
+        } else if (d->kind == IRON_NODE_METHOD_DECL) {
+            /* A turn of a parallel `for` runs it on a value that the others have
+             * too (#4129). One of a library is not followed. */
+            if ((((const Iron_MethodDecl *)d)->is_copy || ((const Iron_MethodDecl *)d)->is_drop) && !iron_borrow_decl_is_foreign(d) && iron_stdlib_origin_classify(d->span.filename) != 1) return true;
         } else if (d->kind == IRON_NODE_VAR_DECL) {
             if (global_matters(d, ((const Iron_VarDecl *)d)->name, true)) return true;
         } else if (d->kind == IRON_NODE_VAL_DECL) {

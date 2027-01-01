@@ -524,6 +524,38 @@ static bool part_of_new(const Reader *r, const Iron_Node *n) {
     return target && !iron_borrow_decl_is_foreign(target);
 }
 
+/* Has a value of the type surely something to let go of: a String, a list, a
+ * handle, an object with a `drop` block? Any doubt is a no. */
+static bool owns_surely(const Iron_Type *t, int depth) {
+    enum { DEPTH = 8 };
+    if (!t || depth > DEPTH) return false;
+    if (t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_RC) return true;
+    if (t->kind == IRON_TYPE_ARRAY) return t->array.size <= 0;
+    const Iron_ObjectDecl *od = t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    if (!od || od->extends_name || t->object.elem || t->object.elem2) return false;
+    const Iron_Node **blocks = iron_borrow_operand_blocks_of(t);
+    for (ptrdiff_t i = 0; i < arrlen(blocks); i++) {
+        const Iron_MethodDecl *md = blocks[i]->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)blocks[i] : NULL;
+        if (md && md->is_drop && md->type_name && od->name && strcmp(md->type_name, od->name) == 0) return true;
+    }
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f && owns_surely(f->resolved_type ? f->resolved_type : f->field_type_cached, depth + 1)) return true;
+    }
+    return false;
+}
+
+bool iron_borrow_part_copied(const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_FIELD_ACCESS) return false;
+    while (n && n->kind == IRON_NODE_FIELD_ACCESS) {
+        n = ((const Iron_FieldAccess *)n)->object;
+        const Iron_Type *t = n ? type_of(n) : NULL;
+        if (!t || t->kind != IRON_TYPE_OBJECT) return false;
+    }
+    return n && (n->kind == IRON_NODE_CONSTRUCT || n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) &&
+           owns_surely(type_of(n), 0);
+}
+
 /* The value a copy is made of when `n` is read there. */
 static void copy_runs(Reader *r, const Iron_Node *n) {
     ptrdiff_t top = arrlen(r->parents) - 1;

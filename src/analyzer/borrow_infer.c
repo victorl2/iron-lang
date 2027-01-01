@@ -230,11 +230,24 @@ static void lock_facts(Infer *x, Iron_Program *program, const int *order,
     iron_method_index_free(methods);
 }
 
+/* Iron_BorrowSummary.passes. The capabilities say that it does no more than ask
+ * a clock or for a random number. The log writes a line, which orders nothing
+ * either. `AtomicNative` has none, and does order (iron_borrow_callee_foreign). */
+static bool passes_by(const Iron_Node *d, const char *type, bool steady, bool stated, uint8_t caps) {
+    if (d->kind != IRON_NODE_METHOD_DECL || !type || !stated || strcmp(type, "AtomicNative") == 0) return false;
+    const Iron_MethodDecl *m = (const Iron_MethodDecl *)d;
+    if (!steady && (caps & ~(IRON_CAP_PANIC | IRON_CAP_TIME | IRON_CAP_RANDOM)) && !(strcmp(type, "Log") == 0 && caps == IRON_CAP_IO)) return false;
+    /* (what it is given and gives must be plain values, which a call shows) */
+    for (int i = 0; i < m->param_count; i++)
+        if (!m->params[i] || m->params[i]->kind != IRON_NODE_PARAM || ((const Iron_Param *)m->params[i])->is_var) return false;
+    return true;
+}
+
 /* A function of the standard library with no Iron body does the same when it
  * is given the same, unless it says that it reads a clock, a file or the
  * like: its own `//iron:caps` line, or those of the blocks of its type. */
 static void steady_natives(const Iron_Program *program, Iron_BorrowSummaries *table) {
-    struct { char *key; bool value; } *types = NULL;
+    struct { char *key; uint8_t value; } *types = NULL;
     const uint8_t fine = IRON_CAP_PANIC;
     int total = program->decl_count + program->prelude_decl_count;
     uint8_t caps;
@@ -243,7 +256,7 @@ static void steady_natives(const Iron_Program *program, Iron_BorrowSummaries *ta
         const char *name = d && d->kind == IRON_NODE_OBJECT_DECL ? ((const Iron_ObjectDecl *)d)->name : NULL;
         if (!name || !iron_origin_may_declare_summary(d->span.filename) || !iron_caps_stated(d, &caps)) continue;
         ptrdiff_t at = shgeti(types, name);
-        shput(types, name, !(caps & ~fine) && (at < 0 || types[at].value));
+        shput(types, name, (uint8_t)(caps | (at < 0 ? 0 : types[at].value)));
     }
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
@@ -253,9 +266,13 @@ static void steady_natives(const Iron_Program *program, Iron_BorrowSummaries *ta
             continue;
         const char *type = d->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)d)->type_name : NULL;
         ptrdiff_t at = type ? shgeti(types, type) : -1;
-        bool steady = iron_caps_stated(d, &caps) ? !(caps & ~fine) : at >= 0 && types[at].value;
-        Iron_BorrowSummary *s = steady ? iron_borrow_summary_mut(table, d) : NULL;
-        if (s) s->steady = true;
+        const bool own = iron_caps_stated(d, &caps);
+        const bool stated = own || at >= 0;
+        if (!own && at >= 0) caps = types[at].value;
+        bool steady = own ? !(caps & ~fine) : at >= 0 && !(caps & ~fine);
+        Iron_BorrowSummary *s = iron_borrow_summary_mut(table, d);
+        if (s && steady) s->steady = true;
+        if (s && passes_by(d, type, steady, stated, caps)) s->passes = true;
     }
     shfree(types);
 }

@@ -10,8 +10,12 @@ print follows from the program alone.
 
     map_loop_entry_matrix.py IRONC [--jobs N] [--part K/N]
 """
-import os, re, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
+
+# Without valgrind (macOS, Windows, some Linux runners) the output and the exit
+# code are still compared.
+VALGRIND = shutil.which("valgrind") is not None
 
 HEAD = """interface Shape { readonly func id() -> Int }
 object Sq impl Shape { val n: Int
@@ -147,13 +151,13 @@ def build_and_run(ironc, where, cell, mode):
     path = os.path.join(where, name + ".iron")
     with open(path, "w") as f:
         f.write(program(*cell))
-    exe = os.path.join(where, name)
+    exe = os.path.join(where, name + (".exe" if os.name == "nt" else ""))
     b = subprocess.run([ironc, "build", "--borrow-check=" + mode, path, "-o", exe],
                        capture_output=True, text=True, timeout=300)
     if b.returncode:
         return "does not build: " + (b.stderr + b.stdout)[:600]
     run = [exe]
-    if body not in ("clears", "replaced"):      # (which abort)
+    if VALGRIND and body not in ("clears", "replaced"):      # (which abort)
         run = ["valgrind", "-q", "--error-exitcode=9", "--leak-check=full",
                "--errors-for-leak-kinds=definite"] + run
     r = subprocess.run(run, capture_output=True, text=True, timeout=300)
@@ -193,7 +197,8 @@ def main():
     if bad:
         print("map_loop_entry: %d of %d programs wrong" % (bad, len(runs)))
         return 1
-    print("map_loop_entry OK: %d programs, %d runs" % (len(every), len(runs)))
+    print("map_loop_entry OK: %d programs, %d runs%s" % (len(every), len(runs),
+          "" if VALGRIND else ", without valgrind"))
     return 0
 
 

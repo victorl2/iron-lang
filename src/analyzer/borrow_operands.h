@@ -125,6 +125,12 @@ typedef struct Iron_OperandWrite {
      * this (#2288). Not set: the place may lose or replace what it holds.
      * Written to a stub as `+` after the place. */
     bool                  adds;
+    /* What the place holds is given another value, owns no memory, and has a
+     * `drop` block (an object of numbers with one, or what holds such an
+     * object): nothing is freed, and the block runs. Shown to the variable
+     * of a `for` loop alone, which is a copy of the bytes of its element
+     * (#2392). Written to a stub as `~` after the place. */
+    bool                  drops;
     /* IRON_OPW_ALL read from a library stub: what the function changes far
      * from what the call gives it (through a handle it kept, by running a
      * function it kept, in the methods and blocks of the program) is listed
@@ -254,6 +260,10 @@ void iron_borrow_shown_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const
 typedef enum { IRON_COPY_NOT_SHOWN, IRON_COPY_MAYBE_HERE, IRON_COPY_HERE } Iron_CopyTime;
 Iron_CopyTime iron_borrow_copy_time(const Iron_Node *n, const Iron_BlockReads *set,
                                     const Iron_Node *block);
+/* Is a value with a block copied where `n` is written: a name or a part of a
+ * value that is kept, a slice, or what `copy()` or `get` read out? `set` as
+ * there. */
+bool iron_borrow_copied_at(const Iron_Node *n, const Iron_BlockReads *set);
 /* The `drop` blocks that run where something ends that no expression and
  * no assignment stands for (#3130), each a stb_ds array of the caller's in
  * which a block may be there twice. `owned`: those of what ends there for

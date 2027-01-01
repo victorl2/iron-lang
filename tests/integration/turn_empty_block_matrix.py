@@ -148,10 +148,8 @@ PARTS = {
     "part of a part of one that ends": (SOME, "val p = holds(3).b.c"),
     "part beside a String, own": (NONE, "val p = named(n).c"),
 }
-# Correct, and refused: that the argument is empty is not told to the callee,
-# and the block there is one of an unknown value (#4073).
-REFUSED = {("copy", "init"), ("copy", "argument"), ("copy", "argument, two deep"),
-           ("drop", "argument"), ("drop", "argument, two deep")}
+# Correct, and refused: (block, name).
+REFUSED = set()
 # The value is there after the copy: only its end is a race.
 LATER = "var o: Cp? = null; val p = o; o = Cp(3)"
 

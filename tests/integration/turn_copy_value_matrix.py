@@ -16,7 +16,8 @@ Those in REFUSED copy nothing and are refused all the same (#4073): a known
 false refusal, and the matrix fails when one is accepted again.
 
 OWN are correct loops where only some turns, or one after the other, copy a
-value with such a block, and RACES the same with two turns that meet.
+value with such a block, and RACES the same with two turns that meet. In
+MAIN_OWN and MAIN_RACES `main` filled a table with objects as its keys.
 
 Usage: turn_copy_value_matrix.py IRONC [--jobs N]
 """
@@ -401,6 +402,127 @@ object Two {
     }
     copy { if self.a.k == 1 { hits += 1 } }
 }
+object Third {
+    var n: Int
+    val k: Int
+    init(k: Int) {
+        self.n = 0
+        self.k = k
+    }
+    copy {
+        self.n += 1
+        if self.n == 3 and self.k == 0 { hits += 1 }
+    }
+}
+object Tally {
+    var n: Int
+    init() { self.n = 0 }
+    copy { self.n += 1 }
+}
+object Over {
+    val a: Tally
+    val k: Int
+    init(k: Int) {
+        self.a = Tally()
+        self.k = k
+    }
+    copy { if self.a.n == 1 and self.k == 0 { hits += 1 } }
+}
+object Kc impl Hashable {
+    val k: Int
+    init(k: Int) { self.k = k }
+    copy { hits += 1 }
+    pure func hash() -> Int { return self.k % 2 }
+    pure func equals(o: Hashable) -> Bool {
+        match o {
+            Kc(x) -> { return x.k == self.k }
+            else -> { return false }
+        }
+    }
+}
+object Ks impl Hashable {
+    var k: Int
+    val by: Int
+    init(k: Int, by: Int) {
+        self.k = k
+        self.by = by
+    }
+    copy {
+        hits += 1
+        self.k = self.k / self.by
+    }
+    pure func hash() -> Int { return self.k % 2 }
+    pure func equals(o: Hashable) -> Bool {
+        match o {
+            Ks(x) -> { return x.k == self.k }
+            else -> { return false }
+        }
+    }
+}
+object Near impl Hashable {
+    val k: Int
+    init(k: Int) { self.k = k }
+    pure func hash() -> Int { return 0 }
+    pure func equals(o: Hashable) -> Bool {
+        match o {
+            Near(x) -> { return x.k - self.k < 2 and self.k - x.k < 2 }
+            else -> { return false }
+        }
+    }
+}
+func merged(by: Int) -> Int {
+    val g = GATE.lock()
+    var s: Set[Ks] = Set()
+    s.add(Ks(0, by))
+    s.add(Ks(1, by))
+    val z = s.copy()
+    return z.len()
+}
+func merged_map(by: Int) -> Int {
+    val g = GATE.lock()
+    var m: Map[Ks, Int] = Map()
+    m.put(Ks(0, by), 1)
+    m.put(Ks(1, by), 2)
+    val z = m.copy()
+    return z.len()
+}
+func second_of(by: Int) -> Int {
+    val g = GATE.lock()
+    var m: Map[Ks, Int] = Map()
+    m.put(Ks(0, by), 1)
+    m.put(Ks(1, by), 2)
+    var last = 0
+    for (k, v) in m { if v > last { last = v } }
+    return last
+}
+func near_one() -> Int {
+    var m: Map[Near, Int] = Map()
+    m.put(Near(1), 1)
+    m.put(Near(3), 3)
+    m.remove(Near(1))
+    m.put(Near(5), 5)
+    return m.get(Near(4))
+}
+object Kn impl Hashable {
+    val k: Int
+    init(k: Int) { self.k = k }
+    pure func hash() -> Int { return self.k % 2 }
+    pure func equals(o: Hashable) -> Bool {
+        match o {
+            Kn(x) -> { return x.k == self.k }
+            else -> { return false }
+        }
+    }
+}
+func asked(k: Int) -> Result[Cond, String] {
+    if k == 0 { return Result.Err("none") }
+    return Result.Ok(Cond(k - 1))
+}
+func tried(k: Int) -> Result[Int, String] {
+    val r = asked(k)
+    val c = try r
+    return Result.Ok(c.k)
+}
 interface Sh { readonly func id() -> Int }
 object Q impl Sh {
     val k: Int
@@ -458,6 +580,7 @@ func with_(f: func() -> Void) {
     f()
 }
 func show(xs: [Cp]) { }
+func bump() { hits += 1 }
 '''
 
 OWN = {
@@ -497,6 +620,21 @@ OWN = {
     "flag": "val xs = [Cp(1)]\nvar mine = false\nif i == 3 {\n    val g = GATE.lock()\n    if g.get() == 0 {\n        g.set(1)\n        mine = true\n    }\n}\nif mine { val p = xs.copy() }",
     "once lock": "val xs = [Cp(1)]\nvar mine = false\nif i >= 0 {\n    val g = GATE.lock()\n    if g.get() == 0 {\n        g.set(1)\n        mine = true\n    }\n}\nif mine { val p = xs.copy() }",
     "defer unlock": "val g = GATE.lock()\nval xs = [Cp(1)]\ndefer show(xs.copy())",
+    "after copy": "val c = Safe(1)\nval d = c\nGATE.lock().set(i)",
+    "after copy own": "GATE.lock().set(1)\nval c = [Cond(i + 1)]\nval d = c.copy()\nif i == 3 { bump() }",
+    "second copy": "GATE.lock().set(1)\nval c = [Third(i)]\nval d = c.copy()\nval e = d.copy()\nval f = e.copy()",
+    "second copy once": "GATE.lock().set(1)\nval c = [Third(0)]\nval d = c.copy()\nval e = d.copy()\nval f = d.copy()",
+    "outer": "GATE.lock().set(1)\nval w = [Over(i)]\nval p = w.copy()",
+    "outer late": "GATE.lock().set(1)\nval w = [Over(0)]\nif i == 0 { val p = w.copy() }",
+    "key equal": "GATE.lock().set(1)\nvar m: Set[Kn] = Set()\nm.add(Kn(i + 1))\nm.add(Kn(1 + i))\nif m.len() == 2 { bump() }",
+    "key held": "val g = GATE.lock()\nvar m: Map[Kc, Int] = Map()\nm.put(Kc(1), 1)\nval p = m.copy()",
+    "keys merged": "if merged(2) == 2 { bump() }",
+    "keys merged map": "if merged_map(2) == 2 { bump() }",
+    "key of each": "if second_of(2) == 2 { bump() }",
+    "key near two": "GATE.lock().set(1)\nif near_one() == 3 { bump() }",
+    "count values": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nif m.values()[0].n == 0 { bump() }",
+    "count each": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nfor (k, v) in m { if v.n == 0 { bump() } }",
+    "count copy": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nval p = m.copy()\nif p.get(1).n == 1 { bump() }",
 }
 
 RACES = {
@@ -521,14 +659,51 @@ RACES = {
     "claim same": "if i < 2 {\n    val o = [Cp(1)]\n    val q = NEXT.lock().get()\n    val p = o.copy()\n}",
     "deep": "GATE.lock().set(1)\nvar b = Bunch()\nb.xs.push(Cp(1))\nval p = b.xs.copy()",
     "defer": "GATE.lock().set(1)\nval xs = [Cp(1)]\ndefer show(xs.copy())",
+    "after copy": "GATE.lock().set(1)\nval c = Safe(1)\nval d = c\nbump()",
+    "after copy two": "GATE.lock().set(1)\nval c = Cond(i)\nval d = c\nval e = Cond(i - 1)\nval f = e",
+    "second copy": "GATE.lock().set(1)\nval c = Third(i / 2)\nval d = c\nval e = d\nval f = e",
+    "outer": "GATE.lock().set(1)\nval w = Over(i / 2)\nval p = w",
+    "key two": "GATE.lock().set(1)\nvar m: Set[Kn] = Set()\nm.add(Kn(i + 1))\nm.add(Kn(2 + i))\nif m.len() == 2 { bump() }",
+    "key left": "GATE.lock().set(1)\nvar m: Map[Kc, Int] = Map()\nm.put(Kc(1), 1)\nm.remove(Kc(2))\nval p = m.copy()",
+    "try ok": "GATE.lock().set(1)\nval r = tried(i / 2 + 1)\nmatch r {\n    Result.Ok(k) -> { bump() }\n    Result.Err(e) -> { }\n}",
+    "try copy": "GATE.lock().set(1)\nval r = tried(1)",
+    "closure": "GATE.lock().set(1)\nvar c = Cond(1)\nval f = func() { c = Cond(i / 2) }\nf()\nval d = c",
+    "keys apart": "if merged(1) == 2 { bump() }",
+    "keys apart map": "if merged_map(1) == 2 { bump() }",
+    "key of each": "if second_of(1) == 2 { bump() }",
+    "count each": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nfor (k, v) in m { if v.n == 1 { bump() } }",
+    "count copy": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nval p = m.copy()\nif p.get(1).n == 2 { bump() }",
+}
+
+# A table that `main` filled is the same one in every turn: what comes before
+# the loop, and the turn.
+MAIN_OWN = {
+    "one copies": ("var m: Map[Kc, Int] = Map()\nm.put(Kc(1), 5)", "if i == 3 { val z = m.copy() }"),
+    "empty": ("var m: Set[Kc] = Set()\nm.add(Kc(1))\nm.remove(Kc(1))", "val z = m.copy()"),
+    "cleared": ("var m: Set[Kc] = Set()\nm.add(Kc(1))\nm.clear()", "val z = m.values()"),
+    "held": ("var m: Set[Kc] = Set()\nm.add(Kc(1))", "val g = GATE.lock()\nval z = m.copy()"),
+    "own key": ("var m: Map[Kn, Int] = Map()\nm.put(Kn(1), 1)\nm.put(Kn(2), 2)", "if m.get(Kn(1)) == i { bump() }"),
+    "not in": ("var m: Set[Kn] = Set()\nfor q in range(4) { m.add(Kn(q)) }", "if m.has(Kn(9)) { bump() }"),
+    "global not in": ("GS.add(Kc(1))\nGS.add(Kc(2))", "if GS.has(Kc(3)) { bump() }"),
+    "after a new key": ("var m: Set[Kn] = Set()\nm.add(Kn(1))\nm.remove(Kn(1))\nm.add(Kn(2))", "var z = m.copy()\nz.add(Kn(5))\nif z.len() != 2 { bump() }"),
+}
+MAIN_RACES = {
+    "map": ("var m: Map[Kc, Int] = Map()\nm.put(Kc(1), 5)", "val z = m.copy()"),
+    "set": ("var m: Set[Kc] = Set()\nm.add(Kc(1))", "val z = m.copy()"),
+    "two": ("var m: Set[Kc] = Set()\nm.add(Kc(1))\nm.add(Kc(2))", "val z = m.copy()"),
+    "filled in a loop": ("var m: Map[Kc, Int] = Map()\nfor q in range(6) { m.put(Kc(q), q) }", "val z = m.copy()"),
+    "long loop": ("var m: Set[Kc] = Set()\nfor q in range(150) {\n    val t = [Kn(q), Kn(1)]\n    m.add(Kc(t[0].k % 2))\n}", "val z = m.copy()"),
+    "values": ("var m: Set[Kc] = Set()\nm.add(Kc(1))\nm.add(Kc(2))", "val z = m.values()"),
+    "keys": ("var m: Map[Kc, Int] = Map()\nm.put(Kc(1), 5)", "val z = m.keys()"),
+    "each": ("var m: Set[Kc] = Set()\nm.add(Kc(1))", "for k in m { val g = GATE.lock() }"),
+    "is in": ("var m: Set[Kn] = Set()\nfor q in range(4) { m.add(Kn(q)) }", "if m.has(Kn(2)) { bump() }"),
+    "global": ("GS.add(Kc(1))\nGS.add(Kc(2))", "val z = GS.copy()"),
+    "global is in": ("GS.add(Kc(1))\nGS.add(Kc(2))", "if GS.has(Kc(2)) { bump() }"),
+    "after a new key": ("var m: Set[Kn] = Set()\nm.add(Kn(1))\nm.remove(Kn(1))\nm.add(Kn(2))", "var z = m.copy()\nz.add(Kn(5))\nif z.len() == 2 { bump() }"),
 }
 
 SAME = ("fret", "lret field", "lret elem", "gret", "gret2", "gbl name", "gbl elem", "gbl copy", "gbl for", "elem temp call")
-# An object as the key of a map or in a set is not told from another one, and
-# `get` of a list with no name and a field behind a handle with none are not
-# followed.
-LEFT = ("get temp", "frc copy", "frc name", "fshared copy", "key keys", "key copy", "key for", "set add twice",
-        "set for", "set copy")
+LEFT = ()
 
 # Correct, and refused since the blocks a turn runs are held to writing a
 # place of its own: a value that is always empty is the same in every turn,
@@ -605,6 +780,10 @@ def main():
             for name, body in table.items():
                 text = STATE + "func main() {\n    TOK.send(1)\n    for i in range(8) parallel {\n%s    }\n    println(\"{hits}\")\n}\n" % indent(body, 8)
                 cells.append((("race: " if races else "own: ") + name, text, races, races))
+        for table, races in ((MAIN_OWN, False), (MAIN_RACES, True)):
+            for name, (before, body) in table.items():
+                text = STATE + "var GS: Set[Kc] = Set()\nfunc main() {\n%s    hits = 0\n    for i in range(8) parallel {\n        GATE.lock().set(1)\n%s    }\n    println(\"{hits}\")\n}\n" % (indent(before, 4), indent(body, 8))
+                cells.append(("main, " + ("race: " if races else "own: ") + name, text, races, races))
         bad = []
 
         def one(at):

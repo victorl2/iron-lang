@@ -286,6 +286,11 @@ typedef struct Iron_BorrowSummary {
      * for one that calls itself, a function value, a method of an interface
      * or code that is not in view, or starts a task (#3806). Inferred only. */
     bool                     steady;
+    /* A function of the standard library with no Iron body that waits for no
+     * other thread and orders none when it is given plain values: a clock, a
+     * random number, `Math.sqrt`, a line in the log (#4155). One that is not
+     * `steady` gives something else each time. */
+    bool                     passes;
     /* It may read, or write, mutable globals the summary cannot name: what
      * `globals(r)`, `globals(w)` and `globals(rw)` declare, handed up to
      * every caller. */
