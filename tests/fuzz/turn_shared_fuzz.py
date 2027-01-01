@@ -29,7 +29,7 @@ import subprocess
 import sys
 
 MISSED = 1      # of a hundred
-STRICTER = {84, 209}
+STRICTER = {1208, 1422, 1573, 1672, 1771, 1978, 2622, 2974, 3213, 3813, 4275, 4420, 4520, 4628, 4644}
 STATES = 60000  # of the turns, for one start; a loop with more is left out
 BLOCKS = ["copy { self.p.n += 1 }", "drop { self.p.n += 1 }", "copy { for k in range(200000) { self.p.n = (self.p.n * 3 + 1) % 1000003 } }"]
 OPERATORS = {"<": lambda a, b: a < b, ">": lambda a, b: a > b, "==": lambda a, b: a == b, "!=": lambda a, b: a != b, ">=": lambda a, b: a >= b}

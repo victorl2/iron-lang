@@ -4413,9 +4413,8 @@ first (`Run.hurries`).
 *Turns that wait in a loop (#4263).* A round of `while f.get() < 3 { }` that leaves everything as it was brings
 the turn back to the pause at which the round began. The step to its next pause is then the same as that earlier one
 (`round_over`, `Step.again`), so there are only as many states as the others make, and a barrier that
-is one turn short is found. A round that counts (`tries += 1`) is a new state each time. A second run of the loop,
-as in `for k in range(2) { run(b, f) }`, starts with what the first one left (`turns_were_there`), and the proof
-is only given where no run comes after another one (`others_ran`).
+is one turn short is found. A second run of the loop,
+as in `for k in range(2) { run(b, f) }`, starts with what the first one left (`turns_were_there`).
 
 *What is copied or lent in the proof (#4263).* A value that is copied as a whole is read then, under the
 locks that are held then, and one that a call is lent is read then and each time the callee reads it (`Obj.lent_of`,
@@ -4425,14 +4424,37 @@ locks that are held then, and one that a call is lent is read then and each time
 `.copy()` for a read, and a lambda that is written in the turn is taken for what its body does, where
 it is written (`body_in_turn`). As above, this counts only where `all_is_told` says yes.
 
-What is not told (#4263): a race for which more steps are needed than the limits above allow, or for which
+*A wait that counts (#4284).* A number of the turn that only counts rounds is left out of what two states are
+compared by: always where nothing else reads it (`is_unread`), and else in a further pass (`Run.folds`) that only
+looks for races and proves nothing, since a wait that reads its counter may do something else with it.
+
+*A task past the lock it was started under (#4284).* `Run.in_lock` says that a turn started a task with a lock held. The
+loop is then followed again (`tasks_outlive`) with such tasks as late as they can be: after the guards that
+end before the handle does, at the end of the turn or of the block that has the handle (`starts_at_end`, `starts_rest`). What
+the task uses was copied where it was started, and so under the locks that were held there (`takes_along`).
+
+*The same loop again (#4284).* The proof (`never_together`) is given for a loop that `main` comes to more
+than once where each run but the last one leaves one and the same state whatever the order of its
+steps was, and asked nothing that is not told: then what `main` was followed with is all that the
+next run may start with. Another loop in between, or a first run that leaves something else in another order, has no proof.
+
+*What the clock says (#4284).* `now_ms` and `now_ns` are one clock, and the conditions are asked again with that
+(`as_related`); `unix_ms` is another one. A reading is not below zero, and `% k` and `/ k` keep that, with the remainder below `k`
+(`Val.natural`, `Val.below`).
+
+*Floats in lists and in text (#4284).* A list of a turn holds Floats as it holds Ints (`Iron_ListNumber.real`), and a Float is
+printed and read as the runtime does it (`iron_turn_real_text`, `iron_turn_to_real`).
+
+What is not told (#4263, #4284): a wait that gives up after many rounds (`if tries > 100000 { break }`);
+`sort()` and `sum()` of Floats late in a long loop; an entry of a map of task handles that is taken out with a
+key that only the clock or a caller gives; a race for which more steps are needed than the limits above allow, or for which
 the turns of an earlier loop have to be interrupted; what
 is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
 neither a number of the program nor a condition on the number of the turn leads to (`if
 far(i)`); a list that may be longer than that. A task that still runs beside the loop is held
 against its turns by nothing here (#4232). A correct loop is refused where a turn asks an atomic or a
-lock for a value that it never has and the search does not come to its end (two calls of the function, where
-the second loop starts with what the first one left, a task that reads an atomic
+lock for a value that it never has and the search does not come to its end (a second loop that starts with
+what the order of the first one decided, a task or a parallel loop in a turn, a task that reads an atomic
 beside `main`, a long loop that asks an atomic which others change), and where what `main` does is told by more than `PATHS_MAX` ways.
 A race that only another caller of the function would have is no error where
 `main` is told: the program is what is compiled.
@@ -4457,7 +4479,7 @@ tasks, late rounds that a changing value leads to, and loops that a lock or an a
 `turn_reads_fuzz.py` has turns that only read what others write, with the locks that each
 holds, and `turn_reads_matrix.py` such reads, long loops before a write, and handles in fields and lists.
 `turn_library_matrix.py`, `turn_owner_matrix.py`, `turn_late_values_matrix.py`, `turn_barrier_matrix.py` and
-`turn_only_reads_matrix.py` have the shapes of #4263, each beside a correct one.
+`turn_only_reads_matrix.py` have the shapes of #4263, each beside a correct one, and `turn_left_matrix.py` those of #4284.
 
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
 followed to its end, or that asked more than whether a value holds anything
