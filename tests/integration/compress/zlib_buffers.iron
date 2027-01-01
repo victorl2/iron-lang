@@ -171,8 +171,8 @@ func edges() {
     var made = 0
     var total = 0
     for kind in range(8) {
-        for n in [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 63, 64, 65, 66, 95, 96, 97, 127, 257, 258, 259, 260, 1023,
-                  1024, 1025, 4088, 4095, 4096, 4097, 4103, 4104, 4105, 8192, 32767, 32768, 32769, 32776, 32777, 36864,
+        for n in [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 63, 64, 65, 66, 95, 96, 97, 98, 127, 128, 129, 160, 161, 257, 258, 259, 260, 1023,
+                  1024, 1025, 4088, 4095, 4096, 4097, 4103, 4104, 4105, 8192, 32767, 32768, 32769, 32776, 32777, 32832, 32864, 32865, 36864,
                   36872, 36880, 40961, 65535, 65536, 65537, 200001] {
             val data = sample(kind, n, rng)
             for level in [1, 2, 6, 7, 9] {
@@ -190,6 +190,21 @@ func edges() {
     }
     val size = trip(lines, 6, "lines of zeros")
     if size > 3900 { fail("lines of zeros: {size} bytes") }
+    -- Kinds in turn, long enough that level 1 hashes another number of bytes
+    -- for each, with matches back into the kind before.
+    for turn in range(6) {
+        var mixed = fill(700000, UInt8(0))
+        var at = 0
+        while at < mixed.len() {
+            val n = min(40000 + rng.below(50000), mixed.len() - at)
+            mixed.view_mut().slice(at, at + n).copy_from(sample(rng.below(8), n, rng))
+            at += n
+        }
+        for level in [1, 6] {
+            total += trip(mixed, level, "mixed kinds {turn}, level {level}")
+            made += 1
+        }
+    }
     println("edges OK {made} {total}")
 }
 

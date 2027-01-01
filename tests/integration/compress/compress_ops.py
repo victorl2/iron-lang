@@ -872,7 +872,7 @@ def zlib_buffers(ironc, work, env, extra_env, quick, paths):
     rounds = "3000" if quick else "30000"
     far_rounds = "200" if quick else "1000"
     for args, expected in (
-            (["edges"], "edges OK 1960"),
+            (["edges"], "edges OK 2292"),
             (["malformed"], "malformed OK"),
             (["fuzz", rounds, "1"], "fuzz OK " + rounds),
             (["far", far_rounds, "1"], "far OK " + far_rounds),
