@@ -7,6 +7,7 @@
 #include "util/arena.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 
 typedef enum {
     IRON_LIBRARY_NOTHING,   /* not known, or the program ends there */
@@ -35,5 +36,12 @@ long long iron_turn_parse_status(const char *of);
 /* `of.name(args)`, a method of String whose body is native. What is longer than `most`
  * bytes is not known. */
 Iron_LibraryValue iron_turn_text(const char *name, const char *of, const Iron_LibraryValue *args, int argc, int most, Iron_Arena *arena);
+
+/* How a `Float` is printed (iron_fmt.c), or a `Float32`; false: that is not told. `buf`: 32 bytes. */
+bool iron_turn_real_text(double d, bool is_f32, char *buf, size_t size);
+
+/* `of.to_float_or(or_else)`: `or_else` where the text is no number, and nothing where that is not
+ * known. */
+Iron_LibraryValue iron_turn_to_real(const char *of, const Iron_LibraryValue *or_else);
 
 #endif /* IRON_BORROW_TURN_LIBRARY_H */

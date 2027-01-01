@@ -1795,8 +1795,8 @@ Iron_TurnNumbers *iron_turn_numbers_stage(const Iron_BorrowSummaries *table, con
 static const Number NOTHING = { 0, 0, IS_UNKNOWN };
 
 static Number known(long long n) { return (Number){ .n = n, .is = IS_NUMBER }; }
-static Number of_list(Iron_ListNumber v) { return v.known ? known(v.n) : NOTHING; }
-static Iron_ListNumber to_list(Number v) { return (Iron_ListNumber){ v.is == IS_NUMBER ? v.n : 0, v.is == IS_NUMBER }; }
+static Number of_list(Iron_ListNumber v) { return v.known ? known(v.n) : v.real ? (Number){ .n = v.n, .is = IS_REAL } : NOTHING; }
+static Iron_ListNumber to_list(Number v) { return (Iron_ListNumber){ v.is == IS_NUMBER || v.is == IS_REAL ? v.n : 0, v.is == IS_NUMBER, v.is == IS_REAL }; }
 
 /* (It may lie elsewhere when another one is made.) */
 static Node *node(const Iron_TurnNumbers *t, long long n) { return n >= 0 ? &t->nodes[n] : &t->copies[-n - 1]; }
@@ -2085,11 +2085,11 @@ static int by_number(const void *a, const void *b) {
 /* What the method does to the list. False when it stops the program. */
 bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const Iron_Type *elem, const Iron_ListNumber *args, Iron_ListNumber *gives, long long *left) {
     long long len = (long long)arrlen(*in);
-    *gives = (Iron_ListNumber){ 0, false };
+    *gives = (Iron_ListNumber){ 0, false, false };
     switch (is) {
-        case IRON_LIST_LEN: *gives = (Iron_ListNumber){ len, true }; return true;
+        case IRON_LIST_LEN: *gives = (Iron_ListNumber){ len, true, false }; return true;
         case IRON_LIST_SUM: {
-            Iron_ListNumber sum = { 0, iron_turn_fits(elem, 0) };
+            Iron_ListNumber sum = { 0, iron_turn_fits(elem, 0), false };
             *left -= len / 2;
             for (long long k = 0; k < len && sum.known; k++) sum.known = (*in)[k].known && iron_turn_calculated(IRON_TOK_PLUS, sum.n, (*in)[k].n, elem, &sum.n);
             if (sum.known) *gives = sum;
@@ -2101,11 +2101,11 @@ bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const Iron_Typ
             for (long long k = 0; k < len && args[0].known; k++) {
                 sure &= (*in)[k].known;
                 if ((*in)[k].known && (*in)[k].n == args[0].n) {
-                    *gives = (Iron_ListNumber){ 1, true };
+                    *gives = (Iron_ListNumber){ 1, true, false };
                     return true;
                 }
             }
-            *gives = (Iron_ListNumber){ 0, sure };
+            *gives = (Iron_ListNumber){ 0, sure, false };
             return true;
         }
         case IRON_LIST_PUSH: arrput(*in, args[0]); return true;
@@ -2120,7 +2120,7 @@ bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const Iron_Typ
                 *left -= len / 2;
                 if (insert) arrput(*in, args[1]);
                 else (void)arrpop(*in);
-                for (ptrdiff_t k = 0; k < arrlen(*in); k++) (*in)[k].known = false;
+                for (ptrdiff_t k = 0; k < arrlen(*in); k++) (*in)[k].known = (*in)[k].real = false;
                 return true;
             }
             if (args[0].n < 0 || args[0].n > (insert ? len : len - 1)) return false;
@@ -2146,7 +2146,7 @@ bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const Iron_Typ
             bool sure = true;
             for (long long k = 0; k < len; k++) sure &= (*in)[k].known;
             *left -= len * 4;
-            for (long long k = 0; k < len && !sure; k++) (*in)[k].known = false;
+            for (long long k = 0; k < len && !sure; k++) (*in)[k].known = (*in)[k].real = false;
             if (sure && len > 1) qsort(*in, (size_t)len, sizeof(**in), by_number);
             return true;
         }
@@ -2444,7 +2444,7 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
         }
         case OP_LIST: {
             const Iron_ListMethod is = (Iron_ListMethod)op.n;
-            Iron_ListNumber args[2] = { { 0, false }, { 0, false } }, gives;
+            Iron_ListNumber args[2] = { { 0, false, false }, { 0, false, false } }, gives;
             if (op.b >= 0) args[0] = to_list(value(t, op.b, frame));
             if (op.c >= 0) args[1] = to_list(value(t, op.c, frame));
             Number of = way_to(t, op.a, frame);

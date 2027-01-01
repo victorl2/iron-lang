@@ -50,8 +50,9 @@ typedef struct { Iron_NumberKind kind; long long n; int obj; long long first, co
  * name of a string (iron_turn_text_key). */
 typedef struct { long long key; Iron_NumberValue v; } Iron_TableEntry;
 
-/* An element of a list of numbers. */
-typedef struct { long long n; bool known; } Iron_ListNumber;
+/* An element of a list of numbers. `real`: it is known too, and `n` has the bits of a number with a
+ * point; `known` is not set then, so that only who asks for it takes it for a number. */
+typedef struct { long long n; bool known, real; } Iron_ListNumber;
 
 /* What the caller is asked for, once each. An object has one number, whatever
  * way leads to it. The first two and `element` are false when what is there

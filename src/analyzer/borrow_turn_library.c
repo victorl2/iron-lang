@@ -5,6 +5,8 @@
 
 #include <limits.h>
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const Iron_LibraryValue NOTHING = { .is = IRON_LIBRARY_NOTHING };
@@ -184,4 +186,68 @@ Iron_LibraryValue iron_turn_text(const char *name, const char *of, const Iron_Li
     *put = '\0';
     return (Iron_LibraryValue){ .is = IRON_LIBRARY_TEXT, .text = is };
 #undef CALLED
+}
+
+/* ── Numbers with a point ────────────────────────────────────────────────── */
+
+/* The fewest digits that are read as the same number, as iron_fmt_float has them. Of 0 it is not
+ * told whether it is -0. */
+bool iron_turn_real_text(double d, bool is_f32, char *buf, size_t size) {
+    char digits[40];
+    if (!isfinite(d) || d == 0 || size < 32) return false;
+    for (int most = 0; most < 17; most++) {
+        snprintf(digits, sizeof(digits), "%.*e", most, fabs(d));
+        if (is_f32 ? strtof(digits, NULL) == (float)fabs(d) : strtod(digits, NULL) == fabs(d)) break;
+    }
+    char *power = strchr(digits, 'e');
+    if (!power) return false;
+    const int e = atoi(power + 1);
+    *power = '\0';
+    char all[24];
+    int n = 0;
+    for (const char *p = digits; *p; p++)
+        if (*p >= '0' && *p <= '9') all[n++] = *p;
+    while (n > 1 && all[n - 1] == '0') n--;
+    char *o = buf;
+    if (d < 0) *o++ = '-';
+    if (e >= 0 && e < 21) {
+        for (int i = 0; i <= e || i < n; i++) {
+            if (i == e + 1) *o++ = '.';
+            *o++ = i < n ? all[i] : '0';
+        }
+    } else if (e < 0 && e >= -6) {
+        *o++ = '0', *o++ = '.';
+        for (int i = e + 1; i < 0; i++) *o++ = '0';
+        for (int i = 0; i < n; i++) *o++ = all[i];
+    } else {
+        for (int i = 0; i < n; i++) {
+            if (i == 1) *o++ = '.';
+            *o++ = all[i];
+        }
+        snprintf(o, 8, "e%c%d", e < 0 ? '-' : '+', abs(e));
+        return true;
+    }
+    *o = '\0';
+    return true;
+}
+
+Iron_LibraryValue iron_turn_to_real(const char *of, const Iron_LibraryValue *or_else) {
+    const char *s = of;
+    while (is_space(*s)) s++;
+    const char *from = s;
+    if (*s == '-' || *s == '+') s++;
+    if (*s == 'i' || *s == 'N') return NOTHING;   /* (`inf` and `NaN` are numbers, which are not followed) */
+    int count = 0;
+    for (; *s >= '0' && *s <= '9'; s++) count++;
+    if (*s == '.')
+        for (s++; *s >= '0' && *s <= '9'; s++) count++;
+    bool is = count > 0;
+    if (is && (*s == 'e' || *s == 'E')) {
+        s += s[1] == '-' || s[1] == '+' ? 2 : 1;
+        is = *s >= '0' && *s <= '9';
+        while (*s >= '0' && *s <= '9') s++;
+    }
+    while (is_space(*s)) s++;
+    const double d = is && !*s ? strtod(from, NULL) : INFINITY;
+    return isfinite(d) ? (Iron_LibraryValue){ .is = IRON_LIBRARY_REAL, .real = d } : *or_else;
 }
