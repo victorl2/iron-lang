@@ -14,8 +14,8 @@ arena-optional_payload-take E0220
 arena-payload-take E0220
 arena-payload_optional-take E0204
 arena-payloads-take E0220
-arena-tuple-take E0388
-arena-tuple_fixed-take E0388
+arena-tuple-take E0220
+arena-tuple_fixed-take E0220
 channel-bounded-lambda E0286
 channel-bounded-lambda_kept E0286
 channel-find E0220

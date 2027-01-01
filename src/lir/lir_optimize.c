@@ -42,8 +42,9 @@
  * iron_lir_pin_views_of_tasks, and `sharedcolumns` what
  * iron_lir_object_crosses_library says of an archive; the two are for
  * correct programs and optimize nothing, so `all` does not name them
- * (scripts/regen_protocol_kernels.py). */
-static bool lir_skip_names(const char *name) {
+ * (scripts/regen_protocol_kernels.py). `prelude` compiles an archive
+ * without the library's prelude (src/cli/build.c), for the same script. */
+bool iron_lir_skip_names(const char *name) {
     const char *env = getenv("IRON_LIR_SKIP");
     if (!env || !*env) return false;
     size_t n = strlen(name);
@@ -58,7 +59,7 @@ static bool lir_skip_names(const char *name) {
 }
 
 static bool lir_pass_skipped(const char *name) {
-    return lir_skip_names(name) || lir_skip_names("all");
+    return iron_lir_skip_names(name) || iron_lir_skip_names("all");
 }
 
 /* ── Internal helpers ─────────────────────────────────────────────────────── */
@@ -339,7 +340,7 @@ bool iron_lir_archive_abi(void) {
  * `IRON_LIR_SKIP=sharedcolumns`.) */
 bool iron_lir_object_crosses_library(const Iron_ObjectDecl *decl) {
     if (!decl) return false;
-    if (g_archive_abi) return !lir_skip_names("sharedcolumns");
+    if (g_archive_abi) return !iron_lir_skip_names("sharedcolumns");
     return iron_origin_is_library_stub(decl->span.filename);
 }
 
@@ -1017,6 +1018,7 @@ static bool apply_replacements(IronLIR_Instr *instr, ValueReplEntry *repl_map) {
         REPL(instr->index.array);
         REPL(instr->index.index);
         REPL(instr->index.bounds_ok);
+        REPL(instr->index.gone);
         break;
 
     case IRON_LIR_SET_INDEX:
@@ -2008,7 +2010,7 @@ static bool run_constant_folding(IronLIR_Module *module) {
 bool iron_lir_instr_may_trap(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (!in) return false;
     if (in->kind == IRON_LIR_GET_INDEX)
-        return !in->index.bounds_elide && !in->index.bounds_unchecked;
+        return !in->index.bounds_elide && !in->index.bounds_unchecked && !in->index.gone;
     if (in->kind == IRON_LIR_ADD || in->kind == IRON_LIR_SUB || in->kind == IRON_LIR_MUL ||
         in->kind == IRON_LIR_NEG)
         return in->overflow_checked;
@@ -2198,6 +2200,15 @@ static IronLIR_EscapeEntry *compute_escape_set(IronLIR_Func *fn) {
                 /* If an alloca address is the VALUE being stored (not the ptr), it escapes */
                 {
                     ptrdiff_t idx = hmgeti(escaped, in->store.value);
+                    if (idx >= 0) escaped[idx].value = true;
+                }
+                break;
+
+            case IRON_LIR_GET_INDEX:
+                /* The slot an element is read from, or addressed in, where
+                 * its vector no longer has it (#2361). */
+                {
+                    ptrdiff_t idx = hmgeti(escaped, in->index.gone);
                     if (idx >= 0) escaped[idx].value = true;
                 }
                 break;
@@ -6226,6 +6237,7 @@ static bool bce_checked_shape(IronLIR_Func *fn, IronLIR_Instr *in) {
      * check for another access, never be cloned as a hoisted preheader check,
      * and needs no elision itself (already raw). */
     if (in->index.bounds_unchecked) return false;
+    if (in->index.gone) return false;       /* asks and does not stop (#2361) */
     Iron_Type *at = bce_value_type(fn, in->index.array);
     if (at && at->kind == IRON_TYPE_VIEW) return true;   /* v.ptr[i] checked against v.len */
     if (!at || at->kind != IRON_TYPE_ARRAY) return false;
@@ -6900,7 +6912,7 @@ static int bce_ask_before_loop(IronLIR_Func *fn, IronLIR_DomEntry *idom,
             if (g->kind != IRON_LIR_GET_INDEX && iron_lir_instr_may_trap(fn, g)) return 0;
             if (++size > BCE_BEFORE_LOOP_MAX_INSTRS || bce_instr_is_barrier(fn, g, NULL, 0)) return 0;
             if ((g->kind != IRON_LIR_GET_INDEX && g->kind != IRON_LIR_SET_INDEX) ||
-                g->index.bounds_elide || g->index.bounds_unchecked) continue;
+                g->index.bounds_elide || g->index.bounds_unchecked || g->index.gone) continue;
             if (count == BCE_BEFORE_LOOP_MAX_ACCESSES || !bce_checked_shape(fn, g)) return 0;
             if (A != body && !dominates(idom, body->id, A->id)) return 0;
             Iron_Type *at = bce_value_type(fn, g->index.array);
@@ -7024,7 +7036,8 @@ static int bce_elide_guarded_views(IronLIR_Func *fn, IronLIR_DomEntry *idom) {
             for (int j = 0; j < block->instr_count; j++) {
                 IronLIR_Instr *access = block->instrs[j];
                 if ((access->kind != IRON_LIR_GET_INDEX && access->kind != IRON_LIR_SET_INDEX) ||
-                    access->index.bounds_elide || access->index.bounds_unchecked || access->index.array != view)
+                    access->index.bounds_elide || access->index.bounds_unchecked || access->index.gone ||
+                    access->index.array != view)
                     continue;
                 int64_t upper;
                 if (!bce_mask_upper_bound(fn, access->index.index, &upper)) continue;
@@ -8972,6 +8985,7 @@ static bool esc_private_slot(IronLIR_Func *fn, IronLIR_ValueId slot) {
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->kind == IRON_LIR_ADDR_OF && in->addr_of.target == slot) return false;
+            if (in->kind == IRON_LIR_GET_INDEX && in->index.gone == slot) return false;
             if (in->kind == IRON_LIR_CALL) {
                 for (int ai = 0; ai < in->call.arg_count; ai++) {
                     if (in->call.args[ai] != slot) continue;
@@ -10755,6 +10769,22 @@ static void round_drop_empty_edges(IronLIR_Func *fn) {
     }
 }
 
+/* Whether `in` is the hold of a place read through a bounded vector that
+ * may no longer have the element (index.gone). */
+static bool hold_may_be_gone(IronLIR_Func *fn, IronLIR_Instr *in) {
+    const char *name = in->kind == IRON_LIR_CALL && in->call.arg_count >= 2 ? call_callee_name(fn, in) : NULL;
+    if (!name || strcmp(name, "$match_hold") != 0) return false;
+    IronLIR_ValueId v = in->call.args[0];
+    for (int guard = 0; guard < 64 && v != IRON_LIR_VALUE_INVALID && (ptrdiff_t)v < arrlen(fn->value_table); guard++) {
+        IronLIR_Instr *d = fn->value_table[v];
+        if (d && d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
+        else if (d && d->kind == IRON_LIR_GET_INDEX && d->index.gone) return true;
+        else if (d && d->kind == IRON_LIR_GET_INDEX) v = d->index.array;
+        else return false;
+    }
+    return false;
+}
+
 void iron_lir_settle_round_ends(IronLIR_Module *module) {
     if (!module) return;
     for (int fi = 0; fi < module->func_count; fi++) {
@@ -10869,6 +10899,16 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
                          * over it lasted to the end of the round (#2759,
                          * a line of #2659). */
                         if (in->kind == IRON_LIR_CALL && in->round_keep == id) continue;
+                        /* The hold of a place that is the variable's own
+                         * part where the list no longer has it (#2361):
+                         * what the part owns is pinned from the key until
+                         * the hold ends, so the end of the hold reads it.
+                         * The round ended first, and released the parked
+                         * value under that pin. */
+                        if (hold_may_be_gone(fn, in) && !reads[in->call.args[1]]) {
+                            reads[in->call.args[1]] = true;
+                            changed = true;
+                        }
                         /* The pin of a map held for an operation yields a
                          * pointer (`__hash.pin`), and its end is given it:
                          * neither stores it where the program reads. The
@@ -11356,6 +11396,10 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                     if (in->kind == IRON_LIR_CALL && in->call.hold_key_round > 0 &&
                         hmgeti(dead, in->call.hold_key_round) >= 0)
                         in->call.hold_key_round = 0;
+                    /* Nothing in the round changes a vector in the list. */
+                    if (in->kind == IRON_LIR_GET_INDEX && in->index.gone && in->index.gone_keep > 0 &&
+                        hmgeti(dead, in->index.gone_keep) >= 0)
+                        in->index.gone = IRON_LIR_VALUE_INVALID;
                     if (loop_guard_skip(fn, in)) {
                         /* `$loop_guard_skip(span, index[, key])`: without
                          * the guard of the loop there is nothing to take
@@ -14186,7 +14230,7 @@ static void task_pin_function(TaskViews *tv, int fi) {
 }
 
 void iron_lir_pin_views_of_tasks(IronLIR_Module *module) {
-    if (!module || lir_skip_names("taskpins")) return;
+    if (!module || iron_lir_skip_names("taskpins")) return;
     bool views = false;
     for (int fi = 0; fi < module->func_count && !views; fi++) {
         IronLIR_Func *fn = module->funcs[fi];

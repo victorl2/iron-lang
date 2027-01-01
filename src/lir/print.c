@@ -272,6 +272,7 @@ static void print_instr(Iron_StrBuf *sb, const IronLIR_Instr *instr,
                             instr->id, instr->index.array, instr->index.index);
         append_type(sb, instr->type, tmp);
         if (instr->index.bounds_ok) iron_strbuf_appendf(sb, " unless_ok %%%u", instr->index.bounds_ok);
+        if (instr->index.gone) iron_strbuf_appendf(sb, " else_at %%%u", instr->index.gone);
         iron_strbuf_appendf(sb, "\n");
         break;
 

@@ -67,11 +67,7 @@ fails the run instead of hanging it. The runner makes the certificate the
 in `LEAK_TMP`, runs the programs that use the network one at a time, and
 names a program it had to skip (no `openssl`, no ml backend, no free port).
 A module program runs a tenth of the rounds of the others: a round is a
-file written and read back or a connection made and closed. The `websocket`
-program runs a quarter of that (`rounds_divisor` in `leak_modules.py`): a
-round of it is 0.32 s on loopback while every echo waits 82 ms (#1948), so
-the 20000 rounds of the nightly size would be 107 minutes. The divisor goes
-with the fix of #1948.
+file written and read back or a connection made and closed.
 
 ```sh
 python3 tests/leaks/leak_gen.py --list          # the fixed programs
