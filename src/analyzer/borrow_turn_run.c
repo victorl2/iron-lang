@@ -11855,6 +11855,12 @@ static bool in_their_order(Run *r, Claims *c, uint64_t x, uint64_t y) {
     return true;
 }
 
+/* `args` of `main`: whoever starts the program chooses. */
+static bool is_args(const Run *r, const Iron_Node *decl) {
+    const Iron_FuncDecl *first = main_of(r);
+    return decl && first && first->param_count && decl == first->params[0];
+}
+
 static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by, Path *p, bool home) {
     Claims c = *claims;
     Base *base = NULL;     /* stb_ds: what the places were calculated from */
@@ -11866,7 +11872,7 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by,
         const Iron_TurnTerm t = hmget(r->terms, claims->places[i]);
         const AtPlace *at = left_on(r, p, claims->places[i]);
         const LeftThere left = (LeftThere)at->left;
-        if (left == LEFT_UNKNOWN || (left == LEFT_AS_IT_WAS && !home && t.part != IRON_PART_ANY && t.part != IRON_PART_OUTSIDE)) {
+        if (left == LEFT_UNKNOWN || (left == LEFT_AS_IT_WAS && !home && t.part != IRON_PART_ANY && t.part != IRON_PART_OUTSIDE && !is_args(r, t.decl))) {
             told = false;
             arrput(lost, claims->places[i]);
             continue;
@@ -11935,8 +11941,7 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by,
             continue;
         }
         if (t.part == IRON_PART_OUTSIDE) continue;
-        const Iron_FuncDecl *first = main_of(r);
-        const bool given = first && first->param_count && t.decl == first->params[0];   /* (`args`: whoever starts the program chooses) */
+        const bool given = is_args(r, t.decl);
         open = (home || given) && t.decl && t.decl->kind == IRON_NODE_PARAM && !((const Iron_Param *)t.decl)->is_var && (given || !asks_more_of(r, &c, base[i].key, &t) || given_free(r, t.decl));
         for (ptrdiff_t k = 0; k < i && open; k++) {
             const Iron_TurnTerm o = hmget(r->terms, base[k].key);
