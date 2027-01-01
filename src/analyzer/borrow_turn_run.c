@@ -670,6 +670,8 @@ static const char *ascii_of(Run *r, Val v) {
     return s;
 }
 
+static bool in_proof(const Run *r);
+
 static Val stop(Run *r) {
     r->left = true;
     return unknown(0);
@@ -785,6 +787,11 @@ static bool block_visit(Iron_Visitor *v, Iron_Node *n) {
 
 /* Does the `drop` or `copy` block do something to what others hold? */
 static bool reaches_out(const Run *r, const Iron_Node *block) {
+    /* (Where it is asked what each turn reads, one that only reads counts too.) */
+    if (in_proof(r) && iron_stdlib_origin_classify(block->span.filename) != 1) {
+        const Iron_Node *body = block->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)block)->body : NULL;
+        if (!body || body->kind != IRON_NODE_BLOCK || ((const Iron_Block *)body)->stmt_count > 0) return true;
+    }
     const Iron_BorrowSummary *s = iron_borrow_summary_of(r->table, block);
     if (!s || !s->steady || s->changed_global_count > 0) return true;
     for (int k = 0; k < s->param_count; k++)
@@ -2019,7 +2026,6 @@ static bool stays(Run *r, int obj) {
     return o->reach == REACH_SURE && o->global && !may_change(r, o->global, o->global_name, false);
 }
 
-static bool in_proof(const Run *r);
 static void used_sync_now(Run *r, int obj);
 static ptrdiff_t sync_count(const Run *r);
 static void relies_on(Run *r, ptrdiff_t from);
@@ -11893,8 +11899,8 @@ typedef struct {
 } Step;
 
 typedef struct { const char *path; int held; } Stood;
-typedef struct { const char *path; long long turn; int obj; bool read; } Seen;   /* `turn`: of the loop */
-typedef struct { const char *path; int held, obj; } SeenNow;
+typedef struct { const char *path; long long turn; int obj; bool read; const Lock *held; int held_count; } Seen;   /* `turn`: of the loop; `held`: arena */
+typedef struct { const char *path; int held, obj; const Lock *locks; } SeenNow;   /* `locks`: the `held` ones, arena */
 
 /* How far each turn is, and what there is. */
 typedef struct { int at[ORDER_TURNS]; int cells, last; } Order;
@@ -12047,11 +12053,36 @@ static void not_followed(Run *r) {
     if (r->pair && r->pair->orders) r->pair->orders->open = true;
 }
 
-static void seen(Orders *o, const char *path, long long turn, int obj, bool read) {
+/* The locks that are held now, in the arena. */
+static const Lock *held_now(Run *r) {
+    const size_t size = (size_t)arrlen(r->held) * sizeof(Lock);
+    Lock *all = size ? iron_arena_alloc(r->arena, size, _Alignof(Lock)) : NULL;
+    if (all) memcpy(all, r->held, size);
+    return all;
+}
+
+static bool are_locks(const Lock *a, const Lock *b, int count) {
+    for (int i = 0; i < count; i++)
+        if (a[i].obj != b[i].obj || a[i].read != b[i].read) return false;
+    return true;
+}
+
+static void seen(Orders *o, const char *path, long long turn, int obj, bool read, const Lock *held, int held_count) {
+    if (!held) held_count = 0;
     for (ptrdiff_t i = 0; i < arrlen(o->seen); i++)
-        if (o->seen[i].turn == turn && o->seen[i].read == read && strcmp(o->seen[i].path, path) == 0) return;
+        if (o->seen[i].turn == turn && o->seen[i].read == read && strcmp(o->seen[i].path, path) == 0 &&
+            o->seen[i].held_count == held_count && are_locks(o->seen[i].held, held, held_count)) return;
     if (arrlen(o->seen) >= 4 * WRITES_MAX) o->open = true;
-    else arrput(o->seen, ((Seen){ path, turn, obj, read }));
+    else arrput(o->seen, ((Seen){ path, turn, obj, read, held, held_count }));
+}
+
+/* Does a lock that both hold keep the one out while the other one is there? Only one that
+ * was there before the loop, and that is surely the same. */
+static bool kept_apart(const Run *r, const Seen *a, const Seen *b) {
+    for (int i = 0; i < a->held_count; i++)
+        for (int k = 0; k < b->held_count; k++)
+            if (a->held[i].obj == b->held[k].obj && a->held[i].obj < (int)arrlen(r->start.objs) && !(a->held[i].read && b->held[k].read)) return true;
+    return false;
 }
 
 /* What is in a lock or an atomic is only read where the turn has just paused. */
@@ -12059,7 +12090,14 @@ static void read_there(Run *r, int obj, const char *name) {
     Orders *o = r->pair ? r->pair->orders : NULL;
     if (!o || !o->proves || o->putting || r->left || !r->objs[obj].shared || strcmp(name, IN_LOCK) == 0) return;
     if (obj >= (int)arrlen(r->start.objs) || is_vague(name)) o->open = true;
-    else arrput(o->reads, ((SeenNow){ path_of(r, &r->objs[obj], name), (int)arrlen(r->held), obj }));
+    else {
+        /* (a place that is read again and again under the same locks is one) */
+        const char *path = path_of(r, &r->objs[obj], name);
+        const int held = (int)arrlen(r->held);
+        const SeenNow *was = arrlen(o->reads) ? &arrlast(o->reads) : NULL;
+        if (was && was->obj == obj && was->held == held && strcmp(was->path, path) == 0 && (!held || (was->locks && are_locks(was->locks, r->held, held)))) return;
+        arrput(o->reads, ((SeenNow){ path, held, obj, held_now(r) }));
+    }
 }
 
 /* Each of its parts is read then, and some of them maybe later (Obj.base). */
@@ -12092,7 +12130,7 @@ static bool behind_handles(const Run *r, const Orders *o, int obj) {
 static void wrote_in_order(Run *r, const Obj *o, const char *path) {
     Orders *all = r->pair->orders;
     if (r->apart.on || r->declaring || strchr(path, '?')) all->open = true;
-    if (all->proves) seen(all, path, r->pair->now, (int)(o - r->objs), false);
+    if (all->proves) seen(all, path, r->pair->now, (int)(o - r->objs), false, held_now(r), (int)arrlen(r->held));
 }
 
 /* A place that the turn read since it last used a lock or an atomic, and did not
@@ -12102,7 +12140,7 @@ static void reads_done(Run *r, Orders *o) {
     for (ptrdiff_t i = 0; i < arrlen(o->reads); i++) {
         bool wrote = false;
         for (ptrdiff_t k = 0; k < arrlen(o->stood) && !wrote; k++) wrote = o->stood[k].held <= o->reads[i].held && strcmp(o->stood[k].path, o->reads[i].path) == 0;
-        if (!wrote) seen(o, o->reads[i].path, r->pair->now, o->reads[i].obj, true);
+        if (!wrote) seen(o, o->reads[i].path, r->pair->now, o->reads[i].obj, true, o->reads[i].locks, o->reads[i].held);
     }
     arrsetlen(o->reads, 0);
 }
@@ -12322,7 +12360,7 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
     bool never = o.proves && !found && !o.open && states < most && r->ordered < end;
     for (ptrdiff_t i = 0; i < arrlen(o.seen) && never; i++)
         for (ptrdiff_t k = 0; k < arrlen(o.seen) && never && o.seen[i].read; k++)
-            never = o.seen[k].read || o.seen[k].turn == o.seen[i].turn || strcmp(o.seen[k].path, o.seen[i].path) != 0;
+            never = o.seen[k].read || o.seen[k].turn == o.seen[i].turn || strcmp(o.seen[k].path, o.seen[i].path) != 0 || kept_apart(r, &o.seen[i], &o.seen[k]);
     for (ptrdiff_t i = 0; i < arrlen(o.relied) && never; i++)
         for (ptrdiff_t k = 0; k < arrlen(o.cells) && never; k++) never = !cell_of(&o.cells[k], o.relied[i], IN_LOCK);
     for (ptrdiff_t i = 0; i < arrlen(o.seen) && never; i++) never = o.seen[i].read || behind_handles(r, &o, o.seen[i].obj);
@@ -12491,23 +12529,10 @@ static void from_each_way(Run *r, Iron_TurnClash **out) {
  * what another one writes, they do not race. A task that was started before the loop is no
  * turn of it, and may do so all the same. Anything that is not followed to its end
  * leaves the error where it is. */
-/* A `copy` or a `drop` block that changes nothing outside is not run (reaches_out), and may
- * read what another turn writes. */
-static bool all_blocks_run(const Run *r) {
-    for (int i = 0; i < r->program->decl_count; i++) {
-        const Iron_Node *d = r->program->decls[i];
-        const Iron_MethodDecl *m = d && d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
-        if (!m || !(m->is_copy || m->is_drop) || iron_borrow_decl_is_foreign(d) || iron_stdlib_origin_classify(d->span.filename) == 1) continue;
-        const Iron_Block *body = m->body && m->body->kind == IRON_NODE_BLOCK ? (const Iron_Block *)m->body : NULL;
-        if (!(body && body->stmt_count == 0) && !reaches_out(r, d)) return false;
-    }
-    return true;
-}
-
 static bool never_together(Run *r) {
     if (r->together_known) return r->together_never;
     r->together_known = true;
-    if (!r->program || !iron_borrow_whole_program(r->program) || !all_blocks_run(r)) return false;
+    if (!r->program || !iron_borrow_whole_program(r->program)) return false;
     ways_to_loop(r);
     bool never = r->main_told && arrlen(r->from_main) > 0;
     for (ptrdiff_t i = 0; i < arrlen(r->from_main) && never; i++) never = !r->from_main[i].guessed && !r->from_main[i].held && !r->from_main[i].others_ran && !r->from_main[i].tasks;
@@ -12518,6 +12543,9 @@ static bool never_together(Run *r) {
     const long long ordered = r->ordered;
     const Iron_Node ***quiet = r->quiet;
     struct Pair *around = r->pair;
+    const bool meets = *r->meets;
+    Renewed *renewed = r->renewed;
+    r->renewed = NULL;   /* (what was said of blocks that are not run elsewhere) */
     Pair pair;
     memset(&pair, 0, sizeof(pair));
     pair.chosen = true;
@@ -12545,6 +12573,10 @@ static bool never_together(Run *r) {
     r->quiet = quiet;
     r->worlds = worlds, r->joint = joint, r->trusts = trusts, r->leaves = leaves, r->asks = asks, r->unsaid = unsaid, r->asks_more = more;
     r->steps_max = steps_max, r->total = total, r->wrote = wrote, r->ordered = ordered;
+    for (ptrdiff_t i = 0; i < arrlen(r->renewed); i++) arrfree(r->renewed[i].fields);
+    arrfree(r->renewed);
+    r->renewed = renewed;
+    *r->meets = meets;
     r->together_never = never;
     return never;
 }
