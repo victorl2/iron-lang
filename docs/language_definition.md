@@ -7362,9 +7362,9 @@ compiled code", below):
   may be replaced, and so may the element of the round under way once its
   variable is no longer read. A bounded vector may gain elements, at its
   end or in between. A list the array is an element of may grow, and may
-  gain and lose other elements, under the loop; clearing or sorting it,
-  or removing the element the array is in, stops the program, and a list
-  kept in columns (`layout: soa`) may not change at all.
+  gain and lose other elements, under the loop, in either layout (2.3);
+  clearing or sorting it, or removing the element the array is in, stops
+  the program.
 <!-- /unreleased -->
 
 The element is kept while the round can still read it: until the loop
@@ -7425,8 +7425,8 @@ from the vector or from a list the array lies in, and `take()` of an
 optional that holds the value. A list the array lies in may grow, and
 its other elements may be inserted and removed; clearing it or giving
 it another value stops the program. Where the array is a parameter
-taken by value, the result of a call, or lies in a `layout: soa` list,
-the loop keeps what its elements own and holds no place: replacing an
+taken by value or the result of a call, the loop keeps what its elements
+own and holds no place: replacing an
 element that owns a list, a `Box` or a large implementor of an
 interface while the loop has still to read it stops the program. Where
 borrow checking is on, each of these is `E0377`.
@@ -8575,12 +8575,13 @@ keeps an operand that is in use by value, in every mode:
   through a view (`v[0]`, `xs.view()[0]`) in the list or the array the
   view is of, and a field read through a pointer a call returns
   (`at().part`) behind that pointer. An element of a list that is laid
-  out in columns (`layout: soa`) is guarded in its columns, and such a
-  list is pinned for the operation: growing it past its capacity or
-  removing an element while the value is lent stops the program as under
-  the pin of a `for` loop, where a list in rows grows and the guard
-  follows the element. Not guarded: a part read through a `shared`
-  handle a call returns (`make().part`).
+  out in columns (`layout: soa`) is guarded in its columns, and the guard
+  follows the element when the list grows or other elements are inserted
+  and removed, as in a list in rows. Such an element that holds a `nocopy`
+  object, a lock or a channel is lent to a call where it lies, and there
+  the list may not grow, or gain or lose an element, until the call is
+  done. Not guarded: a part read
+  through a `shared` handle a call returns (`make().part`).
 - A value of these types whose only such part lies in an interface value
   it holds (it holds no object with a `drop` block, `nocopy` object, lock
   or channel in its own bytes) is given to the operation as its bytes, and

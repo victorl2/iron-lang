@@ -1054,6 +1054,16 @@ void *iron_list_grow_slow(void *p, size_t old_bytes, size_t bytes, size_t align,
     return q;
 }
 
+/* The block of a list kept in columns is at `to` now. */
+void iron_list_columns_grown(const void *from, const void *to) {
+    if (!from || from == to) return;
+    pin_lock();
+    for (size_t i = 0; i < s_nepins; i++)
+        if (s_epins[i].buf == from) s_epins[i].buf = to;
+    guards_home_moved(from, to);
+    pin_unlock();
+}
+
 /* IRON_LIST_HANDOUT_CHECK, when something is pinned. */
 void iron_list_handout_slow(const void *buf, const void *place, size_t size, const char *op) {
     if (addr_is_pinned(buf, 0)) iron_list_pinned_panic(buf);
@@ -2705,24 +2715,13 @@ void iron_lent_guard_to_element(const void *key) {
     iron_lent_guard_to_round(key, NULL, SIZE_MAX, NULL);
 }
 
-/* Elements of a list kept in columns move in one of them (`to` NULL: they
- * leave it), and the list moves to another block. Only the tracks follow:
- * a guard of a running call has stopped the operation, or stops the free of
- * the old block. */
-void iron_lent_track_moved(const void *from, const void *to, size_t size) {
+/* IRON_LENT_TRACK_LEFT. */
+void iron_lent_track_left(const void *from, size_t size) {
     uintptr_t lo = (uintptr_t)from;
     if (!from || size == 0) return;
     pin_lock();
-    if (!to) lent_handed_out(lo, size);
-    tracks_split(lo, size, !to);
-    for (size_t g = 0; to && g < s_nguards; g++)
-        if (s_guards[g].track && s_guards[g].at - lo < size) s_guards[g].at += (uintptr_t)to - lo;
-    pin_unlock();
-}
-void iron_lent_track_home(const void *from, const void *to) {
-    pin_lock();
-    for (size_t g = 0; from && g < s_nguards; g++)
-        if (s_guards[g].track && s_guards[g].home == (uintptr_t)from) s_guards[g].home = (uintptr_t)to;
+    lent_handed_out(lo, size);
+    tracks_split(lo, size, true);
     pin_unlock();
 }
 

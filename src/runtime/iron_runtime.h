@@ -645,8 +645,8 @@ static inline const void *iron_lent_plain(const void *place) {
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
 /* The same for an operation on a list kept in columns (`layout: soa`) that
- * moves elements in their columns: what notes where an element is goes on
- * (iron_lent_track_moved, #3042), where the check above ends it. */
+ * gives its elements to C in rows and takes them back: what notes where an
+ * element is goes on (#3042), where the check above ends it. */
 #define IRON_LIST_COLUMNS_CHECK(p)                                                  \
     do {                                                                            \
         const void *_pc = (const void *)(p);                                        \
@@ -1519,21 +1519,28 @@ void   iron_lent_object_gone(const void *object, size_t size);
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
             iron_lent_object_gone((const void *)(object), (size_t)(size));          \
     } while (0)
-/* A list kept in columns moves the `size` bytes at `from` in one of them to
- * `to`, or hands them out (`to` is NULL): the notes follow, or end. Its
- * block at `from` is replaced by the one at `to` (iron_lent_track_home).
- * Nothing else is in force there: such a list stops as under any pin. */
-void   iron_lent_track_moved(const void *from, const void *to, size_t size);
-void   iron_lent_track_home(const void *from, const void *to);
-#define IRON_LENT_TRACK_MOVED(from, to, size)                                       \
+/* The `size` bytes at `from` in a column of a list leave it, and nothing
+ * else is in force there: what notes where they are ends. */
+void   iron_lent_track_left(const void *from, size_t size);
+#define IRON_LENT_TRACK_LEFT(from, size)                                            \
     do {                                                                            \
         if (IRON_LENT_GUARDS())                                                     \
-            iron_lent_track_moved((const void *)(from), (const void *)(to), (size_t)(size)); \
+            iron_lent_track_left((const void *)(from), (size_t)(size));             \
     } while (0)
-#define IRON_LENT_TRACK_HOME(from, to)                                              \
+/* A list kept in columns grew (#2917). The `size` bytes at `from` in a
+ * column of its old block are at `to` in the new one: whatever holds,
+ * guards or notes a value in them goes along. Then the block itself: the
+ * pin of an element lent by value follows it. */
+void   iron_list_columns_grown(const void *from, const void *to);
+#define IRON_LIST_COLUMN_GROWN(from, to, size)                                      \
     do {                                                                            \
-        if (IRON_LENT_GUARDS())                                                     \
-            iron_lent_track_home((const void *)(from), (const void *)(to));         \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
+            iron_match_shifted_slow((const void *)(from), (const void *)(to), (size_t)(size)); \
+    } while (0)
+#define IRON_LIST_COLUMNS_GROWN(from, to)                                           \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed))       \
+            iron_list_columns_grown((const void *)(from), (const void *)(to));      \
     } while (0)
 #define IRON_LENT_HOME_GONE(home)                                                   \
     do {                                                                            \
