@@ -2263,12 +2263,51 @@ static IronLIR_EscapeEntry *compute_escape_set(IronLIR_Func *fn) {
 
 /* ── Dead alloca elimination pass (PHI-01/PHI-02) ───────────────────────── */
 
+typedef struct { IronLIR_ValueId key; bool value; } SlotSet;
+/* A LOAD of `from` that is only stored, in the slot `to`. */
+typedef struct { IronLIR_ValueId from, to; } SlotMove;
+
+/* The LOADs whose value is only stored in other slots, and those moves. A
+ * variable that a loop carries from round to round goes through the slots of
+ * its phis (`a = c; b = a; c = b`): each of them has a load, and none is read
+ * when the program does not look at the variable after the round. */
+static SlotSet *find_moved_loads(IronLIR_Func *fn, SlotMove **moves) {
+    SlotSet *loads = NULL;   /* true: only moved, and at least once */
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            IronLIR_Instr *to = in->kind == IRON_LIR_STORE && in->store.ptr < (IronLIR_ValueId)arrlen(fn->value_table)
+                              ? fn->value_table[in->store.ptr] : NULL;
+            IronLIR_Instr *from = to && to->kind == IRON_LIR_ALLOCA && in->store.value < (IronLIR_ValueId)arrlen(fn->value_table)
+                                ? fn->value_table[in->store.value] : NULL;
+            if (!from || from->kind != IRON_LIR_LOAD) continue;
+            SlotMove move = {from->load.ptr, to->id};
+            arrput(*moves, move);
+            hmput(loads, from->id, true);
+        }
+    if (!loads) return NULL;
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            bool store = in->kind == IRON_LIR_STORE && in->store.ptr < (IronLIR_ValueId)arrlen(fn->value_table) &&
+                         fn->value_table[in->store.ptr] && fn->value_table[in->store.ptr]->kind == IRON_LIR_ALLOCA;
+            IronLIR_Operands operands = iron_lir_operands(in);
+            IronLIR_ValueId op;
+            while (iron_lir_next_operand(&operands, &op)) {
+                ptrdiff_t at = store ? -1 : hmgeti(loads, op);
+                if (at >= 0) loads[at].value = false;
+            }
+        }
+    return loads;
+}
+
 /* Dead alloca elimination: remove allocas with no live loads, and all their
  * stores.  Runs post-fixpoint so copy-propagation has already eliminated
  * single-store alloca loads.
  *
  * An alloca is considered "live" if:
- *   - Any LOAD references it as load.ptr, OR
+ *   - Any LOAD references it as load.ptr, unless its value is only stored in
+ *     allocas that are not live themselves, OR
  *   - Any GET_INDEX or SET_INDEX references it as index.array, OR
  *   - Any GET_FIELD or SET_FIELD references it as field.object, OR
  *   - It appears in the escape set (address passed to CALL, stored as value,
@@ -2284,15 +2323,19 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
 
         /* Step 1: Build "loaded" set — alloca IDs that are live */
         struct { IronLIR_ValueId key; bool value; } *loaded = NULL;
+        SlotMove *moves = NULL;
+        SlotSet *moved = find_moved_loads(fn, &moves);
 
         for (int bi = 0; bi < fn->block_count; bi++) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
                 switch ((int)(in->kind)) {
-                case IRON_LIR_LOAD:
-                    hmput(loaded, in->load.ptr, true);
+                case IRON_LIR_LOAD: {
+                    ptrdiff_t at = hmgeti(moved, in->id);
+                    if (at < 0 || !moved[at].value) hmput(loaded, in->load.ptr, true);
                     break;
+                }
                 case IRON_LIR_ADDR_OF:
                     /* Taking a slot's address is itself an observable use.
                      * The pointer may be consumed by PTR_LOAD/PTR_STORE or
@@ -2361,6 +2404,23 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
             }
         }
 
+        /* Step 1d: a slot is live when its value is moved to a live one. A
+         * slot that is never removed is live. */
+        for (bool more = arrlen(moves) > 0; more;) {
+            more = false;
+            for (ptrdiff_t i = 0; i < arrlen(moves); i++) {
+                IronLIR_Instr *to = fn->value_table[moves[i].to];
+                if (hmgeti(loaded, moves[i].from) >= 0) continue;
+                if (hmgeti(loaded, moves[i].to) < 0 &&
+                    !(to->alloca.global_name || to->alloca.reference_param || to->alloca.align))
+                    continue;
+                hmput(loaded, moves[i].from, true);
+                more = true;
+            }
+        }
+        arrfree(moves);
+        hmfree(moved);
+
         /* Step 2: Identify dead allocas (not in loaded set) */
         struct { IronLIR_ValueId key; bool value; } *dead_alloca = NULL;
         for (int bi = 0; bi < fn->block_count; bi++) {
@@ -2379,7 +2439,9 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
             }
         }
 
-        /* Step 3: Remove dead allocas and their stores */
+        /* Step 3: Remove dead allocas, their stores and the loads that only
+         * moved their values to one another */
+        SlotSet *dead_loads = NULL;
         if (hmlen(dead_alloca) > 0) {
             for (int bi = 0; bi < fn->block_count; bi++) {
                 IronLIR_Block *blk = fn->blocks[bi];
@@ -2393,6 +2455,10 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
                     } else if (in->kind == IRON_LIR_STORE &&
                                hmgeti(dead_alloca, in->store.ptr) >= 0) {
                         remove = true;
+                    } else if (in->kind == IRON_LIR_LOAD &&
+                               hmgeti(dead_alloca, in->load.ptr) >= 0) {
+                        remove = true;
+                        hmput(dead_loads, in->id, true);
                     }
                     if (!remove) {
                         blk->instrs[new_count++] = in;
@@ -2414,7 +2480,8 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
                 for (int ii = 0; ii < blk->instr_count; ii++) {
                     IronLIR_Instr *in = blk->instrs[ii];
                     if (in->kind == IRON_LIR_GENCHECK &&
-                        hmgeti(dead_alloca, in->gencheck.root_alloc) >= 0)
+                        (hmgeti(dead_alloca, in->gencheck.root_alloc) >= 0 ||
+                         hmgeti(dead_loads, in->gencheck.root_alloc) >= 0))
                         in->gencheck.root_alloc = in->gencheck.ptr;
                 }
             }
@@ -2422,6 +2489,7 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
 
         hmfree(loaded);
         hmfree(dead_alloca);
+        hmfree(dead_loads);
     }
     return changed;
 }
@@ -3163,6 +3231,37 @@ static IronLIR_Instr *field_element_read(IronLIR_Func *fn, IronLIR_OptimizeInfo 
     return NULL;
 }
 
+/* Whether every one of the `count` uses of the array value at `ii` is the
+ * array of a subscript in the same block: elements are read out of it or
+ * stored into it, and nothing asks for the array itself. `last_read` is where
+ * the last element is read, or -1 where there are only stores: a store finds
+ * the storage from the definition of the value and never reads it. */
+static bool only_element_uses(IronLIR_Block *blk, int ii, int count, int *last_read) {
+    IronLIR_ValueId v = blk->instrs[ii]->id;
+    int found = 0;
+    *last_read = -1;
+    for (int i = ii + 1; i < blk->instr_count && found < count; i++) {
+        IronLIR_Instr *u = blk->instrs[i];
+        if ((u->kind != IRON_LIR_GET_INDEX && u->kind != IRON_LIR_SET_INDEX) || u->index.array != v)
+            continue;
+        found++;
+        if (u->kind == IRON_LIR_GET_INDEX) *last_read = i;
+    }
+    return found == count;
+}
+
+/* Whether a load of slot `v`, a value of type `t`, can be written where it is
+ * used as the place itself: a local, a global or a captured name. (The slot
+ * of a `var` parameter and of a local kept in a cell are read through a
+ * macro; they belong to one call.) */
+static bool slot_reads_in_place(IronLIR_Func *fn, IronLIR_ValueId v, const Iron_Type *t) {
+    if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table)) return false;
+    IronLIR_Instr *slot = fn->value_table[v];
+    return slot && slot->kind == IRON_LIR_ALLOCA && !slot->alloca.reference_param &&
+           !slot->alloca.is_boxed &&
+           (!slot->alloca.alloc_type || slot->alloca.alloc_type->kind == t->kind);
+}
+
 /* The last instruction of the block that computes the index of an element
  * where C may name that element, or a part of it, by its place. */
 typedef struct {
@@ -3492,6 +3591,13 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
      * it carries its operands' checks there. Filled in program order, so an
      * operand is decided before its user. */
     struct { IronLIR_ValueId key; bool value; } *stops = NULL;
+    /* The ones among them that carry the bounds check of an element read,
+     * their own or one of an operand folded into them. */
+    struct { IronLIR_ValueId key; bool value; } *checks_index = NULL;
+    /* The ones among them that carry a check of a place read where it lies
+     * (place_read below), which would otherwise stand where the place was
+     * copied: the place itself and every value it is folded into. */
+    struct { IronLIR_ValueId key; bool value; } *carries_place = NULL;
 
     /* Pass 2: mark eligible instructions */
     for (int bi = 0; bi < fn->block_count; bi++) {
@@ -3500,18 +3606,34 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->id == IRON_LIR_VALUE_INVALID) continue;
             bool may_stop = instr_may_stop(fn, in);
-            if (!may_stop) {
+            bool has_index_check = in->kind == IRON_LIR_GET_INDEX && !in->index.bounds_elide &&
+                                   !in->index.bounds_unchecked;
+            bool moves_place = false;   /* a place read where it lies is folded into it */
+            {
                 IronLIR_Operands ops = iron_lir_operands(in);
                 IronLIR_ValueId op;
-                while (iron_lir_next_operand(&ops, &op))
-                    if (hmgeti(stops, op) >= 0 && hmgeti(info->inline_eligible, op) >= 0)
-                        may_stop = true;
+                while (iron_lir_next_operand(&ops, &op)) {
+                    if (hmgeti(info->inline_eligible, op) < 0) continue;
+                    if (hmgeti(stops, op) >= 0) may_stop = true;
+                    if (hmgeti(checks_index, op) >= 0) has_index_check = true;
+                    if (hmgeti(carries_place, op) >= 0) moves_place = true;
+                }
             }
             if (may_stop) hmput(stops, in->id, true);
+            if (has_index_check) hmput(checks_index, in->id, true);
 
-            /* Must have exactly one use */
+            /* Must have exactly one use, unless it is an array whose
+             * elements alone are used. */
+            int read_pos = -1;      /* of the last subscript that reads the value where it lies */
             ptrdiff_t uc_idx = hmgeti(info->use_counts, in->id);
-            if (uc_idx < 0 || info->use_counts[uc_idx].value != 1) continue;
+            if (uc_idx < 0) continue;
+            bool inline_array = in->type && in->type->kind == IRON_TYPE_ARRAY && in->type->array.is_bounded &&
+                                (in->kind == IRON_LIR_LOAD || in->kind == IRON_LIR_GET_FIELD) &&
+                                (ptrdiff_t)in->id < arrlen(fn->value_table) &&
+                                fn->value_table[in->id] == in &&
+                                info->use_counts[uc_idx].value > 0 &&
+                                only_element_uses(blk, ii, info->use_counts[uc_idx].value, &read_pos);
+            if (info->use_counts[uc_idx].value != 1 && !inline_array) continue;
 
             /* Skip stack-array-tracked values */
             if (info->stack_array_ids &&
@@ -3536,38 +3658,43 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
 
             /* Most array representations have a named length or backing store.
              * A fixed array or bounded vector stores its length and elements
-             * together. Reading one element can use its local directly when
-             * the receiver cannot change before the subscript below. */
+             * together, and so does an object or a tuple that keeps one in a
+             * field. A value of such a type that is only looked into (the
+             * array an element is read from or stored into, the object a
+             * field is read from) stands for the place it was read from: it
+             * is not copied out first. A copy reads every element, also the
+             * ones other turns of a parallel `for` are writing (#2418). */
             bool indexed_bvec_load = false;
-            int read_pos = -1;      /* of the subscript that reads the value where it lies */
-            if (field_element_read(fn, info, blk, in, &read_pos)) {
+            bool place_read = false;    /* looked into where it lies */
+            bool place_unread = false;  /* only names where a store goes */
+            int field_pos = -1;
+            if (field_element_read(fn, info, blk, in, &field_pos)) {
                 indexed_bvec_load = true;
-            } else if (in->kind == IRON_LIR_LOAD && in->type && in->type->kind == IRON_TYPE_OBJECT &&
+                read_pos = field_pos;
+            } else if (in->kind == IRON_LIR_LOAD && in->type &&
+                       (in->type->kind == IRON_TYPE_OBJECT || in->type->kind == IRON_TYPE_TUPLE) &&
                        (ptrdiff_t)in->id < arrlen(fn->value_table) && fn->value_table[in->id] == in) {
                 /* So is the object the field is in: nothing else of it is
                  * asked for. */
                 ptrdiff_t use = hmgeti(use_site_pos, in->id);
                 IronLIR_Instr *user = use >= 0 ? blk->instrs[use_site_pos[use].value] : NULL;
-                if (user && user->kind == IRON_LIR_GET_FIELD && user->field.object == in->id &&
-                    slot_is_own_variable(fn, in->load.ptr, true) &&
-                    field_element_read(fn, info, blk, user, &read_pos))
-                    indexed_bvec_load = true;
+                if (user && user->kind == IRON_LIR_GET_FIELD && user->field.object == in->id) {
+                    if (slot_is_own_variable(fn, in->load.ptr, true) &&
+                        field_element_read(fn, info, blk, user, &read_pos))
+                        indexed_bvec_load = true;
+                    else if (iron_type_stores_inline_array(in->type) &&
+                             slot_reads_in_place(fn, in->load.ptr, in->type))
+                        place_read = true;
+                }
             }
             if (!indexed_bvec_load && in->type && in->type->kind == IRON_TYPE_ARRAY) {
-                if (!in->type->array.is_bounded || in->kind != IRON_LIR_LOAD)
-                    continue;
-                /* SSA may point this ID at an alias of the actual load.
-                 * Its phi slot can already be gone by the time C is emitted. */
-                if ((ptrdiff_t)in->id >= arrlen(fn->value_table) ||
-                    fn->value_table[in->id] != in)
-                    continue;
-                ptrdiff_t use = hmgeti(use_site_pos, in->id);
-                if (use < 0) continue;
-                IronLIR_Instr *user = blk->instrs[use_site_pos[use].value];
-                if (user->kind != IRON_LIR_GET_INDEX || user->index.array != in->id)
-                    continue;
-                if (!slot_is_own_variable(fn, in->load.ptr, false)) continue;
-                indexed_bvec_load = true;
+                /* (SSA may point this ID at an alias of the actual load,
+                 * whose phi slot can be gone by the time C is emitted:
+                 * `inline_array` asks for the definition itself.) */
+                if (!inline_array) continue;
+                if (in->kind == IRON_LIR_LOAD && !slot_reads_in_place(fn, in->load.ptr, in->type)) continue;
+                if (read_pos >= 0) place_read = true;
+                else place_unread = true;
             }
 
             /* Skip ordering hazard: if any memory-mutating instruction exists
@@ -3576,22 +3703,48 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
              * that can stop the program is not moved past another one that
              * can either: which check fires first is observable (manual
              * 7.5), so `val q = a / z; val v = xs[i]; f(v + q)` must report
-             * the division, not the index. */
+             * the division, not the index. Nor is a bounds check moved past
+             * a read whose own check was left out because an earlier one
+             * covers it: that may be this one, and the read would run
+             * before it, or beside it in one C expression, whose operands
+             * C evaluates in any order (#2958). */
             {
                 ptrdiff_t up_idx = hmgeti(use_site_pos, in->id);
                 if (up_idx >= 0) {
                     int use_pos = read_pos >= 0 ? read_pos : use_site_pos[up_idx].value;
+                    /* (the store that uses it may be covered too:
+                     * `xs[i] = xs[i] + 1`) */
+                    IronLIR_Instr *user = blk->instrs[use_pos];
+                    bool hazard = has_index_check && user->kind == IRON_LIR_SET_INDEX &&
+                                  user->index.bounds_elide && !user->index.bounds_in_range;
                     ptrdiff_t placed = hmgeti(place_index_use, in->id);
-                    if (placed >= 0 && place_index_use[placed].value > use_pos)
+                    if (placed >= 0 && place_index_use[placed].value > use_pos) {
                         use_pos = place_index_use[placed].value;
-                    bool hazard = false;
-                    for (int ki = ii + 1; ki < use_pos && !hazard; ki++) {
+                        user = blk->instrs[use_pos];
+                        hazard = hazard || (has_index_check && user->kind == IRON_LIR_SET_INDEX &&
+                                            user->index.bounds_elide && !user->index.bounds_in_range);
+                    }
+                    for (int ki = ii + 1; ki < use_pos && !hazard && !place_unread; ki++) {
                         IronLIR_Instr *k = blk->instrs[ki];
+                        if (has_index_check && k->kind == IRON_LIR_GET_INDEX && k->index.bounds_elide &&
+                            !k->index.bounds_in_range) {
+                            hazard = true;
+                            break;
+                        }
                         /* (it writes nothing, and where it stops the
                          * program the value is not read) */
                         if (instr_is_place_question(fn, k)) continue;
                         if (k->id != IRON_LIR_VALUE_INVALID && hmgeti(asked_reads, k->id) >= 0) continue;
                         if (instr_mutates_memory(k->kind)) {
+                            hazard = true;
+                        } else if (may_stop && (place_read || moves_place) && k->kind == IRON_LIR_GET_INDEX &&
+                                   k->index.bounds_elide && !k->index.bounds_unchecked) {
+                            /* A read whose check was left out because a
+                             * check before it covers it: that check may be
+                             * one this place carries, which must come first
+                             * (`shelves[i].xs[shelves[i].k] = v`). The same
+                             * for what the place is folded into: the element
+                             * and its field take the check with them. */
                             hazard = true;
                         } else if (may_stop &&
                                    (instr_may_stop(fn, k) ||
@@ -3604,7 +3757,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             }
 
             bool eligible = false;
-            if (indexed_bvec_load || instr_is_inline_expressible(in->kind)) {
+            if (indexed_bvec_load || place_read || place_unread || instr_is_inline_expressible(in->kind)) {
                 eligible = true;
                 /* GET_INDEX/GET_FIELD: if the object/array operand is a function
                  * parameter (not in value_table), emit_expr_to_buf's inline path
@@ -3675,6 +3828,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
 
             if (eligible) {
                 hmput(info->inline_eligible, in->id, true);
+                if (may_stop && (place_read || moves_place)) hmput(carries_place, in->id, true);
             }
         }
     }
@@ -3693,6 +3847,8 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
     hmfree(place_index_use);
     hmfree(excluded);
     hmfree(stops);
+    hmfree(checks_index);
+    hmfree(carries_place);
 }
 
 /* ── Strength reduction pass (Phase 17-02) ───────────────────────────────── */
@@ -6650,6 +6806,7 @@ static int t2_elide_loop(IronLIR_Func *fn, IronLIR_DomEntry *idom, IronLIR_LoopI
             if (is_list && !loop_barrier_free &&
                 bce_region_has_barrier(fn, hdr, br, A, g, &from, 1)) continue;
             g->index.bounds_elide = true;
+            g->index.bounds_in_range = true;
             elided++;
         }
     }
@@ -6982,6 +7139,7 @@ static int bce_elide_guarded_views(IronLIR_Func *fn, IronLIR_DomEntry *idom) {
                 if (!bce_mask_upper_bound(fn, access->index.index, &upper)) continue;
                 if (exact ? upper >= length : access->index.index != test->binop.left) continue;
                 access->index.bounds_elide = true;
+                access->index.bounds_in_range = true;
                 elided++;
             }
         }
@@ -7223,6 +7381,7 @@ static bool run_bounds_check_elimination(IronLIR_Module *module,
                 bce_insert_before_terminator(pre, gc);
 
                 g->index.bounds_elide = true;
+                g->index.bounds_in_range = true;
                 if (stat) stat->hoisted_t3++;
                 any_changed = true;
             }
