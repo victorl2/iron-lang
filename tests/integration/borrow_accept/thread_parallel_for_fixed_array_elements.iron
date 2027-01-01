@@ -1,0 +1,92 @@
+// A turn of a parallel `for` that reads or assigns its own element of an
+// array of fixed size (#2418, #2428). The elements lie in the array, so
+// the element is read where it is: a copy of the whole array, taken to
+// read one element or to release the one an assignment replaces, read the
+// elements the other turns were writing. Nothing here races, and the
+// thread sanitizer must agree.
+object Board {
+    var rows: [[Int]; 8]
+    var names: [String; 8]
+    var scale: Int
+    init() {
+        self.rows = [[1, 2], [1, 2], [1, 2], [1, 2], [1, 2], [1, 2], [1, 2], [1, 2]]
+        self.names = ["a", "a", "a", "a", "a", "a", "a", "a"]
+        self.scale = 3
+    }
+    // The array as a field of the object the method runs on, beside a
+    // field every turn reads.
+    //iron:borrow
+    func fill() {
+        for i in range(8) parallel {
+            var k = 0
+            while k < 2000 {
+                self.rows[i] = [k, self.scale]
+                self.names[i] = "k{k}"
+                k = k + 1
+            }
+        }
+    }
+}
+
+// The program of #2418: lists and strings in a local array.
+//iron:borrow
+func locals() -> Int {
+    var ls: [[Int]; 8] = [[1, 2], [1, 2], [1, 2], [1, 2], [1, 2], [1, 2], [1, 2], [1, 2]]
+    var ss: [String; 8] = ["a", "a", "a", "a", "a", "a", "a", "a"]
+    for i in range(8) parallel {
+        var k = 0
+        while k < 2000 {
+            ls[i] = [k, ls[i][0] + 1]
+            ss[i] = "{ss[i].len()}{k}"
+            k = k + 1
+        }
+    }
+    var t = 0
+    for j in range(8) { t = t + ls[j][0] + ss[j].len() }
+    return t
+}
+
+// An array the turns only read, given as a parameter (#2428), beside one
+// each turn writes its element of.
+//iron:borrow
+func scaled(w: [Int; 8]) -> Int {
+    var out: [Int; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    for i in range(8) parallel {
+        var k = 0
+        while k < 2000 {
+            out[i] = out[i] + w[i] + w[0]
+            k = k + 1
+        }
+    }
+    var t = 0
+    for j in range(8) { t = t + out[j] }
+    return t
+}
+
+// The array in a field of a local object.
+//iron:borrow
+func through_local() -> Int {
+    var b = Board()
+    for i in range(8) parallel {
+        var k = 0
+        while k < 2000 {
+            b.rows[i] = [k + b.scale, b.rows[i][1]]
+            b.names[i] = b.names[i] + "x"
+            if b.names[i].len() > 8 { b.names[i] = "" }
+            k = k + 1
+        }
+    }
+    var t = 0
+    for j in range(8) { t = t + b.rows[j][0] + b.names[j].len() }
+    return t
+}
+
+func main() {
+    var b = Board()
+    b.fill()
+    println("{b.rows[7][0]} {b.names[7]}")
+    println("{locals()}")
+    val w: [Int; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    println("{scaled(w)}")
+    println("{through_local()}")
+}
