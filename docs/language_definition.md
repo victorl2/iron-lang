@@ -6910,6 +6910,16 @@ The variable of a `for` loop does not: see "An element is not replaced
 under the loop that reads it" below.
 
 <!-- unreleased -->
+A change made by a method called through an interface counts while a call
+holds a pointer to an element, whether that method is given the element or
+runs while another function has it. What counts is what any type of the
+program that implements the interface does: `job.take(xs[0])` is `E0377`
+when one implementation of `take` adds to `xs`. For a `for` loop over a
+growable list such a change of the list is left to the run-time check of the
+loop, also when the variable of the loop is what the method is given.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A method called through a `shared` handle that lies in an element
 (`slots[i].h.peek(f)`, `handles[i].peek(f)`) does not borrow the element.
 Its receiver is the object behind the handle, which lies in no list, and
@@ -11185,6 +11195,10 @@ body. It is not a proof about the program, for these reasons:
     field of what it was given, and such a value, or a lambda, that is
     given handles and no function and holds a view of what lies behind
     one while it changes what lies behind another (6.9.7).
+    A pointer to an element of a list that is given to such a value is
+    followed only into its result: when the value changes the list the
+    program stops at the list's run-time check, and when it keeps the
+    pointer, at the read of the stale pointer.
     <!-- /unreleased -->
     A task may call one only when its type
     is `threadsafe func`, which is checked where the value is made for

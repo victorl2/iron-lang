@@ -10585,8 +10585,9 @@ Found by a fourth probe (11 more):
   call of a function value.
 - An element of a list of interface values given to a `var` parameter
   (`operand_interface_element_var_argument`): an element given by address
-  is held for the callee's own changes too; the older part of B3 does not
-  follow a change of the list that is made through an interface call.
+  is held for the callee's own changes too. A change of the list made
+  through an interface call is compared with the element by the older part
+  of B3 since #2788, and is reported there.
 
 Four probes found 30, 27, 20 and 11 accepted programs that read freed
 memory, each time in forms the one before had not tried. The rule is a
@@ -18844,6 +18845,41 @@ calls a function and a slice of a slice as views, and
 `compile_fail/borrow/view_read_by_function_value_loop_slice.iron` is
 that first one, still rejected.
 
+### An element a call holds, changed through an interface (#2788)
+
+What a function changes through a method called through an interface is
+kept apart from what it changes by itself (`EffectSlot.routed`, #2376), and
+only held views were compared with it. `job.take(xs[0])`, with an
+implementation of `take` that adds to `xs`, was accepted in the checked
+modes and stopped at the pin, where the same call on an object is E0377.
+`routed_held` now says which holds are compared with a routed change: a
+view, a pointer to an element (`HOLD_ELEMENT`), and the loops of
+`round_held`. It is asked in `routed_changes`, for the blocks of
+`block_list_changes`, and in `note_clashes` (with `routed_at` set), so that
+a function that holds an element of a parameter while it makes such a call
+has a clash its callers place. The errors are those of a function the code
+names; a program built without the checker is not refused for them.
+
+Not compared: a loop over a growable list (the manual leaves it to the
+loop's run-time check, 6.9.7), and a change behind a handle without a name
+(`ROOT_BEHIND`) or through a `weak` one, which an element is not held to
+when the code names the function either.
+
+In the loan rules, `x.f(y)` with `f` a field that holds a function value is
+a method call in the tree, and `call_effect` took only the call of a name or
+an element for a call of a function value: the result of `x.f(xs[0])` was
+taken to hold nothing. `is_fn_field_call` closes that. The result of any
+function value is asked with `may_hold_borrow`, which looks into the payloads
+of an enum: a `Result[Int, String]` holds no pointer, and was refused for a
+value bound to a `val`. That such a function
+keeps the pointer in a global, or changes the list, is not followed, as for
+any function value (#1772).
+
+`tests/integration/lent_element_iface/matrix.py` writes 810 pairs of
+programs: 9 places by 10 routes by 9 changes, with the interface and with
+the object type. The two are given the same errors, and every program that
+stops at the pin without the checker is refused with it.
+
 ### An element reached through a view is held by the call that borrows it (#2747)
 
 A call that is given the address of an element of a growable list (a `*T`
@@ -18910,9 +18946,9 @@ two statements `val s = e`, `m[0].note = s` (a method called on something
 rooted at the name of the source counts as a change of it).
 
 **What is stricter than the list by its name.** A callee that changes the
-list through an interface under a pointer to an element is accepted with
-the list named and stopped by the pin (`routed_changes` asks views only).
-Through a view it is E0377: there is no pin to stop it. An object that
+list through an interface under a pointer to an element is E0377 either way
+since #2788; through a view it is one of every build, since there is no pin
+to stop it. An object that
 keeps the pointer and is used as an operand (`use(mk(xs[0]).p)`) is E0376
 with the list named (#2754) and through a view.
 
