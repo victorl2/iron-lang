@@ -1,0 +1,8 @@
+# Random turns that ask different things about one number (#4164): which of them
+# race is found by trying every number.
+add_test(NAME turn_answers_fuzz
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_answers_fuzz.py
+        $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_answers_fuzz 1 1000 -j2)
+set_tests_properties(turn_answers_fuzz PROPERTIES
+    LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+    PASS_REGULAR_EXPRESSION "turn_answers_fuzz OK")
