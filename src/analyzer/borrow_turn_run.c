@@ -129,6 +129,7 @@ enum {
     WAY_ROUNDS = 6,         /* rounds of a long loop that are followed there, before it is passed over */
     ORDER_TURNS = 12,       /* turns whose steps are put in every order (in_every_order) */
     ORDERS_MAX = 6000,      /* states that they come to, from one way with one way to answer */
+    ORDERS_ALL = 40000,     /* and where it is asked whether no two turns meet in any (never_together) */
     STEPS_ONE = 4000,       /* nodes looked at in one turn of these, ... */
     STEPS_ORDER = 60000,    /* ... for one way with one way to answer, ... */
     STEPS_ORDERS = 600000,  /* ... and for all of them */
@@ -10657,6 +10658,7 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
     arrput(o.cells, ((Cells){ NULL, 0x63656c6c }));
     hmput(o.cells_of, (uint64_t)0x63656c6c, 0);
     o.proves = !looks;
+    const int most = o.proves ? ORDERS_ALL : ORDERS_MAX;
     const long long end = r->ordered + STEPS_ORDER;
     r->steps_max = STEPS_ONE;
     if (o.proves) add_all_turns(r, &o);
@@ -10677,7 +10679,7 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
     int states = 0;
     bool found = false;
     while (arrlen(now) && !found && o.count > 1 && !(o.proves && o.open)) {
-        while (arrlen(now) && !found && states < ORDERS_MAX && r->ordered < end) {
+        while (arrlen(now) && !found && states < most && r->ordered < end) {
             const Order is = arrpop(now);
             for (int t = 0; t < o.count && !found; t++) {
                 const PauseKind kind = o.steps[is.at[t]].kind;
@@ -10697,14 +10699,14 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
                 else arrput(then, next);
             }
         }
-        if (states >= ORDERS_MAX || r->ordered >= end) break;
+        if (states >= most || r->ordered >= end) break;
         Order *none = now;
         now = then;
         then = none;
         arrsetlen(then, 0);
     }
     /* Not one way is left to look at, and nobody reads what another one writes. */
-    bool never = o.proves && !found && !o.open && states < ORDERS_MAX && r->ordered < end;
+    bool never = o.proves && !found && !o.open && states < most && r->ordered < end;
     for (ptrdiff_t i = 0; i < arrlen(o.seen) && never; i++)
         for (ptrdiff_t k = 0; k < arrlen(o.seen) && never && o.seen[i].read; k++)
             never = o.seen[k].read || o.seen[k].turn == o.seen[i].turn || strcmp(o.seen[k].path, o.seen[i].path) != 0;

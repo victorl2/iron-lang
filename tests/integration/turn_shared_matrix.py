@@ -13,7 +13,10 @@ that is changed under a lock. late, lt_: a turn after the ones that are followed
 global_, gi_: a global that the declaration of another one changes. lock_number: what
 the turns of the first call left. ways, mw_, mi_: more ways to the loop than are
 followed. fr_: correct loops for which `main` was not told. wr_: a number that wraps. pv_: a call before the
-loop that asks more than is followed, and changes something that the turns ask about. ts_: a task that reads what comes after it.
+loop that asks more than is followed, and changes something that the turns ask about. ts_: a task that reads what comes after it. cl_: two
+readings of a clock that are held against each other. or_: turns that race only when they are
+interrupted more than once, or after turns of an earlier call (numbers of turn_shared_fuzz.py).
+nv_: two turns ask for a value that `on` never has, beside something else that races or not.
 
 GAPS are correct loops that are refused (#4215). Take a line off with the fix.
 
@@ -977,6 +980,1032 @@ func main() {
     work(X[0], W(shared Page()))
 }
 '''),
+    'cl_issue': (True, '''func work(n: Int, on: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val t = Time.now_ms()
+    val u = Time.now_ms()
+    var n = 0
+    if u > t { n += 1 }
+    if u > t { n += 1 }
+    work(n, AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'cl_back': (False, '''func work(n: Int, on: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val t = Time.now_ms()
+    val u = Time.now_ms()
+    var n = 0
+    if t > u { n += 1 }
+    if t > u { n += 1 }
+    work(n, AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'cl_other_clock': (False, '''func work(n: Int, on: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val t = Time.now_ns()
+    val u = Time.now_ms()
+    var n = 0
+    if t > u { n += 2 }
+    work(n, AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'cl_difference': (True, '''func work(n: Int, on: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val t = Time.now_ms()
+    val u = Time.now_ms()
+    var n = 0
+    if u - t > 3 { n += 2 }
+    work(n, AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'cl_less': (False, '''func work(n: Int, on: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val t = Time.now_ms()
+    val u = Time.now_ms()
+    var n = 0
+    if u - t < 0 { n += 2 }
+    work(n, AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'cl_three': (True, '''func work(n: Int, on: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val t = Time.now_ms()
+    val u = Time.now_ms()
+    var n = 0
+    val v = Time.now_ms()
+    if u > t { n += 1 }
+    if v > u { n += 1 }
+    work(n, AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'cl_circle': (False, '''func work(n: Int, on: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val t = Time.now_ms()
+    val u = Time.now_ms()
+    var n = 0
+    val v = Time.now_ms()
+    if u > t { n += 1 }
+    if t > v { n += 1 }
+    work(n, AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'cl_same': (True, '''func work(n: Int, on: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val t = Time.now_ms()
+    val u = Time.now_ms()
+    var n = 0
+    if u == t { n += 2 }
+    work(n, AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'cl_rest': (True, '''func work(n: Int, on: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val t = Time.now_ms()
+    val u = Time.now_ms()
+    var n = 0
+    n = (u - t) % 3
+    work(n, AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'lt_issue': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(400) parallel {
+        if i == 300 {
+            on.set(7)
+            { val c = b }
+        }
+        if i == 301 { if on.get() == 7 { val c = b } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    'lt_rest_of_seven': (True, '''func work(b: W) {
+    for i in range(400) parallel {
+        if i * 7 % 1000 > 990 { val c = b }
+    }
+}
+func main() { work(W(shared Page())) }
+'''),
+    'lt_two_squares': (True, '''func work(b: W) {
+    for i in range(400) parallel {
+        if i * i == 99856 or i * i == 100489 { val c = b }
+    }
+}
+func main() { work(W(shared Page())) }
+'''),
+    'lt_last_square': (False, '''func work(b: W) {
+    for i in range(400) parallel {
+        if i * i > 158500 { val c = b }
+    }
+}
+func main() { work(W(shared Page())) }
+'''),
+    'nv_issue': (False, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i == 6 { on.set(1) }
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    'nv_control': (False, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_setter': (False, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 6 { on.set(1) }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_real': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 6 { on.set(2) }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_real_elsewhere': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 or i == 4 { val c = b }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_after_flag': (False, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            { val c = b }
+            on.set(1)
+        }
+        if i == 4 { if on.get() == 1 { val c = b } }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_after_flag_early': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            on.set(1)
+            val c = b
+        }
+        if i == 4 { if on.get() == 1 { val c = b } }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_read_field': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 { val c = b }
+        if i == 4 { println("{b.p.n}") }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_read_field_call': (True, '''func look(b: W) -> Int { return b.p.n }
+func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 { val c = b }
+        if i == 4 { if look(b) == 7 { println("x") } }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_read_decides': (True, '''func look(b: W) -> Int { return b.p.n }
+func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 { val c = b }
+        if i == 4 { if look(b) == 1 { on.set(1) } }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_task_in_turn': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val h = spawn("t") {
+                val c = b
+                return 1
+            }
+            val d = b
+            val z = await h
+        }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_task_outside': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 { val c = b }
+    }
+}
+func main() {
+    val on = AtomicInt.new(0)
+    val b = W(shared Page())
+    val h = spawn("t") {
+        val c = b
+        return 1
+    }
+    work(on, b)
+    val z = await h
+}
+'''),
+    'nv_work_in_task': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 { val c = b }
+    }
+}
+func main() {
+    val on = AtomicInt.new(0)
+    val b = W(shared Page())
+    val h = spawn("t") {
+        work(on, b)
+        return 1
+    }
+    work(on, b)
+    val z = await h
+}
+'''),
+    'nv_two_locks': (True, '''func work(on: AtomicInt, b: W, m: Mutex[Int], k: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val g = m.lock()
+            val c = b
+        }
+        if i == 4 {
+            val g = k.lock()
+            val c = b
+        }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()), Mutex(0), Mutex(0))
+}
+'''),
+    'nv_one_lock': (False, '''func work(on: AtomicInt, b: W, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 or i == 4 {
+            val g = m.lock()
+            val c = b
+        }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()), Mutex(0))
+}
+'''),
+    'nv_rw_read': (True, '''func work(on: AtomicInt, b: W, m: RWLock[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 or i == 4 {
+            val g = m.read()
+            val c = b
+        }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()), RWLock(0))
+}
+'''),
+    'nv_rw_write': (False, '''func work(on: AtomicInt, b: W, m: RWLock[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 or i == 4 {
+            val g = m.write()
+            val c = b
+        }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()), RWLock(0))
+}
+'''),
+    'nv_two_names': (True, '''func work(on: AtomicInt, b: W, d: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 { val c = b }
+        if i == 4 { val c = d }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), W(p))
+}
+'''),
+    'nv_two_names_apart': (False, '''func work(on: AtomicInt, b: W, d: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 { val c = b }
+        if i == 4 { val c = d }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()), W(shared Page()))
+}
+'''),
+    'nv_channel': (True, '''func work(on: AtomicInt, b: W, ch: Channel[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            ch.send(1)
+            val c = b
+        }
+        if i == 4 {
+            val x = ch.recv()
+            val c = b
+        }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()), Channel[Int](4))
+}
+'''),
+    'nv_global_read': (True, '''var G: Int = 0
+object V {
+    val k: Int
+    init() { self.k = 0 }
+    copy { G += 1 }
+}
+func look() -> Int { return G }
+func work(on: AtomicInt, b: W, v: V) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 { val c = v }
+        if i == 4 { if look() == 9 { println("y") } }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()), V())
+}
+'''),
+    'nv_list_elem': (True, '''func work(on: AtomicInt, b: W, bs: [W], k: Int) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 { val c = bs[k] }
+        if i == 4 { val c = bs[0] }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()), [W(shared Page()), W(shared Page())], Time.now_ms() % 2)
+}
+'''),
+    'nv_many_turns': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(40) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 30 or i == 31 { val c = b }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_many_setters': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        val z = on.add(4)
+        if i == 3 and z == 24 { val c = b }
+        if i == 4 and z > 20 { val c = b }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_spin': (False, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            { val c = b }
+            on.set(1)
+        }
+        if i == 4 {
+            while on.get() != 1 { }
+            val c = b
+        }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_spin_bad': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            on.set(1)
+            val c = b
+        }
+        if i == 4 {
+            while on.get() != 1 { }
+            val c = b
+        }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_clock_turn': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 { if Time.now_ms() % 2 == 0 { val c = b } }
+        if i == 4 { if Time.now_ms() % 2 == 1 { val c = b } }
+    }
+}
+func main() {
+    work(AtomicInt.new(0), W(shared Page()))
+}
+'''),
+    'nv_fn_value': (True, '''func work(on: AtomicInt, b: W, f: func() -> Void) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 { f() }
+        if i == 4 { val c = b }
+    }
+}
+func main() {
+    val b = W(shared Page())
+    val p = b.p
+    work(AtomicInt.new(0), b, func() -> Void { p.n += 1 })
+}
+'''),
+    'or_two_turns': (True, '''func work(on: AtomicInt, m: Mutex[Int], b: W) {
+    for i in range(2) parallel {
+        val v1 = on.add(1)
+        if v1 == 1 {
+            { val c2 = b }
+            { val c3 = b }
+        }
+        {
+            val g4 = m.lock()
+            val v5 = g4.get()
+            g4.set(g4.get() + 1)
+            if v5 >= i {
+                g4.set(g4.get() + 1)
+            }
+        }
+        if i < 2 {
+            var v8 = 0
+            {
+                val g7 = m.lock()
+                v8 = g7.get()
+            }
+            if v8 > 2 {
+                var v10 = 0
+                {
+                    val g9 = m.lock()
+                    v10 = g9.get()
+                    g9.set(g9.get() + 1)
+                }
+                if v10 > 1 {
+                    {
+                        val g11 = m.lock()
+                        val v12 = g11.get()
+                        if v12 != 1 {
+                            { val c13 = b }
+                            { val c14 = b }
+                        }
+                    }
+                    { val c15 = b }
+                }
+                if on.compare_and_set(1, 0) {
+                    var v17 = 0
+                    {
+                        val g16 = m.lock()
+                        v17 = g16.get()
+                    }
+                    if v17 != 1 {
+                        { val c18 = b }
+                        { val c19 = b }
+                    }
+                    {
+                        val g20 = m.lock()
+                        val v21 = g20.get()
+                        if v21 < 2 {
+                            { val c22 = b }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+func main() {
+    val on = AtomicInt.new(3)
+    val m = Mutex(Time.now_ms() % 3)
+    val b = W(shared Page())
+    work(on, m, b)
+}
+'''),
+    'or_in_turns': (True, '''func work(on: AtomicInt, m: Mutex[Int], b: W) {
+    for i in range(8) parallel {
+        if i == 4 {
+            val v1 = on.swap(1)
+            if v1 >= i {
+                {
+                    val g2 = m.lock()
+                    val v3 = g2.get()
+                    g2.set(g2.get() + 1)
+                    if v3 == 1 {
+                        g2.set(2)
+                        { val c5 = b }
+                    }
+                }
+                var v7 = 0
+                {
+                    val g6 = m.lock()
+                    v7 = g6.get()
+                    g6.set(g6.get() + 1)
+                }
+                if v7 != 1 {
+                    { val c8 = b }
+                }
+            }
+            on.set(3)
+        }
+        if i < 2 {
+            var v10 = 0
+            {
+                val g9 = m.lock()
+                v10 = g9.get()
+            }
+            if v10 != 2 {
+                var v12 = 0
+                {
+                    val g11 = m.lock()
+                    v12 = g11.get()
+                }
+                if v12 == 1 {
+                    var v14 = 0
+                    {
+                        val g13 = m.lock()
+                        v14 = g13.get()
+                        g13.set(1)
+                    }
+                    if v14 < 1 {
+                        { val c15 = b }
+                    }
+                    {
+                        val g16 = m.lock()
+                        val v17 = g16.get()
+                        g16.set(1)
+                        if v17 > i {
+                            { val c18 = b }
+                        }
+                    }
+                }
+                var v20 = 0
+                {
+                    val g19 = m.lock()
+                    v20 = g19.get()
+                    g19.set(g19.get() + 1)
+                }
+                if v20 < 0 {
+                    var v22 = 0
+                    {
+                        val g21 = m.lock()
+                        v22 = g21.get()
+                    }
+                    if v22 >= 2 {
+                        { val c23 = b }
+                        { val c24 = b }
+                    }
+                    { val c25 = b }
+                }
+            }
+            var v27 = 0
+            {
+                val g26 = m.lock()
+                v27 = g26.get()
+                g26.set(3)
+            }
+            if v27 < 3 {
+                { val c28 = b }
+            }
+        }
+        if i >= 6 {
+            on.set(3)
+        }
+    }
+}
+func main() {
+    val on = AtomicInt.new(0)
+    val m = Mutex(0)
+    val b = W(shared Page())
+    work(on, m, b)
+}
+'''),
+    'or_three_deep': (True, '''func work(on: AtomicInt, m: Mutex[Int], b: W) {
+    for i in range(8) parallel {
+        if i >= 6 {
+            val v1 = on.add(1)
+            if v1 != 2 {
+                var v3 = 0
+                {
+                    val g2 = m.lock()
+                    v3 = g2.get()
+                }
+                if v3 != 1 {
+                    var v5 = 0
+                    {
+                        val g4 = m.lock()
+                        v5 = g4.get()
+                    }
+                    if v5 == 2 {
+                        { val c6 = b }
+                    }
+                    var v8 = 0
+                    {
+                        val g7 = m.lock()
+                        v8 = g7.get()
+                        g7.set(g7.get() + 1)
+                    }
+                    if v8 != 1 {
+                        { val c9 = b }
+                        { val c10 = b }
+                    }
+                }
+            }
+        }
+        if i == 5 {
+            val v11 = on.swap(3)
+            if v11 != i {
+                {
+                    val g12 = m.lock()
+                    val v13 = g12.get()
+                    if v13 > 1 {
+                        g12.set(1)
+                        { val c15 = b }
+                    }
+                }
+                if on.compare_and_set(2, 2) {
+                    { val c16 = b }
+                    var v18 = 0
+                    {
+                        val g17 = m.lock()
+                        v18 = g17.get()
+                        g17.set(2)
+                    }
+                    if v18 == i {
+                        { val c19 = b }
+                    }
+                }
+            }
+        }
+    }
+}
+func main() {
+    val on = AtomicInt.new(3)
+    val m = Mutex(0)
+    val b = W(shared Page())
+    work(on, m, b)
+    work(on, m, b)
+}
+'''),
+    'or_back_and_forth': (True, '''func work(on: AtomicInt, m: Mutex[Int], b: W) {
+    for i in range(4) parallel {
+        if i < 2 {
+            var v2 = 0
+            {
+                val g1 = m.lock()
+                v2 = g1.get()
+                g1.set(3)
+            }
+            if v2 >= 1 {
+                var v4 = 0
+                {
+                    val g3 = m.lock()
+                    v4 = g3.get()
+                    g3.set(g3.get() + 1)
+                }
+                if v4 != 3 {
+                    { val c5 = b }
+                }
+            }
+        }
+        if i == 3 {
+            val v6 = on.get()
+            if v6 >= 3 {
+                { val c7 = b }
+            }
+        }
+        if i == 0 {
+            {
+                val g8 = m.lock()
+                val v9 = g8.get()
+                g8.set(g8.get() + 1)
+                if v9 > 1 {
+                    { val c10 = b }
+                    g8.set(0)
+                }
+            }
+        }
+    }
+}
+func main() {
+    val on = AtomicInt.new(Time.now_ms() % 3)
+    val m = Mutex(1)
+    val b = W(shared Page())
+    work(on, m, b)
+}
+'''),
+    'or_second_call': (True, '''func work(on: AtomicInt, m: Mutex[Int], b: W) {
+    for i in range(4) parallel {
+        if i == 3 {
+            val v1 = on.get()
+            if v1 < 3 {
+                var v3 = 0
+                {
+                    val g2 = m.lock()
+                    v3 = g2.get()
+                    g2.set(1)
+                }
+                if v3 < 1 {
+                    { val c4 = b }
+                    { val c5 = b }
+                }
+                { val c6 = b }
+            }
+            {
+                val g7 = m.lock()
+                val v8 = g7.get()
+                if v8 == 1 {
+                    g7.set(g7.get() + 1)
+                }
+            }
+        }
+        if i == 0 {
+            var v11 = 0
+            {
+                val g10 = m.lock()
+                v11 = g10.get()
+            }
+            if v11 > 1 {
+                { val c12 = b }
+                {
+                    val g13 = m.lock()
+                    val v14 = g13.get()
+                    g13.set(2)
+                    if v14 > 2 {
+                        { val c15 = b }
+                        { val c16 = b }
+                    }
+                }
+            }
+            on.set(0)
+        }
+    }
+}
+func main() {
+    val on = AtomicInt.new(3)
+    val m = Mutex(Time.now_ms() % 3)
+    val b = W(shared Page())
+    work(on, m, b)
+    work(on, m, b)
+}
+'''),
+    'or_two_rests': (True, '''func work(on: AtomicInt, m: Mutex[Int], b: W) {
+    for i in range(2) parallel {
+        if i == 1 {
+            val v1 = on.get()
+            if v1 == 1 {
+                { val c2 = b }
+                { val c3 = b }
+            }
+        }
+        if i < 2 {
+            if on.compare_and_set(1, 1) {
+                {
+                    val g4 = m.lock()
+                    val v5 = g4.get()
+                    if v5 < i {
+                        { val c6 = b }
+                        { val c7 = b }
+                    }
+                }
+                var v9 = 0
+                {
+                    val g8 = m.lock()
+                    v9 = g8.get()
+                }
+                if v9 >= 2 {
+                    { val c10 = b }
+                    if on.compare_and_set(2, 2) {
+                        { val c11 = b }
+                        { val c12 = b }
+                    }
+                }
+            }
+            var v14 = 0
+            {
+                val g13 = m.lock()
+                v14 = g13.get()
+                g13.set(g13.get() + 1)
+            }
+            if v14 == 1 {
+                var v16 = 0
+                {
+                    val g15 = m.lock()
+                    v16 = g15.get()
+                }
+                if v16 > 3 {
+                    { val c17 = b }
+                }
+                {
+                    val g18 = m.lock()
+                    val v19 = g18.get()
+                    if v19 < 1 {
+                        { val c20 = b }
+                    }
+                }
+            }
+        }
+    }
+}
+func main() {
+    val on = AtomicInt.new(Time.now_ms() % 3)
+    val m = Mutex(Time.now_ms() % 3)
+    val b = W(shared Page())
+    work(on, m, b)
+}
+'''),
+    'or_two_calls': (True, '''func work(on: AtomicInt, m: Mutex[Int], b: W) {
+    for i in range(8) parallel {
+        if i < 2 {
+            {
+                val g1 = m.lock()
+                val v2 = g1.get()
+                if v2 > 3 {
+                    { val c3 = b }
+                }
+            }
+            val v4 = on.swap(1)
+            if v4 > 1 {
+                { val c5 = b }
+                { val c6 = b }
+            }
+        }
+        if i == 5 {
+            val v7 = on.get()
+            if v7 > 1 {
+                var v9 = 0
+                {
+                    val g8 = m.lock()
+                    v9 = g8.get()
+                    g8.set(2)
+                }
+                if v9 > 3 {
+                    {
+                        val g10 = m.lock()
+                        val v11 = g10.get()
+                        if v11 == 2 {
+                            { val c12 = b }
+                            { val c13 = b }
+                        }
+                    }
+                }
+            }
+            val v14 = on.get()
+            if v14 == 2 {
+                var v16 = 0
+                {
+                    val g15 = m.lock()
+                    v16 = g15.get()
+                    g15.set(1)
+                }
+                if v16 != 3 {
+                    var v18 = 0
+                    {
+                        val g17 = m.lock()
+                        v18 = g17.get()
+                        g17.set(g17.get() + 1)
+                    }
+                    if v18 < 0 {
+                        { val c19 = b }
+                    }
+                    { val c20 = b }
+                }
+            }
+        }
+    }
+}
+func main() {
+    val on = AtomicInt.new(Time.now_ms() % 3)
+    val m = Mutex(Time.now_ms() % 3)
+    val b = W(shared Page())
+    work(on, m, b)
+    work(on, m, b)
+}
+'''),
 }
 # Whole programs, of which the block asks something (HEAD and BLOCKS are not used): a turn that
 # is not followed to its end, and a copy that does nothing on one way or for one call.
@@ -1117,7 +2146,7 @@ func main() {
 }
 '''),
 }
-GAPS = {"qu_two_calls_not", "ts_main_sets_1", "pv_global_not", "ways_not", "ls_two_sets_not", "mw_own_not", "wr_c"}
+GAPS = {"nv_spin", "qu_two_calls_not", "ts_main_sets_1", "pv_global_not", "ways_not", "mw_own_not", "wr_c"}
 
 
 def main():
