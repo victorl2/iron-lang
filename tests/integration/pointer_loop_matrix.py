@@ -315,11 +315,14 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("ironc")
     p.add_argument("--jobs", type=int, default=2)
+    p.add_argument("--part", default="1/1", help="K/N: the K-th of N parts of the programs")
     p.add_argument("--list", action="store_true")
     p.add_argument("--only", default="")
     a = p.parse_args()
     ironc = os.path.abspath(a.ironc)
     todo = [x for x in programs() if a.only in " / ".join(x[0])]
+    part, parts_of = map(int, a.part.split("/"))
+    todo = todo[part - 1::parts_of]
     if a.list:
         for name, decl, body, where in todo:
             print("== " + " / ".join(name))

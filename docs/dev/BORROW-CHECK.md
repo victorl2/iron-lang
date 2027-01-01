@@ -13266,7 +13266,9 @@ the initializer of a local `val`, or of a local `var` that nothing assigns;
 the argument a local `val` object was made with, for a field of it
 (`field_given`); for a call, what each `return` of the function leads to
 (`returned_of`), kept as an effect is, from a parameter, the receiver or a
-global, and placed through the arguments (`effect_place`). Everything that
+global, and placed through the arguments (`effect_place`). Functions that
+return what the others of them return are read again until no list grows.
+Everything that
 compares places has it: the loop, a callee that loops over what a pointer it
 is given leads to (`under_place`), a clash of a pointer parameter with
 another parameter.
@@ -13281,7 +13283,12 @@ interface value say of which types that value is for it (`impls`, a bit for
 each type, and `impl_at`, how far down the path the value lies), and a change
 made in a value of another type is not compared (`pointee_apart`). The value
 may be of any type that returns such a pointer, so with two implementors that
-both return `self.k` a method by which only one of them changes `k` counts.
+both return `self.k` a method by which only one of them changes `k` counts,
+also below a test of the type (`if s is Circle`). Where the type is known (a
+field, a parameter or a local of an object type) the changes of the other
+types are left out of what the function changes (`bring_effects`). A change of
+something else than `self` (a global) has the types that make it, and which
+parameter of the function is of them, in `only` and `only_root`.
 
 **Changes made through an interface** are compared with a loop behind a
 pointer (`round_held`). For any other loop they are left to its pin
@@ -13301,12 +13308,12 @@ pointer: an index is not compared.
 pointer bound to a name under a handle that is a `var`; a pointer read out of
 a field of anything but a local `val`, or that a method reads out of a field
 of its receiver; the result of a function value, and of a function of a
-library stub.
+library stub; a pointer given to a lambda through a function value.
 
 **Tests.** `tests/integration/pointer_loop_matrix.py`: where the object is,
 how the pointer is made, where the loop is and what changes; a program is
 refused exactly when it stops with the checker off.
-`compile_fail/borrow/structural_pointer_*` (6),
+`compile_fail/borrow/structural_pointer_*` (8),
 `borrow_accept/pointer_loop_near_misses`.
 
 ### The variable of a `for` loop views its element (#2135)
