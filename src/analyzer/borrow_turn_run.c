@@ -295,8 +295,10 @@ typedef struct { int obj; const char *name; } SlotName;
  * `uses`: how often a lock or an atomic is used before it runs. */
 /* `log`: where it may be interrupted (Run.scheduled), what was there when it started and before
  * each use of a lock or an atomic that it made. `found`: what it may have read of that.
- * `has`: the locks it holds where it waits. */
-typedef struct { const Iron_SpawnStmt *task; int around, depth, obj, uses; Obj **log; uint64_t found; struct Lock *has; } Waiting;   /* `depth`: of the block its handle ends with; -1: it has none */
+ * `has`: the locks it holds where it waits. `names`: each `var` that it uses, which the log has
+ * as well. */
+typedef struct { int at; const Iron_Node *decl; } OwnName;
+typedef struct { const Iron_SpawnStmt *task; int around, depth, obj, uses; Obj **log; uint64_t found; struct Lock *has; OwnName *names; } Waiting;   /* `depth`: of the block its handle ends with; -1: it has none */
 enum { WITH_CALLER = -2 };   /* `around`: the handle is given back by the function that has the task */
 typedef struct { const char *path, *name; } PathName;
 
@@ -540,6 +542,7 @@ typedef struct {
     Write                       aside[2];   /* two writes that were not reported (set_aside) */
     bool                        withheld;   /* ... there are such */
     bool                        paths_known;
+    bool                        asks_float;    /* something was compared or calculated with a Float that is told, and no answer was known */
     bool                        main_told, home_told;    /* these are all the ways that there are */
     long long                   turn_count; /* how many turns the loop has; -1: not known */
     int                         turns_max;  /* how many are followed */
@@ -714,7 +717,7 @@ static Val real(double d) {
     if (d == 0) d = 0;   /* (and not -0.0) */
     Val v = unknown(0);
     memcpy(&v.n, &d, sizeof(d));
-    v.key = name_of(25, (uint64_t)v.n | 1, (uint64_t)v.n >> 1);
+    v.key = name_of(25, (uint64_t)v.n | 1, ((uint64_t)v.n >> 1) + 1);   /* (0.0 has a name, too) */
     v.real = true;
     v.literal = (double)(float)d == d;
     return v;
@@ -3361,10 +3364,12 @@ static Val compute(Run *r, int op, Val a, Val b, const Iron_Type *type) {
         if (x && y) return written(r, joined(r, x, y), strlen(x) + strlen(y));
     }
     /* (`literal`: it is the same number as a Float32, so nothing was rounded until here) */
-    if (type && type->kind == IRON_TYPE_FLOAT && a.real && b.real && a.literal && b.literal) {
-        const double x = real_of(a), y = real_of(b);
-        const double is = op == IRON_TOK_PLUS ? x + y : op == IRON_TOK_MINUS ? x - y : op == IRON_TOK_STAR ? x * y : op == IRON_TOK_SLASH && y != 0 ? x / y : HUGE_VAL;
-        if (is > -DBL_MAX && is < DBL_MAX) return real(is);
+    const bool small = type && type->kind == IRON_TYPE_FLOAT32;   /* (each step is rounded then) */
+    if (type && a.real && b.real && (small || (type->kind == IRON_TYPE_FLOAT && a.literal && b.literal))) {
+        const double x = small ? (double)(float)real_of(a) : real_of(a), y = small ? (double)(float)real_of(b) : real_of(b);
+        double is = op == IRON_TOK_PLUS ? x + y : op == IRON_TOK_MINUS ? x - y : op == IRON_TOK_STAR ? x * y : op == IRON_TOK_SLASH && y != 0 ? x / y : HUGE_VAL;
+        if (small && is > -(double)FLT_MAX && is < (double)FLT_MAX) is = (double)(float)is;
+        if (small ? is > -(double)FLT_MAX && is < (double)FLT_MAX : is > -DBL_MAX && is < DBL_MAX) return real(is);
     }
     Val sum;
     if (type && type->kind == IRON_TYPE_INT && ((op == IRON_TOK_PLUS && b.kind == V_INT && added(a, b.n, &sum)) || (op == IRON_TOK_PLUS && a.kind == V_INT && added(b, a.n, &sum)) ||
@@ -3402,6 +3407,7 @@ static Val compute(Run *r, int op, Val a, Val b, const Iron_Type *type) {
             return truth_of(assume_of(r, key, op == IRON_TOK_EQUALS ? ASK_EQUAL : swap ? ASK_MORE : ASK_LESS, of.key,
                                       c.kind == V_INT ? c.n : (long long)(c.key >> 2), place));
     }
+    r->asks_float |= a.real || b.real;
     return computed(key_of_sum(r, op, a, b, type), a, b);
 }
 
@@ -5042,7 +5048,11 @@ static Val eval_call(Run *r, const Iron_Node *e, Use use) {
         long long n;
         if (v.kind == V_INT && iron_turn_converted(v.n, type_of(e), &n)) return number(n);
         const Iron_Type *t = type_of(e);
-        if (v.kind == V_INT && t && iron_type_is_float(t) && v.n >= -(1LL << 24) && v.n <= 1LL << 24) return real((double)v.n);   /* (each of these is a Float32 too) */
+        if (t && iron_type_is_float(t)) {   /* (it is rounded as the program does) */
+            const bool small = t->kind == IRON_TYPE_FLOAT32;
+            if (v.kind == V_INT) return real(small ? (double)(float)v.n : (double)v.n);
+            if (v.kind == V_UNKNOWN && v.real && (small || v.literal)) return real(small ? (double)(float)real_of(v) : real_of(v));
+        }
         return computed(name_of(20 + (t ? (uint64_t)t->kind : 0), asked_key(r, v), 1), v, v);
     }
     if (named_type(ce->callee)) return construct(r, e, ce->args, ce->arg_count);
@@ -5237,6 +5247,26 @@ static bool handle_outlives(const Run *r, const Iron_SpawnStmt *t, int depth) {
     return false;
 }
 
+/* Each `var` that the task reads or writes where it is, and that is no slot of an object.
+ * False: where one of them is, is not told. */
+static bool captured_names(Run *r, const Iron_SpawnStmt *t, OwnName **names) {
+    for (int i = 0; i < t->capture_count; i++) {
+        const Iron_Symbol *of = t->captures[i].sym;
+        if (!of || !of->decl_node) return false;
+        int at = binding_of(r, of);
+        if (at == OUTSIDE || (at >= 0 && at < IN_ENV && of->decl_node->kind == IRON_NODE_VAL_DECL)) continue;
+        for (int k = 0; at >= 0 && at < IN_ENV && r->bindings[at].is_place && k < 8; k++) {
+            if (!r->bindings[at].place.local) break;
+            at = r->bindings[at].place.at;
+        }
+        if (at < 0 || at >= IN_ENV) return false;
+        if (r->bindings[at].is_place && !r->bindings[at].place.local) continue;
+        if (r->bindings[at].is_place) return false;
+        arrput(*names, ((OwnName){ at, r->bindings[at].decl }));
+    }
+    return true;
+}
+
 /* `if f.get() { return }` and then `val now = f.get()`, where a task sets `f`: it may do
  * so between the two (#4215). On some ways (Run.turned) a task waits until a lock or an
  * atomic was used once, twice, or for as long as nobody asks for it. */
@@ -5251,6 +5281,11 @@ static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle) {
     if (depth == 0) return false;
     if (handle_outlives(r, t, depth)) return false;
     r->may_wait = true;
+    OwnName *names = NULL;
+    if (r->scheduled && !captured_names(r, t, &names)) {
+        arrfree(names);
+        return false;
+    }
     const int obj = new_obj(r, false);
     r->objs[obj].task = true;
     for (int i = 0; i < t->capture_count; i++) {
@@ -5261,7 +5296,7 @@ static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle) {
         arrput(r->objs[obj].slots, has);
     }
     *handle = (Val){ .kind = V_OBJ, .obj = obj };
-    arrput(r->waiting, ((Waiting){ .task = t, .around = arrlast(r->frames).id, .depth = depth, .obj = obj, .uses = r->turned < TURNED_MAX ? r->turned : INT_MAX }));
+    arrput(r->waiting, ((Waiting){ .task = t, .around = arrlast(r->frames).id, .depth = depth, .obj = obj, .uses = r->turned < TURNED_MAX ? r->turned : INT_MAX, .names = names }));
     r->one_order = true;
     return true;
 }
@@ -5374,10 +5409,12 @@ static void free_waiting(Waiting *w) {
     for (ptrdiff_t i = 0; i < arrlen(w->log); i++) free_snap(w->log[i]);
     arrfree(w->log);
     arrfree(w->has);
+    arrfree(w->names);
 }
 
-/* The first `count` objects as they are. `wrong`: one of them leads to another one. */
-static Obj *snap(Run *r, int count, bool *wrong) {
+/* The first `count` objects as they are, and what the `names` have, which lie in one more.
+ * `wrong`: one of them leads to another one. */
+static Obj *snap(Run *r, int count, const OwnName *names, bool *wrong) {
     Obj *all = NULL;
     for (int i = 0; i < count; i++) {
         Obj o = r->objs[i];
@@ -5390,18 +5427,34 @@ static Obj *snap(Run *r, int count, bool *wrong) {
         o.slots = own;
         arrput(all, o);
     }
+    Obj in;
+    memset(&in, 0, sizeof(in));
+    in.base = -1;
+    for (ptrdiff_t k = 0; k < arrlen(names); k++) {
+        if (names[k].at >= arrlen(r->bindings) || r->bindings[names[k].at].decl != names[k].decl) {
+            *wrong = true;
+            continue;
+        }
+        const Val v = r->bindings[names[k].at].v;
+        *wrong |= object_of(v) >= count;
+        arrput(in.slots, ((Slot){ element_name(r, k), v }));
+    }
+    arrput(all, in);
     r->steps += count / 8 + 1;
     return all;
 }
 
-static void put_back_snap(Run *r, const Obj *all) {
-    for (ptrdiff_t i = 0; i < arrlen(all); i++) {
+static void put_back_snap(Run *r, const Obj *all, const OwnName *names) {
+    for (ptrdiff_t k = 0; k < arrlen(names) && k < arrlen(arrlast(all).slots); k++)
+        if (names[k].at < arrlen(r->bindings) && r->bindings[names[k].at].decl == names[k].decl) r->bindings[names[k].at].v = arrlast(all).slots[k].v;
+    for (ptrdiff_t i = 0; i + 1 < arrlen(all); i++) {
         arrfree(r->objs[i].slots);
         r->objs[i] = all[i];
         r->objs[i].slots = NULL;
         for (ptrdiff_t k = 0; k < arrlen(all[i].slots); k++) arrput(r->objs[i].slots, all[i].slots[k]);
     }
     r->made_of = -1;
+    r->oldest = -1;
     r->came_between++;
 }
 
@@ -5511,19 +5564,19 @@ static void used_by_task(Run *r, const Lock *want) {
     Piece *p = r->piece;
     if (r->left || r->declaring) return;
     if (p->at + 1 < (int)arrlen(p->w.log)) {
-        put_back_snap(r, p->w.log[++p->at]);
+        put_back_snap(r, p->w.log[++p->at], p->w.names);
         return;
     }
     if (p->lived) {
         p->paused = true;
         p->wrong |= r->readings != p->readings;
-        p->then = snap(r, p->base, &p->wrong);
+        p->then = snap(r, p->base, p->w.names, &p->wrong);
         for (ptrdiff_t i = 0; i < arrlen(r->held); i++) arrput(p->w.has, r->held[i]);
         (void)stop(r);
         return;
     }
     if (p->now) {
-        put_back_snap(r, p->now);
+        put_back_snap(r, p->now, p->w.names);
         free_snap(p->now);
         p->now = NULL;
     }
@@ -5534,7 +5587,7 @@ static void used_by_task(Run *r, const Lock *want) {
         return;
     }
     p->lived = true;
-    arrput(p->w.log, snap(r, p->base, &p->wrong));
+    arrput(p->w.log, snap(r, p->base, p->w.names, &p->wrong));
     p->w.found = snap_hash(p->w.found, arrlast(p->w.log), r->reads_now);
     p->at++;
 }
@@ -5550,10 +5603,10 @@ static void takes_step(Run *r, ptrdiff_t at) {
     arrfree(p.w.has);
     if (arrlen(p.w.log)) {
         bool wrong = false;
-        p.now = snap(r, p.base, &wrong);
-        put_back_snap(r, p.w.log[0]);
+        p.now = snap(r, p.base, p.w.names, &wrong);
+        put_back_snap(r, p.w.log[0], p.w.names);
     } else {
-        arrput(p.w.log, snap(r, p.base, &p.wrong));
+        arrput(p.w.log, snap(r, p.base, p.w.names, &p.wrong));
         p.w.found = snap_hash(0, p.w.log[0], -1);
     }
     Binding *bindings = NULL;
@@ -5594,10 +5647,10 @@ static void takes_step(Run *r, ptrdiff_t at) {
         arrsetlen(r->stores, kept);
         for (ptrdiff_t i = p.base; i < arrlen(r->objs); i++) arrfree(r->objs[i].slots);
         arrsetlen(r->objs, p.base);
-        put_back_snap(r, p.then);
+        put_back_snap(r, p.then, p.w.names);
         r->left = r->tried = false;
         r->depth = was.depth, r->how = was.how, r->bound_at = was.bound_at, r->held_before = was.held_before, r->task_objs = was.task_objs;
-        r->own_from = was.own_from, r->own_changed = was.own_changed, r->oldest = was.oldest, r->gives = was.gives, r->gave = was.gave, r->closures = was.closures;
+        r->own_from = was.own_from, r->own_changed = was.own_changed, r->oldest = arrlen(p.w.names) ? -1 : was.oldest, r->gives = was.gives, r->gave = was.gave, r->closures = was.closures;
         r->either = was.either, r->lending = was.lending, r->exact = was.exact, r->read_out = was.read_out, r->beside = was.beside;
         r->call = was.call, r->callee = was.callee, r->doing = was.doing, r->round_of = was.round_of, r->turn = was.turn;
         r->result = was.result, r->bound = was.bound, r->apart = was.apart, r->turns = was.turns;
@@ -5608,20 +5661,20 @@ static void takes_step(Run *r, ptrdiff_t at) {
         arrfree(ends);
         arrfree(temps);
         arrfree(defers);
-        free_waiting(&p.w);
         const Slot *s = r->left || !whole || done.kind != V_OBJ ? NULL : slot_in(r, done.obj, TASK_RESULT);
         if (s) {
             const Val gave = s->v;
             arrput(r->objs[p.w.obj].slots, ((Slot){ TASK_RESULT, gave }));
             /* What only the task had is gone, so that what is there does not depend on when it ran. */
             bool kept = r->closures || arrlen(r->temps) > temps_before;
-            free_snap(snap(r, p.base, &kept));
+            free_snap(snap(r, p.base, p.w.names, &kept));
             for (ptrdiff_t i = stores; i < arrlen(r->stores); i++) kept |= r->stores[i].obj >= p.base;
             for (ptrdiff_t i = p.base; !kept && i < arrlen(r->objs); i++) arrfree(r->objs[i].slots);
             if (!kept) arrsetlen(r->objs, p.base), arrsetlen(r->taken, taken), r->made_of = -1;
         } else {
             (void)stop(r);
         }
+        free_waiting(&p.w);
     }
     free_snap(p.then);
 }
@@ -12337,7 +12390,7 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
     arrput(now, first);
     int states = 0;
     bool found = false;
-    while (arrlen(now) && !found && o.count > 1 && !(o.proves && o.open)) {
+    while (arrlen(now) && !found && o.count > (o.proves ? 0 : 1) && !(o.proves && o.open)) {   /* (in the proof one that only reads is no turn of these) */
         while (arrlen(now) && !found && states < most && r->ordered < end) {
             const Order is = arrpop(now);
             for (int t = 0; t < o.count && !found; t++) {
@@ -12648,6 +12701,8 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
         r.ended = ended, r.unsaid = unsaid, r.told = told;
     }
     if (!arrlen(*out) && r.withheld && !r.proved) report(&r, &r.aside[0], &r.aside[1], *value_of_turn(&r, values, r.aside[0].turn), *value_of_turn(&r, values, r.aside[1].turn), out);
+    /* (No filter above knows what a question about a Float says of the numbers of `main`.) */
+    if (arrlen(*out) && r.asks_float && never_together(&r)) arrsetlen(*out, 0);
     free_start(&r);
     r.start = r.was;
     free_start(&r);

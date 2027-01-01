@@ -4325,8 +4325,11 @@ again. So a field, a `var` argument, a small integer that wraps, a sum and an el
 late rounds, in a `for` and in any `while`. The first run finds the round, and a second one ends
 before it and leaves the numbers as they are there. `PART_ALL` bounds the work of the whole analysis.
 
-*Float (#4233).* `Float(n)` of a number that is told is exact up to 2^24, and sums and products
-of such values are calculated (`compute`), so `Float(1) != 1.0` is never so.
+*Float (#4233).* A number that is told and made a `Float` or a `Float32` is rounded as the program does,
+and sums and products of such values are calculated (`compute`), so `Float(1) != 1.0` is never so. A
+Float that may have been rounded on the way (`0.1 + 0.2`) is not told. What is asked of a Float that is
+not told comes out both ways. No filter knows what such an answer says of the numbers of `main`, so
+an error is given to the proof (`asks_float`, `never_together`).
 
 *Tasks that start late (#4223).* A task before the loop may also wait when it uses a lock that is
 held, or when its handle moves: with `take()`, into a list, or back to the caller. `Waiting` has the
@@ -4341,7 +4344,7 @@ them `main` is followed once more with the tasks beside it (`Run.scheduled`): ea
 use a lock or an atomic, and where it comes to the loop, each task may take any number of steps
 (`tasks_go_on`). A step ends before the task uses the next lock or atomic. A task cannot be left and
 gone on with, so it is run again from its start, with what its earlier steps left put back at each
-pause (`Piece`, `snap`). A task that would wait for a lock that another one holds takes no step
+pause (`Piece`, `snap`), also each `var` of `main` that it uses (`OwnName`). A task that would wait for a lock that another one holds takes no step
 (`waits_at`), and one that nothing lets go on makes an order that is none (`no_such_order`). Where
 the same state was there before, the way ends (`was_here`). `ORDERS_MAIN` steps are looked at for `main`,
 and after them `ORDERS_OTHER` orders by chance, for programs with more. These ways only add findings too.
@@ -4349,7 +4352,7 @@ and after them `ORDERS_OTHER` orders by chance, for programs with more. These wa
 *The clock of the day (#4223).* `unix_ms` may be set back, so two readings of it may be in any
 order, also beside one of `now_ms`.
 
-What is not told (#NEWNUM): a race for which more steps are needed than the limits above allow, or for which
+What is not told (#4251): a race for which more steps are needed than the limits above allow, or for which
 the turns of an earlier loop have to be interrupted; what
 is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
 neither a number of the program nor a condition on the number of the turn leads to (`if

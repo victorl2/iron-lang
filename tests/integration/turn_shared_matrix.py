@@ -21,7 +21,7 @@ rd_: the same beside a turn that reads what another one writes. rl_: it does so 
 round of a loop. np_: beside a parallel loop inside a turn. te_: a task before the loop
 that is still running there, or that ended with its handle.
 
-GAPS are correct loops that are refused (#4233). Take a line off with the fix.
+GAPS are correct loops that are refused (#4251). Take a line off with the fix.
 
 Usage: turn_shared_matrix.py IRONC [--jobs N]
 """

@@ -13,7 +13,8 @@ values()  a long inner loop changes a field, a `var` argument, a small integer o
           rounds and says whether two turns come to the copy.
 reads()   turn 3 reads the page and turn 4 writes it, under the same lock or not.
 asks()    each round of an inner loop asks an atomic or a lock for a value that it may have.
-GAPS      correct programs that are refused. Take a line off with the fix.
+floats()  each turn compares a Float that `main` gives it.
+GAPS      correct programs that are refused (#4251). Take a line off with the fix.
 
 Usage: turn_orders_matrix.py IRONC [--jobs N]
 """
@@ -243,6 +244,82 @@ TASKS = {
     val q = await h2
     if q == 10 { n += 2 }
     val z = await h1
+'''),
+    "var written under a lock": ('''    val f = AtomicInt.new(0)
+    val m = Mutex(0)
+    var n = 0
+    var c = 0
+    val h = spawn("a") {
+        {
+            val g = m.lock()
+            c = 1
+        }
+        f.set(1)
+        val z = f.add(0)
+        return 0
+    }
+    {
+        val g = m.lock()
+        if f.get() == 0 and c == 1 { n += 2 }
+    }
+''', '''    val f = AtomicInt.new(0)
+    val m = Mutex(0)
+    var n = 0
+    var c = 0
+    val h = spawn("a") {
+        {
+            val g = m.lock()
+            c = 1
+        }
+        f.set(1)
+        val z = f.add(0)
+        return 0
+    }
+    {
+        val g = m.lock()
+        if f.get() == 1 and c == 0 { n += 2 }
+    }
+'''),
+    "var read under a lock": ('''    val f = AtomicInt.new(0)
+    val m = Mutex(0)
+    var n = 0
+    var c = 0
+    val h = spawn("a") {
+        var v = 0
+        {
+            val g = m.lock()
+            g.set(7)
+            v = c
+        }
+        f.set(v)
+        return 0
+    }
+    {
+        val g = m.lock()
+        c = 5
+    }
+    val q = await h
+    if f.get() == 5 { n += 2 }
+''', '''    val f = AtomicInt.new(0)
+    val m = Mutex(0)
+    var n = 0
+    var c = 0
+    val h = spawn("a") {
+        var v = 0
+        {
+            val g = m.lock()
+            g.set(7)
+            v = c
+        }
+        f.set(v)
+        return 0
+    }
+    {
+        val g = m.lock()
+        if g.get() == 7 { c = 5 }
+    }
+    val q = await h
+    if f.get() == 5 { n += 2 }
 '''),
 }
 for task_name, both in TASKS.items():
@@ -486,9 +563,52 @@ func main() { work(W(shared Page()), AtomicInt.new(%d), Mutex(0)) }
 ''' % (before, n, ask, n - 1, after, start))
 
 
+# ---- floats(): each turn asks about `x`, which `main` says. One of these was 0.0, which had no name.
+
+def floats():
+    for race, kind, ask, given in (
+            (False, "Int", "Float(x) == 2.5", "1"), (False, "Int", "Float(x) == 0.0", "1"), (True, "Int", "Float(x) == 0.0", "0"),
+            (False, "Int", "Float(x) == 0.0 - 1.5", "1"), (False, "Float", "x == 0.0", "1.5"), (False, "Float", "x > 0.0", "0.0"),
+            (True, "Float", "x > 0.0", "0.5"), (False, "Int", "Float(x) > 0.0", "0"), (True, "Int", "Float(x) > 0.0", "1"),
+            (False, "Float", "x / 2.0 > 1.0", "1.5"), (True, "Float", "x / 2.0 > 1.0", "2.5"), (True, "Float", "x < 2.0", "Float(1) / 3.0"),
+            (True, "Float32", "x > 0.0", "Float32(1.5)"), (True, "Float32", "x > Float32(0)", "Float32(1.5)"), (False, "Float32", "x < 0.0", "Float32(1.5)"),
+            (True, "Float", "x > Float(0)", "1.0e300 * 10.0"), (True, "Float", "x < 0.0", "0.0 - Float(Float32(1.5))"), (True, "Float", "x > 0.3", "0.1 + 0.2"),
+            (True, "Float", "1.0 / (x * Float(i * 0)) > 5.0", "1.0"), (True, "Float", "x * Float(i) > 1.0", "1.0"), (False, "Float", "x * Float(i) > 2.5", "1.0"),
+            (False, "Int", "not (Float32(x) == 16777216.0)", "16777217"), (True, "Int", "Float(x) == 16777217.0", "16777217"),
+            (True, "Float32", "Float32(i) + x >= x", "1.0"), (False, "Float32", "x / Float32(3) * Float32(3) > x", "1.0"),
+            (False, "Float", "x + Float(i * 16777216) < 1.0", "0.0")):
+        program(race, "%s with %s" % (ask, given), HEAD + '''func work(b: W, x: %s) {
+    for i in range(4) parallel {
+        if %s { val c = b }
+    }
+}
+func main() { work(W(shared Page()), %s) }
+''' % (kind, ask, given))
+
+
+# The only turn that writes asks an atomic before it does, and another one only reads (or there is none).
+def one_writes():
+    for race, last in ((True, "val y = b"), (False, "val y = 1")):
+        program(race, "one turn writes", HEAD + '''func work(b: W, c: W, f: AtomicInt, n: Int) {
+    for i in range(3) parallel {
+        if i == 0 {
+            if f.add(1) == 7 { println("x") }
+            val x = c
+            %s
+        }
+        if i == 1 { if Float(n) > 0.5 { val z = c } }
+        if i == 2 { println("{b.p.n}") }
+    }
+}
+func main() { work(W(shared Page()), W(shared Page()), AtomicInt.new(0), 0) }
+''' % last)
+
+
 values()
 reads()
 asks()
+floats()
+one_writes()
 GAPS = {"added less, 3 rounds", "added less, 1000 rounds", "added less, 200000 rounds"}
 
 
