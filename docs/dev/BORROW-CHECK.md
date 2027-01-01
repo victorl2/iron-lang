@@ -7075,9 +7075,7 @@ invalid read.
   freeing a list the array lies in (the pin's panic). An element the
   loop has finished with may go.
   Where the array is no such place (the result of a call that is not a
-  temporary of the loop, an index that is computed below a list), where
-  it lies in a list laid out by column (`layout: soa`: its columns do not
-  carry the grow pin, and a hold in one would stop the next `push`), and
+  temporary of the loop, an index that is computed below a list), and
   where it is a parameter taken by value (the function's own bytes: the
   caller keeps the array for the call, and what is released is released
   at the caller's place; `value_reads_storage`), the
@@ -8962,7 +8960,42 @@ pin of a list stops except the operations that take the holds along:
 | `remove(i)`, `pop()` of the element that is held, or that the held place lies in | stops: `remove() of an element that is in use`, `pop()` for `pop` (`IRON_LIST_HANDOUT_CHECK`, the stop of a bounded vector, #2045) |
 | `reverse()` | the holds go with the values (#2020) |
 | `clear()`, a new list in the place, the free of the list, anything else that frees or moves the buffer (`iron_mem_free`, `iron_mem_realloc`) | stops: `list changed while one of its elements is lent by value` |
-| any of these on a list kept in columns (`soa`) | stops as under any pin: each member has its own address there |
+| any of these on a list kept in columns (`soa`) | the same, member by member (#2917, below) |
+
+**A list in columns under the pin of an element lent by value (#2757,
+#2917).** A list kept in columns is one block with a column for each member,
+so a row has no one address: what holds, guards or notes an element goes by
+the address of each member in its column, and a part of a member by an
+address inside it. Until #2757 nothing moved those with the columns, and
+every operation above stopped the program there; a loop over an array in an
+element of such a list took no holds at all for that reason, and stopped when
+the element of the round was replaced. Now `emit_object_soa_impl` does for
+each column what a list in rows does for its buffer:
+
+- `_move` (the shift of `insert` and `remove`) is `IRON_MATCH_SHIFTED` of the
+  column: holds, guards, records and notes.
+- `_reserve_impl` asks `IRON_LIST_GROW_CHECK`, copies each column to the new
+  block and moves what goes by it (`IRON_LIST_COLUMN_GROWN`), moves the pin
+  and the home of the guards (`iron_list_columns_grown`), and frees the old
+  block last, as `iron_list_grow_slow` does.
+- `pop` and `remove` ask `_leaving` for the element that goes: the checks of a
+  list in rows (`IRON_LIST_HANDOUT_CHECK`, `IRON_LENT_HANDOUT_CHECK`) for each
+  member.
+- `loop_hold_lists` takes such a list like any other.
+
+What is lent where it lies is not under this pin. A call that is given the
+address of a row (a `var` parameter, a receiver, an element that holds a
+`nocopy` object) gets the list and the index (`iron_row_lend`) of a header
+the caller copied, and a list that grew or shifted would leave both behind;
+such a call pins the list outright (`emit_pin_place_storage`). In rows an
+element with a `nocopy` object is given as a guarded copy (#2420), so there
+the list may grow: that is what is left of #2917. A list in columns that is
+given to C in rows still asks `IRON_LIST_COLUMNS_CHECK`.
+
+`tests/integration/columns_hold/matrix.py` builds each program with the list
+in columns and in rows and compares the two: what the rows own, where the
+list is kept, what holds the element, and the change, in one round of a loop
+or in all of them.
 
 A pin of another kind on the same buffer (a `for` loop, a pointer to an
 element, a list operand) stops what it stopped before; the operations
@@ -11295,11 +11328,12 @@ where it lies (`if (!_walk.soa) $_drop(&_walk.items[i])`), so clearing or
 assigning the list under a call that was lent an element stops like a
 list of any other type.
 
-The pin of a list in columns stops more than the release of the part:
-`pop`, `remove`, `insert` and growth of the list under the call stop the
-program where a list in rows runs, as they have for an element with a
-hold since #2310 (#2917: the guards would have to follow the values per
-member).
+The pin of a list in columns stopped more than the release of the part:
+`pop`, `remove`, `insert` and growth of the list under the call stopped the
+program where a list in rows runs. The guards follow the members since
+#2757 (below, "A list in columns under the pin of an element lent by
+value"), and the pin is the one under which the list may grow, except where
+the value is lent where it lies (`emit_lent_guard_grows`).
 
 Still open, each named in `held()` of the matrix: the receiver that is
 `get` of an element with a `nocopy` part or a lock (#1832: the method
@@ -12160,8 +12194,9 @@ places without one. They have one now, or are asked about another way:
   bytes when every member does; bytes of a recorded object are replaced
   when any member holds some. The columns stay where they are for the
   call: the list is pinned as it is for the guard of such an element
-  (#2580), so growing it or moving its elements stops (#2917 is that
-  stop, not this record). A list in rows of a type the program also
+  (#2580), so growing it or moving its elements stops (#2917), unless the
+  call is given bytes of its own: then the records follow the members
+  (#2757). A list in rows of a type the program also
   keeps in columns shares these functions and takes the row branch of
   each: before, the emitter dropped the record for every list of such a
   type, in rows as well, and a `nocopy` object with a `String` in a plain
@@ -12486,11 +12521,10 @@ elements are, and the note follows them:
   block is pinned as the lists of an operand are (`pin_grows`): it may grow,
   and is not cleared or freed.
 - A list kept in columns moves each member of a row on its own, and frees
-  its block when it grows. Its operations carry the note along
-  (`iron_lent_track_moved`, `iron_lent_track_home`, `_left` in
-  `emit_object_soa_impl`) and ask `IRON_LIST_COLUMNS_CHECK`, which leaves
-  the note where `IRON_LIST_PIN_CHECK` ends it. Under a call that is lent
-  something in a row such a list stops as before.
+  its block when it grows. Its operations carry the note along with
+  everything else that goes by an address in a column (#2757, "A list in
+  columns under the pin of an element lent by value"), and `_leaving` ends
+  the note of an element that leaves.
 - A stage over an array (`lower_list_stage_loop`) loops over bytes of its
   own, and had its record there. It notes the array itself and gives its
   loop the note (`stage_track`).

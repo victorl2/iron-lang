@@ -3134,9 +3134,24 @@ static IronLIR_Instr *emit_lent_guard_columns(EmitCtx *ctx, IronLIR_Func *fn, Ir
     return NULL;
 }
 
+static bool emit_hold_takes(IronLIR_Func *fn, IronLIR_ValueId key);
+
+/* The pin the list in columns gets for the guard `guard` of a value of type
+ * `gt`. An operation that is given bytes of its own never reads the place:
+ * the list may grow and its other elements may come and go, the guard
+ * following the members of the element (iron_list_grow_pin, #2917). One
+ * that is lent the value where it lies reads the row by its index, or the
+ * part by its address, and the list stays as it is, as one in rows does
+ * for the pointer such a call is given. */
+static bool emit_lent_guard_grows(IronLIR_Func *fn, const IronLIR_Instr *guard, const Iron_Type *gt) {
+    return guard->call.converted || guard->call.of_loop_copy || !iron_type_lent_part(gt) ||
+           emit_hold_takes(fn, guard->call.args[1]);
+}
+
 /* The same for the end of a guard, by its key: the guard that names the
  * key says which place it was taken on. */
-static IronLIR_Instr *emit_lent_unguard_columns(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId key) {
+static IronLIR_Instr *emit_lent_unguard_columns(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId key,
+                                                bool *grows) {
     if (!ctx->soa_object_types || shlen(ctx->soa_object_types) == 0) return NULL;
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
@@ -3152,6 +3167,7 @@ static IronLIR_Instr *emit_lent_unguard_columns(EmitCtx *ctx, IronLIR_Func *fn, 
             bool behind_rc = false, whole = false;
             Iron_Type *gt = emit_lent_guard_type(fn, in->call.args[0], &behind_rc);
             if (!gt || !emit_type_lent_unkept(ctx, gt)) return NULL;
+            *grows = emit_lent_guard_grows(fn, in, gt);
             return emit_lent_guard_columns(ctx, fn, in->call.args[0], &whole);
         }
     }
@@ -11987,18 +12003,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 /* A place in an element of a list that may be kept in
                  * columns (#2580): each member of the element has its own
-                 * address there, in its column, and the columns move as
-                 * one block when the list grows. The list is pinned for
-                 * the operation where it is in columns (a list in rows
-                 * grows, and the guard follows the element), and the
-                 * element as a whole is guarded member by member. */
+                 * address there, in its column. The list is pinned for
+                 * the operation where it is in columns
+                 * (emit_lent_guard_grows), and the element as a whole is
+                 * guarded member by member. */
                 bool whole_row = false;
                 IronLIR_Instr *col_el = emit_lent_guard_columns(ctx, fn, instr->call.args[0], &whole_row);
                 if (col_el && unkept) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "if ((");
                     emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ").soa) iron_list_iter_pin((const void *)(");
+                    iron_strbuf_appendf(sb, ").soa) iron_list_%s_pin((const void *)(",
+                                        emit_lent_guard_grows(fn, instr, gt) ? "grow" : "iter");
                     emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
                     iron_strbuf_appendf(sb, ").items);\n");
                 }
@@ -12382,12 +12398,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 /* The pin of the list in columns the place lies in ends
                  * with the guard (#2580). */
-                IronLIR_Instr *col_el = emit_lent_unguard_columns(ctx, fn, instr->call.args[0]);
+                bool grows = false;
+                IronLIR_Instr *col_el = emit_lent_unguard_columns(ctx, fn, instr->call.args[0], &grows);
                 if (col_el) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "if ((");
                     emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ").soa) iron_list_iter_unpin((const void *)(");
+                    iron_strbuf_appendf(sb, ").soa) iron_list_%s_unpin((const void *)(",
+                                        grows ? "grow" : "iter");
                     emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
                     iron_strbuf_appendf(sb, ").items);\n");
                 }

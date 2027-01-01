@@ -4962,12 +4962,7 @@ static int loop_hold_lists(IronHIR_Expr *source, IronHIR_Expr **out, int max) {
             if (!at || at->kind != IRON_TYPE_ARRAY || !ix ||
                 (ix->kind != IRON_HIR_EXPR_INT_LIT && ix->kind != IRON_HIR_EXPR_IDENT))
                 return -1;
-            if (at->array.size < 0 && !at->array.is_bounded) {
-                /* The columns of a `layout: soa` list do not carry the grow
-                 * pin: a hold in one would stop the list's next push. */
-                if (at->array.layout_hint == 1) return -1;
-                growable++;
-            }
+            if (at->array.size < 0 && !at->array.is_bounded) growable++;
             e = e->index.array;
         } else if (e->kind == IRON_HIR_EXPR_IDENT) {
             break;

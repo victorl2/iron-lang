@@ -1514,18 +1514,18 @@ void test_track_follows_the_columns_of_a_list(void) {
     iron_lent_track_next(&span, 0, &round);
     TEST_ASSERT_FALSE(iron_list_is_held(a));
     TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
-    IRON_LENT_TRACK_MOVED(a, b, 3 * sizeof(Val));
-    IRON_LENT_TRACK_HOME(a, b);
+    IRON_LIST_COLUMN_GROWN(a, b, 3 * sizeof(Val));
+    IRON_LIST_COLUMNS_GROWN(a, b);
     IRON_LENT_HOME_GONE(a);
     free(a);
-    IRON_LENT_TRACK_MOVED(&b[0], NULL, sizeof(Val));            /* remove(0) */
-    IRON_LENT_TRACK_MOVED(&b[1], &b[0], 2 * sizeof(Val));
+    IRON_LENT_TRACK_LEFT(&b[0], sizeof(Val));            /* remove(0) */
+    IRON_MATCH_SHIFTED(&b[1], &b[0], 2 * sizeof(Val));
     iron_lent_guard_object(&call, &var, sizeof var);
     iron_lent_guard_to_round(&call, &var, sizeof var, &round);
     TEST_ASSERT_TRUE(lent_at(&b[0]));
     TEST_ASSERT_TRUE(iron_list_is_held(b));
     IRON_LENT_UNGUARD(&call);
-    IRON_LENT_TRACK_MOVED(&b[0], NULL, sizeof(Val));
+    IRON_LENT_TRACK_LEFT(&b[0], sizeof(Val));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
     IRON_LENT_UNGUARD(&round);
