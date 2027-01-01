@@ -6764,6 +6764,12 @@ is changed (14,643 programs), and the two never differ: the program
 stops, or the variable reads the element (a list of interface values,
 the element of another round of a list). With the compiler before #2891,
 7,827 of them show the object as it was.
+`own_method_matrix.py` (#2504) starts the loop inside a method of the
+interface value in one of the elements, so that what the round reads is the
+receiver of a running method: six ways the value lies in the element by what
+the method replaces, what is looped over, how the part is replaced and the
+three layouts (8,640 programs, every 37th in the suite), each refused with
+the checker on and held to the model with it off.
 
 *Parts held by their place (#2326).* An element kept by what it owns may
 hold, in its own bytes (a field, an element of a tuple, the value of an
