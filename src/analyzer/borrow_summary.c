@@ -57,6 +57,11 @@ static const struct { const char *word; uint32_t bit; } BEHIND[] = {
     { "locks-apart", IRON_BORROW_TENSOR_LOCKS_APART },
     { "relocks", IRON_BORROW_TENSOR_RELOCKS },
     { "locks-tangled", IRON_BORROW_TENSOR_LOCKS_TANGLED },
+    { "sends-each", IRON_BORROW_TENSOR_SENDS_EACH },
+    { "gives-run", IRON_BORROW_TENSOR_GIVES_RUN },
+    { "uses-run", IRON_BORROW_TENSOR_USES_RUN },
+    { "writes-run", IRON_BORROW_TENSOR_WRITES_RUN },
+    { "put-apart", IRON_BORROW_TENSOR_PUT_APART },
     { NULL, 0 },
 };
 static const struct { const char *word; uint32_t bit; } OF_RESULT[] = {
@@ -589,6 +594,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
+        if (p->runs_field) changed |= iron_borrow_summary_join_field(&d->runs_field, p->runs_field);
         changed |= add_fixed_set(&d->fixed, &p->fixed, arena);
         /* consumes requires a definite callee. */
         if (p->lent && !d->lent) { d->lent = true; changed = true; }
@@ -734,7 +740,7 @@ static void text_handed(Text *t, const Iron_BorrowSummary *s) {
 /* `tensors(g: locked-writes hands-locked>result beside>0)`: a slot by its
  * number, since a name could be one of the words. */
 static void text_tensor_global(Text *t, const Iron_BorrowSummary *s, const Iron_BorrowGlobal *g) {
-    size_t need = strlen(g->name) + 512 + (size_t)GLOBAL_ROUTES * (size_t)(s->param_count + 1) * 32;
+    size_t need = strlen(g->name) + 1024 + (size_t)GLOBAL_ROUTES * (size_t)(s->param_count + 1) * 32;
     char *item = BORROW_ARRAY(t->arena, char, need);
     size_t at = (size_t)snprintf(item, need, "tensors(%s:", g->name);
     for (int j = 0; BEHIND[j].word; j++)
@@ -809,6 +815,7 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
         if (p->updates) text_add(t, "updates(%s)", p->name);
         for (int j = 0; BEHIND[j].word; j++)
             if (p->behind & BEHIND[j].bit) text_add(t, "%s(%s)", BEHIND[j].word, p->name);
+        if (p->runs_field && *p->runs_field != '*') text_add(t, "runs-field(%s.%s)", p->name, p->runs_field);
         for (int r = 0; r < ROUTES; r++) {
             const uint64_t to = *param_route((Iron_BorrowParamSummary *)p, r);
             if (to & IRON_BORROW_HANDS_IN_RESULT) text_add(t, "%s(%s>result)", ROUTE[r], p->name);
@@ -2249,6 +2256,18 @@ static void read_item(Hint *h, const char *s, size_t len) {
                 if (slot >= 0) sum->params[slot].behind |= BEHIND[j].bit;
                 return;
             }
+        if (is_word(name, name_len, "runs-field")) {
+            const char *dot = memchr(arg, '.', arg_len);
+            const size_t of = dot ? (size_t)(dot - arg) : 0;
+            if (!dot || !is_name(dot + 1, arg_len - of - 1)) {
+                hint_error(h, ITEMS_HELP, "invalid item `%.*s` in `//iron:summary`", shown, s);
+                return;
+            }
+            const int slot = slot_of(h, arg, of);
+            if (slot >= 0)
+                (void)iron_borrow_summary_join_field(&sum->params[slot].runs_field, summary_string(h->arena, dot + 1, arg_len - of - 1));
+            return;
+        }
         int route = 0;
         while (route < ROUTES && !is_word(name, name_len, ROUTE[route])) route++;
         if (route < ROUTES) {

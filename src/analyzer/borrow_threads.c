@@ -5330,6 +5330,9 @@ static void check_tensor_demands(Ctx *c, const Iron_Node *n) {
     else if (x.what == IRON_DEMAND_LOCKS_APART)
         snprintf(msg, sizeof(msg), "`%s` uses what two locks of this object hold in two threads, and here both hold one tensor, "
                  "which each thread uses under another lock", label);
+    else if (x.what == IRON_DEMAND_PUT_APART)
+        snprintf(msg, sizeof(msg), "`%s` puts this in a lock and another argument in a second one, which two threads use at once, and "
+                 "here both are one tensor", label);
     else if (x.what == IRON_DEMAND_READS_GIVEN)
         snprintf(msg, sizeof(msg), "`%s` gives this function a tensor that another thread uses while it runs, and the function "
                  "changes it", label);

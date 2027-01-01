@@ -75,6 +75,11 @@ typedef enum {
 #define IRON_BORROW_TENSOR_RELOCKS         16777216u /* puts another lock in the place of one in it */
 #define IRON_BORROW_TENSOR_SENDS_TWICE     67108864u /* sends one tensor on it more than once */
 #define IRON_BORROW_TENSOR_LOCKS_TANGLED   33554432u /* of the result: has one tensor in two locks */
+#define IRON_BORROW_TENSOR_SENDS_EACH      134217728u  /* SENDS_TWICE, when a list that is given has a tensor twice */
+#define IRON_BORROW_TENSOR_GIVES_RUN       268435456u  /* what a function value in it gives when it is run may be in the result */
+#define IRON_BORROW_TENSOR_USES_RUN        536870912u  /* uses what a function value in it gives.. */
+#define IRON_BORROW_TENSOR_WRITES_RUN      1073741824u /* ..and changes it */
+#define IRON_BORROW_TENSOR_PUT_APART       2147483648u /* is put in one of two locks that two threads use at once */
 
 /* Where a handle goes: it is the result, it can be reached from the result,
  * or it is stored under a parameter, which has the bit of its slot. */
@@ -223,6 +228,9 @@ typedef struct Iron_BorrowParamSummary {
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
+    /* The one field that has the function values that it runs: `runs-field(a.f)`
+     * (#4205). `*`: several, or what the parameter is itself. */
+    const char *runs_field;
     /* Which of these are of one place on every call. Inferred only: no stub
      * says it, since a function of a library is not in view of the one rule
      * that asks (turn_callee). */

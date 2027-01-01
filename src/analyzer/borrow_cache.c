@@ -932,6 +932,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(mix(mix(mix(h, p->gives_hands), p->gives_graph_hands), p->adds_hands), p->takes_hands);
         h = mix(h, p->hands);
         if (p->hands_field) h = mix_str(h, p->hands_field);
+        if (p->runs_field) h = mix_str(mix(h, 0x72756e73ull), p->runs_field);
         h = mix_fixed(h, &p->fixed);
     }
     for (int i = 0; i < s->task_fact_count; i++) {
