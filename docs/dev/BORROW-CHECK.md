@@ -4116,6 +4116,8 @@ findings, and it asks more:
 - *Under a lock.* What others left there has no name. The turn takes both answers
   and goes on, but no other turn knows which it was, so what is written only for
   one of them (`if mine { ... }`, claimed under a lock) is held against nothing.
+  That is so for a global of a plain type too: after `A.lock().set(1)` in every turn
+  none finds a 0 there (`whatever_was_left`).
 - *Two turns* are compared when there is a number for which all is so that both
   assumed about it (`some_number`). That a turn is there says that a range or a
   list has as many (`Turns`), and no length is less than none: with
