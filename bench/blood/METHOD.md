@@ -64,14 +64,15 @@ These rows are `iron-safe` today:
 | `csv` | the reader (`csv.iron`); the file is mapped |
 | `lz4`, `zlib` | the codecs and the checksums (`compress.iron`) |
 | `image` | the filters and the CRC of PNG (`image_png.iron`, `image.iron`), JPEG (`image_jpeg.iron`) and WebP (`image_webp.iron`) |
+| `stream-canada`, `typed-canada` | the steps of the reader and the numbers (`json.iron`, `kernels/json.iron`, `float_text.iron`): the document has next to no strings |
+| `1brc-*` | the program itself; the file is mapped (`iron_io_map.h`) |
 
 The receipts of a version before one of these was in Iron say `runtime-c` for
 it, which was true then. The others are `runtime-c`:
 
 | Workload | Where the time goes |
 |---|---|
-| `json-filter`, `stream-*`, `typed-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
-| `1brc-*` | the program itself, which is safe Iron; the file is mapped (`iron_io_map.h`) |
+| `json-filter`, and `stream-*` and `typed-*` but for canada | a String for each key and each string that is read is made in C (`iron_json.c`), 2 to 11 % of the samples on an arm64 Mac. The rest is Iron: the steps of the reader, the check of the text, the numbers, and on gsoc-2018 the hash, in the program |
 | `sched-*` | starting, waking and awaiting tasks, channels and locks (`iron_threads.c`); the tasks themselves are Iron |
 
 The rows that are `runtime-c` say how fast a program of a user is. They are not evidence of what
