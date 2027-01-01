@@ -1371,6 +1371,23 @@ func run(b: W) {
     }
 }
 func main() { run(W(shared Page())) }
+== race a task with no lock at its start, late
+func run(q: shared Hold) {
+    val k: Mutex[Int] = Mutex(0)
+    val f = AtomicInt.new(0)
+    for i in range(2) parallel {
+        val t = spawn("a") {
+            val l = k.lock()
+            val c = q.b
+        }
+        if i == 0 {
+            while f.get() < 1 { }
+            val u = spawn("b") { val d = q.b }
+        }
+        val z = f.add(1)
+    }
+}
+func main() { run(shared Hold(W(shared Page()))) }
 '''
 
 

@@ -4429,8 +4429,8 @@ compared by: always where nothing else reads it (`is_unread`), and else in a fur
 looks for races and proves nothing, since a wait that reads its counter may do something else with it. Only a later round is
 left out, which changed nothing but such numbers: `if n == 0 { f.add(1) }` in the first one is no round like the others.
 
-*A task past the lock it was started under (#4284).* `Run.in_lock` says that a turn started a task with a lock held. The
-loop is then followed again (`tasks_outlive`) with such tasks as late as they can be: after the guards that
+*A task past the lock it was started under (#4284).* Where a turn starts a task (`Run.in_turn`), the
+loop is followed again (`tasks_outlive`) with these tasks as late as they can be: after the guards that
 end before the handle does, at the end of the turn or of the block that has the handle (`names_end_in_order`, `starts_rest`). What
 the task uses was copied where it was started, and so under the locks that were held there (`takes_along`).
 

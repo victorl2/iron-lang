@@ -532,8 +532,8 @@ typedef struct {
     bool                        scheduled;  /* they go on step by step, in each order (tasks_go_on) */
     bool                        asked_twice;   /* a turn asked again about what it cannot be told of (is_free) */
     bool                        recalls;    /* ... and what it read of a clock is a number then (two_questions) */
-    bool                        outlives;   /* a task that a turn starts under a lock runs as late as its handle ends (tasks_outlive) */
-    bool                        in_lock;    /* ... and a turn started one there */
+    bool                        outlives;   /* a task that a turn starts runs as late as its handle ends (tasks_outlive) */
+    bool                        in_turn;    /* ... and a turn started one */
     bool                        may_wait;   /* there is a task that could start later */
     int                         reads_now;  /* the lock or the atomic that is used next, when that reads what is in it; -1 */
     struct Piece               *piece;      /* the task that runs a part of its way */
@@ -5782,7 +5782,7 @@ static bool captured_names(Run *r, const Iron_SpawnStmt *t, OwnName **names) {
  * atomic was used once, twice, or for as long as nobody asks for it. */
 static bool starts_later(Run *r, const Iron_SpawnStmt *t, int crew, Val *handle) {
     const bool outlives = r->outlives && !r->ahead && !r->in_main;
-    if (outlives ? !arrlen(r->held) : !r->ahead || (!r->turned && !r->scheduled) || (r->task_objs && r->scheduled)) return false;
+    if (!outlives && (!r->ahead || (!r->turned && !r->scheduled) || (r->task_objs && r->scheduled))) return false;
     if (r->declaring || r->apart.on || r->left || !t->body || !arrlen(r->frames)) return false;
     if (t->pool_expr && crew < 0) return false;
     for (int i = 0; i < t->capture_count; i++)
@@ -6481,7 +6481,7 @@ static Val run_task(Run *r, const Iron_SpawnStmt *t) {
     r->tasks = true;
     if (arrlen(r->frames)) arrlast(r->frames).kept = true;
     Val v;
-    r->in_lock |= !r->in_main && !r->ahead && arrlen(r->held) > 0;
+    r->in_turn |= !r->in_main && !r->ahead;
     const int crew = crew_of(r, t);
     if (starts_later(r, t, crew, &v)) return v;
     gets_worker(r, crew, INT_MAX);
@@ -14402,7 +14402,7 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
         if (!arrlen(*out) && r.two_names) from_main(&r, !looked, out);
     }
     if (!arrlen(*out) && r.asked_twice && (r.wrote || meets)) two_questions(&r, values, out);
-    if (!arrlen(*out) && r.in_lock && (r.wrote || meets)) tasks_outlive(&r, values, out);
+    if (!arrlen(*out) && r.in_turn && (r.wrote || meets)) tasks_outlive(&r, values, out);
     if (!arrlen(*out) && r.withheld && !r.proved) report(&r, &r.aside[0], &r.aside[1], *value_of_turn(&r, values, r.aside[0].turn), *value_of_turn(&r, values, r.aside[1].turn), out);
     /* (What a turn asks may be what no order leaves there: `if z > 0 { val q = b }`, where only that
      * copy would make the number that `z` is of `b.p` more than 0, #4251.) */
