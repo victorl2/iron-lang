@@ -114,6 +114,28 @@ func in_pool(p: Pool, f: AtomicInt) -> Task[Int] {
 '''
 ALIVE = '''== enum
 val e = E.Has(give(f))
+== map that is asked
+var m: Map[Int, J] = Map()
+m.put(1, give(f))
+val there = m.has(1)
+== map keys
+var m: Map[Int, J] = Map()
+m.put(1, give(f))
+for key in m.keys() { n = 0 }
+== map other put
+var m: Map[Int, J] = Map()
+m.put(1, give(f))
+m.put(2, J())
+== map other removed
+var m: Map[Int, J] = Map()
+m.put(1, J())
+m.put(2, give(f))
+m.remove(1)
+== map taken
+var m: Map[Int, J] = Map()
+m.put(1, give(f))
+var l: [Map[Int, J]] = []
+l.push(m.take())
 == map that is counted
 var m: Map[Int, J] = Map()
 m.put(1, give(f))
@@ -218,6 +240,11 @@ m.put(1, J())
 var m: Map[Int, J] = Map()
 m.put(1, give(f))
 m.clear()
+== map one of two removed
+var m: Map[Int, J] = Map()
+m.put(1, J())
+m.put(2, give(f))
+m.remove(2)
 == map replaced
 var m: Map[Int, J] = Map()
 m.put(1, give(f))

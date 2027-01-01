@@ -42,7 +42,7 @@ tests/integration/time_failure/signal_unread.iron 4
 tests/integration/time_failure/sleep_signal.iron 11
 tests/integration/turn_before_loop_matrix.py 17
 tests/integration/turn_late_matrix.py 28
-tests/integration/turn_library_matrix.py 10
+tests/integration/turn_library_matrix.py 20
 tests/integration/turn_only_reads_matrix.py 1
 tests/integration/turn_orders_matrix.py 1
 tests/integration/turn_outer_handle_matrix.py 4

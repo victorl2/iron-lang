@@ -798,30 +798,42 @@ static bool is_task(const Iron_Type *t) {
     t = behind(t);
     return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name && (strcmp(t->object.decl->name, "Task") == 0 || strcmp(t->object.decl->name, "IronTaskHandle") == 0);
 }
-static bool tasks_in(const Iron_Type *t, int depth) {
+/* `had`: the types that were looked at. Each is looked at once: an enum may have itself in many places. */
+typedef struct { const void *had[64]; int count; } TypesSeen;
+
+static bool tasks_in(const Iron_Type *t, TypesSeen *seen) {
     for (int k = 0; t && k < 8 && bare(t)->kind == IRON_TYPE_ARRAY; k++) t = bare(t)->array.elem;
+    if (!t) return false;
     if (is_task(t)) return true;
-    const Iron_ObjectDecl *od = t && behind(t)->kind == IRON_TYPE_OBJECT ? behind(t)->object.decl : NULL;
-    for (int i = 0; od && depth < 6 && i < od->field_count; i++) {
+    t = behind(t);
+    const Iron_ObjectDecl *od = t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    const Iron_EnumDecl *ed = t->kind == IRON_TYPE_ENUM ? t->enu.decl : NULL;
+    if (!od && !ed && t->kind != IRON_TYPE_TUPLE) return false;
+    const void *is = od && !od->generic_param_count ? (const void *)od : ed && !t->enu.type_args ? (const void *)ed : (const void *)t;
+    for (int i = 0; i < seen->count; i++)
+        if (seen->had[i] == is) return false;
+    if (seen->count == (int)(sizeof(seen->had) / sizeof(*seen->had))) return true;   /* (that is not told) */
+    seen->had[seen->count++] = is;
+    for (int i = 0; od && i < od->field_count; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
         const Iron_Type *in = f && f->resolved_type ? f->resolved_type : f ? f->field_type_cached : NULL;
-        if (in && tasks_in(in, depth + 1)) return true;
+        if (in && tasks_in(in, seen)) return true;
     }
-    if (!t || depth >= 6) return false;
-    t = behind(t);
-    if (t->kind == IRON_TYPE_OBJECT && ((t->object.elem && tasks_in(t->object.elem, depth + 1)) || (t->object.elem2 && tasks_in(t->object.elem2, depth + 1)))) return true;   /* (the values of a map, too) */
+    if (od && ((t->object.elem && tasks_in(t->object.elem, seen)) || (t->object.elem2 && tasks_in(t->object.elem2, seen)))) return true;   /* (the values of a map, too) */
     for (int i = 0; t->kind == IRON_TYPE_TUPLE && i < t->tuple.elem_count; i++)
-        if (t->tuple.elem_types[i] && tasks_in(t->tuple.elem_types[i], depth + 1)) return true;
-    const Iron_EnumDecl *ed = t->kind == IRON_TYPE_ENUM && t->enu.variant_payload_types ? t->enu.decl : NULL;
-    for (int i = 0; ed && i < ed->variant_count; i++) {
+        if (t->tuple.elem_types[i] && tasks_in(t->tuple.elem_types[i], seen)) return true;
+    for (int i = 0; ed && t->enu.variant_payload_types && i < ed->variant_count; i++) {
         const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
         for (int k = 0; ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
-            if (t->enu.variant_payload_types[i][k] && tasks_in(t->enu.variant_payload_types[i][k], depth + 1)) return true;
+            if (t->enu.variant_payload_types[i][k] && tasks_in(t->enu.variant_payload_types[i][k], seen)) return true;
     }
     return false;
 }
 /* A handle, or a list, an object, a map, a tuple or an enum that may have some. */
-static bool has_tasks(const Iron_Type *t) { return tasks_in(t, 0); }
+static bool has_tasks(const Iron_Type *t) {
+    TypesSeen seen = { .count = 0 };
+    return tasks_in(t, &seen);
+}
 static bool orders_by_hand(const Iron_Type *t) { return orders(t) && !is_lock(t) && !is_guard(t) && !is_task(t); }
 
 typedef struct { const Iron_BorrowSummaries *table; bool ends; } BlockScan;
@@ -4945,16 +4957,19 @@ static bool is_math(const Iron_Node *call, const Iron_Node *decl) {
     return of && of->kind == IRON_NODE_IDENT && strcmp(((const Iron_Ident *)of)->name, "Math") == 0 && from_library(decl);
 }
 
-static const char CLOCK[] = "a clock";
+/* What something is a reading of: two of one thing are not each what they like (as_related).
+ * `of`: the function that was asked. `which`: the turn that read the clock, or the name of the file or of the
+ * variable. `more`: the number of the reading, or the name of what `env_or` gives else. */
+typedef struct { const char *of; long long which; uint64_t more; } Reading;
 
 /* What came from outside the program: it may be any value of its type from `low` to `high`
- * (names; 0: no bound), whatever others are. `of`: what it is a reading of, and `which` one: two
- * of one thing are not each what they like (at_odds). */
-static void term_outside(Run *r, uint64_t key, const Iron_Type *type, uint64_t low, uint64_t high, const char *of, long long which) {
+ * (names; 0: no bound), whatever others are that are no reading of the same. */
+static void term_outside(Run *r, uint64_t key, const Iron_Type *type, uint64_t low, uint64_t high, Reading is) {
     const Iron_Type *t = bare(type);
     const Iron_TermKind kind = !t ? IRON_TERM_NONE : t->kind == IRON_TYPE_BOOL ? IRON_TERM_FLAG : t->kind == IRON_TYPE_STRING ? IRON_TERM_WORD
                              : iron_type_is_float(t) ? IRON_TERM_REAL : iron_turn_fits(t, -1) ? IRON_TERM_NUMBER : IRON_TERM_NONE;
-    if (kind != IRON_TERM_NONE && type->kind != IRON_TYPE_NULLABLE) term_put(r, key, (Iron_TurnTerm){ .kind = kind, .part = IRON_PART_OUTSIDE, .a = low, .b = high, .type = t, .path = of, .n = which });
+    if (kind != IRON_TERM_NONE && type->kind != IRON_TYPE_NULLABLE)
+        term_put(r, key, (Iron_TurnTerm){ .kind = kind, .part = IRON_PART_OUTSIDE, .a = low, .b = high, .c = is.more, .type = t, .path = is.of, .n = is.which });
 }
 
 static uint64_t term_real(Run *r, double is) {
@@ -4967,12 +4982,12 @@ static uint64_t term_real(Run *r, double is) {
 static void term_drawn(Run *r, uint64_t key, const Iron_Node *call, const Iron_LibraryValue *args, int argc) {
     const char *name = call->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)call)->method : NULL;
     const bool math = name && is_math(call, iron_borrow_call_target(r->table, call));
-    if (clock_of(call)) term_outside(r, key, type_of(call), term_number(r, 0), 0, CLOCK, r->turn);
-    else if (math && argc == 0 && strcmp(name, "random") == 0) term_outside(r, key, type_of(call), term_real(r, 0), term_real(r, nextafter(1, 0)), NULL, 0);
+    if (clock_of(call)) term_outside(r, key, type_of(call), term_number(r, 0), 0, (Reading){ name, r->turn, (uint64_t)r->readings });
+    else if (math && argc == 0 && strcmp(name, "random") == 0) term_outside(r, key, type_of(call), term_real(r, 0), term_real(r, nextafter(1, 0)), (Reading){ 0 });
     else if (math && argc == 2 && strcmp(name, "random_int") == 0 && args[0].is == IRON_LIBRARY_NUMBER && args[1].is == IRON_LIBRARY_NUMBER)
-        term_outside(r, key, type_of(call), term_number(r, args[0].n), term_number(r, args[1].n), NULL, 0);
+        term_outside(r, key, type_of(call), term_number(r, args[0].n), term_number(r, args[1].n), (Reading){ 0 });
     else if (math && argc == 2 && strcmp(name, "random_float") == 0 && args[0].is == IRON_LIBRARY_REAL && args[1].is == IRON_LIBRARY_REAL)
-        term_outside(r, key, type_of(call), term_real(r, args[0].real), term_real(r, args[1].real), NULL, 0);
+        term_outside(r, key, type_of(call), term_real(r, args[0].real), term_real(r, args[1].real), (Reading){ 0 });
 }
 
 /* `IO.file_exists(path)`: a function of the library that only looks at what is outside the
@@ -4997,16 +5012,20 @@ static bool looks_outside(const Iron_Node *call, const Iron_Node *decl, bool *sa
 }
 
 static Val from_outside(Run *r, const Iron_Node *call, const Iron_Node *decl, Iron_Node *const *args, int argc, bool same) {
-    uint64_t key = name_of(63, (uint64_t)(uintptr_t)decl | 1, 1);
-    for (int i = 0; i < argc; i++) key = name_of(64, key, key_of(r, eval_as(r, args[i], USE_UNSURE)));
+    uint64_t key = name_of(63, (uint64_t)(uintptr_t)decl | 1, 1), first = 0, last = 0;
+    for (int i = 0; i < argc; i++) {
+        const Val v = eval_as(r, args[i], USE_UNSURE);
+        if (i == 0) first = key_of(r, v);
+        else if (is_string(type_of(args[i]))) term_known(r, v), last = v.key;
+        key = name_of(64, key, key_of(r, v));
+    }
     if (r->left) return unknown(0);
     const Val v = same && key ? unknown(key) : read_out_of(r);
     if (same || r->weighs || r->in_main) {
         const char *name = ((const Iron_MethodCallExpr *)call)->method;
-        const bool file = strcmp(name, "file_exists") == 0 || strcmp(name, "is_dir") == 0 || strncmp(name, "_read", 5) == 0;
-        const bool environment = strcmp(name, "has_env") == 0 || strcmp(name, "env_or") == 0;
         const bool counts = strcmp(name, "pid") == 0 || strcmp(name, "cpu_count") == 0;   /* (from one on) */
-        term_outside(r, v.key, type_of(call), counts ? term_number(r, 1) : 0, 0, file ? "a file" : environment ? "the environment" : NULL, (long long)(uintptr_t)decl);
+        const bool other = strcmp(name, "file_exists") == 0 || strcmp(name, "is_dir") == 0 || strcmp(name, "has_env") == 0 || strcmp(name, "env_or") == 0;
+        term_outside(r, v.key, type_of(call), counts ? term_number(r, 1) : 0, 0, other && same ? (Reading){ name, (long long)(first >> 1), last } : (Reading){ 0 });
     }
     return v;
 }
@@ -5149,6 +5168,20 @@ static bool same_length(Run *r, int obj, const Iron_Type *elem) {
     return same_at_any_time(r, obj, elem ? "[0]" : "", elem);
 }
 
+/* `m.put(1, j)`, `m.remove(1)`: does it do something to one entry alone? `entry`: the one that
+ * is there; NULL: none is. */
+static bool one_entry(Run *r, const Iron_MethodCallExpr *mc, Val of, const Slot **entry) {
+    if (!is_table(behind(type_of(mc->object))) || (!is_method(mc, "put", 2) && !is_method(mc, "remove", 1)) || (of.kind != V_OBJ && of.kind != V_REF)) return false;
+    const Iron_NodeKind key = mc->args[0]->kind;
+    const Obj *o = &r->objs[of.obj];
+    if ((key != IRON_NODE_INT_LIT && key != IRON_NODE_STRING_LIT && key != IRON_NODE_BOOL_LIT) || o->lost || o->jumbled || o->base >= 0) return false;
+    for (ptrdiff_t i = 0; i < arrlen(o->slots); i++)
+        if (is_vague(o->slots[i].name)) return false;
+    const char *name = element_of(r, eval(r, mc->args[0]));
+    if (name && !r->left) *entry = slot_in(r, of.obj, name);
+    return name && !r->left;
+}
+
 static Val eval_method(Run *r, const Iron_Node *e) {
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
     const Iron_Node *decl = iron_borrow_call_target(r->table, e);
@@ -5200,10 +5233,15 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     Val recv = eval_as(r, without_address(object), read || mc->moves_binding || mc->moves_payload || mc->moves_match_result ? USE_UNSURE : USE_LENT);
     if (r->left) return unknown(0);
     /* `hs.pop()`, `hs.clear()`: what is taken out ends somewhere else, or here. */
-    if (arrlen(r->waiting) && has_tasks(type_of(object)) && strcmp(mc->method, "push") != 0 && strcmp(mc->method, "insert") != 0 && strcmp(mc->method, "len") != 0) {
+    if (arrlen(r->waiting) && has_tasks(type_of(object)) && strcmp(mc->method, "push") != 0 && strcmp(mc->method, "insert") != 0 && strcmp(mc->method, "len") != 0 &&
+        !(is_table(behind(type_of(object))) && iron_builtin_receiver_use(behind(type_of(object)), mc->method) == IRON_RECEIVER_READ)) {
+        const Slot *entry = NULL;
         /* (`b = a.take()`: they wait on with the new owner) */
         if (mc->moves_binding && behind(type_of(object))->kind == IRON_TYPE_OBJECT && recv.kind == V_OBJ && leaves(r, object)) parts_move(r, recv);
-        else if (is_dynamic_list(type_of(object)) && is_method(mc, "take", 0)) parts_move(r, recv);   /* (the list is empty then) */
+        else if ((is_dynamic_list(type_of(object)) || is_table(behind(type_of(object)))) && is_method(mc, "take", 0)) parts_move(r, recv);   /* (it is empty then) */
+        else if (one_entry(r, mc, recv, &entry)) {
+            if (entry) waiting_end(r, entry->v);
+        }
         else if (!takes_handle(r, mc, recv)) waiting_end(r, recv);
         if (r->left) return unknown(0);
     }
@@ -9098,14 +9136,25 @@ static bool starts_plain(Run *r) {
     return true;
 }
 
+/* `main()`, `main(args: [String])`. */
+static const Iron_FuncDecl *main_of(const Run *r) {
+    for (int i = 0; r->program && i < r->program->decl_count; i++) {
+        const Iron_FuncDecl *f = (const Iron_FuncDecl *)r->program->decls[i];
+        if (f && f->kind == IRON_NODE_FUNC_DECL && f->name && strcmp(f->name, "main") == 0 && f->param_count <= 1) return f;
+    }
+    return NULL;
+}
+
+/* (What it is given is a name from outside, which may be anything.) */
+static void run_from_main(Run *r, const Iron_FuncDecl *fn) {
+    if (fn->param_count) (void)run_block(r, fn->body);
+    else (void)run_function(r, (const Iron_Node *)fn, (Val){ .kind = V_FUNC, .func = (const Iron_Node *)fn, .frame = -1 }, NULL, NULL, 0);
+}
+
 /* Runs `main` to the loop; is it known what it left? */
 static bool run_main(Run *r) {
     if (!r->program || !iron_borrow_whole_program(r->program)) return false;
-    const Iron_FuncDecl *fn = NULL;
-    for (int i = 0; i < r->program->decl_count && !fn; i++) {
-        const Iron_FuncDecl *f = (const Iron_FuncDecl *)r->program->decls[i];
-        if (f && f->kind == IRON_NODE_FUNC_DECL && f->name && strcmp(f->name, "main") == 0 && f->param_count == 0) fn = f;
-    }
+    const Iron_FuncDecl *fn = main_of(r);
     if (!fn || !fn->body) return false;
     int steps = r->steps_max;
     long long turns = r->numbers;
@@ -9116,7 +9165,7 @@ static bool run_main(Run *r) {
     forget(r);
     if (starts_plain(r)) {
         forget(r);
-        (void)run_function(r, (const Iron_Node *)fn, (Val){ .kind = V_FUNC, .func = (const Iron_Node *)fn, .frame = -1 }, NULL, NULL, 0);
+        run_from_main(r, fn);
     }
     r->joint = r->trusts = r->in_main = false;
     r->steps_max = steps;
@@ -10788,19 +10837,27 @@ static bool any_may_be_given(Run *r, const Iron_Node *d) {
     return any;
 }
 
-typedef struct { const Run *r; const Iron_Node *home; int which; bool all; } GivenFree;
+typedef struct { const Run *r; const Iron_Node *home; int which, depth; bool called, free; } GivenFree;
 
-/* A parameter of the caller, `args[0]`, or what the library finds outside the program. */
+static bool given_outside(const Run *r, const Iron_Node *home, const Iron_Node *d, int depth);
+
+static bool is_constant(const Iron_Node *e) { return e && (e->kind == IRON_NODE_FLOAT_LIT || e->kind == IRON_NODE_INT_LIT); }
+
+/* `args[0]`, what the library finds outside the program, or a number that is written in that. */
 static bool comes_from_outside(const Run *r, const Iron_Node *e, int depth) {
     e = without_address(e);
     if (!e || depth > 4) return false;
-    if (e->kind == IRON_NODE_INDEX) return true;
+    if (e->kind == IRON_NODE_INDEX) return comes_from_outside(r, ((const Iron_IndexExpr *)e)->object, depth + 1);
     const Iron_Node *to = e->kind == IRON_NODE_METHOD_CALL ? iron_borrow_call_target(r->table, e) : NULL;
     bool same;
     if (to && looks_outside(e, to, &same)) return true;
-    if (e->kind == IRON_NODE_METHOD_CALL && strncmp(((const Iron_MethodCallExpr *)e)->method, "to_", 3) == 0 && is_string(type_of(((const Iron_MethodCallExpr *)e)->object)))
+    if (e->kind == IRON_NODE_METHOD_CALL && (strncmp(((const Iron_MethodCallExpr *)e)->method, "to_", 3) == 0 || strcmp(((const Iron_MethodCallExpr *)e)->method, "split") == 0) && is_string(type_of(((const Iron_MethodCallExpr *)e)->object)))
         return comes_from_outside(r, ((const Iron_MethodCallExpr *)e)->object, depth + 1);   /* (`.to_float_or(1.0)`, `.to_int()`) */
     if (to) return false;
+    if (e->kind == IRON_NODE_BINARY && iron_type_is_float(bare(type_of(e)))) {
+        const Iron_BinaryExpr *sum = (const Iron_BinaryExpr *)e;
+        return (is_constant(sum->right) && comes_from_outside(r, sum->left, depth + 1)) || (is_constant(sum->left) && comes_from_outside(r, sum->right, depth + 1));
+    }
     if (e->kind == IRON_NODE_ARRAY_LIT) {
         const Iron_ArrayLit *list = (const Iron_ArrayLit *)e;
         bool all = list->element_count > 0;
@@ -10809,36 +10866,47 @@ static bool comes_from_outside(const Run *r, const Iron_Node *e, int depth) {
     }
     const Iron_Symbol *sym = e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
     const Iron_Node *d = sym ? sym->decl_node : NULL;
-    if (!d || d->kind == IRON_NODE_PARAM) return d != NULL;
+    if (!d) return false;
+    if (d->kind == IRON_NODE_PARAM) return given_outside(r, home_of(r, d), d, depth + 1);
+    if (d->kind == IRON_NODE_FOR) return comes_from_outside(r, ((const Iron_ForStmt *)d)->iterable, depth + 1);   /* (`for a in args`) */
     return d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->binding_count && comes_from_outside(r, ((const Iron_ValDecl *)d)->init, depth + 1);
 }
 
-static bool given_free_visit(Iron_Visitor *v, Iron_Node *n) {
+static bool given_outside_visit(Iron_Visitor *v, Iron_Node *n) {
     GivenFree *g = v->ctx;
-    if ((n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL) || iron_borrow_call_target(g->r->table, n) != g->home) return g->all;
+    if ((n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL) || iron_borrow_call_target(g->r->table, n) != g->home) return !g->free;
     const int count = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->arg_count : ((const Iron_MethodCallExpr *)n)->arg_count;
     Iron_Node *const *args = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->args : ((const Iron_MethodCallExpr *)n)->args;
-    g->all &= g->which < count && comes_from_outside(g->r, args[g->which], 0);
-    return g->all;
+    g->called = true;
+    g->free |= g->which < count && comes_from_outside(g->r, args[g->which], g->depth);
+    return !g->free;
+}
+
+/* Does a call give the parameter `d` of `home` something from outside? It may be given anything
+ * where nothing in the program calls it, as `main`. */
+static bool given_outside(const Run *r, const Iron_Node *home, const Iron_Node *d, int depth) {
+    GivenFree g = { .r = r, .home = home, .which = -1, .depth = depth };
+    if (!home || depth > 4) return false;
+    Iron_Node *const *params = home->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)home)->params : home->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)home)->params : NULL;
+    const int count = home->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)home)->param_count : home->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)home)->param_count : 0;
+    for (int i = 0; i < count; i++)
+        if (params[i] == d) g.which = i;
+    Iron_Visitor v = { &g, given_outside_visit, NULL };
+    for (int i = 0; g.which >= 0 && !g.free && i < r->program->decl_count; i++)
+        if (r->program->decls[i] && !iron_borrow_decl_is_foreign(r->program->decls[i])) iron_ast_walk(r->program->decls[i], &v);
+    return g.free || !g.called;
 }
 
 /* May a String or a Float of which more is asked than whether it is another one be any? It may
- * where nobody calls the function, and where its callers do not calculate what they give. */
+ * where a caller gives something that it does not calculate. */
 static bool given_free(Run *r, const Iron_Node *d) {
     const Iron_Node *home = home_of(r, (const Iron_Node *)r->loop);
     if (!d || d->kind != IRON_NODE_PARAM || !home || !r->program || !iron_borrow_whole_program(r->program)) return true;
     for (ptrdiff_t i = 0; i < arrlen(r->free_params); i++)
         if (r->free_params[i].decl == d) return !r->free_params[i].changes;
-    GivenFree g = { .r = r, .home = home, .which = -1, .all = true };
-    Iron_Node *const *params = home->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)home)->params : home->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)home)->params : NULL;
-    const int count = home->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)home)->param_count : home->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)home)->param_count : 0;
-    for (int i = 0; i < count; i++)
-        if (params[i] == d) g.which = i;
-    Iron_Visitor v = { &g, given_free_visit, NULL };
-    for (int i = 0; g.which >= 0 && g.all && i < r->program->decl_count; i++)
-        if (r->program->decls[i] && !iron_borrow_decl_is_foreign(r->program->decls[i])) iron_ast_walk(r->program->decls[i], &v);
-    arrput(r->free_params, ((Used){ .decl = d, .changes = !g.all }));
-    return g.all;
+    const bool is = given_outside(r, home, d, 0);
+    arrput(r->free_params, ((Used){ .decl = d, .changes = !is }));
+    return is;
 }
 
 /* The value at the way `path` from `v`, among the objects that `main` left. */
@@ -10992,39 +11060,101 @@ static bool asks_more_of(const Run *r, const Claims *c, uint64_t place, const Ir
     return more;
 }
 
-/* Values from outside that are not each what they like: what a turn reads of a clock is no
- * less than what it read before, and where there is a directory there is a file. Only that `t % 9`
- * is some number says nothing of the others. */
-typedef struct { uint64_t key; const char *of; long long which; } Related;
+static bool is_clock(const char *name) { return name && (strcmp(name, "now_ms") == 0 || strcmp(name, "now_ns") == 0 || strcmp(name, "unix_ms") == 0); }
 
-static bool at_odds(Run *r, const Claims *c) {
-    Related *had = NULL;   /* stb_ds */
-    bool odd = false;
-    for (int i = 0; i < c->count && !odd; i++) {
-        uint64_t *in = NULL;
-        if (!iron_turn_term_places(r->terms, c->claims[i].of, &in)) arrsetlen(in, 0);
-        for (ptrdiff_t k = 0; k < arrlen(in) && !odd; k++) {
-            const Iron_TurnTerm t = hmget(r->terms, in[k]);
-            const bool main_clock = t.part == IRON_PART_ANY && t.path;
-            if (!(t.part == IRON_PART_OUTSIDE && t.path) && !main_clock) continue;
-            const bool clock = main_clock || strcmp(t.path, CLOCK) == 0;
-            if (clock && iron_turn_term_only_rest(r->terms, c->claims[i].of, in[k])) continue;
-            odd = clock && !main_clock && arrlen(in) > 1;
-            bool known = false;
-            for (ptrdiff_t q = 0; q < arrlen(had) && !odd; q++) {
-                known |= had[q].key == in[k];
-                if (had[q].key == in[k]) continue;
-                /* (two that `main` reads are put in their order on its way: in_their_order) */
-                if (clock) odd = had[q].of == CLOCK && !(main_clock && had[q].which == -1) &&
-                                 (main_clock || had[q].which == -1 || had[q].which == t.n || t.n == ANY_READING || had[q].which == ANY_READING);
-                else odd = had[q].of != CLOCK && strcmp(had[q].of, t.path) == 0 && (had[q].which != t.n || t.n == ANY_READING);
-            }
-            if (!known) arrput(had, ((Related){ in[k], clock ? CLOCK : t.path, main_clock ? -1 : t.n }));
+static const Iron_TurnPinned *pinned_at(const Iron_TurnPinned *pinned, uint64_t place) {
+    for (ptrdiff_t i = 0; i < arrlen(pinned); i++)
+        if (pinned[i].key == place) return &pinned[i];
+    return NULL;
+}
+
+/* Puts the places that `of` is about and that are readings of something into `all`; of a clock only when
+ * more than `t % 9` is asked of it, which is some number whatever others are. False: what a turn
+ * reads of a clock is held against something of which it is not told whether it is such a reading. */
+static bool readings_in(Run *r, uint64_t of, const Iron_TurnPinned *pinned, uint64_t **all, int depth) {
+    uint64_t *in = NULL;
+    bool clock = false, other = false, told = true;
+    if (!iron_turn_term_places(r->terms, of, &in)) arrsetlen(in, 0);
+    for (ptrdiff_t k = 0; k < arrlen(in); k++) {
+        const Iron_TurnTerm t = hmget(r->terms, in[k]);
+        const Iron_TurnPinned *p = pinned_at(pinned, in[k]);
+        if (p && p->as && depth < 4) told &= readings_in(r, p->as, pinned, all, depth + 1);
+        if (p) continue;
+        const bool reading = t.path && (t.part == IRON_PART_OUTSIDE || t.part == IRON_PART_ANY);
+        if (!reading) {
+            other |= t.part != IRON_PART_OUTSIDE && t.part != IRON_PART_ANY;
+            continue;
         }
-        arrfree(in);
+        if (is_clock(t.path) && iron_turn_term_only_rest(r->terms, of, in[k])) continue;
+        clock |= t.part == IRON_PART_OUTSIDE && is_clock(t.path);
+        bool had = false;
+        for (ptrdiff_t q = 0; q < arrlen(*all); q++) had |= (*all)[q] == in[k];
+        if (!had) arrput(*all, in[k]);
     }
-    arrfree(had);
-    return odd;
+    arrfree(in);
+    return told && !(clock && other);
+}
+
+typedef struct { uint64_t key; bool is; } OneOf;
+
+/* It is all so for values that do as they like. Is it, for readings of one thing? A turn finds a clock
+ * no lower than it did before, and than `main` did. Where there is a directory there is a file of
+ * that name, and `env_or` gives something else only for a variable that is there. */
+static Iron_ClaimsMeet as_related(Run *r, const Claims *claims, const Iron_TurnPinned *pinned, long long *tries) {
+    Claims c = *claims;   /* (with its places, which stay those of `claims`) */
+    uint64_t *all = NULL;    /* stb_ds */
+    bool told = true, more = false;
+    for (int i = 0; i < claims->count; i++) told &= readings_in(r, claims->claims[i].of, pinned, &all, 0);
+    OneOf *either = NULL;   /* stb_ds: of each two one is so */
+    for (ptrdiff_t i = 0; i < arrlen(all); i++)
+        for (ptrdiff_t k = 0; k < i; k++) {
+            uint64_t x = all[k], y = all[i];
+            Iron_TurnTerm a = hmget(r->terms, x), b = hmget(r->terms, y);
+            const bool early = a.part == IRON_PART_ANY, late = b.part == IRON_PART_ANY;   /* (`main` read it) */
+            if (is_clock(a.path) && is_clock(b.path)) {
+                /* (two that `main` read are put in their order on its way: in_their_order) */
+                if ((early && late) || strcmp(a.path, "unix_ms") == 0 || strcmp(b.path, "unix_ms") == 0) continue;
+                if (!early && !late && a.n != b.n && a.n != ANY_READING && b.n != ANY_READING) continue;
+                told &= strcmp(a.path, b.path) == 0 && (early || late || (a.n == b.n && a.n != ANY_READING));
+                const bool turned = late || (!early && a.c > b.c);
+                const uint64_t first = turned ? y : x, second = turned ? x : y, key = name_of(100 + IRON_TOK_LESS, second, first);
+                term_sum(r, key, IRON_TOK_LESS, second, first, NULL);
+                claim(&c, key, IRON_TOK_EOF, 0, false, false);
+                more = true;
+                continue;
+            }
+            if (early || late || a.n != b.n) continue;
+            if (strcmp(a.path, "file_exists") == 0 || strcmp(a.path, "env_or") == 0) {
+                const Iron_TurnTerm t = a;
+                const uint64_t z = x;
+                a = b, b = t, x = y, y = z;
+            }
+            if (strcmp(a.path, "is_dir") == 0 && strcmp(b.path, "file_exists") == 0) {
+                arrput(either, ((OneOf){ x, false }));
+                arrput(either, ((OneOf){ y, true }));
+            } else if (strcmp(a.path, "has_env") == 0 && strcmp(b.path, "env_or") == 0) {
+                const uint64_t key = name_of(100 + IRON_TOK_EQUALS, y, b.c);
+                told &= b.c != 0;
+                term_sum(r, key, IRON_TOK_EQUALS, y, b.c, NULL);
+                arrput(either, ((OneOf){ x, true }));
+                arrput(either, ((OneOf){ key, true }));
+            }
+        }
+    arrfree(all);
+    Iron_ClaimsMeet is = more ? iron_turn_claims_meet(r->terms, c.claims, c.count, pinned, (int)arrlen(pinned), tries) : IRON_CLAIMS_MEET;
+    for (ptrdiff_t i = 0; i + 1 < arrlen(either) && is == IRON_CLAIMS_MEET && told; i += 2) {
+        const Claims before = c;
+        claim(&c, either[i].key, IRON_TOK_EOF, 0, either[i].is, false);
+        is = iron_turn_claims_meet(r->terms, c.claims, c.count, pinned, (int)arrlen(pinned), tries);
+        if (is == IRON_CLAIMS_MEET) continue;
+        const bool never = is == IRON_CLAIMS_NEVER && i == 0;   /* (after others the one that was taken there may have been the wrong one) */
+        c = before;
+        claim(&c, either[i + 1].key, IRON_TOK_EOF, 0, either[i + 1].is, false);
+        is = iron_turn_claims_meet(r->terms, c.claims, c.count, pinned, (int)arrlen(pinned), tries);
+        if (is == IRON_CLAIMS_NEVER && !never) is = IRON_CLAIMS_NOT_TOLD;
+    }
+    arrfree(either);
+    return is == IRON_CLAIMS_MEET && (!told || (claims->all && !c.all)) ? IRON_CLAIMS_NOT_TOLD : is;
 }
 
 /* The same answers are weighed again for each two turns and each order of them. */
@@ -11036,7 +11166,7 @@ static Iron_ClaimsMeet meeting(Run *r, const Claims *c, const Iron_TurnPinned *p
     const ptrdiff_t at = hmgeti(r->tried_before, h);
     if (at >= 0) return (Iron_ClaimsMeet)r->tried_before[at].value;
     Iron_ClaimsMeet is = iron_turn_claims_meet(r->terms, c->claims, c->count, pinned, (int)arrlen(pinned), tries);
-    if (is == IRON_CLAIMS_MEET && at_odds(r, c)) is = IRON_CLAIMS_NOT_TOLD;
+    if (is == IRON_CLAIMS_MEET) is = as_related(r, c, pinned, tries);
     if (*tries > 0) hmput(r->tried_before, h, (int)is);
     return is;
 }
@@ -11217,7 +11347,7 @@ static bool all_paths(Run *r, const Iron_Node *fn, Path **out) {
         if (r->stirred_first && !r->at_home) run_initializers(r);
         if (r->left) (void)0;
         else if (r->at_home) (void)run_block(r, body);
-        else (void)run_function(r, fn, (Val){ .kind = V_FUNC, .func = fn, .frame = -1 }, NULL, NULL, 0);
+        else run_from_main(r, (const Iron_FuncDecl *)fn);
         steps += r->steps + 16;
         /* (Who called the function may have started a task, which changes what a lock or an
          * atomic has after it was asked for the first time. The ways of `main` have that.) */
@@ -11266,11 +11396,7 @@ static void ways_to_loop(Run *r) {
     if (r->paths_known) return;
     r->paths_known = true;
     r->path_tries = TRIED_PATHS;
-    const Iron_Node *home = home_of(r, (const Iron_Node *)r->loop), *fn = NULL;
-    for (int i = 0; i < r->program->decl_count && !fn; i++) {
-        const Iron_FuncDecl *f = (const Iron_FuncDecl *)r->program->decls[i];
-        if (f && f->kind == IRON_NODE_FUNC_DECL && f->name && strcmp(f->name, "main") == 0 && f->param_count == 0) fn = (const Iron_Node *)f;
-    }
+    const Iron_Node *home = home_of(r, (const Iron_Node *)r->loop), *fn = (const Iron_Node *)main_of(r);
     if (!home || !fn) return;
     const Run was = *r;
     const bool meets = *r->meets;
@@ -11510,7 +11636,9 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by,
             continue;
         }
         if (t.part == IRON_PART_OUTSIDE) continue;
-        open = home && t.decl && t.decl->kind == IRON_NODE_PARAM && !((const Iron_Param *)t.decl)->is_var && (!asks_more_of(r, &c, base[i].key, &t) || given_free(r, t.decl));
+        const Iron_FuncDecl *first = main_of(r);
+        const bool given = first && first->param_count && t.decl == first->params[0];   /* (`args`: whoever starts the program chooses) */
+        open = (home || given) && t.decl && t.decl->kind == IRON_NODE_PARAM && !((const Iron_Param *)t.decl)->is_var && (given || !asks_more_of(r, &c, base[i].key, &t) || given_free(r, t.decl));
         for (ptrdiff_t k = 0; k < i && open; k++) {
             const Iron_TurnTerm o = hmget(r->terms, base[k].key);
             if (base[k].key == base[i].key || o.part == IRON_PART_ANY || o.part == IRON_PART_OUTSIDE) continue;

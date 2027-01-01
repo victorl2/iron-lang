@@ -10,8 +10,9 @@ OPEN      conditions on numbers, strings and Floats that a caller gives, on cloc
           numbers, files and the environment. They are a race when there are values for which
           two turns come there.
 RELATED   readings that are not each what they like: a clock does not go back, a directory is
-          there when `is_dir` says so, a machine has a processor. And parameters whose only
-          caller calculates what it gives.
+          there when `is_dir` says so, a machine has a processor.
+GIVEN_BY  what `main(args)` gives the function: numbers and strings that are written there or
+          calculated, and what comes from outside.
 
 Usage: turn_library_matrix.py IRONC
 """
@@ -197,17 +198,53 @@ RELATED = [
     (False, "", "if IO.is_dir(\"x{i}\") and not IO.file_exists(\"x{i}\") { val c = b }", "", ""),
     (True, "", "if IO.file_exists(\"x{i}\") { val c = b }", "", ""),
     (False, "", "if OS.env_or(\"A{i}\", \"x\") == \"\" and not OS.has_env(\"A{i}\") { val c = b }", "", ""),
-    (False, "", "if x > Float(i) + 1.0 { val c = b }", "x: Float", "Math.random()"),
+    (True, "", "val t0 = Time.now_ms()\nval t1 = Time.now_ms()\nif t1 - t0 > i { val c = b }", "", ""),
+    (False, "", "val t0 = Time.now_ms()\nval t1 = Time.now_ms()\nif t1 - t0 < -i { val c = b }", "", ""),
+    (True, "", "val t0 = Time.now_ms()\nval d = Time.now_ms() - t0\nif d >= i { val c = b }", "", ""),
+    (True, "", "if Time.now_ms() > i and Time.now_ms() > i + 5 { val c = b }", "", ""),
+    (False, "", "if Time.now_ms() > i + 50 and Time.now_ms() < i + 4 { val c = b }", "", ""),
+    (True, "", "val t0 = Time.unix_ms()\nval t1 = Time.unix_ms()\nif t1 < t0 - i { val c = b }", "", ""),
+    (False, "", "val x = Time.now_ms()\nval y = Time.now_ms()\nval z = Time.now_ms()\nif z < x - i and y > 0 { val c = b }", "", ""),
+    (True, "", "if IO.file_exists(\"a{i}\") and IO.is_dir(\"b{i}\") { val c = b }", "", ""),
+    (True, "", "if IO.file_exists(\"a{i}\") and not IO.is_dir(\"a{i}\") { val c = b }", "", ""),
+    (True, "", "if IO.file_exists(\"a{i}\") and IO.is_dir(\"a{i}\") { val c = b }", "", ""),
+    (True, "", "if OS.has_env(\"A{i}\") and OS.env_or(\"B{i}\", \"\") == \"x\" { val c = b }", "", ""),
+    (True, "", "if OS.has_env(\"A{i}\") and OS.env_or(\"A{i}\", \"\") == \"x\" { val c = b }", "", ""),
+    (False, "", "if not OS.has_env(\"A{i}\") and OS.env_or(\"A{i}\", \"\") == \"x\" { val c = b }", "", ""),
+    (True, "", "if not OS.has_env(\"A{i}\") and OS.env_or(\"A{i}\", \"y\") == \"y\" { val c = b }", "", ""),
+    (True, "", "if Time.now_ms() - start > i { val c = b }", "start: Int", "Time.now_ms()"),
+    (False, "", "if Time.now_ms() - start < -i { val c = b }", "start: Int", "Time.now_ms()"),
+    (False, "", "if start > Time.now_ms() + i { val c = b }", "start: Int", "Time.now_ms()"),
+]
+
+# (the same, but for what `main` gives)
+GIVEN_BY = [
+    (True, "", "if x > Float(i) + 0.5 { val c = b }", "x: Float", "5.0"),
+    (False, "", "if x > Float(i) + 0.5 { val c = b }", "x: Float", "1.0"),
+    (True, "", "if x > Float(i) + 0.5 { val c = b }", "x: Float", "Math.random() * 9.0"),
+    (False, "", "if x > Float(i) + 0.5 { val c = b }", "x: Float", "Math.random()"),
+    (True, "", "if x > Float(i) + 0.5 { val c = b }", "x: Float", "Float(args.len())"),
+    (True, "", "if x > Float(i) + 0.5 { val c = b }", "x: Float", "OS.env_or(\"X\", \"\").to_float_or(0.5) * 2.0"),
+    (True, "", "if n > i { val c = b }", "n: Int", "args.len()"),
+    (True, "", "if n > i { val c = b }", "n: Int", "args.len() % 3"),
+    (False, "", "if n > i + 3 { val c = b }", "n: Int", "args.len() % 3"),
+    (True, "", "if n > i { val c = b }", "n: Int", "args[0].to_int_or(1)"),
+    (False, "", "if n == i { val c = b }", "n: Int", "args.len()"),
+    (True, "", "if s.contains(\"{i}\") { val c = b }", "s: String", "\"0123\""),
+    (False, "", "if s.contains(\"{i}\") { val c = b }", "s: String", "\"xyz\""),
+    (True, "", "if s.contains(\"{i}\") { val c = b }", "s: String", "args[0].trim()"),
+    (True, "", "if s.contains(\"{i}\") { val c = b }", "s: String", "args[0] + \"z\""),
+    (True, "", "if s.contains(\"{i}\") { val c = b }", "s: String", "\"{args.len()}\""),
+    (True, "", "if s.contains(\"{i}\") { val c = b }", "s: String", "args[0]"),
+    (False, "", "if s.contains(\"b{i}\") { val c = b }", "s: String", "\"a{args.len()}\""),
     (False, "", "if s.contains(\"a{i}\") { val c = b }", "s: String", "args[0].upper()"),
     (False, "", "if s.starts_with(\" \".repeat(i + 1)) { val c = b }", "s: String", "args[0].trim()"),
-    (False, "", "if s.contains(\"b{i}\") { val c = b }", "s: String", "\"a{args.len()}\""),
-    (True, "", "if s.contains(\"{i}\") { val c = b }", "s: String", "args[0]"),
     (True, "", "if s.len() > i { val c = b }", "s: String", "args[0]"),
 ]
 
 
 def related(ironc, folder, k):
-    race, before, turn, parameter, given = RELATED[k]
+    race, before, turn, parameter, given = (RELATED + GIVEN_BY)[k]
     text = HEAD + "func work(b: W%s) {\n%s    for i in range(%d) parallel {\n%s    }\n}\nfunc main(args: [String]) { work(W(shared Page())%s) }\n" % (
         ", " + parameter if parameter else "", "    " + before + "\n" if before else "", TURNS,
         "".join("        " + line + "\n" for line in turn.split("\n")), ", " + given if given else "")
@@ -218,7 +255,7 @@ def related(ironc, folder, k):
     codes = set(re.findall(r"error\[(E\d+)\]", p.stdout + p.stderr))
     if codes == ({"E0379"} if race else set()) and bool(codes) == (p.returncode != 0):
         return []
-    return ["related: %s: %s: %s" % (turn, "race" if race else "right", sorted(codes) or p.returncode)]
+    return ["related: %s (%s): %s: %s" % (turn, given, "race" if race else "right", sorted(codes) or p.returncode)]
 
 
 def loops(conditions, parameters):
@@ -283,9 +320,9 @@ def main():
             parts = pool.map(lambda at: {at + k for k in refused(
                 ironc, folder, "open%d" % at, [c for _, _, c in OPEN[at:at + EACH]], [p for _, p, _ in OPEN[at:at + EACH]])}, range(0, len(OPEN), EACH))
             found = set().union(*parts)
-            wrong += sum(pool.map(lambda k: related(ironc, folder, k), range(len(RELATED))), [])
+            wrong += sum(pool.map(lambda k: related(ironc, folder, k), range(len(RELATED + GIVEN_BY))), [])
         wrong += ["open: %s, %s: %s" % (p, c, "race" if race else "right") for k, (race, p, c) in enumerate(OPEN) if race != (k in found)]
-    races += [race for race, _, _ in OPEN] + [r[0] for r in RELATED]
+    races += [race for race, _, _ in OPEN] + [r[0] for r in RELATED + GIVEN_BY]
     for w in wrong:
         print(w)
     print("turn_library_matrix %s: %d races, %d correct loops, %d wrong" % ("FAILED" if wrong else "OK", sum(races), len(races) - sum(races), len(wrong)))
