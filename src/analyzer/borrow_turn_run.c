@@ -117,6 +117,7 @@ enum {
     START_MAX = 1024,    /* objects and places that `main` may have made by then: each order starts from a copy */
     PACK_AFTER = 128,    /* objects that the rounds of a loop of `main` made, before the ones that nothing leads to are left out */
     ALIKE_AFTER = 64,    /* rounds of a loop that only fills a list or a channel, before the rest is counted */
+    WAITS_AFTER = 4,     /* ... of a `while` in a turn of a loop before this one, and then the other turns run (others_while_waiting) */
     TRIED_ALL = 400000,  /* values that are tried for what two turns assumed (borrow_turn_answers.c), in all */
     PATHS_MAX = 512,     /* ways to the loop that are followed, of `main` and of the function that has it (follow_paths) */
     ORDERS_MAIN = 20000, /* orders of the steps of `main` and the tasks before the loop, as far as they come to other places (was_here) */
@@ -528,6 +529,8 @@ typedef struct {
     int                         reached_once;   /* how often the program comes to the loop at the most, MANY_TIMES: that is not told; -1: that was not looked up */
     bool                        ahead;      /* the way to the loop is followed with each answer (follow_paths); `in_main` too */
     int                         turned;     /* the turns of the loops on it run in another order (turned_round), and its tasks later (starts_later) */
+    int                         within;     /* so many turns on it wait for the one that runs (others_while_waiting) */
+    struct Rest                *rest;       /* the turns of one of them that did not run yet (others_while_waiting) */
     int                         beside;     /* turns of a parallel loop run on it: what they read of a clock is in no order */
     bool                        any_order;  /* one of the ways was `one_order` */
     Waiting                    *waiting;    /* stb_ds */
@@ -9103,7 +9106,7 @@ static void each_holder(Run *r, Packing *p, const int *to, int first) {
  * round began: those after them are gone. */
 static void pack(Run *r, int first, ptrdiff_t names) {
     const int count = (int)arrlen(r->objs);
-    if (!r->in_main || r->left || r->declaring || r->apart.on || r->task_objs || r->pair || arrlen(r->defers) || arrlen(r->waiting) ||
+    if (!r->in_main || r->left || r->declaring || r->apart.on || r->within || r->task_objs || r->pair || arrlen(r->defers) || arrlen(r->waiting) ||
         count - (r->packed > first ? r->packed : first) < PACK_AFTER)
         return;
     if (!r->closures && !arrlast(r->frames).kept)
@@ -9549,6 +9552,42 @@ static long long turned_round(int how, long long at, long long count) {
     return at == 0 ? count - 1 : at - 1;
 }
 
+/* The turns of a parallel loop on the way to this one, which run one after the other. */
+typedef struct Rest {
+    const Iron_ForStmt *loop;
+    const Rounds       *q;
+    long long           at, count;      /* the turn that runs, as the one `at` of `count` */
+    int                 frame;
+    ptrdiff_t           names, held;    /* what there was before the turn */
+} Rest;
+
+/* `while f.get() == 0 { h.set(1) }` in a turn of a loop that runs before this one (#4306): it goes
+ * on, so it waits for another turn. The others run now, each from its start to its end, and then
+ * it goes on. That is one of the orders that they have. */
+static void others_while_waiting(Run *r) {
+    Rest *rest = r->rest;
+    if (!rest || r->left || r->closures || arrlast(r->frames).id != rest->frame || arrlen(r->held) != rest->held || rest->at + 1 >= rest->count) return;
+    Binding *own = NULL;   /* stb_ds: the names of this turn, which the others have as well */
+    for (ptrdiff_t i = rest->names; i < arrlen(r->bindings); i++) {
+        arrput(own, r->bindings[i]);
+        r->bindings[i].decl = rest->loop->body;   /* (no name is declared there) */
+    }
+    const ptrdiff_t count = arrlen(r->bindings);
+    r->within++;
+    while (!r->left && rest->at + 1 < rest->count) {
+        Val v;
+        if (!round_at(r, rest->q, r->turned ? turned_round(r->turned, ++rest->at, rest->count) : ++rest->at, false, &v)) break;
+        bind(r, (const Iron_Node *)rest->loop, rest->loop->var_name, v);
+        (void)run_block(r, rest->loop->body);
+        arrsetlen(r->bindings, count);
+    }
+    r->within--;
+    r->one_order = true;
+    for (ptrdiff_t i = 0; i < arrlen(own); i++) r->bindings[rest->names + i] = own[i];
+    arrfree(own);
+    r->oldest = CHANGED;
+}
+
 /* `m.lock().set(k)`, `f.set(1)` and `val z = f.add(2)`: a round that only uses locks and atomics
  * with a number that the round tells. The name of a `val` is used nowhere. NULL: another one. */
 static const Iron_MethodCallExpr *sync_step(const Kinds *a, const Iron_Node *s, const Iron_Node **of) {
@@ -9723,6 +9762,10 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
     long long turned = 0;   /* how many turns there are, which run in another order; 0: as they are */
     if (r->turned && f->is_parallel && counts && !__builtin_sub_overflow(q.to.n, q.from.n, &turned) && turned > 1 && turned <= TURNS_MAX) counts = false;
     else turned = 0;
+    Rest *const around_it = r->rest;
+    Rest rest = { .loop = f, .q = &q, .count = turned, .frame = arrlast(r->frames).id, .names = arrlen(r->bindings), .held = arrlen(r->held) };
+    if (!turned && r->ahead && f->is_parallel && counts && (__builtin_sub_overflow(q.to.n, q.from.n, &rest.count) || rest.count > TURNS_MAX)) rest.count = 0;
+    if (turned || (r->ahead && f->is_parallel && counts)) r->rest = &rest;
     /* (a list of numbers, which another loop may have made long) */
     bool each = !q.range && q.table < 0 && q.list.kind != V_VIEW && r->objs[q.list.obj].len > ALIKE_AFTER && !jumbled && made < 0 && !f->var_name2;
     int named = -1, named_at = -1, steps = r->steps, tries = 0;
@@ -9745,6 +9788,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         Val v;
         size_t assumed = arrlenu(r->assumed);
         long long k = first < 0 ? round : round == 0 ? first : round <= first ? round - 1 : round;
+        if (r->rest == &rest && round && round <= rest.at) k = round = rest.at + 1;   /* (they ran while one waited) */
         if (turned) {
             if (round == turned) break;
             k = turned_round(r->turned, round, turned);
@@ -9803,6 +9847,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
                 if (calculates(r, s, first_of_all + k, end, false, filled == 1)) break;
             }
         }
+        rest.at = round;
         Trace t = trace_round(r);
         bind(r, s, f->var_name, v);
         named_at = r->bound_at;
@@ -9846,6 +9891,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         if (same && counts && !named) break;
         pack(r, before, names);
     }
+    r->rest = around_it;
     free_apart(&kinds);
     if (over >= 0) {
         r->objs[over].looped++;
@@ -10293,6 +10339,7 @@ static Go run_one(Run *r, const Iron_Node *s) {
             Kinds kinds = { .r = r, .loop = s, .body = w->body };
             const bool rises = counts_up(w, &kinds);
             for (int k = 0; !r->left; k++) {
+                if (k == WAITS_AFTER) others_while_waiting(r);
                 if (!tried && (k == ALIKE_AFTER || r->steps - steps > r->steps_max / 4 || numbers - r->numbers > NUMBERS_SOON)) {
                     tried = true;
                     if (calculates(r, s, 0, 0, false, false)) break;
