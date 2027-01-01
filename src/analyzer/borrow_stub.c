@@ -456,7 +456,7 @@ static void clashes_write(const char *text, const char *indent, FILE *out) {
     }
 }
 
-/* What a block does that the thread rule asks (format 18): nothing of what
+/* What a block does that the thread rule asks (format 27): nothing of what
  * it does to the value it is run on, which is the value's holder's affair. */
 static void block_facts(const StubWriter *w, const Iron_Node *block, Iron_BorrowSummary *into,
                         Iron_Arena *arena) {

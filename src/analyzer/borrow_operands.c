@@ -651,7 +651,7 @@ static const Iron_Node **captured_blocks(void) {
         Iron_Node *d = program->decls[i];
         if (!d) continue;
         const Iron_MethodDecl *md = d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
-        /* (A stub of before format 18 does not say which its lambdas hold.) */
+        /* (A stub of before format 27 does not say which its lambdas hold.) */
         bool old = md && (md->is_drop || md->is_copy) && md->body && d->span.filename &&
                    iron_borrow_is_library_stub(d->span.filename) &&
                    iron_stub_borrow_version(d->span.filename) < IRON_STUB_BLOCKS_FORMAT;

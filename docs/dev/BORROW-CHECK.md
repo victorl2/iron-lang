@@ -4924,7 +4924,7 @@ assignment, an argument (it may be a `var` parameter), a capture, a `match` on
 it or a local with no initializer keep the declared type. The cells `held_*`
 and `runs_*` of `tests/integration/stub_task_objects.sh` have both sides.
 
-A library's stub states what its blocks do since format 18
+A library's stub states what its blocks do since format 27
 (`iron_borrow_block_touches`): the tasks they start, the globals they use, and
 `touches(r)` or `touches(w)` for the objects behind the handles of the value.
 `__iron_changes_blocks_<package>` has the join

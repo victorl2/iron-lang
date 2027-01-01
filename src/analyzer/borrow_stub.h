@@ -94,7 +94,7 @@
  * Format 17 marks the getter of a public function field with
  * `//iron:callback_getter` so a client can call the stored function (#1835).
  *
- * Format 18 adds a `//iron:summary` above a `drop` or a `copy` block and
+ * Format 27 adds a `//iron:summary` above a `drop` or a `copy` block and
  * above `__iron_changes_blocks_<package>`, there for the blocks a consumer
  * does not see (of a private type, of what a lambda captures): the tasks it starts, the globals
  * it uses and, as `touches(r)` or `touches(w)`, whether it reads or writes
@@ -115,9 +115,9 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 18
+#define IRON_STUB_BORROW_VERSION 27
 /* The first format that states what a `drop` or `copy` block touches. */
-#define IRON_STUB_BLOCKS_FORMAT 18
+#define IRON_STUB_BLOCKS_FORMAT 27
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
