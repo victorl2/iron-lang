@@ -640,11 +640,13 @@ static bool lends_elements_in(const Iron_Type *t, int depth) {
 /* The same for the parameter of a function: not a handle or a view, which
  * are the caller's place, nor a value that holds a builder, which is lent
  * where it lies. Only a value the call lends: one whose lists are all in
- * arrays stored where they sit is copied with them (type_is_lent_kind in
- * hir_to_lir.c asks the same). */
+ * arrays stored where they sit is copied with them, unless a list in it
+ * holds a part that is never copied (type_is_lent_kind in hir_to_lir.c asks
+ * the same, #4238). */
 static bool lends_elements(const Iron_Type *t) {
     if (!t || is_handle(t) || t->kind == IRON_TYPE_VIEW || lends_builder(t, 0)) return false;
-    return (iron_type_owns_list(t) || iron_type_holds_interface(t) || iron_type_nocopy_part(t)) &&
+    return (iron_type_owns_list(t) || iron_type_holds_interface(t) || iron_type_nocopy_part(t) ||
+            iron_type_kept_nocopy_part(t)) &&
            lends_elements_in(t, 0);
 }
 
