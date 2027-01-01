@@ -1,0 +1,21 @@
+-- B3 (#2392): the same without an interface: a part with a `drop` block is
+-- replaced by a callee given the element, for an element of numbers alone.
+-- (One that can be copied: the run stops for it as well.)
+object Res {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+}
+func change(var h: Holder) { h.r = Res(9) }
+//iron:borrow
+func main() {
+    var hs: [Holder] = [Holder(1), Holder(2)]
+    for h in hs {
+        change(hs[0])
+        println("{h.r.n}")
+    }
+}

@@ -2643,6 +2643,10 @@ bool iron_borrow_handles_matter(const Iron_Program *program) {
         if (d->kind == IRON_NODE_FUNC_DECL) {
             const char *name = ((const Iron_FuncDecl *)d)->name;
             has_main = has_main || (name && strcmp(name, "main") == 0);
+        } else if (d->kind == IRON_NODE_METHOD_DECL) {
+            /* A turn of a parallel `for` runs it on a value that the others have
+             * too (#4129). One of a library is not followed. */
+            if ((((const Iron_MethodDecl *)d)->is_copy || ((const Iron_MethodDecl *)d)->is_drop) && !iron_borrow_decl_is_foreign(d) && iron_stdlib_origin_classify(d->span.filename) != 1) return true;
         } else if (d->kind == IRON_NODE_VAR_DECL) {
             if (global_matters(d, ((const Iron_VarDecl *)d)->name, true)) return true;
         } else if (d->kind == IRON_NODE_VAL_DECL) {
