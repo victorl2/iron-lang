@@ -9,9 +9,11 @@ of `o`: it read what was assigned to `o` afterwards.
 One function for every combination of
 
   source   what the `val` is copied from: a variable, a field, an optional
-           variable, a field behind one, an interface variable
+           variable, a field behind one, an interface variable, an object
+           on the heap; the first two also with no test around them, in the
+           first block of the function
   change   what happens to the source: assigned as a whole, a part of it
-           assigned, given to a function with a `var` parameter
+           assigned, given to a function with a `var` parameter, freed
   use      how the `val` is used: the whole or a part of it given to a
            pointer parameter, bound to a pointer, handed back by a callee,
            two pointers to one part, which are equal,
@@ -93,6 +95,9 @@ func c_iface(var o: S) { o = D(9) }
 # source: (declaration, test, the place copied, its type, changes)
 SOURCES = {
     'var': ('var o = In(3)', 'true', 'o', 'In', ['o = In(9)', 'o.x = 9\n        o.t = P(9)', 'o.x = 9\n        o.t.x = 9', 'c_var(o)']),
+    'plain': ('var o = In(3)', '', 'o', 'In', ['o = In(9)', 'c_var(o)']),
+    'plainfield': ('var o = Out(3)', '', 'o.t', 'In', ['o = Out(9)', 'o.t.x = 9\n        o.t.t.x = 9']),
+    'heap': ('var o = heap In(3)', '', 'o', 'In', ['o.x = 9\n        o.t = P(9)\n        free o', 'free o']),
     'field': ('var o = Out(3)', 'true', 'o.t', 'In', ['o = Out(9)', 'o.t = In(9)', 'o.t.x = 9\n        o.t.t.x = 9', 'c_field(o)']),
     'opt': ('var o: In? = In(3)', 'o != null', 'o', 'In', ['o = In(9)', 'o = null', 'c_opt(o)']),
     'optfield': ('var o: Out? = Out(3)', 'o != null', 'o.t', 'In', ['o = Out(9)', 'o = null', 'c_optfield(o)']),
@@ -113,7 +118,7 @@ def uses(typ):
         yield 'val p: *%s = %s' % (t, place), 'e_%s(p, %s)' % (s, place)
         yield '', 'e_%s(k_%s(%s), %s)' % (s, s, place, place)
         yield '', 'v_%s(%s)' % (s, place)
-        yield 'var n = 0\n        for i in range(3) { n += p_%s(%s) }' % (s, place), 'n / 3'
+        yield 'var m = 0\n        for i in range(3) { m += p_%s(%s) }' % (s, place), 'm / 3'
     yield 'val z = h', 'p_p(z.t)'
     yield 'val z = h.t', 'p_p(z)'
     yield '', 'h.x + h.t.x - 3'
@@ -126,8 +131,9 @@ def cells():
                 for late in (False, True) if make else (False,):
                     steps = ['val h = ' + place] + ([change, make] if late else [make, change])
                     yield ('%s / %s / %s / %s' % (name, change, make, read)).replace('\n', ';'), \
-                        '    %s\n    if %s {\n        %s\n        return %s\n    }\n    return 0\n' % (
-                            decl, test, '\n        '.join(s for s in steps if s), read)
+                        '    %s\n    %s{\n        %s\n        n = %s\n    }\n    return n\n' % (
+                            'var n = 0\n    ' + decl, 'if %s ' % test if test else '',
+                            '\n        '.join(s for s in steps if s), read)
 
 
 def main():
@@ -147,7 +153,8 @@ def main():
             p = subprocess.run([ironc, 'build', 'cells.iron', '-o', 'cells'] + flags, cwd=d,
                                capture_output=True, text=True)
             if p.returncode:
-                print((p.stdout + p.stderr)[-2000:])
+                out = p.stdout + p.stderr
+                print(out[max(out.find('error'), 0):][:2000])
                 return 1
             p = subprocess.run([os.path.join(d, 'cells')], cwd=d, capture_output=True, text=True)
             got = dict(line.split() for line in p.stdout.splitlines())

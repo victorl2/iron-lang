@@ -1406,6 +1406,17 @@ static IronHIR_VarId copied_val_of_place(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr
     return e->ident.var_id;
 }
 
+/* Moves `instr` of `b` up to index `at`. Returns the index after it, or `at`
+ * when it is above already or in another block. */
+static int move_instr_up(IronLIR_Block *b, IronLIR_Instr *instr, int at) {
+    int from = b->instr_count - 1;
+    while (from >= at && b->instrs[from] != instr) from--;
+    if (from < at) return at;
+    for (int i = from; i > at; i--) b->instrs[i] = b->instrs[i - 1];
+    b->instrs[at] = instr;
+    return at + 1;
+}
+
 /* The storage of the `val` `vid` (copied_val_of_place): one slot, whichever
  * part of the `val` a pointer is made of, and however often. */
 static IronLIR_ValueId own_storage_of_copy(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, Iron_Span span) {
@@ -1426,8 +1437,10 @@ static IronLIR_ValueId own_storage_of_copy(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vi
         if (b->instrs[i]->id == bound) at = i + 1;
     IronLIR_Instr *store = iron_lir_store(ctx->current_func, b, copy->slot, bound, span);
     if (at < 0) return copy->slot;
-    for (int i = b->instr_count - 1; i > at; i--) b->instrs[i] = b->instrs[i - 1];
-    b->instrs[at] = store;
+    /* In the entry block the slot is declared after what was there: it goes
+     * before its store. */
+    at = move_instr_up(b, ctx->current_func->value_table[copy->slot], at);
+    move_instr_up(b, store, at);
     return copy->slot;
 }
 
