@@ -18311,6 +18311,15 @@ ptr_type       ::= '*' [ 'unchecked' ] type
 tuple_type     ::= '(' type ',' type { ',' type } ')' [ '?' ]
 list_type      ::= '[' elem_type { ',' list_attr } [ ';' [ '<=' ] expr ] ']' [ '?' ]
 elem_type      ::= func_type | 'shared' type | 'weak' type | list_type | ptr_type | tuple_type | named_type
+```
+
+<!-- unreleased -->
+```ebnf
+                 | '?' ptr_type
+```
+<!-- /unreleased -->
+
+```ebnf
 list_attr      ::= 'layout' ':' ( 'soa' | 'aos' ) | 'unordered' | 'align' ':' ( INT | 'cacheline' )
 func_type      ::= [ 'threadsafe' ] 'func' [ '(' [ type { ',' type } ] ')' ] '->' type
 named_type     ::= IDENT '?' [ type_args ] | IDENT [ type_args ] [ '?' ]
