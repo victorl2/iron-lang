@@ -3636,6 +3636,13 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                     IronLIR_Instr *user = blk->instrs[use_pos];
                     bool hazard = has_index_check && user->kind == IRON_LIR_SET_INDEX &&
                                   user->index.bounds_elide && !user->index.bounds_in_range;
+                    ptrdiff_t placed = hmgeti(place_index_use, in->id);
+                    if (placed >= 0 && place_index_use[placed].value > use_pos) {
+                        use_pos = place_index_use[placed].value;
+                        user = blk->instrs[use_pos];
+                        hazard = hazard || (has_index_check && user->kind == IRON_LIR_SET_INDEX &&
+                                            user->index.bounds_elide && !user->index.bounds_in_range);
+                    }
                     for (int ki = ii + 1; ki < use_pos && !hazard && !place_unread; ki++) {
                         IronLIR_Instr *k = blk->instrs[ki];
                         if (has_index_check && k->kind == IRON_LIR_GET_INDEX && k->index.bounds_elide &&
