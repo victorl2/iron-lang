@@ -25,7 +25,7 @@ typedef struct {
 } TaskWalk;
 
 static void named_fact(TaskWalk *w, Iron_TaskFactKind kind, const char *name, Iron_Span at) {
-    if (name) w->changed |= iron_borrow_add_task_fact(w->own, kind, name, at, w->arena);
+    if (name) w->changed |= iron_borrow_add_task_fact(w->own, kind, name, false, at, w->arena);
 }
 
 static void task_type(TaskWalk *w, const Iron_Type *t, Iron_Span at) {

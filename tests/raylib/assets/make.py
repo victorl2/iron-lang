@@ -191,6 +191,7 @@ FILES["bad/minus_one_page.fnt"] = bmfont(pages=-1)
 FILES["bad/many_glyphs.fnt"] = bmfont(count=2000000000)
 FILES["bad/glyphs_missing.fnt"] = bmfont(count=40, end="")
 FILES["bad/huge_page.fnt"] = bmfont(pages=2, line="lineHeight=8 base=6 scaleW=60000 scaleH=60000")
+FILES["bad/canvas_past_the_pages.fnt"] = bmfont(pages=2, line="lineHeight=8 base=6 scaleW=8000 scaleH=8000")
 
 # ── Pictures ───────────────────────────────────────────────────────────
 
@@ -249,6 +250,9 @@ FILES["bad/linear_size_lies.dds"] = dds(64, 64, pixels[:64], 4, b"DXT5", linear=
 FILES["bad/linear_size_huge.dds"] = dds(8, 8, pixels[:16], 4, b"DXT1", linear=0x7FFFFFFF)
 FILES["bad/other_code.dds"] = dds(4, 4, pixels[:64], 4, b"DX10", linear=64)
 FILES["bad/no_width.gif"] = gif(0, 2, [b"\x44\x0a"] * 3)
+FILES["bad/pixels_missing.bmp"] = bmp(16000, 16000, pixels[:48])
+FILES["bad/pixels_missing.png"] = png(16000, 16000, page)
+FILES["bad/data_of_1_gb.png"] = png(16, 8, page).replace(b"\0\0\2\x13IDAT", b"\x3f\xff\xff\xffIDAT")
 FILES["bad/one_byte.qoi"] = b"q"
 FILES["bad/header_only.qoi"] = qoi(4, 4, b"")[:14]
 FILES["bad/huge.qoi"] = qoi(20000, 19999, b"\xfd" * 4)
@@ -516,6 +520,8 @@ FILES["bad/vendor_of_2_gb.ogg"] = vorbis(vendor_size=0x7FFFFFF0)
 FILES["bad/vendor_of_minus_one.ogg"] = vorbis(vendor_size=0xFFFFFFFF)
 FILES["bad/many_comments.ogg"] = vorbis(comment_count=0x20000001)
 FILES["bad/rate_of_4_ghz.wav"] = wav(16, 1, bytes(64), rate=4000000000)
+# Loads as a wave and not as a sound.
+FILES["bad/rate_of_1_hz.wav"] = wav(16, 1, bytes(64), rate=1)
 # Loads as a wave and not as music.
 FILES["bad/rate_of_4_ghz.ogg"] = vorbis(rate=4000000000)
 FILES["bad/comments_missing.ogg"] = vorbis(comment_count=100)
@@ -525,6 +531,9 @@ FILES["bad/length_of_32.ogg"] = vorbis(books=one_book((1, 16), (64, 24), (1, 2),
 FILES["bad/too_many_codes.ogg"] = vorbis(books=one_book((1, 16), (64, 24), (2, 2), *[(1, 6)] * 3, (0, 61), (0, 99)))
 FILES["bad/table_leaves_int.ogg"] = vorbis(books=one_book((32768, 16), (32769, 24), (1, 1), (15, 5), (32769, 16), (1, 4),
                                                           (0, 64), (0, 4), (0, 1), (0, 4), (0, 99)))
+FILES["bad/sixteen_million_codes.ogg"] = vorbis(books=one_book((1, 16), (0xFFFFFF, 24), (0, 1), (0, 1), (0, 99)))
+FILES["bad/table_past_the_end.ogg"] = vorbis(books=one_book((8192, 16), (8192, 24), (1, 1), (12, 5), (8192, 14), (2, 4),
+                                                            (0, 64), (15, 4), (0, 1), (0, 99)))
 
 # ── Models ─────────────────────────────────────────────────────────────
 # A square of four corners, or a triangle, in every format.
@@ -663,6 +672,7 @@ FILES["good/triangle.gltf"] = gltf(triangle_gltf, "gltf")
 FILES["bad/four_bytes.glb"] = b"glTF"
 FILES["bad/no_bytes.glb"] = gltf(lambda d, b: setattr(b, "bytes", b""))
 FILES["bad/buffer_missing.gltf"] = gltf(at("buffers", 0, "uri", value="no_such_file.bin"), "gltf")
+FILES["bad/text_is_short.gltf"] = gltf(at("buffers", 0, "byteLength", value=0x3FFFFFFF), "gltf")
 FILES["bad/buffer_is_short.gltf"] = gltf(at("buffers", 0, "uri", value="square.obj"), "gltf")
 FILES["bad/many_corners.glb"] = gltf(at("accessors", 0, "count", value=100000))
 FILES["bad/no_corner.glb"] = gltf(lambda d, b: [a.update(count=0) for a in d["accessors"]])
