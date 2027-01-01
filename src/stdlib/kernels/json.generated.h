@@ -7251,8 +7251,7 @@ if_then_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 375
     uint64_t _v32 = _v6;
-    Iron_BVec_uint64_t_17 _v34 = *_v33;
-    uint64_t _v38 = _v32 * _v34.data[iron_bounds_idx((_v29 & ((int64_t)15LL)), (int64_t)17, IRON_SITE)];
+    uint64_t _v38 = _v32 * (*_v33).data[iron_bounds_idx((_v29 & ((int64_t)15LL)), (int64_t)17, IRON_SITE)];
     uint64_t _v40 = Iron_json_group_magnitude(_v27, _v29);
     _v6 = (_v38 + _v40);
 #undef IRON_SITE
@@ -7512,9 +7511,8 @@ if_merge_28_b30:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 402
     uint64_t _v92 = _v36;
-    Iron_BVec_uint64_t_17 _v94 = *_v93;
     uint64_t _v100 = _v75;
-    _v36 = ((_v92 * _v94.data[iron_bounds_idx((_v58 & /* _v96 */ ((int64_t)31LL)), (int64_t)17, IRON_SITE)]) + _v100);
+    _v36 = ((_v92 * (*_v93).data[iron_bounds_idx((_v58 & /* _v96 */ ((int64_t)31LL)), (int64_t)17, IRON_SITE)]) + _v100);
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 403
     _v25 = (_v25 + _v58);
