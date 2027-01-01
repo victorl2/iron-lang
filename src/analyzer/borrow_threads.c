@@ -1816,7 +1816,8 @@ static const Iron_Node **hidden_sources(const Iron_Program *program) {
         if (!d) continue;
         if (d->kind == IRON_NODE_OBJECT_DECL && ((const Iron_ObjectDecl *)d)->implements_count > 0)
             arrput(sources, (const Iron_Node *)d);
-        else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL)
+        else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL ||
+                 d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL)   /* a global's initializer (#2685) */
             iron_ast_walk(d, &v);
     }
     return sources;

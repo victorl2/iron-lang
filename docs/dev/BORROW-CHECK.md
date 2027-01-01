@@ -18555,8 +18555,7 @@ globals too. A global the initializer names is no capture that borrows or copies
 there, as the lambda reads it in place (in a function it is refused: #2595).
 
 **Not followed.** The last handle of a `shared` object in a list of a lambda, in
-an initializer or not. A global that a lambda in an initializer writes does not
-count as written (#4279).
+an initializer or not.
 
 `global_initializer_pointers.py` moves the body of `main` of every E0375, E0376,
 E0378 and E0379 program of `compile_fail/borrow` into a lambda, once in an
