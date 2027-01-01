@@ -159,11 +159,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            the global is assigned between the copy and the loop (itself,
            in a function, through a `var` parameter, in a lambda, through
            a `val` bound to a function), the copy is of a new object, the
-           other list is changed, the change comes after the loop. Listed
-           gaps (`global_handle_copy`): the global is assigned later in
-           the block, a lambda mentions the copy, the loop runs a function
-           parameter, the handle is read out of a field of a global;
-           drawn only when PF_BORROW_AREAS names it.
+           other list is changed, the change comes after the loop. Breaks
+           too (#1826): the global is assigned later in the block, a lambda
+           mentions the copy, the loop runs a function parameter. Listed
+           gap (`global_handle_copy`): the handle is read out of a field
+           of a global; drawn only when PF_BORROW_AREAS names it.
 
   carried   a value the callee does not hold itself (an interface value,
            an optional one, a recursive enum, an object holding one, a
@@ -2021,7 +2021,9 @@ def operand_parts(g, b):
     given a function that replaces the list or the element, a callee that
     runs its function parameter as a later operand of its own call. Near
     misses: the change is of a value that cannot hold the part (an object
-    of numbers), of another list, of another string."""
+    of numbers), of another list, of another string. A string that may be a part
+    of what is replaced is kept by a retain for the operation, so those two
+    are correct programs as well (#1540)."""
     g.tag('parts')
     kind = g.pick('var_part', 'self_global', 'drop', 'foreach', 'foreach_elem', 'callee_operand')
     near = g.chance(0.4)
@@ -2075,8 +2077,8 @@ def operand_parts(g, b):
         target = 't' if near else 's'
         b.line(f'val total = o_use(s, func() -> Int {{\n    {target} = oname(7)\n    return 1\n}})')
         b.line('println("{total} {t.len()}")')
-    g.safe = near
-    g.must = not near
+    g.safe = near or kind in ('var_part', 'self_global')
+    g.must = not g.safe
     return b
 
 
@@ -2417,14 +2419,12 @@ KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds',
 #   ptr_field_set a list reached through a pointer field of a `var` holder,
 #                 which a method may point elsewhere: which list the field
 #                 names is not followed (B3, `field_pointee`)
-#   global_handle_copy  a local copy of a global handle that B3 does not
-#                 follow: the global is assigned later in the copy's block,
-#                 a lambda mentions the copy, the loop runs a function
-#                 parameter, or the handle was read out of a field of a
-#                 global (#1769, #1731)
+#   global_handle_copy  a local copy of a handle that B3 does not follow:
+#                 the handle was read out of a field of a global (#1769,
+#                 #1731)
 def area_gap(tags):
     t = set(tags)
-    if 'hcopy' in t and t & {'late_assign', 'lambda_names_copy', 'fn_param', 'field_handle'}:
+    if 'hcopy' in t and 'field_handle' in t:
         return 'global_handle_copy'
     if {'ptrfield', 'retarget'} <= t:
         return 'ptr_field_set'
@@ -8544,12 +8544,12 @@ def area_hcopy(g):
     (`repoint`: itself, in a function, through a `var` parameter, in a
     lambda a callee runs, through a `val` bound to the function), the copy
     is of a new object (`fresh`), the other list is changed (`other`), the
-    change comes after the loop (`after`). Breaks the rule does not follow
-    (area_gap, `global_handle_copy`): `hh` is assigned after the loop in
-    the same block (`late_assign`), a lambda mentions the copy
-    (`lambda_names_copy`), the loop runs a function parameter
-    (`fn_param`), the handle is read out of a field of a global
-    (`field_handle`)."""
+    change comes after the loop (`after`). Breaks that are followed since
+    #1826: `hh` is assigned after the loop in the same block
+    (`late_assign`), a lambda mentions the copy (`lambda_names_copy`), the
+    loop runs a function parameter (`fn_param`). One the rule does not
+    follow (area_gap, `global_handle_copy`): the handle is read out of a
+    field of a global (`field_handle`)."""
     g.family = 'hcopy'
     where = g.pick('body', 'body', 'body', 'callee', 'callee', 'walk', 'walk', 'each')
     copy = g.pick('one', 'one', 'chain')
@@ -10419,6 +10419,15 @@ OLEND_METHODS = {
     # numbers: one replaced where it is frees nothing
     'counts': '    func run(f: func() -> Void) -> Int {\n        return o_after_n(self.counts, f)\n    }\n',
 }
+# `alias`: the statement that puts the parameter somewhere, and what is given
+OLEND_WAYS = {
+    'val': ('val g = f', 'g'),
+    'var': ('var g = f', 'g'),
+    'assigned': ('var g = f\n        g = f', 'g'),
+    'list': ('val g = [f]', 'g[0]'),
+    'field': ('val g = OKeep(f)', 'g.cb'),
+    'result': ('val g = o_same(f)', 'g'),
+}
 OLEND_FREE = {
     # the object behind a handle, and a `var` parameter
     'handle': 'func o_lend(b: shared OL, f: func() -> Void) -> Int {\n    return o_after(b.items, f)\n}',
@@ -10534,7 +10543,20 @@ def area_operandlent(g):
         g.tag('near_' + near)
     # `called`: the parameter is the function the method calls, with the place
     called = '    func run(f: func([String]) -> Int) -> Int {\n        return f(self.items)\n    }\n'
-    top(g, OLEND_OBJECT % (OLEND_METHODS[shape] if where == 'method' else called if where == 'called' else ''))
+    method = OLEND_METHODS.get(shape, '')
+    if shape == 'alias':
+        # what the parameter was put in (#2148), on a stream of its own
+        side = random.Random()
+        side.setstate(g.rng.getstate())
+        way = side.choice(sorted(OLEND_WAYS))
+        setup, value = OLEND_WAYS[way]
+        g.tag('way_' + way)
+        if way == 'field':
+            top(g, 'object OKeep {\n    val cb: func() -> Void\n}')
+        elif way == 'result':
+            top(g, 'func o_same(f: func() -> Void) -> func() -> Void {\n    return f\n}')
+        method = method.replace('val g = f', setup).replace('self.items, g', 'self.items, ' + value)
+    top(g, OLEND_OBJECT % (method if where == 'method' else called if where == 'called' else ''))
     if where not in ('method', 'called'):
         top(g, OLEND_FREE[where])
     make = {'local': 'var s = OL()', 'handle': 'val s = shared OL()', 'global': None}[holder]
