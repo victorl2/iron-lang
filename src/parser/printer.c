@@ -2325,6 +2325,7 @@ static int stub_write(Iron_Program *prog, FILE *out, const char *pkg_name,
     fprintf(out, "-- iron-stub: auto-generated from src/lib.iron of %s v%s. Do not edit.\n",
             pkg_name ? pkg_name : "?", pkg_version ? pkg_version : "?");
     if (borrow) fprintf(out, "-- iron-stub-borrow: %d\n", borrow->version);
+    fprintf(out, "-- iron-stub-abi: %d\n", IRON_LIBRARY_INTERFACE_VERSION);
     fprintf(out, "\n");
     g_stub_borrow = borrow;
     g_stub_package = pkg_name;

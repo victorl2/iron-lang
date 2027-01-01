@@ -553,6 +553,7 @@ static void library_global(const char *version, const char *stamp, bool strict_e
     snprintf(src, sizeof(src),
              "-- @file: lib/held.iron-stub\n"
              "-- iron-stub: auto-generated from src/lib.iron of held v0.1.0. Do not edit.\n"
+             "-- iron-stub-abi: 1\n"
              "%s%spub val g: func(Int) -> Int\n"
              "-- @file: src/main.iron\n"
              "func main() { println(\"{g(1)}\") }\n", version, stamp);

@@ -568,6 +568,7 @@ void test_v94_pub_stubs_header_format(void) {
     TEST_ASSERT_NOT_NULL(out);
     TEST_ASSERT_NOT_NULL(strstr(out,
         "-- iron-stub: auto-generated from src/lib.iron of mylib v0.1.0. Do not edit."));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\n-- iron-stub-abi: 1\n"));
     free(out);
 }
 

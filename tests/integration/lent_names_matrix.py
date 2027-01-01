@@ -569,7 +569,7 @@ def one(tool, work, name, entry, sanitize):
 # and what it writes.
 STUB = '''-- iron-stub: auto-generated from src/lib.iron of gen v0.1.0. Do not edit.
 -- iron-stub-borrow: 13
-
+-- iron-stub-abi: 1
 pub object Board {
     pub var xs: [Int]
     //iron:caps none
@@ -593,7 +593,7 @@ pub func work(q: [Int], var b: Board) {
 # What a library's functions do with handles crosses in their stubs (#3664).
 HANDLES = '''-- iron-stub: auto-generated from src/lib.iron of gen v0.1.0. Do not edit.
 -- iron-stub-borrow: 13
-
+-- iron-stub-abi: 1
 pub object Cell {
     pub var v: Int
     //iron:caps none

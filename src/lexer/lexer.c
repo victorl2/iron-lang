@@ -988,6 +988,41 @@ static Iron_Token iron_lex_c_operator(Iron_Lexer *l, Iron_TokenKind kind,
 
 /* ── File markers ────────────────────────────────────────────────────────── */
 
+/* The line of a library stub that starts with `key`: the rest of it, or 0. */
+static size_t stub_line_value(const Iron_Lexer *l, size_t s, size_t eol, const char *key) {
+    size_t klen = strlen(key);
+    while (s < eol && (l->src[s] == ' ' || l->src[s] == '\t')) s++;
+    if (eol - s <= klen || memcmp(l->src + s, key, klen) != 0) return 0;
+    s += klen;
+    while (s < eol && (l->src[s] == ' ' || l->src[s] == '\t')) s++;
+    return s;
+}
+
+/* Record what a comment at the head of a library stub states of the stub.
+ * False when it is another comment. */
+static bool stub_version_line(const Iron_Lexer *l, size_t text_start, size_t eol) {
+    size_t borrow = stub_line_value(l, text_start, eol, "iron-stub-borrow:");
+    size_t abi = borrow ? 0 : stub_line_value(l, text_start, eol, "iron-stub-abi:");
+    bool generated = !borrow && !abi && stub_line_value(l, text_start, eol, "iron-stub: auto-generated");
+    if (!borrow && !abi && !generated) return false;
+    size_t flen = l->filename ? strlen(l->filename) : 0;
+    if (flen < 10 || strcmp(l->filename + flen - 10, ".iron-stub") != 0) return true;
+    if (generated) {
+        iron_stub_generated_set(l->filename);
+        return true;
+    }
+    size_t s = borrow ? borrow : abi;
+    int version = 0, digits = 0;
+    while (s < eol && l->src[s] >= '0' && l->src[s] <= '9' && digits < 6) {
+        version = version * 10 + (l->src[s] - '0');
+        s++;
+        digits++;
+    }
+    if (digits > 0 && borrow) iron_stub_borrow_version_set(l->filename, version);
+    else if (digits > 0) iron_stub_interface_version_set(l->filename, version);
+    return true;
+}
+
 /* A line comment's text starts at src[text_start] (just past the comment
  * introducer, whichever form it has). When that text is a file marker
  * (`@file: <name> [@line: <n>] [@lines: <count>]`, see diagnostics.h) that
@@ -1003,28 +1038,9 @@ static bool iron_lex_comment_marker(Iron_Lexer *l, size_t text_start) {
     size_t eol = text_start;
     while (eol < l->src_len && l->src[eol] != '\n') eol++;
 
-    /* A library stub states the version of its borrow-check hints on a
-     * line of its own (printer.c); the borrow pass asks for it by file. */
-    {
-        static const char k_key[] = "iron-stub-borrow:";
-        size_t klen = sizeof(k_key) - 1, s = text_start;
-        while (s < eol && (l->src[s] == ' ' || l->src[s] == '\t')) s++;
-        if (eol - s > klen && memcmp(l->src + s, k_key, klen) == 0) {
-            size_t flen = l->filename ? strlen(l->filename) : 0;
-            if (flen >= 10 && strcmp(l->filename + flen - 10, ".iron-stub") == 0) {
-                s += klen;
-                while (s < eol && (l->src[s] == ' ' || l->src[s] == '\t')) s++;
-                int version = 0, digits = 0;
-                while (s < eol && l->src[s] >= '0' && l->src[s] <= '9' && digits < 6) {
-                    version = version * 10 + (l->src[s] - '0');
-                    s++;
-                    digits++;
-                }
-                if (digits > 0) iron_stub_borrow_version_set(l->filename, version);
-            }
-            return false;
-        }
-    }
+    /* A library stub states the versions of its borrow-check hints and of
+     * the C interface of its archive on lines of their own (printer.c). */
+    if (stub_version_line(l, text_start, eol)) return false;
 
     Iron_FileMarker m;
     if (!iron_file_marker_parse(l->src + text_start, eol - text_start, &m)) return false;
