@@ -17344,6 +17344,11 @@ name of the output file (`target/<name>`, `target/lib<name>.a`), so it may
 not be empty, `.` or `..`, or contain `/ \ : " < > | ? *` or control
 characters; `iron init` without a name derives it from the directory, with
 such characters replaced by `_`. `type` is `"bin"` or `"lib"`.
+<!-- unreleased -->A library uses the standard library as a program does, imports included; its
+stub imports the modules it imports, so that a program that uses it has their
+types. `Channel`, `Mutex` and `RWLock` are the exception: the stub cannot say
+which objects a function hands to another thread, so naming one of them in a
+library is an error (`E0202`).<!-- /unreleased -->
 
 The `iron` constraint uses full `X.Y.Z` versions with the operators `>=`,
 `>`, `<=`, `<`, `=` (or no operator for an exact version), `^` (same
