@@ -58,3 +58,12 @@ race:DeviceThreadHandlePool
 # pt_autograd_0 after the read of the message on the main thread); the
 # same program passed the step in the run before.
 race:c10::Error::~Error
+# The same for the error of a hook or a custom function, the bridge's own
+# exception (#4158): a code and a string, thrown on the device thread. The
+# calling thread copies the string inside its catch, holding a count; the
+# device thread may drop the last one. The report is the string's free in
+# the destructor against that copy, or, for a string short enough to be
+# inside the exception, the free of the exception itself. node_hooks.iron on
+# cuda:0 gave one of the two in at least 7 of 37 runs, and no other.
+race:iron_ml::CallbackError::~CallbackError
+race:std::__exception_ptr::exception_ptr::_M_release

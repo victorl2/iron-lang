@@ -1003,6 +1003,71 @@ void iron_list_handout_slow(const void *buf, const void *place, size_t size, con
 /* A for loop over a list pins its buffer while it runs (#734). */
 void iron_list_iter_pin(const void *buf) { if (buf) addr_pin(buf, 0); }
 void iron_list_iter_unpin(const void *buf) { if (buf) addr_unpin(buf, 0); }
+/* The loops that walk a map by entry (iron_runtime.h, #4081). They are few,
+ * and only a table that grows or loses entries asks for its own. */
+_Atomic uint64_t iron_table_walk_count;
+static iron_spin_t s_walk_lock = IRON_SPIN_INIT;
+static Iron_TableWalk *s_walks;
+uint8_t *iron_table_walk(const uint8_t *st, int64_t cap, int64_t count) {
+    if (!st || count <= 0) return NULL;
+    Iron_TableWalk *w = (Iron_TableWalk *)iron_mem_alloc(sizeof *w + (size_t)count * sizeof(int64_t));
+    if (!w) iron_oom_abort("iron_heap_track.c:iron_table_walk");
+    w->st = st;
+    w->count = w->at = 0;
+    for (int64_t i = 0; i < cap && w->count < count; i++)
+        if (st[i] == IRON_HSLOT_FULL) w->slots[w->count++] = i;
+    w->prev = NULL;
+    iron_spin_lock(&s_walk_lock);
+    w->next = s_walks;
+    if (s_walks) s_walks->prev = w;
+    s_walks = w;
+    iron_spin_unlock(&s_walk_lock);
+    atomic_fetch_add_explicit(&iron_table_walk_count, 1, memory_order_relaxed);
+    return (uint8_t *)w;
+}
+void iron_table_unwalk(const void *walk) {
+    Iron_TableWalk *w = (Iron_TableWalk *)(uintptr_t)walk;
+    if (!w) return;
+    iron_spin_lock(&s_walk_lock);
+    if (w->prev) w->prev->next = w->next;
+    else s_walks = w->next;
+    if (w->next) w->next->prev = w->prev;
+    iron_spin_unlock(&s_walk_lock);
+    atomic_fetch_sub_explicit(&iron_table_walk_count, 1, memory_order_relaxed);
+    iron_mem_free(w);
+}
+/* The slot of the entry of the next turn in the table `st`, or -1. */
+int64_t iron_table_walk_next(const void *walk, const uint8_t *st, int64_t cap) {
+    Iron_TableWalk *w = (Iron_TableWalk *)(uintptr_t)walk;
+    if (!w || w->at >= w->count) return -1;
+    int64_t slot = w->slots[w->at++];
+    return w->st == st && slot >= 0 && slot < cap && st[slot] == IRON_HSLOT_FULL ? slot : -1;
+}
+bool iron_table_is_walked(const uint8_t *st) {
+    iron_spin_lock(&s_walk_lock);
+    const Iron_TableWalk *w = s_walks;
+    while (w && w->st != st) w = w->next;
+    iron_spin_unlock(&s_walk_lock);
+    return w != NULL;
+}
+/* The entry at slot i of the table `from` is at slots[i] of `to` now. */
+void iron_table_walks_moved(const uint8_t *from, const uint8_t *to, const int64_t *slots) {
+    iron_spin_lock(&s_walk_lock);
+    for (Iron_TableWalk *w = s_walks; w; w = w->next) {
+        if (w->st != from) continue;
+        w->st = to;
+        for (int64_t i = w->at; i < w->count; i++)
+            if (w->slots[i] >= 0) w->slots[i] = slots[w->slots[i]];
+    }
+    iron_spin_unlock(&s_walk_lock);
+}
+void iron_table_walks_left(const uint8_t *st, int64_t slot) {
+    iron_spin_lock(&s_walk_lock);
+    for (Iron_TableWalk *w = s_walks; w; w = w->next)
+        for (int64_t i = w->st == st ? w->at : w->count; i < w->count; i++)
+            if (slot < 0 || w->slots[i] == slot) w->slots[i] = -1;
+    iron_spin_unlock(&s_walk_lock);
+}
 /* The keeps of the views a round made of parts of its variable (#2505):
  * a list of what was retained and pinned, from the slot of the round. A
  * String or buffer that is among the last 32 kept is not kept again (a
