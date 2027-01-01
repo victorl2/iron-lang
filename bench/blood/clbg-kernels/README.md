@@ -69,11 +69,11 @@ the processor. What `ironc` gives its C compiler is `-O3 -march=x86-64-v3
 
 **Exploratory**, of 1 January 2027: x86-64, a machine that was busy with
 other work all the time, 15 rounds. That is why the table has the processor
-time and not the wall time. It gives the median and, in brackets, the range of the middle half
-of the rounds. Where that range is wide (nbody, spectral-norm) the median
-says little; the instructions, one run of each under callgrind, do not
-depend on the load. Blood 0.0.25; Iron is commit 6643a624 with the allocator
-for the cells of recursive enums (#4278).
+time and not the wall time. It gives the median and, in brackets, the range
+of the middle half of the rounds. Where that range is wide (nbody,
+spectral-norm) the median says little; the instructions, one run of each
+under callgrind, do not depend on the load. Blood 0.0.25; Iron is commit
+6643a624 with the allocator for the cells of recursive enums (#4278).
 
 Overflow stops the program:
 
@@ -113,9 +113,14 @@ The mark is 20% ahead of the faster Blood build in both pairs:
 - **nbody** is past it by a little: 1.21 times where overflow wraps and 1.35
   where it stops, by the medians. By the faster quarter of the rounds, which
   varies less, it is 1.21 in both.
-- **spectral-norm** and **mandelbrot** are level with Blood and C. Each waits
-  for one chain of floating-point operations that depend on each other, the
-  same on every side. One number at a time, there is nothing left to remove.
+- **spectral-norm** is not past it. Iron runs fewer instructions than either
+  Blood build, but in these rounds its median is behind Blood's: by 27% where
+  overflow stops and by 5% where it wraps, with ranges that overlap almost
+  whole. An earlier session had the fastest runs within 1% of each other. The
+  time is one chain of additions of floating-point numbers, the same on every
+  side.
+- **mandelbrot** is level with Blood and C: one chain of floating-point
+  operations for each pixel, the same on every side.
 - **fannkuch-redux** is 1.09 times ahead where overflow stops and 4% behind
   where it wraps. Most of its time goes to branches the processor cannot
   predict; C without any check is 1.05 to 1.15 times ahead of Blood.
