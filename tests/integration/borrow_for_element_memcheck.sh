@@ -283,6 +283,8 @@
 #       doing: another element replaced, the element replaced after the
 #       last read of the variable, a part without a `drop` block changed,
 #       a round left early.
+#   borrow_accept/for_round_ended_part.iron   what the rule for such a part
+#       (#2392) leaves accepted.
 #   borrow_accept/for_round_parked_*.iron   an enum or an interface
 #       value of the element that the round holds by its place (#2326):
 #       the value replaced there is parked for the round, whose guard
@@ -366,7 +368,9 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     esac
     case "${name}" in
         # A builder that is given another value under the round that reads
-        # it has a `drop` block: the guard of the round (#2382).
+        # it has a `drop` block: the guard of the round (#2382). So does a
+        # part of numbers with one (#2392).
+        for_element_by_ended_part_*|\
         for_element_builder_replaced|for_element_by_builder_replaced|\
         for_element_by_builder_interface_replaced)
             expect=guarded ;;
@@ -428,7 +432,7 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
             stopped=$((stopped + 1)) ;;
         guarded)
             [ "${invalid}" -eq 0 ] && [ "${rc}" -eq 134 ] &&
-                grep -q 'an element that a for loop is reading was released' "${work}/${name}.vg" ||
+                grep -qE 'an element that a for loop is reading was released|a part of a value that is in use was released' "${work}/${name}.vg" ||
                 { cat "${work}/${name}.vg"; fail "expected the guard of the round to stop it with no invalid read (exit ${rc}): ${f}"; }
             guarded=$((guarded + 1)) ;;
         builder)
@@ -456,7 +460,7 @@ done
 [ "${unkept}" -eq 1 ] || fail "${unkept} fixtures not kept, expected 1"
 [ "${left}" -eq 2 ] || fail "${left} fixtures stopped at the pin of a view whose element left, expected 2"
 [ "${builder}" -eq 21 ] || fail "${builder} fixtures stopped at the pin of a builder, expected 21"
-[ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
+[ "${guarded}" -eq 6 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 6"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \
@@ -467,7 +471,7 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_callee_chain_near_misses for_array_copy for_array_pins for_array_holds for_view_holds \
             view_mut_given_near_misses \
             for_fixed_view_near_misses \
-            for_round_drop_parts for_round_parked_parts for_round_parked_interface_part \
+            for_round_ended_part for_round_drop_parts for_round_parked_parts for_round_parked_interface_part \
             for_round_parked_under_arm for_round_parked_whole \
             for_view_param_route_near_misses for_view_element_route_near_misses \
             for_loop_guard_near_misses \

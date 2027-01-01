@@ -33,6 +33,16 @@ async function stopAndWait(session: vscode.DebugSession): Promise<void> {
 }
 
 suite('iron-lsp e2e: iron debug type', () => {
+  // A debugger asks the servers in DEBUGINFOD_URLS for the symbols of the
+  // system's libraries. One that answers slowly took the time of the test
+  // (#2297); nothing here needs those symbols.
+  const symbolServers = process.env.DEBUGINFOD_URLS;
+  suiteSetup(() => { process.env.DEBUGINFOD_URLS = ''; });
+  suiteTeardown(() => {
+    if (symbolServers === undefined) delete process.env.DEBUGINFOD_URLS;
+    else process.env.DEBUGINFOD_URLS = symbolServers;
+  });
+
   test('stops on a .iron breakpoint with Iron names', async function () {
     this.timeout(180_000);
     const iron = findIron();

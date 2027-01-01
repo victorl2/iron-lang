@@ -1,0 +1,29 @@
+-- One object under two names: the loop is over what the map of one lends,
+-- the change is of the map of the other (#1627).
+nocopy object Tok {
+    val n: Int
+    val xs: [Int]
+}
+func toks(n: Int) -> [Tok] {
+    var l: [Tok] = []
+    l.push(Tok(n, [n, 2]))
+    return l.take()
+}
+nocopy object Book {
+    var pages: Map[Int, [Tok]]
+    init() {
+        self.pages = Map()
+        self.pages.put(1, toks(1))
+    }
+}
+func both(a: shared Book, b: shared Book) {
+    for t in a.pages.get(1) {
+        b.pages.put(2, toks(2))
+        println("{t.xs[0]}")
+    }
+}
+//iron:borrow
+func main() {
+    val b = shared Book()
+    both(b, b)
+}

@@ -1,8 +1,8 @@
 // @expect-panic: stale pointer dereference
-// #2278 (left over from #2124): the value of `sh` holds an interface value
-// of its own, `cell` returns into that one, and `grow` replaces it. The
-// place `sh` keeps its value, so nothing B1 watches ends. The borrow
-// checker accepts the program; the run-time check of #2105 stops it.
+// #2278: the value of `sh` holds an interface value of its own, `cell`
+// returns into that one (`into(self.inner>result)`), and `grow` replaces
+// it. E0376 with the borrow checker; without it the run-time check of
+// #2105 stops the program.
 interface Inner {
     func cell() -> *Cell
 }
