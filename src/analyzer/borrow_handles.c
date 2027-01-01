@@ -198,6 +198,7 @@ typedef struct {
 } Handles;
 
 static int slot_of(const Handles *h, const Iron_Symbol *sym);
+static bool only_tensors(const Iron_Type *t, int depth);
 static void add_guards(Handles *h, int at);
 
 static void grow(Handles *h, bool *flag) {
@@ -614,7 +615,8 @@ static const Iron_Node *function_param(const Handles *h, const Iron_Node *e) {
 
 /* A function the caller gave is run here, or by a callee it is handed to:
  * what it is given then is stored under that parameter, as far as the
- * caller is concerned, who knows which function it is (#3673). */
+ * caller is concerned, who knows which function it is (#3673). Not tensors:
+ * two that one function value is given are not one object for that. */
 static void given_to_function(Handles *h, const Iron_Node *n, const Call *c) {
     if (!h->own) return;
     ptrdiff_t count = arrlen(c->args);
@@ -627,7 +629,7 @@ static void given_to_function(Handles *h, const Iron_Node *n, const Call *c) {
         if (ft && ft->kind == IRON_TYPE_FUNC && ft->func.param_count == 0) continue;
         if (!to || (f >= 0 && c->told && !iron_borrow_summary_param(c->s, c->args[f].slot)->calls)) continue;
         for (ptrdiff_t i = 0; i < count; i++)
-            if (i != f && !orders(type_of(c->args[i].expr)))
+            if (i != f && !orders(type_of(c->args[i].expr)) && !only_tensors(type_of(c->args[i].expr), 0))
                 add_value(h, to, (Value){ .how = VALUE_INTO, .shared = true, .expr = c->args[i].expr });
         for (int g = 0; f >= 0 && c->told && g < c->s->handed_global_count; g++)
             if (iron_borrow_global_given_to(&c->s->handed_globals[g], c->args[f].slot))
