@@ -9116,7 +9116,7 @@ struct StageOperands {
     IronHIR_Expr *fn_e;
     Iron_Type *et, *rt;
     IronLIR_ValueId out_slot;
-    TempOwned *temps;           /* ended by the stage, after the loop */
+    TempOwned *temps;           /* what the stage ends after the loop */
     bool ready;
 };
 
@@ -9315,10 +9315,10 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
     so.et = et;
     so.rt = rt;
     so.out_slot = IRON_LIR_VALUE_INVALID;
+    so.temps = temps;
     if (!array_loop && !lower_stage_operands(ctx, &so, span)) {
         if (track_scope_depth > 0) pop_defer_scope(ctx);
         release_owned_temps(ctx, &so.temps, span);
-        release_owned_temps(ctx, &temps, span);
         return IRON_LIR_VALUE_INVALID;
     }
     IronHIR_Expr *out_e = is_each ? NULL
@@ -9428,10 +9428,8 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
             result = IRON_LIR_VALUE_INVALID;
         }
         release_owned_temps(ctx, &so.temps, span);
-        release_owned_temps(ctx, &temps, span);
     }
     arrfree(so.temps);
-    arrfree(temps);
     return result;
 }
 
