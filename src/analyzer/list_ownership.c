@@ -1365,10 +1365,11 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                     require_fresh(c, mc->args[mc->arg_count - 1], op);
             }
             /* A lock keeps what `set` gives it and a channel what `send`
-             * gives it, as a map keeps what `put` gives it (#431). */
-            if (rt && rt->kind == IRON_TYPE_OBJECT && rt->object.decl &&
-                rt->object.decl->name && mc->method && mc->arg_count > 0) {
-                const char *on = rt->object.decl->name;
+             * gives it, as a map keeps what `put` gives it (#431); behind a
+             * `shared` handle too (#4185). */
+            if (ht && ht->kind == IRON_TYPE_OBJECT && ht->object.decl &&
+                ht->object.decl->name && mc->method && mc->arg_count > 0) {
+                const char *on = ht->object.decl->name;
                 if (((strcmp(on, "MutexGuard") == 0 || strcmp(on, "RWWriteGuard") == 0) &&
                      strcmp(mc->method, "set") == 0) ||
                     (strcmp(on, "Channel") == 0 && iron_channel_sends(mc->method)))

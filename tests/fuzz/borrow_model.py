@@ -553,9 +553,10 @@ class Program:
         t = strip_type(t)
         if t.startswith('?'):
             t = t[1:]
-        if not t or t.startswith('shared') or t.startswith('Task'):
+        if not t or t.startswith('shared'):
             return False
-        if t.startswith('*') or t.startswith('func'):
+        # (the handle of a task holds what its body uses)
+        if t.startswith('*') or t.startswith('func') or t.startswith('Task'):
             return True
         if t.startswith('['):
             return self.holds_pointer(t[1:-1], seen)
@@ -1366,7 +1367,7 @@ class Analysis:
             return self.capture(e, st, scope)
         if k == 'spawn':
             self.run_task(e, st, scope)
-            return frozenset()
+            return self.task_uses(e, st, scope)
         if k == 'await':
             self.consume_task(e.value, st, scope, line)
             return frozenset()
@@ -1385,6 +1386,16 @@ class Analysis:
             if b.kind == 'shared' and id(e) not in self.during_call:
                 st.untracked = st.untracked | st.holds.get(b.uid, frozenset())
                 st.ended = st.ended - st.untracked
+        return out
+
+    def task_uses(self, e, st, scope):
+        """What the handle of a task carries until it is awaited: what the
+        bindings its body mentions carry."""
+        out = frozenset()
+        for n in names_in(e.body) - decl_names(e.body):
+            b = scope.find(n)
+            if b is not None:
+                out |= st.loans.get(b.uid, frozenset())
         return out
 
     def ev_field(self, e, st, scope):
@@ -1533,7 +1544,8 @@ class Analysis:
                 rb_ = self.bind_of(recv, scope) if recv.kind == 'name' else None
                 if rb_ is not None and (rb_.param or rb_.uid in self.task_home):
                     self.moved_tasks = True
-                return frozenset(), False
+                # what the task uses goes with its handle
+                return (st.loans.get(rb.uid, frozenset()) if rb else frozenset()), False
             raise Outside(f'task method {m}')
         if base.startswith('Box'):
             self.ev(recv, st, scope, deref=False)
@@ -1942,6 +1954,8 @@ class Analysis:
                 raise Outside('await of an unknown name')
             if b.uid in st.freed:
                 self.violate(line, B2, f'`{b.name}` was already awaited or taken')
+            elif st.loans.get(b.uid, frozenset()) & st.ended:
+                self.violate(line, B1, f'what the task of `{b.name}` uses ended before this')
             st.freed = st.freed | {b.uid}
             # an await ends the task where it is followed: in the body (of
             # the function, a lambda or a task) the spawn is written in; one
@@ -2078,7 +2092,7 @@ class Analysis:
                     self.ev(init, st, scope)
                     st.saves[uid] = (ab.uid, st.allocs.get(ab.uid, frozenset()))
                 elif kind == 'task' and init.kind == 'spawn':
-                    self.ev(init, st, scope)
+                    st.loans[uid] = self.ev(init, st, scope)
                     if s.mut:
                         # a `var` handle may be given another task (6.9.9)
                         self.moved_tasks = True
@@ -2396,7 +2410,7 @@ class Analysis:
         scope = Scope()
         for b in self.param_binds:
             scope.vars[b.name] = b
-            if b.kind == 'ptr' or (b.kind in ('value', 'list') and self.prog.holds_pointer(b.type)):
+            if b.kind == 'ptr' or (b.kind in ('value', 'list', 'tasks', 'task') and self.prog.holds_pointer(b.type)):
                 st.loans[b.uid] = frozenset({('param', b.name)})
             if b.kind == 'arena':
                 st.allocs[b.uid] = frozenset()

@@ -1,0 +1,1 @@
+error[E0376]: `world` is freed while task `report`, which uses `p`, may be running

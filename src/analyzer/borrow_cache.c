@@ -2,6 +2,7 @@
  * cache (#959). See borrow_cache.h for what a key covers and why. */
 #include "analyzer/borrow_turn_run.h"
 #include "analyzer/borrow_cache.h"
+#include "analyzer/borrow_loans.h"
 #include "analyzer/channel_methods.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_summary.h"
@@ -773,7 +774,10 @@ static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth) {
             h = mix(h, type_sig(k, t->ptr.pointee, depth + 1));
             break;
         case IRON_TYPE_NULLABLE: h = mix(h, type_sig(k, t->nullable.inner, depth + 1)); break;
-        case IRON_TYPE_RC:       h = mix(h, type_sig(k, t->rc.inner, depth + 1)); break;
+        case IRON_TYPE_RC:
+            h = mix(h, type_sig(k, t->rc.inner, depth + 1));
+            h = mix(h, iron_borrow_may_hold_handle(k->program, t->rc.inner) ? 1 : 0);
+            break;
         case IRON_TYPE_WEAK_RC:  h = mix(h, type_sig(k, t->weak_rc.inner, depth + 1)); break;
         case IRON_TYPE_ARRAY:
             h = mix(h, (uint64_t)(int64_t)t->array.size);
@@ -900,7 +904,8 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->shared_lock ? 262144u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
-                   (s->returns_pointer_arg ? 2048u : 0u) | (s->steady ? 524288u : 0u));
+                   (s->returns_pointer_arg ? 2048u : 0u) | (s->steady ? 524288u : 0u) |
+                   (s->passes ? 1048576u : 0u));
     /* The label is in the text of the report. */
     h = mix_str(h, s->calls_field);
     h = mix(h, (uint64_t)s->take_count);
@@ -934,6 +939,23 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         const Iron_TaskFact *fact = &s->task_facts[i];
         h = mix_str(mix(h, (uint64_t)fact->kind), fact->name);
         h = mix_str(mix(h, fact->at.line), fact->at.filename);
+    }
+    h = mix(mix(mix(h, (uint64_t)s->own_field_count), s->own_fields_known), s->own_changes);
+    for (int i = 0; i < s->own_field_count; i++) {
+        const Iron_BorrowOwnField *f = &s->own_fields[i];
+        h = mix(mix_str(mix(h, (uint64_t)f->slot), f->name), (f->reads ? 1u : 0u) | (f->late ? 2u : 0u) | (f->sets ? 4u : 0u) |
+                                                                    (f->passes ? 8u : 0u) | (f->leaves_stale ? 16u : 0u) |
+                                                                    (f->shares ? 32u : 0u) | (f->takes ? 64u : 0u) |
+                                                                    (f->outlives ? 128u : 0u) | (f->stores ? 256u : 0u) | (f->returns ? 512u : 0u));
+        h = mix_str(h, f->stale_by);
+    }
+    h = mix(h, (uint64_t)s->into_count);
+    for (int i = 0; i < s->into_count; i++) {
+        const Iron_BorrowInto *in = &s->into[i];
+        h = mix(mix(mix(h, (uint64_t)(in->to + 1)), (uint64_t)(in->slot + 1)), (uint64_t)in->depth);
+        h = mix_str(mix_str(h, in->field), in->global_name);
+        h = mix(h, in->global ? 1u : 0u);
+        for (int k = 0; k < in->depth; k++) h = mix(mix_str(h, in->steps[k]), (uint64_t)(in->index[k] + 1));
     }
     h = mix(h, (uint64_t)s->shared_type_count);
     for (int i = 0; i < s->shared_type_count; i++) h = mix_str(h, s->shared_types[i]);
@@ -1059,8 +1081,10 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
             if (!pn || pn->kind != IRON_NODE_PARAM) continue;
             const Iron_Type *pt = ((const Iron_Param *)pn)->resolved_type;
             /* B7 reads whether it only reads through a `shared` parameter. */
-            if (pt && pt->kind == IRON_TYPE_RC)
+            if (pt && pt->kind == IRON_TYPE_RC) {
                 h = mix(h, 0x726400u + (iron_borrow_param_only_read(k->summaries, d, pn) ? 1u : 0u));
+                h = mix(h, 0x726500u + (iron_borrow_param_plainly_read(k->summaries, d, pn) ? 1u : 0u));
+            }
         }
         /* B3 reads the bodies of a callee that takes a function, and of
          * what it hands the function to, for the loops that are running
