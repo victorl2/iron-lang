@@ -20262,14 +20262,17 @@ main at 05cdbe61 accepts 48 that read freed memory, all rejected now.
 
 What is a lent value: `lends_elements`, a type that owns a growable list
 of elements that own memory or are viewed in place, or that holds an
-interface value. A value whose lists are all in arrays of fixed size, bounded
-vectors, optional fields or enum payloads is copied for the call and is no
-lent value, unless one of those lists, maps or sets holds a part that is
-never copied (#4238): a copy has the same `nocopy` objects as the value and
-both dropped them, so what it owns is pinned as for a list in a field
-(`type_is_lent_kind` in `hir_to_lir.c`, asked for the round of a `for` loop
-as well). `tests/integration/nocopy_list_lent_matrix.py` has each place of
-the list beside its twin with the list in a field. A receiver of a `readonly` method reached through a
+interface value. A list in an array of fixed size, a bounded vector or an
+optional field counts as one in a field (`iron_type_lends_lists`, #2430): a
+call, a stage and the round of a `for` loop lend the value with it and pin it
+(`type_is_lent_kind` in `hir_to_lir.c` asks the same question). Such a value
+was copied in depth for some arguments and shared for others. A value whose
+lists are all in enum payloads is copied for the call and is no lent value,
+unless one of those lists, maps or sets holds a part that is never copied
+(#4238): a copy has the same `nocopy` objects as the value and both dropped
+them. `tests/integration/array_of_lists_lent_matrix.py` and
+`tests/integration/nocopy_list_lent_matrix.py` have each place of the list
+beside its twin with the list in a field. A receiver of a `readonly` method reached through a
 parameter by value is lent again (`lent_receiver`). The binding of an arm
 of a `match` on an interface parameter is a name of the parameter
 (`matched_param`). The stages of the runtime (`map`, `filter`, `reduce`,

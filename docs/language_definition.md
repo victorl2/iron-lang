@@ -783,6 +783,16 @@ storing it in a field or a list copies the elements, so a write through
 one binding is never seen through another. `filter` on either returns a
 list `[T]`; `fixed.copy()` gives the same copy as naming the array (6.7)
 and `take()` exists only on lists.
+<!-- unreleased -->
+An array whose elements are or own lists, maps or sets (`[[Int]; 4]`,
+`[[Int]; <=4]`, an array of objects with a list field) is copied with them by
+an assignment, a `return` or a store. A call is no copy: the array, and an
+object, a tuple or an optional that holds it, is lent to a parameter that is
+not `var` with those lists, as an object with a list field is, wherever the
+argument is read from (5.2). The lists are pinned for the call, and a write
+inside one where the array is kept stops the program while the call runs
+(6.9.7).
+<!-- /unreleased -->
 One kind is not copied by naming it: a fixed array or a bounded vector
 whose elements are or hold an interface value (`[Shape; 2]`,
 `[Shape; <=3]`, an array of objects or enums that hold one). An interface
