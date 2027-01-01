@@ -40,23 +40,28 @@ func walk(f: func() -> Void) -> Int {
 func main() { println("{walk($3)}") }
 IRON
 }
-valued() {   # $1: the harmless function; $2: the one that changes the list; $3: global or returned
+# (`check` keeps its results in a table of its own, check_reuse.c: `build`, which
+# asks the one of the borrow checker, is run too.)
+valued() {   # $1: the harmless function; $2: the one that changes the list; $3: global or returned; $4: check or build
     local arg=hook
     [ "$3" = returned ] && arg='pick()'
-    put() { if [ "$3" = returned ]; then valued_with nop "$1" "$2"; else valued_with "$1" nop "$2"; fi; }
-    put "$1" "${arg}" "$3"
-    "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "valued ($3, $2): the first program was rejected"; }
-    put "$2" "${arg}" "$3"
-    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "valued ($3, $2): uncached, accepted"
-    grep -q 'E0377' plain.txt || { cat plain.txt; fail "valued ($3, $2): uncached, no E0377"; }
-    "${IRON}" check > warm.txt 2>&1 && fail "valued ($3, $2): a warm cache accepted"
-    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "valued ($3, $2): warm and uncached differ"; }
-    put "$1" "${arg}" "$3"
-    "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "valued ($3, $2): a warm cache rejected the first program"; }
+    local from=$3
+    put() { if [ "${from}" = returned ]; then valued_with nop "$1" "${arg}"; else valued_with "$1" nop "${arg}"; fi; }
+    put "$1"
+    "${IRON}" "$4" > cold.txt 2>&1 || { cat cold.txt; fail "valued ($*): the first program was rejected"; }
+    put "$2"
+    "${IRON}" "$4" --no-borrow-cache > plain.txt 2>&1 && fail "valued ($*): uncached, accepted"
+    grep -q 'E0377' plain.txt || { cat plain.txt; fail "valued ($*): uncached, no E0377"; }
+    "${IRON}" "$4" > warm.txt 2>&1 && fail "valued ($*): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "valued ($*): warm and uncached differ"; }
+    put "$1"
+    "${IRON}" "$4" > back.txt 2>&1 || { cat back.txt; fail "valued ($*): a warm cache rejected the first program"; }
 }
 for where in global returned; do
-    valued nop grow "${where}"
-    valued 'func() { nop() }' 'func() { xs.push(name(4)) }' "${where}"
+    for how in check build; do
+        valued nop grow "${where}" "${how}"
+        valued 'func() { nop() }' 'func() { grow() }' "${where}" "${how}"
+    done
 done
 
 # ── A type starts implementing an interface ───────────────────────────────
