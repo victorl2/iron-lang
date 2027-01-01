@@ -3724,7 +3724,8 @@ with one message and stopped at the read without the checker, and each
 accepted when the storage ends after the `await`; then the shapes that fit no
 table. Two cells are `KNOWN`: B1 does not follow a pointer into a `shared`
 object in a list, with a task or without.
-`tests/fuzz/task_loans_fuzz.py` draws programs from heap values, arenas and
+`borrow_model.py` has the rule too (`task_uses`): `return ts[i].take()` is
+`ts>result`. `tests/fuzz/task_loans_fuzz.py` draws programs from heap values, arenas and
 handles, pointers to them (copies, fields, a `var` given another on one path),
 tasks with and without a condition, `take()`, `await` and ends at the top, on
 one path and in a loop. It knows what each task reads on each path and asks for
