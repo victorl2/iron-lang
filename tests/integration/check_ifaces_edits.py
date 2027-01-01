@@ -19,6 +19,9 @@ The pairs of check_reuse_probes.py, where an edit makes a function report
 something that does not name what was edited, are cut into files too, each in
 several ways.
 
+So are programs where the facts about handles (borrow_handles.h) are inferred
+for what one file has, and the edit is in another (HANDED, #4272).
+
 The test fails when no program was answered from a slice.
 
 A file added to the corpus leaves the programs of a seed as they are, unless it
@@ -27,14 +30,13 @@ only adds a fixture (#4272).
 """
 import argparse
 import concurrent.futures
-import hashlib
 import os
 import random
 import re
 import shutil
 import tempfile
 
-from check_reuse_edits import EDITS, FLAGS, blocks
+from check_reuse_edits import EDITS, FLAGS, Corpus, Draws, blocks
 from check_reuse_edits import run as run_it
 from check_reuse_probes import PROBES, numbered
 from stdlib_elide_parity import corpus
@@ -79,26 +81,6 @@ def cut(rng, lines, most):
         if rng.random() < 0.3:
             text.insert(0, "import " + rng.choice(files)[0].split("/")[-1][:-5])
     return files
-
-
-class Corpus:
-    """The programs of the repository, by path. A draw takes the path with the
-    highest hash beside a number of the generator: with one file more, one draw
-    in as many as there are files takes another program, and the generator goes
-    on as it did. An index into the list moved every draw with every new file."""
-
-    def __init__(self, texts):
-        self.texts = texts
-
-    def draw(self, salt):
-        salt = salt.to_bytes(8, "little")
-        return self.texts[max(self.texts, key=lambda path: hashlib.blake2b(
-            path.encode(), digest_size=8, key=salt).digest())]
-
-
-class Draws(random.Random):
-    def choice(self, seq):
-        return seq.draw(self.getrandbits(64)) if isinstance(seq, Corpus) else super().choice(seq)
 
 
 class Result:
@@ -248,6 +230,71 @@ def one_probe(ironc, probe, seed):
     return res
 
 
+# What a function does with a handle it is given, in the file that is edited: in
+# a field of `self`, in the result, in the result of another file's function.
+GIVEN = ["shared [String]", "(Int, shared [String])", "(Int, (Int, shared [String]))", "shared [String]?",
+         "(Int, shared [String])?", "shared P", "(Int, weak P)", "(Int, func() -> Int)", "(Int, Int)"]
+KEEPS = '''\
+pub object K {
+    var f: %s
+    pub init(f: %s) { self.f = f }
+}
+'''
+GIVES = "pub func gives(x: %s) -> %s { return x }\n"
+PASSES = "pub func passes(x: %s) -> %s { return same(x) }\n"
+SAME = "pub func same(x: %s) -> %s { return x }\n"
+P = "pub object P {\n    pub val n: Int\n}\n"
+MAIN = "func main() { println(\"\") }\n"
+GLOBAL = "pub var table: shared [String] = shared [\"a\"]\n"
+BLOCK = "pub object Loud {\n    pub val n: Int\n    drop { println(\"\") }\n}\n"
+BOX = "pub object Held[T] {\n    pub val v: T\n    drop { println(\"\") }\n}\n"
+PAD = "".join("pub func pad%d(x: Int) -> Int { return x + %d }\n" % (i, i) for i in range(30))
+# name, the other files, the edited file before and after the edit, and can a slice answer?
+# `@` is the function that is given a handle.
+HANDED = [
+    ("main in another file", [MAIN], "", "@", True),
+    ("no main", [""], "", "@", True),
+    ("main and a global in others", [MAIN, GLOBAL], "", "@", True),
+    ("main edited, a global in another", [GLOBAL], MAIN, MAIN + "@", True),
+    ("main edited, a block in another", [BLOCK], MAIN, MAIN + "@", True),
+    ("main edited, a generic with a block in another", [BOX], MAIN, MAIN + "@", True),
+    ("the first value of a generic with a block", [MAIN, BOX], "",
+     "@pub func makes() -> Int {\n    val b = Held(1)\n    return b.v\n}\n", True),
+    ("the first global", [MAIN], "@", "@" + GLOBAL, False),
+    ("the last global goes", [MAIN], "@" + GLOBAL, "@", False),
+    ("main goes", [""], "@" + MAIN, "@", False),
+    ("main comes", [""], "@", "@" + MAIN, False),
+]
+
+
+def one_handed(ironc, case, given, does):
+    """There and back; a check of a slice and one of the program have to say
+    the same of the function (`verify`)."""
+    name, others, old, new, can = case
+    what, res = does.replace("%s", given), Result()
+    if does is PASSES:
+        others = others + [SAME % (given, given)]
+
+    def files(text):
+        texts = [text.replace("@", what)] + others + [P, PAD]
+        return [["src/f%d.iron" % i, t.split("\n")] for i, t in enumerate(texts)]
+
+    before, after = files(old), files(new)
+    with tempfile.TemporaryDirectory(prefix="iron-ifaces-") as cwd:
+        k = Kept(ironc, cwd, MODES[0])
+        label = "%s, given %s, %s" % (name, given, what.split("(")[0])
+        if not k.start(before):
+            res.problems.append(label + ": nothing is kept of the program before the edit")
+        elif k.compare(res, label, after, before) and (res.sliced > 0) != can:
+            res.problems.append("%s: answered %s, which is not expected" % (
+                label, "from a slice" if res.sliced else "by a check of the whole program"))
+        elif not res.problems:
+            k.compare(res, label + ", back", before, after)
+        if res.broken:
+            res.problems.append(label + ": the program has errors")
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ironc")
@@ -277,6 +324,9 @@ def main():
         probes = [ex.submit(one_probe, ironc, p, a.seed + i) for p in PROBES if p.base
                   for i in range(0 if a.one else a.cuts)]
         work += probes
+        if not a.one:
+            work += [ex.submit(one_handed, ironc, c, given, does) for c in HANDED for given in GIVEN
+                     for does in (KEEPS, GIVES, PASSES)]
         for f in concurrent.futures.as_completed(work):
             r = f.result()
             for p in r.problems:

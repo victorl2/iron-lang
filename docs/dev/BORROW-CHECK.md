@@ -1465,6 +1465,17 @@ reason in `check_ifaces.c` to check the whole program. The tests are
 `check_ifaces_edits.py` and `check_ifaces_parts.py`, which has a program for
 each thing the slices stand on.
 
+Whether the facts about handles are inferred at all
+(`iron_borrow_handles_matter`) is such a question: a global, a `drop` block or
+`main` in a file the slice does not have decides it. Each kept file says what
+it adds to the answer, a slice is analyzed with the answer of the program
+before the edit, and when the edit changes it the whole program is checked
+(#4272). Without that the interface of a function said `hands-part(f>self.f)`
+or not by which files were in the slice. A template with a `drop` or `copy`
+block counts, made or not, since the file that makes the first value of it is
+another one. No report depended on it: only the thread rule reads these facts,
+and a program with a task is never checked as a slice.
+
 A type hashed for a key is followed 256 levels deep, well past what any
 rule follows; a program with a deeper one is not cached at all rather
 than keyed on part of a type.
