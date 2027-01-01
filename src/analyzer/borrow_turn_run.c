@@ -10380,7 +10380,7 @@ static int cells_now(Run *r, Orders *o) {
             bool stored = !is->shared || before;   /* (else it may only have been read until now) */
             for (ptrdiff_t q = o->stores; q < arrlen(r->stores) && !stored; q++) stored = r->stores[q].obj == i && strcmp(r->stores[q].name, s->name) == 0;
             if (!stored) continue;
-            o->open |= !is->shared;
+            o->open |= !is->shared && strcmp(s->name, IN_LOCK) != 0;
             const ValKind kind = s->v.kind;
             told = kind == V_UNKNOWN || kind == V_INT || kind == V_BOOL || kind == V_NULL || (kind == V_REF && s->v.obj < count);
             arrput(c.all, ((Cell){ i, s->name, s->v }));
