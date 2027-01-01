@@ -13005,7 +13005,7 @@ static bool next_values(Run *r, const Path *w) {
     return false;
 }
 
-static void from_way(Run *r, Path *w, long long *steps, Iron_TurnClash **out) {
+static void from_way(Run *r, Path *w, bool reads, long long *steps, Iron_TurnClash **out) {
     Pair pair;
     memset(&pair, 0, sizeof(pair));
     pair.chosen = true;
@@ -13051,12 +13051,12 @@ static void from_way(Run *r, Path *w, long long *steps, Iron_TurnClash **out) {
             break;
         }
         if (!found && looks.any) {
-            pair.reads = true;
+            pair.reads = reads;
             in_every_order(r, w, &looks, out);
             pair.reads = false;
         }
         /* What one of them only reads, with no turn before them: the orders above have the rest. */
-        if (!arrlen(*out) && arrlen(looks.wrote)) {
+        if (reads && !arrlen(*out) && arrlen(looks.wrote)) {
             Looks again = { .most = WAY_TURNS };
             arrsetlen(pair.after, 0);
             pair.reads = true;
@@ -13114,7 +13114,7 @@ static void from_each_way(Run *r, Iron_TurnClash **out) {
     free_start(r);
     const Iron_Node ***quiet = r->quiet;
     r->quiet = NULL;   /* (what a block does not do on one way it may do on another) */
-    long long steps = STEPS_WAYS;
+    long long steps;
     r->worlds = r->joint = r->trusts = true;
     r->steps_max = STEPS_PAIR;
     Path **ways = NULL;   /* stb_ds */
@@ -13128,12 +13128,18 @@ static void from_each_way(Run *r, Iron_TurnClash **out) {
             arrput(ways, &all[i]);
         }
     }
-    for (ptrdiff_t i = 0; i < arrlen(ways) && steps > 0 && !arrlen(*out); i++) {
-        /* (one that asks much leaves something for those after it) */
-        const long long after = arrlen(ways) - i, share = steps / (after < WAYS_SHARE ? after : WAYS_SHARE);
-        long long here = share;
-        from_way(r, ways[i], &here, out);
-        steps -= share - here;
+    /* What the turns only read is asked in a second pass (#4251): it takes more steps and more values,
+     * and two turns that write one place are not to go unseen for that. */
+    for (int reads = 0; reads < 2 && !arrlen(*out); reads++) {
+        steps = STEPS_WAYS;
+        r->ordered = 0;
+        for (ptrdiff_t i = 0; i < arrlen(ways) && steps > 0 && !arrlen(*out); i++) {
+            /* (one that asks much leaves something for those after it) */
+            const long long after = arrlen(ways) - i, share = steps / (after < WAYS_SHARE ? after : WAYS_SHARE);
+            long long here = share;
+            from_way(r, ways[i], reads, &here, out);
+            steps -= share - here;
+        }
     }
     arrfree(ways);
     hmfree(known);

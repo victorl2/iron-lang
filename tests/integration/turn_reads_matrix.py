@@ -279,6 +279,91 @@ func main() {
 }
 ''' % (count, "g" if two else "f"), runs=True)
 
+# Two turns write, which only some values of the clock and some orders lead to. What is asked about
+# the reads may not take the steps that this needs.
+# The program stands whole: with the objects above fewer questions are asked, and nothing is lost.
+PROGRAMS["a write that takes many questions", True] = ('''import time
+import atomic
+object Page {
+    var n: Int
+    init() { self.n = 0 }
+}
+object W {
+    val p: shared Page
+    init(p: shared Page) { self.p = p }
+    copy { for k in range(200000) { self.p.n = (self.p.n * 3 + 1) % 1000003 } }
+}
+func work(on: AtomicInt, m: Mutex[Int], b: W) {
+    for i in range(6) parallel {
+        if i == 1 {
+            {
+                val g1 = m.lock()
+                val v2 = g1.get()
+                if v2 > 2 {
+                    { val c3 = b }
+                    { val c4 = b }
+                }
+            }
+        }
+        if i < 2 {
+            var v6 = 0
+            {
+                val g5 = m.lock()
+                v6 = g5.get()
+                g5.set(g5.get() + 1)
+            }
+            if v6 < 2 {
+                var v8 = 0
+                {
+                    val g7 = m.lock()
+                    v8 = g7.get()
+                }
+                if v8 >= 1 {
+                    {
+                        val g9 = m.lock()
+                        val v10 = g9.get()
+                        g9.set(2)
+                        if v10 != 3 {
+                            { val c11 = b }
+                            { val c12 = b }
+                        }
+                    }
+                    { val c13 = b }
+                }
+                {
+                    val g14 = m.lock()
+                    val v15 = g14.get()
+                    if v15 > 1 {
+                        if on.compare_and_set(2, 2) {
+                            { val c16 = b }
+                        }
+                        { val c17 = b }
+                    }
+                }
+            }
+            val v18 = on.add(1)
+            if v18 > 2 {
+                var v20 = 0
+                {
+                    val g19 = m.lock()
+                    v20 = g19.get()
+                }
+                if v20 < 0 {
+                    { val c21 = b }
+                }
+            }
+        }
+    }
+}
+func main() {
+    val on = AtomicInt.new(0)
+    val m = Mutex(Time.now_ms() % 3)
+    val b = W(shared Page())
+    work(on, m, b)
+    work(on, m, b)
+}
+''', ("off",))
+
 # ── A global, in every mode ─────────────────────────────────────────────────
 
 ALL = ("off", "on", "strict")
