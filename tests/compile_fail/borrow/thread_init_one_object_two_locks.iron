@@ -1,0 +1,28 @@
+-- #3700: the `init` puts one object in two locks. The engine is the only
+-- way to it, and two tasks reach it under two locks.
+//iron:borrow
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Engine {
+    val a: Mutex[shared Cell]
+    val b: Mutex[shared Cell]
+    init(c: shared Cell) {
+        self.a = Mutex(c)
+        self.b = Mutex(c)
+    }
+    readonly func hit(k: Int) {
+        if k == 0 { self.a.lock().get().v += 1 } else { self.b.lock().get().v += 1 }
+    }
+}
+//iron:borrow
+func main() {
+    val e = shared Engine(shared Cell(0))
+    val t = spawn("t") {
+        e.hit(0)
+        return 1
+    }
+    e.hit(1)
+    println("{await t}")
+}
