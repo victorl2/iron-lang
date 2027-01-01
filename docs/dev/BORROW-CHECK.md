@@ -17480,7 +17480,8 @@ A lambda in an initializer is read as a lambda that is kept is in a function,
 with what that refuses: `free h` in such a lambda, after the last call of a local
 closure that captured `h`, is E0375, since the liveness of the whole function
 counts everything a lambda mentions as used. (Asking the body of the lambda
-instead accepts a closure that has a second name, or is one of two.)
+instead accepts a closure that has a second name, or is one of two: #4244,
+#3132.)
 
 **Not followed.** What a lambda or a task inside a lambda of an initializer
 captures: the capture analysis does not walk an initializer (#2685), and most
