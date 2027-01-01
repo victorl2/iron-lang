@@ -1,0 +1,60 @@
+-- What a library may use of the standard library (#2540): each of these was
+-- E0200, E0202, E0220 or E0338 in a library build and accepted by check.
+import json
+import math
+pub func make() -> Int {
+    var sb = StringBuilder.with_capacity(8)
+    sb.push_int(7)
+    return sb.len()
+}
+pub func n(s: String) -> Int { return s.len() }
+pub func total(xs: [Int]) -> Int { return xs.sum() + xs.map(func(x: Int) -> Int { return x * 2 }).sum() }
+pub func count(xs: [Int]) -> Int {
+    var m: Map[Int, Int] = Map()
+    for x in xs { m.put(x, x) }
+    return m.len()
+}
+pub func parsed(s: String) -> Result[Int, String] {
+    match s.to_int() {
+        Result.Ok(v) -> { return Result.Ok(v) }
+        Result.Err(_) -> { return Result.Err("bad") }
+    }
+}
+pub func root(x: Float) -> Float { return Math.sqrt(x) }
+pub nocopy object Token {
+    pub var n: Int
+    pub var tag: String
+    pub init(n: Int) { self.n = n  self.tag = "x" }
+    drop { println("drop {self.n} {self.tag.len()}") }
+}
+pub object Table {
+    pub var by: Map[String, [Int]]
+    pub init() { self.by = Map() }
+    pub func add(k: String, v: Int) {
+        var xs = self.by.get_or(k, []).copy()
+        xs.push(v)
+        self.by.put(k, xs.take())
+    }
+}
+pub func first[T](xs: [T], otherwise: T) -> T {
+    if xs.len() == 0 { return otherwise }
+    return xs[0]
+}
+pub object Holder {
+    pub var tok: Token
+    pub init(i: Int) { self.tok = Token(i) }
+    pub func from_parameter(var t: Token?) {
+        val x = t.take()
+        if x != null { self.tok = x.take() }
+    }
+}
+pub func words(s: String) -> [String] {
+    return s.split(" ").filter(func(w: String) -> Bool { return w.len() > 0 })
+}
+pub func held() -> shared [String] { return shared ["a", "b"] }
+pub func joined(xs: shared [String]) -> String {
+    var t = ""
+    for x in xs { t = t + x }
+    return t
+}
+pub func is_json(s: String) -> Bool { return JsonReader.parse(s).is_ok() }
