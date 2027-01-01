@@ -1,0 +1,42 @@
+-- An argument read from a global is copied for the callee's sake (#2050).
+-- Where the callee changes nothing that copy is taken out again, so there is
+-- nothing to hand over (#4253); where it stays, the callee keeps it.
+enum En { Empty, Some([String]) }
+
+var names: [String; 2] = ["", ""]
+var parts: [En; 2] = [En.Empty, En.Empty]
+var kept: [[String; 2]] = []
+
+func again(o: [String; 2]) -> [String; 2] { return o.copy() }
+func parts_again(o: [En; 2]) -> [En; 2] { return o.copy() }
+func pick(o: [String; 2], yes: Bool) -> [String; 2] {
+    if yes { return o.copy() }
+    return ["none", "none"]
+}
+func keep(o: [String; 2]) { kept.push(o.copy()) }
+func pass_on(o: [String; 2]) { keep(o) }
+
+func show(e: En) {
+    match e {
+        Some(l) -> println("{l[0]}")
+        Empty -> println("-")
+    }
+}
+
+func main() {
+    val n = 1
+    names = ["a first string that is on the heap {n}", "a second string that is on the heap {n}"]
+    parts[0] = En.Some(["a string in a list that is on the heap {n}"])
+    val a = again(names)
+    val b = parts_again(parts)
+    val c = pick(names, n == 1)
+    val d = pick(names, n == 2)
+    keep(names)
+    pass_on(names)
+    names[0] = "changed"
+    parts[0] = En.Empty
+    println("{a[0]} {c[1]} {d[0]}")
+    show(b[0])
+    show(parts[0])
+    println("{kept[0][0]} {kept[1][1]} {names[0]}")
+}

@@ -85,11 +85,41 @@ static void signature_call(LibrarySignature *s, Iron_Node **params, int count, I
     signature_type(s, ret);
 }
 
+/* Declared by another library's stub or by the standard library, whose
+ * types every program has whether they say `pub` or not (#2540). */
+static bool not_of_this_library(Iron_Span at) {
+    return iron_origin_is_library_stub(at.filename) || iron_stdlib_origin_classify(at.filename) == 1;
+}
+
+/* The stub states nothing of what a function sends on a channel, or of the
+ * lock it takes, so a program could go on using an object the library sent
+ * (#2540, #4005). Until it does, the library's own source cannot name them. */
+void iron_check_library_tokens(const Iron_Token *tokens, int count, Iron_Arena *arena,
+                               Iron_DiagList *diags) {
+    static const char *const names[] = { "Channel", "Mutex", "RWLock" };
+    for (int i = 0; i < count; i++) {
+        const Iron_Token *t = &tokens[i];
+        if (t->kind != IRON_TOK_IDENTIFIER || !t->value ||
+            iron_stdlib_origin_classify(t->filename) == 1) continue;
+        for (size_t k = 0; k < sizeof(names) / sizeof(names[0]); k++) {
+            if (strcmp(t->value, names[k]) != 0) continue;
+            char msg[160];
+            snprintf(msg, sizeof(msg), "a library cannot use '%s' yet", names[k]);
+            Iron_Span at = { .filename = t->filename, .line = t->line, .col = t->col,
+                             .end_line = t->line, .end_col = t->col + t->len };
+            iron_diag_emit(diags, arena, IRON_DIAG_ERROR, IRON_ERR_TYPE_MISMATCH, at,
+                           iron_arena_strdup(arena, msg, strlen(msg)),
+                           "the library's stub cannot say which objects it hands to another "
+                           "thread: keep this part in the program that uses the library");
+        }
+    }
+}
+
 void iron_check_library_signatures(Iron_Program *prog, Iron_Arena *arena, Iron_DiagList *diags) {
     LibraryType *types = NULL;
     for (int i = 0; i < prog->decl_count; i++) {
         Iron_Node *d = prog->decls[i];
-        if (!d) continue;
+        if (!d || iron_stdlib_origin_classify(d->span.filename) == 1) continue;
         if (d->kind == IRON_NODE_OBJECT_DECL) {
             Iron_ObjectDecl *o = (Iron_ObjectDecl *)d;
             if (!o->is_patch) shput(types, o->name, ((LibraryTypeInfo){ !o->is_pub, o }));
@@ -104,7 +134,7 @@ void iron_check_library_signatures(Iron_Program *prog, Iron_Arena *arena, Iron_D
     if (!types) return;
     for (int i = 0; i < prog->decl_count; i++) {
         Iron_Node *d = prog->decls[i];
-        if (!d || iron_origin_is_library_stub(d->span.filename)) continue;
+        if (!d || not_of_this_library(d->span)) continue;
         LibrarySignature s = { .types = types, .arena = arena, .diags = diags };
         if (d->kind == IRON_NODE_FUNC_DECL) {
             Iron_FuncDecl *f = (Iron_FuncDecl *)d;
@@ -184,9 +214,12 @@ static const char *private_global_type(const Iron_Type *t) {
         break;
     }
     case IRON_TYPE_INTERFACE:
-        return t->interface.decl && !t->interface.decl->is_pub ? t->interface.decl->name : NULL;
+        return t->interface.decl && !t->interface.decl->is_pub &&
+               iron_stdlib_origin_classify(t->interface.decl->span.filename) != 1
+                   ? t->interface.decl->name : NULL;
     case IRON_TYPE_ENUM:
-        if (t->enu.decl && !t->enu.decl->is_pub) return t->enu.decl->name;
+        if (t->enu.decl && !t->enu.decl->is_pub &&
+            iron_stdlib_origin_classify(t->enu.decl->span.filename) != 1) return t->enu.decl->name;
         parts = t->enu.type_args;
         count = t->enu.type_arg_count;
         break;
@@ -226,7 +259,7 @@ static const char *private_global_type(const Iron_Type *t) {
 void iron_check_library_globals(Iron_Program *prog, Iron_Arena *arena, Iron_DiagList *diags) {
     for (int i = 0; i < prog->decl_count; i++) {
         Iron_Node *d = prog->decls[i];
-        if (!d || iron_origin_is_library_stub(d->span.filename)) continue;
+        if (!d || not_of_this_library(d->span)) continue;
         if (d->kind == IRON_NODE_VAL_DECL) {
             Iron_ValDecl *v = (Iron_ValDecl *)d;
             if (!v->is_pub || v->type_ann) continue;
