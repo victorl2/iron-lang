@@ -13304,7 +13304,7 @@ fields, when the other one is changed; another element of an array of fixed
 size (`arr[0].cell()`, `arr[1].grow()`), as for the same loop without a
 pointer: an index is not compared.
 
-**Not followed**, and stopped by the pin: a `var` pointer that is assigned; a
+**Not followed** (#4230), and stopped by the pin: a `var` pointer that is assigned; a
 pointer bound to a name under a handle that is a `var`; a pointer read out of
 a field of anything but a local `val`, or that a method reads out of a field
 of its receiver; the result of a function value, and of a function of a
