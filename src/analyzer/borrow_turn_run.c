@@ -134,10 +134,11 @@ enum {
     WAY_ROUNDS = 6,         /* rounds of a long loop that are followed there, before it is passed over */
     ORDER_TURNS = 12,       /* turns whose steps are put in every order (in_every_order) */
     ORDERS_MAX = 20000,     /* states that they come to, from one way with one way to answer */
-    ORDERS_ALL = 40000,     /* and where it is asked whether no two turns meet in any (never_together) */
+    ORDERS_ALL = 400000,    /* and where it is asked whether no two turns meet in any (never_together) */
     STEPS_ONE = 4000,       /* nodes looked at in one turn of these, ... */
     STEPS_ORDER = 60000,    /* ... for one way with one way to answer, ... */
     STEPS_ORDERS = 600000,  /* ... and for all of them */
+    STEPS_PROOF = 1500000,  /* the same for never_together: only a loop that is refused else is looked at */
     TURNED_MAX = 3,         /* other orders of the turns of a loop on the way (turned_round) */
     ASKED_MAX = 12,         /* conditions of a turn that its number alone tells (turns_apart), ... */
     ASKED_ALL = 400000,     /* ... and how often they are looked at */
@@ -12302,15 +12303,16 @@ static void add_all_turns(Run *r, Orders *o) {
 
 static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash **out) {
     Pair *p = r->pair;
-    if (r->ordered >= STEPS_ORDERS) return false;
+    const bool proves = !looks;
+    if (r->ordered >= (proves ? STEPS_PROOF : STEPS_ORDERS)) return false;
     Orders o;
     memset(&o, 0, sizeof(o));
     p->orders = &o;
     arrput(o.cells, ((Cells){ NULL, 0x63656c6c }));
     hmput(o.cells_of, (uint64_t)0x63656c6c, 0);
-    o.proves = !looks;
+    o.proves = proves;
     const int most = o.proves ? ORDERS_ALL : ORDERS_MAX;
-    const long long end = r->ordered + STEPS_ORDER;
+    const long long end = proves ? STEPS_PROOF : r->ordered + STEPS_ORDER;
     r->steps_max = STEPS_ONE;
     if (o.proves) add_all_turns(r, &o);
     for (ptrdiff_t i = 0; looks && i < arrlen(looks->setters); i++) add_turn(r, &o, looks->setters[i]);
@@ -12552,7 +12554,7 @@ static bool never_together(Run *r) {
     r->quiet = NULL;
     r->pair = &pair;
     r->worlds = r->joint = r->trusts = true;
-    r->ordered = STEPS_ORDERS / 2;
+    r->ordered = 0;
     for (ptrdiff_t i = 0; i < arrlen(r->from_main) && never; i++) {
         pair.now = -1;
         r->way = &r->from_main[i];
