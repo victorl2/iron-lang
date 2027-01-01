@@ -122,7 +122,7 @@ Most of the ml operations are the generated operators of `ml_ops.iron`, and almo
 
 The borderline rows stay as they are (`Bytes.to_string`, float to integer conversion, `abs`, `print`, `println`). A missing key of a `Map` was decided on #1874: `get` is the accessor of a key the program knows is there and panics, and `find(key) -> V?` was added for an ordinary absence. The positions, ranges and counts of `String` and `View.index_of` were converted by #1874: `char_at`, `substring`, `byte_slice`, `byte_at`, `String.from_byte` and `repeat` panic, `index_of` and `rindex_of` return `Int?`, and `byte_at_or` is the fallback asked for by name. Two more rows are "not determined".
 
-Two conditions hold for the whole runtime and have no rows: an allocation that fails stops the program with `iron: out of memory at <where>` (`iron_oom_abort`, `src/runtime/iron_oom.c`), and a `String` of 4 GiB - 1 bytes or more, however it is made (`+`, `repeat`, `join`, interpolation, a `StringBuilder`), stops it through the same function with `string longer than 4 GiB` (`src/runtime/iron_string.c:32`, `:274`, `:1373`).
+Two conditions hold for the whole runtime and have no rows: an allocation that fails stops the program with `iron: out of memory at <where>` (`iron_oom_abort`, `src/runtime/iron_oom.c`; inside raylib's own code too, where it says `at raylib's <C function>`, and a damaged file that claims more than it holds is refused before memory is asked for it), and a `String` of 4 GiB - 1 bytes or more, however it is made (`+`, `repeat`, `join`, interpolation, a `StringBuilder`), stops it through the same function with `string longer than 4 GiB` (`src/runtime/iron_string.c:32`, `:274`, `:1373`).
 
 #### String (`src/stdlib/string.iron`, `src/runtime/iron_string.c`)
 

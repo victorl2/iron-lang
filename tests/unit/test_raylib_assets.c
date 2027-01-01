@@ -22,7 +22,7 @@ static int wrong;
 /* Damaged so that part of it can be used: these may load. */
 static const char *const partly[] = {
     "claims_more.wav", "claims_more.qoa", "glyphs_missing.fnt", "one_point_off_the_curve.ttf",
-    "offsets_leave_int.otf", "prediction_leaves_int.wav", "rate_of_4_ghz.ogg",
+    "offsets_leave_int.otf", "prediction_leaves_int.wav", "rate_of_4_ghz.ogg", "rate_of_1_hz.wav",
     "division_99.mod", "loop_after_sample.mod", "loop_of_four_bytes.mod", "turns_round.mod",
     "no_tempo.xm", "starts_again_at_200.xm", "notes_after_the_last.xm", "notes_past_the_end.xm", "row_99.xm",
     "envelope_of_200_points.xm", "envelope_loops_at_250.xm", "loop_past_the_sample.xm", "loop_after_the_sample.xm",
@@ -36,6 +36,36 @@ static const char *const partly[] = {
     "array_past_the_end.iqm", "mesh_past_its_corners.iqm", "mesh_past_its_triangles.iqm", "index_9.iqm",
     "voxel_outside.vox",
 };
+
+/* The largest single request of a decoder, as the macros of raylib.h ask for
+ * it: linked with --wrap. A request that cannot be met ends the program, so
+ * what a damaged file says it holds is compared with the file first (#4061).
+ * A file here has less than 16 KB. The most is asked for the buffer of a music
+ * stream with 255 channels, 26 MB whatever the length of the file. */
+enum { MOST_BYTES = 32 << 20 };
+static struct { size_t bytes; char where[64]; } largest;
+
+static void request(size_t count, size_t size, const char *where) {
+    size_t bytes = size && count > SIZE_MAX / size ? SIZE_MAX : count * size;
+    if (bytes <= largest.bytes) return;
+    largest.bytes = bytes;
+    snprintf(largest.where, sizeof(largest.where), "%s", where);
+}
+void *__real_iron_raylib_malloc(size_t size, const char *where);
+void *__real_iron_raylib_calloc(size_t count, size_t size, const char *where);
+void *__real_iron_raylib_realloc(void *block, size_t size, const char *where);
+void *__wrap_iron_raylib_malloc(size_t size, const char *where) {
+    request(1, size, where);
+    return __real_iron_raylib_malloc(size, where);
+}
+void *__wrap_iron_raylib_calloc(size_t count, size_t size, const char *where) {
+    request(count, size, where);
+    return __real_iron_raylib_calloc(count, size, where);
+}
+void *__wrap_iron_raylib_realloc(void *block, size_t size, const char *where) {
+    request(1, size, where);
+    return __real_iron_raylib_realloc(block, size, where);
+}
 
 typedef struct {
     char name[256];
@@ -58,7 +88,13 @@ static bool load(const Asset *asset, size_t size) {
     /* Beside the page a .fnt file names. */
     char scratch[4096];
     snprintf(scratch, sizeof(scratch), "%s/good/scratch_%ld", assets, (long)getpid());
-    return load_asset(strrchr(asset->name, '.'), asset->bytes, size, scratch);
+    largest.bytes = 0;
+    bool loaded = load_asset(strrchr(asset->name, '.'), asset->bytes, size, scratch);
+    if (largest.bytes > MOST_BYTES) {
+        fprintf(stderr, "%s (%zu bytes): %s asks for %zu bytes\n", asset->name, size, largest.where, largest.bytes);
+        wrong++;
+    }
+    return loaded;
 }
 
 static int whole(const char *directory, const char *only) {
