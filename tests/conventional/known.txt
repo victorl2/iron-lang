@@ -3,12 +3,6 @@
 // run fails on a line that no longer happens.
 
 // Correct programs the checker rejects
-accept/closures/generic_helpers.iron rejected:on:E0377 #1540
-accept/closures/generic_helpers.iron rejected:strict:E0377 #1540
-accept/closures/global_handler_table.iron rejected:on:E0377 #1540
-accept/closures/global_handler_table.iron rejected:strict:E0377 #1540
-accept/closures/pricer_adapters.iron rejected:on:E0377 #1540
-accept/closures/pricer_adapters.iron rejected:strict:E0377 #1540
 accept/collections/merge_accounts.iron rejected:on:E0377 #1540
 accept/collections/merge_accounts.iron rejected:strict:E0377 #1540
 accept/generated/closures_func.iron rejected:on:E0377 #2648
@@ -21,8 +15,6 @@ packages/tasks_backtest_farm rejected:on:E0379 #1839
 packages/tasks_backtest_farm rejected:strict:E0379 #1839
 accept/tasks/per_worker_stats_handles.iron rejected:on:E0379 #1840
 accept/tasks/per_worker_stats_handles.iron rejected:strict:E0379 #1840
-accept/tasks/shared_prices_helper_joins.iron rejected:on:E0379 #1840
-accept/tasks/shared_prices_helper_joins.iron rejected:strict:E0379 #1840
 
 // Programs with an ordinary mistake that the checker accepts
 reject/collections/add_alerts_in_map_loop.iron accepted:on #1833
