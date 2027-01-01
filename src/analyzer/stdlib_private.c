@@ -70,6 +70,7 @@ static const char *const k_private_decls[] = {
     "__opt_take",
     "__opt_take_some",
     "__parse_error",
+    "__io_error_text",
     "__FLOAT_INFINITY",
     "__FLOAT_NOT_QUICK",
     "__FLOAT_SIGN",
