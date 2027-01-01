@@ -2595,52 +2595,6 @@ static int build_native(int (*step)(const char *, const char *, IronBuildOpts, c
 
 /* ── Main build function ─────────────────────────────────────────────────── */
 
-static const char *declared_type_name(const Iron_Node *decl) {
-    if (!decl) return NULL;
-    switch ((int)decl->kind) {
-        case IRON_NODE_OBJECT_DECL: {
-            const Iron_ObjectDecl *obj = (const Iron_ObjectDecl *)decl;
-            return obj->is_patch ? NULL : obj->name;
-        }
-        case IRON_NODE_ENUM_DECL: return ((const Iron_EnumDecl *)decl)->name;
-        case IRON_NODE_INTERFACE_DECL: return ((const Iron_InterfaceDecl *)decl)->name;
-        default: return NULL;
-    }
-}
-
-typedef struct { const char *key; bool value; } PreludeType;
-
-/* Every consumer has the prelude of an empty program. Collect its types
- * before reading the archive's own file markers. The declarations must
- * not enter the archive or its stub, and an optional import in some
- * other program must not reserve a name here (#1718). */
-static PreludeType *archive_prelude_types(const char *base_dir, Iron_Arena *scratch) {
-    const char *file = "<prelude>";
-    char *source = strdup("");
-    if (!source) iron_oom_abort("archive prelude");
-    int lines = iron_stdlib_prepend_packed(&source, file, base_dir, false);
-    Iron_DiagList diags = iron_diaglist_create();
-    Iron_Lexer lexer = iron_lexer_create(source, file, scratch, &diags);
-    iron_lexer_set_user_start_line(&lexer, (uint32_t)lines + 1);
-    Iron_Token *tokens = iron_lex_all(&lexer);
-    Iron_Parser parser = iron_parser_create(tokens, (int)arrlen(tokens), source, file, scratch, &diags);
-    parser.user_source_start_line = lines + 1;
-    Iron_Program *prelude = (Iron_Program *)iron_parse(&parser);
-    PreludeType *types = NULL;
-    if (prelude && !diags.error_count) {
-        sh_new_arena(types);
-        for (int i = 0; i < prelude->decl_count; i++) {
-            const char *name = declared_type_name(prelude->decls[i]);
-            if (name) shput(types, name, true);
-        }
-    }
-    arrfree(tokens);
-    iron_diaglist_free(&diags);
-    free(source);
-    iron_stdlib_prelude_release();
-    return types;
-}
-
 static int build_program(const char *source_path, const char *output_path,
                          IronBuildOpts opts) {
     if (opts.simd_mode && strcmp(opts.simd_mode, "dispatch") &&
@@ -2712,24 +2666,15 @@ static int build_program(const char *source_path, const char *output_path,
      * begins; decls below that line are stdlib (implicitly pub). */
     int stdlib_prepended_lines = 0;
 
-    /* Phase 94 LIB-03 polyfill-duplication fix: when emitting a static archive
-     * (`type = "lib"` -> `--emit-archive`), skip the stdlib auto-prepend region.
-     * Reason: list.iron (Array.map/filter/reduce/forEach/sum), string.iron,
-     * int.iron, float.iron each emit C function definitions that — when
-     * inlined into BOTH the lib's archive .o AND every consumer's .o — collide
-     * at link time with `duplicate symbol` errors. The consumer's own build
-     * already prepends the same polyfills, so the lib doesn't need to ship
-     * them inside the archive.
-     *
-     * v3.2 limitation: a lib whose own pub source references stdlib symbols
-     * (e.g. uses Array.map internally) will not link correctly inside the
-     * archive. The locked Phase 94 fixture (pub func hello / pub func greet
-     * with String interpolation) doesn't hit this; richer lib code will
-     * surface in Phase 96+ alongside the broader STR-01 / Array generics work
-     * and a dedicated weak-linkage / hidden-visibility revisit per Plan
-     * 94-02's deferred architectural note. */
-    PreludeType *prelude_types = NULL;
-    if (!opts.emit_archive) {
+    /* A library is compiled with the same prelude as a program (#2540). The
+     * functions of the prelude that it calls are its own copies in the
+     * archive (`static`, emit_c.c), as the program that links it has its
+     * own, and its stub leaves out every declaration of the library. The
+     * kernels of the runtime use nothing of the prelude and are included in
+     * C that must not get its declarations (regen_protocol_kernels.py). */
+    if (opts.emit_archive && iron_lir_skip_names("prelude")) {
+        iron_arena_free(&detect_arena);
+    } else {
 
     /* 2026-07 diagnostics remediation: seat the user-file line-mapping marker
      * directly above the user's source BEFORE any stdlib prepend, so the
@@ -3130,26 +3075,6 @@ static int build_program(const char *source_path, const char *output_path,
         if (kept < float_len) memmove(seg + kept, seg + float_len, float_tail - float_len + 1);
     }
 
-    } else {
-        prelude_types = archive_prelude_types(base_dir, &detect_arena);
-        if (!prelude_types) {
-            fprintf(stderr, "error: cannot parse the standard library prelude for this archive\n");
-            iron_arena_free(&detect_arena);
-            free(source);
-            free(base_dir);
-            return 1;
-        }
-        /* Task[T] and Pool are compiler-recognized, but their owning value
-         * layouts live in the concurrency prelude. This conservative check
-         * also picks up uses inside interpolations and packed package sources. */
-        if (strstr(source, "spawn") || strstr(source, "Task") || strstr(source, "Pool")) {
-            bool line_markers = prepend_user_line_marker(
-                &source, source_path, iron_file_markers_packed_source()) == 1;
-            if (line_markers) stdlib_prepended_lines++;
-            stdlib_prepended_lines += prepend_marked_file(
-                &source, base_dir, "stdlib/concurrency.iron", line_markers);
-        }
-        iron_arena_free(&detect_arena);
     }
 
     /* A program that imports ml links the backend package, which is
@@ -3175,7 +3100,6 @@ static int build_program(const char *source_path, const char *output_path,
 #endif
         }
         if (ml_rc) {
-            shfree(prelude_types);
             free(source);
             free(base_dir);
             return 1;
@@ -3204,7 +3128,6 @@ static int build_program(const char *source_path, const char *output_path,
 
     if (diags.error_count > 0) {
         iron_diag_report(&report);
-        shfree(prelude_types);
         arrfree(tokens);
         iron_diaglist_free(&diags);
         iron_arena_free(&arena);
@@ -3235,6 +3158,8 @@ static int build_program(const char *source_path, const char *output_path,
         Iron_Program *program = (Iron_Program *)ast;
         if (opts.emit_archive && !diags.error_count)
             iron_check_library_signatures(program, &arena, &diags);
+        if (opts.emit_archive)
+            iron_check_library_tokens(tokens, token_count, &arena, &diags);
         program->simd_off = opts.simd_mode && !strcmp(opts.simd_mode, "off");
         program->target_cpu = opts.target_cpu;
         if (opts.target == IRON_TARGET_WEB) {
@@ -3247,22 +3172,6 @@ static int build_program(const char *source_path, const char *output_path,
         }
     }
     arrfree(tokens);
-    if (prelude_types && ast) {
-        Iron_Program *program = (Iron_Program *)ast;
-        for (int i = 0; i < program->decl_count; i++) {
-            Iron_Node *decl = program->decls[i];
-            const char *name = declared_type_name(decl);
-            if (!name || !shget(prelude_types, name) ||
-                iron_stdlib_origin_classify(decl->span.filename) == 1) continue;
-            char msg[256], help[256];
-            snprintf(msg, sizeof(msg), "duplicate type declaration '%s'", name);
-            snprintf(help, sizeof(help), "the standard library already declares '%s'; rename this one", name);
-            iron_diag_emit(&diags, &arena, IRON_DIAG_ERROR, IRON_ERR_DUPLICATE_DECL,
-                           decl->span, msg, help);
-        }
-    }
-    shfree(prelude_types);
-
     /* An archive needs its initializer, not a second program entry
      * point (#1757). Check the written declaration before analysis drops
      * unused generic templates. An extern declares no body here. */

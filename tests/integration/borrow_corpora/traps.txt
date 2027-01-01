@@ -152,6 +152,8 @@ tests/integration/v4/regressions/ptr_drop_reads_later_local_param.iron | danglin
 tests/integration/v4/regressions/ptr_drop_reads_later_local_rc_later.iron | dangling | E0378
 tests/integration/v4/regressions/ptr_enum_payload_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_for_var_dangling.iron | dangling | E0376
+tests/integration/v4/regressions/ptr_from_temporary_field_kept.iron | stale | missed: checker-gap
+tests/integration/v4/regressions/ptr_from_temporary_kept.iron | stale | missed: checker-gap
 tests/integration/v4/regressions/ptr_generic_block_local_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_heap_in_field.iron | stale | E0376
 tests/integration/v4/regressions/ptr_heap_in_field_callee.iron | stale | E0376
