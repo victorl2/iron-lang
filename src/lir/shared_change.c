@@ -3074,9 +3074,45 @@ static bool holds_for_body(const IronLIR_Func *fn, int p) {
     return fn->param_hold[p] == IRON_LIR_PARAM_HOLD_RC || fn->param_hold[p] == IRON_LIR_PARAM_HOLD_COPY;
 }
 
+bool iron_lir_callee_hold_stays(IronLIR_Module *module, IronLIR_Func *fn, const IronLIR_Instr *in,
+                                IronLIR_CalleeHolds *t) {
+    if (!t->computed) {
+        t->map = iron_lir_shared_change_compute(module);
+        t->computed = true;
+    }
+    if (iron_lir_shared_change_lookup(t->map, in->call.hold_for)) return true;
+    IronLIR_Instr *slot = in->call.arg_count == 1 ? value_def(fn, in->call.args[0]) : NULL;
+    if (!slot || slot->kind != IRON_LIR_ALLOCA) return false;
+    if (iron_lir_type_holds_iface(slot->alloca.alloc_type, 0)) {
+        if (!t->written) t->written = iron_lir_implementor_write_compute(module);
+        if (iron_lir_shared_change_lookup(t->written, in->call.hold_for)) return true;
+    }
+    /* A copy of a value that shares the elements of a list or the cell of a
+     * `Box` with the place it was read from (an array of values that own
+     * lists): the callee that writes a number there would read it back
+     * through the bytes it was given (#2876), so the copy stays by the
+     * table of writes too. */
+    if (!iron_lir_lent_shares_elements(module, slot->alloca.alloc_type)) return false;
+    if (!t->writes) t->writes = iron_lir_shared_bytes_compute(module);
+    /* (a callee with a `var` parameter may write through it what the table
+     * leaves to its caller) */
+    IronLIR_Func *hf = find_func(module, in->call.hold_for);
+    if (!hf || iron_lir_shared_change_lookup(t->writes, in->call.hold_for)) return true;
+    for (int vp = 0; hf->param_is_var && vp < hf->param_count; vp++)
+        if (hf->param_is_var[vp]) return true;
+    return false;
+}
+
+void iron_lir_callee_holds_free(IronLIR_CalleeHolds *t) {
+    iron_lir_shared_change_free(t->map);
+    iron_lir_shared_change_free(t->writes);
+    iron_lir_shared_change_free(t->written);
+    memset(t, 0, sizeof(*t));
+}
+
 int iron_lir_hold_lent_params(IronLIR_Module *module, const Iron_Program *program) {
     if (!module) return 0;
-    IronLIR_SharedChangeEntry *map = NULL, *writes = NULL;
+    IronLIR_SharedChangeEntry *map = NULL;
     /* An interface value in the held one: its implementor may lie behind a
      * pointer, and is then read where it lies without the copy, so a number
      * written into an implementor keeps the copy too (#2490). */
@@ -3163,6 +3199,7 @@ int iron_lir_hold_lent_params(IronLIR_Module *module, const Iron_Program *progra
         }
     }
     /* The copies made at a call for the callee's sake (#2050). */
+    IronLIR_CalleeHolds tables = { map, NULL, written, computed };
     for (int fi = 0; module->has_callee_holds && fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -3171,38 +3208,9 @@ int iron_lir_hold_lent_params(IronLIR_Module *module, const Iron_Program *progra
             int kept = 0;
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
-                if (in->kind == IRON_LIR_CALL && in->call.hold_for) {
-                    if (!computed) {
-                        map = iron_lir_shared_change_compute(module);
-                        computed = true;
-                    }
-                    if (!iron_lir_shared_change_lookup(map, in->call.hold_for)) {
-                        IronLIR_Instr *slot = in->call.arg_count == 1 ? value_def(fn, in->call.args[0]) : NULL;
-                        if (!slot || slot->kind != IRON_LIR_ALLOCA) continue;
-                        bool keep = false;
-                        if (iron_lir_type_holds_iface(slot->alloca.alloc_type, 0)) {
-                            if (!written) written = iron_lir_implementor_write_compute(module);
-                            keep = iron_lir_shared_change_lookup(written, in->call.hold_for);
-                        }
-                        /* A copy of a value that shares the elements of a
-                         * list or the cell of a `Box` with the place it
-                         * was read from (an array of values that own
-                         * lists): the callee that writes a number there
-                         * would read it back through the bytes it was
-                         * given (#2876), so the copy stays by the table
-                         * of writes too. */
-                        if (!keep && iron_lir_lent_shares_elements(module, slot->alloca.alloc_type)) {
-                            if (!writes) writes = iron_lir_shared_bytes_compute(module);
-                            /* (a callee with a `var` parameter may write
-                             * through it what the table leaves to its caller) */
-                            IronLIR_Func *hf = find_func(module, in->call.hold_for);
-                            keep = !hf || iron_lir_shared_change_lookup(writes, in->call.hold_for);
-                            for (int vp = 0; hf && hf->param_is_var && vp < hf->param_count; vp++)
-                                if (hf->param_is_var[vp]) keep = true;
-                        }
-                        if (!keep) continue;
-                    }
-                }
+                if (in->kind == IRON_LIR_CALL && in->call.hold_for &&
+                    !iron_lir_callee_hold_stays(module, fn, in, &tables))
+                    continue;
                 blk->instrs[kept++] = in;
             }
             if (kept != blk->instr_count) {
@@ -3211,8 +3219,6 @@ int iron_lir_hold_lent_params(IronLIR_Module *module, const Iron_Program *progra
             }
         }
     }
-    iron_lir_shared_change_free(map);
-    iron_lir_shared_change_free(writes);
-    iron_lir_shared_change_free(written);
+    iron_lir_callee_holds_free(&tables);
     return held;
 }
