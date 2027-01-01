@@ -4104,10 +4104,95 @@ the one caller in the program never does: `copy { if self.id == 1 { hit(self.p) 
 with a list whose element has the id 0 is refused (#4165). So are
 `if m.len() > 3` and any other condition on a parameter.
 
+*Two answers about one number (#4164).* `if m.len() > i { val c = b }`: turn 0
+asks `m.len() > 0` and turn 1 `m.len() > 1`. Both can be so, and then they race.
+When the first reading of a loop found nothing and was left at something of this
+kind (`Run.asks_more`), the turns are read a second time (`Run.deep`). It only adds
+findings, and it asks more:
+
+- `WAYS_DEEP` conditions are taken both ways, and not `WAYS_BITS`. A turn whose
+  ways are not all followed after `STEPS_DEEP` steps says nothing.
+- *Sums.* `x + 1` is so much more than `x` (`Val.from`), so `x + 1 < 3` is the
+  question `x < 2`. A page whose number a block raised can be asked again.
+- *Under a lock.* What others left there has no name. The turn takes both answers
+  and goes on, but no other turn knows which it was, so what is written only for
+  one of them (`if mine { ... }`, claimed under a lock) is held against nothing.
+  That is so for a global of a plain type too: after `A.lock().set(1)` in every turn
+  none finds a 0 there (`whatever_was_left`).
+- *Two turns* are compared when there is a number for which all is so that both
+  assumed about it (`some_number`). That a turn is there says that a range or a
+  list has as many (`Turns`), and no length is less than none: with
+  `for i in range(n) { if n - 1 <= i { ... } }` only the last turn comes there.
+- An answer that only one of the two asked for is no matter when that turn writes
+  the place either way (`writes_anyway`), with no lock more than at this write, or
+  when the other one asked nothing of the kind:
+  `if i == 0 { if n > 3 { val c = b } } else { val c = b }`.
+- Both rules are for a number, or a flag, that may be any for what the function
+  says (`is_given`): a parameter, the length of one or a part of one, that the
+  function names nowhere before the loop or in a loop around it. `val last = n - 1`
+  is no number of its own, and `n` is not any number after `if n > 1 { return }`.
+- Of two turns in one state, atomics and locks have what they were declared with,
+  and there must be as many turns as ran before the two met (`all_there`).
+
+*Two questions about two numbers (#4173).* `for x in m parallel { if x.id == 1 {
+val c = b } }`: turn 0 asks for the number of the first element and turn 1 for that
+of the second. `val most = n * 2` before the loop, and `if most > i` in it: each turn
+asks something else about a number that was calculated. When the readings above
+found nothing, the turns are read once more (`Run.weighs`), and two that asked
+different things are held against each other by trying values
+(`borrow_turn_answers.c`):
+
+- `Run.terms` has what each name stands for: a number, a flag, a string, whether
+  there is a value, which variant an enum is, a length, or what `+`, `-`, `*`, `/`,
+  `%` and comparisons make of these. A `val` before the loop stands for what it was
+  calculated from (`calculated_from`).
+- `iron_turn_claims_meet` looks for a value of each place with which every answer is
+  right, and with as many turns as there have to be (`sum_of_answers`). They race
+  when there is one. When there is none and every value that a place could have was
+  tried, the answers are never so at once.
+- *Which values.* A place that `main` left with a known value has that one
+  (`left_by_main`), and no other when the program comes to the loop once
+  (`comes_once`): a list in which one element has the id 1 is no race. Else it is any
+  value, for a parameter that the function uses before the loop for nothing but to
+  calculate other `val`s or to print them (`only_calculated`), and for what is in a
+  list or a map that another function filled, `val m = load()`. After `if n > 1 {
+  return }` it is not. Two parameters are any two values only when no call makes both
+  of one variable, or in a function that compares them (`are_apart`): `work(f, not
+  f)`, `work(m, m.len())`, `if k >= n { work(n, k) }`. Two fields of one object, each
+  asked by one of the turns, may have been made of one number (`lie_apart`).
+- *What never is so* is said of a product only where it cannot wrap (`stays_whole`):
+  `val h = seed * 6364136223846793005` is less than none for some seeds.
+- An answer that is not told of is no matter where the turn writes the place anyway
+  (`writes_anyway`).
+
+The same proof takes back what the readings before this one would find: with `val last
+= n - 1`, `for i in range(last) { if n == 2 { ... } }` has one turn (`never_so`).
+
+A list of which nothing is known may have two elements for which the answers are the
+same, also when the one who fills it gives each an id of its own. Such a loop is
+refused, as the checked modes do. So it is where `main` is not known up to the loop,
+or comes to it more than once.
+
+A `copy` block with a loop that is too long to be followed is passed over
+(`passed_over`): its first rounds say what it writes, and what it leaves there is not
+known. A place that none of these rounds wrote ends the turn.
+
+What is not told (#4187): a number that changed before the loop (`var most`), what a function
+gave (`val n = limit()`), and a list that the function of the loop filled itself, where
+`main` is not known.
+
+A loop over a map of unknown length comes to the entries that are named, and then
+asks whether there are more (`Obj.as_many`). That way is left for its length.
+
+`turn_answers_fuzz.py` writes such turns and tries every number to know which race,
+with `--wide` also those that ask about elements and calculated numbers.
+`turn_own_question_matrix.py` has each question with values for which two turns come
+to the copy and with values for which one does.
+
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
 followed to its end, or that asked more than whether a value holds anything
-(`Run.unsaid`): two turns that each asked something else, `m.len() > 0` and
-`m.len() > 1`, are not compared, and both may copy `b` whatever the answers are.
+(`Run.unsaid`): two turns that each asked something else may not have been
+compared, and both may copy `b` whatever the answers are.
 It takes the block from its summary: a copy of a part of `m` that is the same in
 every turn, which each turn comes to where no lock can order it (`IRON_OPEN_ALWAYS`), and a block with `shared_writes` that
 takes no lock and puts no other handle there (`moves`). For a `drop` block the
@@ -4120,13 +4205,11 @@ about handles are inferred for each program with such a block
 `turn_outer_handle_matrix.py` has each kind of value with each way to copy it and
 what may stand around the copy. `turn_unknown_fuzz.py` writes random turns over
 one such value; an interpreter of its own, held against the compiled program,
-says which of them race. Still accepted: a race that needs two lengths at once
-(`if m.len() > i { val c = m[i] }` beside `m.filter(...)`), one where a flag that
-nothing relates to `m` chooses between a copy under a lock and one without, and
-one that needs more than `WAYS_BITS` answers: a clock, another clock, and a block
-that asks twice. Also a copy under a condition on the entry of a map that a loop
-comes to (`for (k, v) in m { if v.id == 1 { val c = v } }`) and a `drop` block
-that asks, when a lock is taken between two copies (#4164).
+says which of them race. Still accepted: a race where a flag that nothing
+relates to `m` chooses between a copy under a lock and one without, one that
+needs more than `WAYS_DEEP` answers or more than `STEPS_DEEP` steps, most of
+those that need the order in which others changed a page under a lock, and those
+in "what is not told" above.
 `turn_unknown_fuzz.py --wide` writes turns with clocks and such blocks, and
 `turn_past_clock_matrix.py` has each block with each way to copy.
 

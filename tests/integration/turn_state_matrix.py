@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The matrix of #3835, #3849, #3868, #3879, #3901, #3937 and #3996: what a turn of a parallel `for` writes is up to a
+"""The matrix of #3835, #3849, #3868, #3879, #3901, #3937, #3996 and #4164: what a turn of a parallel `for` writes is up to a
 value that it reads: from a lock, an atomic, a channel, a global or an
 object behind an interface.
 
@@ -652,6 +652,35 @@ def indent(text, n):
     return "\n".join(" " * n + line if line else line for line in text.split("\n"))
 
 
+# A lock that no turn leaves with what it is asked for (#4164): the turn that asks
+# cannot tell, and what it writes for that answer is held against nothing.
+TICK = """var T = 0
+func tick() { T += 1 }
+func first() -> Bool {
+    val g = A.lock()
+    if g.get() == 0 {
+        g.set(1)
+        return true
+    }
+    return false
+}"""
+NEVER = {
+    "a claim of a lock that each turn set to taken": "A.lock().set(1)\nif i % 2 == 0 { if first() { tick() } } else { tick() }",
+    "the same after a write under another lock": "if true {\n    val g = ROOM.write()\n    tick()\n}\nA.lock().set(1)\nif first() { tick() }",
+    "as many rounds as a lock holds that each turn set to none": "B.lock().set(0)\nif i % 2 == 0 { for k in range(B.lock().get()) { tick() } } else { tick() }",
+    "a question of a lock that each turn set": "B.lock().set(2)\nif i % 2 == 0 { if B.lock().get() == 3 { tick() } } else { tick() }",
+}
+for name, body in NEVER.items():
+    # (one turn of the two kinds: the others do not write)
+    OWN[name] = (TICK, body.replace("else { tick() }", "elif i == 1 { tick() }"), None)
+    RACES[name + ", and a write beside it"] = (TICK, body + "\ntick()")
+# The element that the message names is one where turns do meet.
+RACES["an element chosen by what a lock holds"] = ("val NONE = Mutex(0)\nfunc take(m: Mutex[Int]) -> Int {\n    val g = m.lock()\n    if g.get() > 0 {\n"
+    "        g.set(g.get() - 1)\n        return 1\n    }\n    return 0\n}", "val at = take(NONE)\nput(pages[(at / 1) % 3])",
+    "for i in range(3) parallel { if i / 2 > 0 { val v = ONE.recv() } }")   # (main is not followed past this)
+SAYS = {"an element chosen by what a lock holds": "both write `pages[0].n`"}
+
+
 def program(decls, body, before="", inline=False):
     return (HEAD + "func i0() -> Int { return 0 }\n" + (decls + "\n" if decls else "") +
             "func turn(i: Int) {\n%s\n}\nfunc main() {\n" % indent("" if inline else body, 4) + (indent(before, 4) + "\n" if before else "") +
@@ -682,6 +711,8 @@ def judge(args):
             bad.append("own %s: refused: %s" % (name, text[:500]))
         elif kind == "race" and mode == "off" and codes != {"E0380"}:
             bad.append("race %s (off): %s" % (name, text[:500] if codes else "accepted"))
+        elif kind == "race" and mode == "off" and SAYS.get(name, "") not in text:
+            bad.append("race %s: does not say %s: %s" % (name, SAYS[name], text[:500]))
         elif kind == "race" and not r.returncode:
             bad.append("race %s (%s): accepted" % (name, mode))
     if bad or kind == "race" or not run:
