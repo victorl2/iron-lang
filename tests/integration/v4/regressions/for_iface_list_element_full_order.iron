@@ -1,0 +1,110 @@
+-- Giving an element of a list of interface values another implementor keeps
+-- its position, so the order index needs no room for it: it runs while the
+-- list is held at every length, also at the lengths where the order index is
+-- full (8, 12, 18, 27), as long as the new implementor's array has room
+-- (#2270). The array that is full still stops the program:
+-- for_iface_list_element_grows_array.iron.
+interface Shape {
+    readonly func name() -> String
+}
+object Plain impl Shape {
+    val n: Int
+    readonly func name() -> String { return "p{self.n}" }
+}
+object Owner impl Shape {
+    val s: String
+    val marks: [Int]
+    readonly func name() -> String { return "{self.s.substring(0, 1)}{self.marks[0]}" }
+}
+object Big impl Shape {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val s: String
+    readonly func name() -> String { return "{self.s.substring(0, 1)}{self.a + self.i}" }
+}
+func make(kind: Int, n: Int) -> Shape {
+    if kind == 0 { return Plain(n) }
+    if kind == 1 { return Owner("owner number {n}, long enough for the heap", [n, 1, 2]) }
+    return Big(n, 1, 2, 3, 4, 5, 6, 7, 0, "big number {n}, long enough for the heap")
+}
+func letter(kind: Int) -> String {
+    if kind == 0 { return "p" }
+    if kind == 1 { return "o" }
+    return "b"
+}
+object Bag {
+    var xs: [Shape]
+    init(n: Int) {
+        self.xs = []
+        for i in range(n) { self.xs.push(make(i % 3, i)) }
+    }
+    func change(at: Int, kind: Int) { self.xs[at] = make(kind, 1000 + at) }
+}
+-- What the list reads as once `at` has the implementor `kind`.
+func expected(n: Int, at: Int, kind: Int) -> String {
+    var out = ""
+    for i in range(n) {
+        if i == at { out = out + letter(kind) + "{1000 + i} " }
+        else { out = out + letter(i % 3) + "{i} " }
+    }
+    return out
+}
+func names(xs: [Shape]) -> String {
+    var out = ""
+    for x in xs { out = out + x.name() + " " }
+    return out
+}
+func change_and_read(xs: [Shape], change: func() -> Void) -> String {
+    change()
+    return names(xs)
+}
+func change_and_index(change: func() -> Void, at: Int) -> Int {
+    change()
+    return at
+}
+func check(what: String, n: Int, at: Int, kind: Int, got: String, want: String) {
+    if got != want { println("{what} {n} {at} {kind}: {got} instead of {want}") }
+}
+func main() {
+    var cells = 0
+    for n in [7, 8, 9, 12, 18, 27] {
+        for at in [0, 1, n / 2, n - 1] {
+            for kind in range(3) {
+                val want = expected(n, at, kind)
+                -- A loop over the list, the change made in its first round,
+                -- before an element after it is read.
+                var looped = Bag(n)
+                var got = ""
+                var first = true
+                for x in looped.xs {
+                    if first and at > 0 { looped.change(at, kind) }
+                    first = false
+                    got = got + x.name() + " "
+                }
+                if at > 0 { check("loop", n, at, kind, got, want) }
+                -- The list given to a function that calls what changes it.
+                var given = Bag(n)
+                got = change_and_read(given.xs, func() { given.change(at, kind) })
+                check("given", n, at, kind, got, want)
+                -- The list operand of an index that changes it.
+                var indexed = Bag(n)
+                got = indexed.xs[change_and_index(func() { indexed.change(at, kind) }, at)].name()
+                check("index", n, at, kind, got, letter(kind) + "{1000 + at}")
+                -- No holder, and a push afterwards takes the next entry.
+                var alone = Bag(n)
+                alone.change(at, kind)
+                alone.xs.push(Plain(5000))
+                check("alone", n, at, kind, names(alone.xs), want + "p5000 ")
+                cells += 1
+            }
+        }
+    }
+    println("{cells} cells")
+}
