@@ -5170,6 +5170,19 @@ static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
     return r->left ? unknown(0) : handle;
 }
 
+/* What the task captured ends before a handle that ends with the block `depth` does, or is
+ * another one in the next round by then. So it does not wait that long. (It has the number
+ * of a `val` as it was: starts_later.) */
+static bool handle_outlives(const Run *r, const Iron_SpawnStmt *t, int depth) {
+    for (int i = 0; i < t->capture_count; i++) {
+        const Iron_Symbol *of = t->captures[i].sym;
+        const int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
+        if (at < 0 || binding_at((Run *)r, at)->is_place || binding_at((Run *)r, at)->depth <= depth) continue;
+        if (of->decl_node->kind == IRON_NODE_VAR_DECL || binding_at((Run *)r, at)->v.kind > V_BOOL) return true;
+    }
+    return false;
+}
+
 /* `if f.get() { return }` and then `val now = f.get()`, where a task sets `f`: it may do
  * so between the two (#4215). On some ways (Run.turned) a task waits until a lock or an
  * atomic was used once, twice, or for as long as nobody asks for it. */
@@ -5182,12 +5195,7 @@ static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle) {
     const bool alone = by == (const Iron_Node *)t && !t->handle_name;
     const int depth = alone ? -1 : keeps_handle(r, (const Iron_Node *)t);
     if (depth == 0) return false;
-    /* What ends before the handle does is not there any more when the task runs late. It has
-     * the number of a `val` as it was. */
-    for (int i = 0; i < t->capture_count; i++) {
-        const int at = t->captures[i].sym && t->captures[i].sym->decl_node ? binding_of(r, t->captures[i].sym) : NOT_KNOWN;
-        if (at >= 0 && !binding_at(r, at)->is_place && binding_at(r, at)->v.kind > V_BOOL && binding_at(r, at)->depth > depth) return false;
-    }
+    if (handle_outlives(r, t, depth)) return false;
     const int obj = new_obj(r, false);
     r->objs[obj].task = true;
     for (int i = 0; i < t->capture_count; i++) {
@@ -5241,7 +5249,7 @@ static void handle_moves(Run *r, const Iron_Node *e, Val v) {
     const ptrdiff_t at = waiting_of(r, v);
     if (at < 0) return;
     const int depth = keeps_handle(r, e);
-    if (depth == 0) starts_for(r, at, v.obj);
+    if (depth == 0 || handle_outlives(r, r->waiting[at].task, depth)) starts_for(r, at, v.obj);
     else r->waiting[at].depth = depth, r->waiting[at].around = arrlast(r->frames).id;
 }
 

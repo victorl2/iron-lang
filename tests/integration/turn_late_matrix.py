@@ -786,6 +786,286 @@ func main() {
     work(AtomicInt.new(0), W(shared Page()), n)
 }
 '''),
+    ('h_round_var_clear', True): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) {
+        var q = j
+        val h = spawn("t") {
+            f.add(q)
+            return 1 }
+        hs.push(h.take()) }
+    hs.clear()
+    if f.get() == 3 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_var_clear', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) {
+        var q = j
+        val h = spawn("t") {
+            f.add(q)
+            return 1 }
+        hs.push(h.take()) }
+    hs.clear()
+    if f.get() == 6 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_var_scope', True): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    if true {
+        var hs: [Task[Int]] = []
+        for j in range(3) {
+            var q = j
+            val h = spawn("t") {
+                f.add(q)
+                return 1 }
+            hs.push(h.take()) }
+    }
+    if f.get() == 3 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_var_scope', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    if true {
+        var hs: [Task[Int]] = []
+        for j in range(3) {
+            var q = j
+            val h = spawn("t") {
+                f.add(q)
+                return 1 }
+            hs.push(h.take()) }
+    }
+    if f.get() == 6 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_field_clear', True): (WRITES, False, True, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) {
+        val q = Cfg(j)
+        val h = spawn("t") {
+            f.add(q.n)
+            return 1 }
+        hs.push(h.take()) }
+    hs.clear()
+    if f.get() == 3 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_field_clear', False): (WRITES, False, True, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) {
+        val q = Cfg(j)
+        val h = spawn("t") {
+            f.add(q.n)
+            return 1 }
+        hs.push(h.take()) }
+    hs.clear()
+    if f.get() == 6 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_field_scope', True): (WRITES, False, True, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    if true {
+        var hs: [Task[Int]] = []
+        for j in range(3) {
+            val q = Cfg(j)
+            val h = spawn("t") {
+                f.add(q.n)
+                return 1 }
+            hs.push(h.take()) }
+    }
+    if f.get() == 3 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_field_scope', False): (WRITES, False, True, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    if true {
+        var hs: [Task[Int]] = []
+        for j in range(3) {
+            val q = Cfg(j)
+            val h = spawn("t") {
+                f.add(q.n)
+                return 1 }
+            hs.push(h.take()) }
+    }
+    if f.get() == 6 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_shared_clear', True): (WRITES, False, True, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) {
+        val q = shared Cfg(j)
+        val h = spawn("t") {
+            f.add(q.n)
+            return 1 }
+        hs.push(h.take()) }
+    hs.clear()
+    if f.get() == 3 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_shared_clear', False): (WRITES, False, True, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) {
+        val q = shared Cfg(j)
+        val h = spawn("t") {
+            f.add(q.n)
+            return 1 }
+        hs.push(h.take()) }
+    hs.clear()
+    if f.get() == 6 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_shared_scope', True): (WRITES, False, True, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    if true {
+        var hs: [Task[Int]] = []
+        for j in range(3) {
+            val q = shared Cfg(j)
+            val h = spawn("t") {
+                f.add(q.n)
+                return 1 }
+            hs.push(h.take()) }
+    }
+    if f.get() == 3 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_shared_scope', False): (WRITES, False, True, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    if true {
+        var hs: [Task[Int]] = []
+        for j in range(3) {
+            val q = shared Cfg(j)
+            val h = spawn("t") {
+                f.add(q.n)
+                return 1 }
+            hs.push(h.take()) }
+    }
+    if f.get() == 6 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_atomic_clear', True): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) {
+        val q = AtomicInt.new(j)
+        val h = spawn("t") {
+            f.add(q.get())
+            return 1 }
+        hs.push(h.take()) }
+    hs.clear()
+    if f.get() == 3 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_atomic_clear', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) {
+        val q = AtomicInt.new(j)
+        val h = spawn("t") {
+            f.add(q.get())
+            return 1 }
+        hs.push(h.take()) }
+    hs.clear()
+    if f.get() == 6 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_atomic_scope', True): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    if true {
+        var hs: [Task[Int]] = []
+        for j in range(3) {
+            val q = AtomicInt.new(j)
+            val h = spawn("t") {
+                f.add(q.get())
+                return 1 }
+            hs.push(h.take()) }
+    }
+    if f.get() == 3 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_atomic_scope', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    if true {
+        var hs: [Task[Int]] = []
+        for j in range(3) {
+            val q = AtomicInt.new(j)
+            val h = spawn("t") {
+                f.add(q.get())
+                return 1 }
+            hs.push(h.take()) }
+    }
+    if f.get() == 6 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
     ('s_field', False): (WRITES, False, True, '''object Cfg {
     var n: Int
     init(n: Int) { self.n = n }
