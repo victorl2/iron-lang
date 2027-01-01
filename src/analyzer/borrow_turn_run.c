@@ -89,6 +89,7 @@ enum {
     ASSUMED_MAX = 32,    /* answers of a way that are weighed against those of another turn */
     WAYS_DEEP = 7,       /* the same in a second reading, when a turn asked more and nothing was found */
     STEPS_TURN = 4000,   /* nodes looked at in one turn, and for the loop */
+    STEPS_LONG = 120000, /* the same once more, when a turn had more and nothing was found (#4251) */
     STEPS_LOOP = 60000,
     STEPS_DEEP = 150000, /* and for the loop in a second reading */
     CALLS_MAX = 48,      /* calls inside each other */
@@ -497,6 +498,8 @@ typedef struct {
     struct { uint64_t key; bool value; } *apart_of;  /* stb_ds: of two parameters (are_apart) */
     long long                   tries;      /* how many values may still be tried for them */
     long long                   path_tries; /* and with what the ways to the loop leave; after that nothing is said of these */
+    bool                        too_long;   /* a turn on its own had more steps than it may have */
+    bool                        long_turns;   /* ... and may have STEPS_LONG now */
     bool                        reads;      /* what each turn reads is kept too, and held against what the others write */
     bool                        two_names;  /* ... and what `main` left says more: two places that were taken for two may be one, two locks that were taken for one may be two (look_for_twins) */
     bool                        weighs;     /* the last reading: each turn may ask about something else (sum_of_answers) */
@@ -770,10 +773,19 @@ static bool is_task(const Iron_Type *t) {
     t = behind(t);
     return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name && (strcmp(t->object.decl->name, "Task") == 0 || strcmp(t->object.decl->name, "IronTaskHandle") == 0);
 }
-static bool has_tasks(const Iron_Type *t) {
+static bool tasks_in(const Iron_Type *t, int depth) {
     for (int k = 0; t && k < 8 && bare(t)->kind == IRON_TYPE_ARRAY; k++) t = bare(t)->array.elem;
-    return is_task(t);
+    if (is_task(t)) return true;
+    const Iron_ObjectDecl *od = t && behind(t)->kind == IRON_TYPE_OBJECT ? behind(t)->object.decl : NULL;
+    for (int i = 0; od && depth < 6 && i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        const Iron_Type *in = f && f->resolved_type ? f->resolved_type : f ? f->field_type_cached : NULL;
+        if (in && tasks_in(in, depth + 1)) return true;
+    }
+    return false;
 }
+/* A handle, or a list or an object that may have some. */
+static bool has_tasks(const Iron_Type *t) { return tasks_in(t, 0); }
 static bool orders_by_hand(const Iron_Type *t) { return orders(t) && !is_lock(t) && !is_guard(t) && !is_task(t); }
 
 typedef struct { const Iron_BorrowSummaries *table; bool ends; } BlockScan;
@@ -2051,6 +2063,10 @@ static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle);
 static int leads(Val v);
 static void leads_to(Run *r, Val v, unsigned char *seen);
 static int keeps_handle(Run *r, const Iron_Node *e);
+static bool takes_one(const Iron_MethodCallExpr *mc);
+static bool takes_handle(const Run *r, const Iron_MethodCallExpr *mc, Val of);
+static void handle_out(Run *r, const Iron_Node *e, Val v);
+static const Iron_Node *own_part_of(const Iron_Node *e);
 static void starts_now(Run *r, ptrdiff_t at);
 static void starts_for(Run *r, ptrdiff_t at, int handle);
 static ptrdiff_t waiting_of(const Run *r, Val v);
@@ -4973,7 +4989,7 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     if (r->left) return unknown(0);
     /* `hs.pop()`, `hs.clear()`: what is taken out ends somewhere else, or here. */
     if (arrlen(r->waiting) && has_tasks(type_of(object)) && strcmp(mc->method, "push") != 0 && strcmp(mc->method, "len") != 0) {
-        waiting_end(r, recv);
+        if (!takes_handle(r, mc, recv)) waiting_end(r, recv);
         if (r->left) return unknown(0);
     }
     /* A view of all of a list is the list, for as long as it is used. */
@@ -5385,6 +5401,18 @@ static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle) {
     return true;
 }
 
+/* `j` of `j.h` and of `j.of.h`, where the objects have these as they are and not behind a handle:
+ * they end together. */
+static const Iron_Node *own_part_of(const Iron_Node *e) {
+    for (int k = 0; e && e->kind == IRON_NODE_FIELD_ACCESS && k < 8; k++) {
+        const Iron_Node *of = without_address(((const Iron_FieldAccess *)e)->object);
+        const Iron_Type *t = of ? type_of(of) : NULL;
+        if (!t || t->kind != IRON_TYPE_OBJECT) return NULL;
+        e = of;
+    }
+    return e;
+}
+
 /* The block at whose end the handle `e` ends, when the statement gives it a name, also one
  * that had another handle (`k = h.take()`), or puts it into a list that has one; 0: that is
  * not told. */
@@ -5396,7 +5424,9 @@ static int keeps_handle(Run *r, const Iron_Node *e) {
     const Iron_AssignStmt *as = by && by->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)by : NULL;
     const bool gets = as && as->op == (Iron_OpKind)IRON_TOK_ASSIGN && as->value == e;
     const Iron_Node *of = gets ? without_address(as->target) : mc && is_method(mc, "push", 1) && mc->args[0] == e ? without_address(mc->object) : NULL;
-    const Iron_Symbol *sym = of && of->kind == IRON_NODE_IDENT && (gets || is_dynamic_list(type_of(of))) ? ((const Iron_Ident *)of)->resolved_sym : NULL;
+    const bool list = of && is_dynamic_list(type_of(of));
+    of = own_part_of(of);
+    const Iron_Symbol *sym = of && of->kind == IRON_NODE_IDENT && (gets || list) ? ((const Iron_Ident *)of)->resolved_sym : NULL;
     for (ptrdiff_t i = arrlen(r->bindings) - 1; sym && i >= arrlast(r->frames).first; i--)
         if (r->bindings[i].decl == sym->decl_node && strcmp(r->bindings[i].name, sym->name) == 0) return r->bindings[i].is_place ? 0 : r->bindings[i].depth;
     return 0;
@@ -5426,9 +5456,25 @@ static void starts_for(Run *r, ptrdiff_t at, int handle) {
 static void handle_moves(Run *r, const Iron_Node *e, Val v) {
     const ptrdiff_t at = waiting_of(r, v);
     if (at < 0) return;
-    const int depth = keeps_handle(r, e);
+    const int depth = r->doing == e ? 0 : keeps_handle(r, e);   /* (`h.take()` alone: it ends there) */
     if (depth == 0 || handle_outlives(r, r->waiting[at].task, depth)) starts_for(r, at, v.obj);
     else r->waiting[at].depth = depth, r->waiting[at].around = arrlast(r->frames).id;
+}
+
+/* `hs.pop()` and `hs.remove(0)` of a list of handles take one of them out (#4251). */
+static bool takes_one(const Iron_MethodCallExpr *mc) {
+    return is_dynamic_list(type_of(mc->object)) && is_task(bare(type_of(mc->object))->array.elem) && (is_method(mc, "pop", 0) || is_method(mc, "remove", 1));
+}
+
+/* Is it told which one that is? The others wait on. */
+static bool takes_handle(const Run *r, const Iron_MethodCallExpr *mc, Val of) {
+    return takes_one(mc) && of.kind == V_OBJ && !r->objs[of.obj].lost && !r->objs[of.obj].jumbled && r->objs[of.obj].len > 0;
+}
+
+/* The handle that was taken out has a new owner, or ends. */
+static void handle_out(Run *r, const Iron_Node *e, Val v) {
+    if (v.kind == V_OBJ && (r->objs[v.obj].task || waiting_of(r, v) >= 0)) handle_moves(r, e, v);
+    else while (arrlen(r->waiting) && !r->left) starts_now(r, 0);
 }
 
 /* One that waits and whose handle is in the value: the first one, or is it `which`? -1: none. */
@@ -6206,6 +6252,7 @@ static Val eval(Run *r, const Iron_Node *e) {
             if (((const Iron_MethodCallExpr *)e)->is_value_copy) return eval_as(r, ((const Iron_MethodCallExpr *)e)->object, use);
             ptrdiff_t from = arrlen(r->temps);
             Val v = eval_method(r, e);
+            if (arrlen(r->waiting) && !r->left && takes_one((const Iron_MethodCallExpr *)e)) handle_out(r, e, v);
             ptrdiff_t to = arrlen(r->temps);
             if (to > from && is_view(type_of(e))) return stop(r);
             if (runs_blocks(r, type_of(e)) && !r->left) {
@@ -9273,8 +9320,11 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 Val old = { .kind = V_NULL };
                 const bool ends = has_tasks(type);
                 const Iron_Node *to = without_address(a->target);
-                const bool named = ends && to && to->kind == IRON_NODE_IDENT && place_of(r, to, &p) && p.local;
+                const Iron_Node *whole = ends ? own_part_of(to) : NULL;
+                bool named = whole && whole->kind == IRON_NODE_IDENT && place_of(r, whole, &p) && p.local;
+                if (named && whole != to) named = place_of(r, to, &p);
                 if (named) old = read_place(r, p, type);
+                named &= old.kind == V_NULL || old.kind == V_OBJ;   /* (else it is not told which one was there) */
                 Val v = kept(r, a->value);
                 /* (the handle that was there ends then, which waits for its task) */
                 if (named) waiting_end(r, old);
@@ -9611,6 +9661,7 @@ static bool run_turn(Run *r, long long *value) {
     (void)run_block(r, r->loop->body);
     r->total += r->steps;
     r->leaves |= r->left;
+    r->too_long |= r->left && r->steps > r->steps_max;
     for (ptrdiff_t i = r->written; !r->gave && i < arrlen(r->writes); i++) {
         for (int k = 0; k < r->writes[i].held_count; k++) r->writes[i].held[k].kept = !r->writes[i].held[k].path;
         for (int k = 0; k < r->writes[i].taken_count; k++) r->writes[i].taken[k].kept = !r->writes[i].taken[k].path;
@@ -11185,7 +11236,7 @@ static void in_every_world(Run *r, long long *values, Iron_TurnClash **out) {
 typedef struct { const char *path; int times; bool read; } Count;
 
 /* Where the turn that comes in between may have waited. */
-typedef struct { const char *path; int events; bool read; } Stop;
+typedef struct { const char *path; int events, held; bool read; } Stop;
 
 typedef struct Pair {
     int      turns;          /* that there are, PAIR_TURNS at the most */
@@ -11243,13 +11294,13 @@ static bool others_meet(const Pair *p, int by, int turn, bool read) {
 }
 
 /* The place was not one to wait at yet, since the turn last used a lock, an
- * atomic or a channel. */
+ * atomic or a channel, or let go of a lock. */
 static bool stops_anew(Run *r, const char *path, bool read) {
     Pair *p = r->pair;
     if (!p->reads) return true;
     for (ptrdiff_t i = 0; i < arrlen(p->stops); i++)
-        if (p->stops[i].events == r->events && p->stops[i].read == read && strcmp(p->stops[i].path, path) == 0) return false;
-    arrput(p->stops, ((Stop){ path, r->events, read }));
+        if (p->stops[i].events == r->events && p->stops[i].held == (int)arrlen(r->held) && p->stops[i].read == read && strcmp(p->stops[i].path, path) == 0) return false;
+    arrput(p->stops, ((Stop){ path, r->events, (int)arrlen(r->held), read }));
     return true;
 }
 
@@ -11859,7 +11910,7 @@ static void on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
     PathMap *last = NULL;    /* stb_ds */
     TwinMap *alike = NULL;  /* stb_ds */
     hmfree(r->comes);
-    const long long most = r->deep ? STEPS_DEEP : STEPS_LOOP;
+    const long long most = r->long_turns ? 3LL * STEPS_LONG : r->deep ? STEPS_DEEP : STEPS_LOOP;
     int turns = 0;           /* of the first ones, that were followed */
     for (int t = 0; t >= 0 && r->total < (t < r->turns_max ? most : 2 * most); t = next_turn(r, t)) {
         r->turn = t;
@@ -11941,11 +11992,11 @@ static void read_deep(Run *r, bool deep) {
 
 /* One turn writes what another one only reads (#4251): the same, with the reads of each
  * turn. What is said of the loop (Run.told and the others) is about what it writes. */
-static void reads_on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
+static void once_more(Run *r, bool reads, long long *values, Iron_TurnClash **out) {
     const bool ended = r->ended, unsaid = r->unsaid, told = r->told, leaves = r->leaves, apart = r->asks_apart, proved = r->proved, withheld = r->withheld, more = r->asks_more;
     const Iron_Node ***quiet = r->quiet;
     r->quiet = NULL;
-    r->reads = true;
+    r->reads = reads;
     r->asks_more = false;
     for (int deep = 0; deep < 2 && !arrlen(*out) && (!deep || r->asks_more); deep++) {
         read_deep(r, deep);
@@ -11953,10 +12004,21 @@ static void reads_on_their_own(Run *r, long long *values, Iron_TurnClash **out) 
         each_on_its_own(r, values, out);
     }
     read_deep(r, false);
-    if (!arrlen(*out) && r->asks) in_every_world(r, values, out);
+    if (!arrlen(*out) && r->asks && !r->long_turns) in_every_world(r, values, out);
     r->reads = false;
     r->quiet = quiet;
     r->ended = ended, r->unsaid = unsaid, r->told = told, r->leaves = leaves, r->asks_apart = apart, r->proved = proved, r->withheld = withheld, r->asks_more = more;
+}
+
+static void reads_on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
+    r->too_long = false;
+    once_more(r, true, values, out);
+    if (arrlen(*out) || !r->too_long) return;
+    r->long_turns = true;
+    r->steps_max = STEPS_LONG;
+    for (int reads = 0; reads < 2 && !arrlen(*out); reads++) once_more(r, reads, values, out);
+    r->steps_max = STEPS_TURN;
+    r->long_turns = false;
 }
 
 /* The turns with one answer for all of them, and in one state. */
