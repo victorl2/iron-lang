@@ -1055,12 +1055,18 @@ SHAPES = {
     "#4030 fixed: row of a global": (LENT_ELEMENT, "var q = 0\nfor x in RW { RW[1][0] = 50\n    q = q * 7 + x[0] }", "q", 10),
     "#4030 own local two": (COUNTED, "var t = 0\nfor k in range(3000) { t = (t * 3 + own(k)) % 1000 }",
         "t", 0),
-}
-
-# Not followed (see docs/dev/BORROW-CHECK.md).
-GAPS = {
-    "#4030 compound: bump index": (CARRY, "var xs = [0, 0, 0]\nfor k in range(9011) { xs[N % 3] += bump() % 9 }",
-        "xs[0] * 1000 + xs[1]", 36072037),
+    "call in a compound target": (NEXT, "for k in range(9011) { next().n += 1 }",
+        "calls", 9011),
+    "call in a target": (NEXT, "for k in range(9011) { next().n = calls }",
+        "calls * 2 + one.n", 27032),
+    "call in a made target": (KEEP, "for k in range(9011) { Keep(one, bump()).h.n += 1 }",
+        "calls", 9011),
+    "call in a compound index": (AT, "for k in range(9011) { xs[at()] += 1 }",
+        "calls + xs[0]", 12014),
+    "function that is not read, in an index": (UNREAD, "val xs = [1, 2, 3]\nvar t = 0\nfor k in range(9011) { t = xs[at(k)] }",
+        "calls", 9011),
+    "function that is not read, in a row": (UNREAD, "val xs = [[1], [2, 3], [3]]\nvar t = 0\nfor k in range(9011) { t = xs[at(k)].len() }",
+        "calls", 9011),
     "#4030 entries: for kv": (CARRY, "GM.put(1, 2)\nGM.put(2, 5)\nvar t = 0\nfor j in range(3011) { GM.put(j % 5, j % 11)\n    for (k, v) in GM { t = (t + k * v) % 1000 } }",
         "t", 232),
     "#4030 entries: keys": (CARRY, "GM.put(1, 2)\nvar t = 0\nfor j in range(3011) { GM.put(j % 5, j % 11)\n    for k in GM.keys() { t = (t + k) % 1000 } }",
@@ -1069,8 +1075,6 @@ GAPS = {
         "t", 943),
     "#4030 kind: copy": (KINDS, "var t = 0\nfor k in range(3011) { val d = Cp(k % 7)\n    val e = d\n    t = (t * 3 + d.n + e.n + ENDS) % 1000 }",
         "t", 825),
-    "#4030 kind: iface": (KINDS, "var t = 0\nfor k in range(9011) { val d = Sh(Sq(k % 7))\n    t = (t * 3 + d.s.area()) % 1000 }",
-        "t", 646),
     "#4030 kind: fn field": (KINDS, "var t = 0\nval d = Fn(dbl)\nfor k in range(9011) { t = (t * 3 + d.f(k)) % 1000 }",
         "t", 562),
     "#4030 once: fnf": (KINDS, "val d = Fn(dbl)",
@@ -1079,10 +1083,6 @@ GAPS = {
         "t * 1000 + GS.t", 930011),
     "#4030 deep: hrec": (DEEP, "var t = 0\nfor k in range(3011) { hrec(k % 4).add(1) }",
         "GS.t", 11),
-    "#4030 deep: sum alias": (DEEP, "for k in range(3011) { GM.put(k % 5, k % 9)\n    addto(G.t, GM)\n    G.t = G.t % 1000 }",
-        "G.t", 470),
-    "#4030 deep: sum order": (DEEP, "var n = 0\nfor k in range(3011) { GM.put(k % 5, k % 9)\n    for (a, b) in GM { if n < 100 { n += b } }\n    n = n % 101 }",
-        "n", 100),
     "#4030 deep: stage fixed": (DEEP, "var t = 0\nfor k in range(3011) { t = (t * 3 + F4.map(func(x: Int) -> Int { F4[(x + 1) % 4] = (x + k) % 6\n        return x }).sum()) % 1000 }",
         "t", 83),
     "#4030 deep: map made handle": (DEEP, "for k in range(3011) { val h = shared Acc()\n    h.add(k)\n    MH.put(k % 3, h) }",
@@ -1097,12 +1097,6 @@ GAPS = {
         "q", 56),
     "#4030 top: top global": (DEEP, "for k in range(40) { GM.put(k % 7, k) }\nfor a in GM.values() { G.t += 1 }",
         "G.t", 7),
-    "#4030 top: top last": (DEEP, "for k in range(40) { GM.put(k % 7, k) }\nvar n = 0\nfor (a, b) in GM { n = b }",
-        "n", 35),
-    "#4030 lost handle": (COUNTED, "MH.put(1, GA)\nfor k in range(9000) { MH.get(1).t += 1\n    if k > 8000 { if uf(k) == 3 { MH.put(1, GB2) } } }",
-        "GB2.t", 998),
-    "#4030 lost handle in object": (COUNTED, "MP.put(1, Pr(GA, 2))\nfor k in range(9000) { MP.get(1).h.t += 1\n    if k > 8000 { if uf(k) == 3 { MP.put(1, Pr(GB2, 2)) } } }",
-        "GB2.t", 998),
     "#4030 index once": (COUNTED, "var xs = [0, 0, 0, 0]\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    xs[f()] += 1 }",
         "xs[1] + xs[2] * 10000", 3000),
     "#4030 index once, field": (COUNTED, "for k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    AL[f()].t += 1 }",
@@ -1121,6 +1115,14 @@ GAPS = {
         "c", 3000),
     "#4030 slice": (COUNTED, "var c = 0\nvar xs = [[1, 2], [5, 6]]\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    c += xs[n][0..f()].sum() }",
         "c", 3000),
+}
+
+# Not followed (see docs/dev/BORROW-CHECK.md).
+GAPS = {
+    "#4030 compound: bump index": (CARRY, "var xs = [0, 0, 0]\nfor k in range(9011) { xs[N % 3] += bump() % 9 }",
+        "xs[0] * 1000 + xs[1]", 36072037),
+    "#4030 kind: iface": (KINDS, "var t = 0\nfor k in range(9011) { val d = Sh(Sq(k % 7))\n    t = (t * 3 + d.s.area()) % 1000 }",
+        "t", 646),
 }
 
 # Nor are these, in which a number that was there before must not be believed.
@@ -1217,22 +1219,22 @@ UNTOLD = {
         "ys[3] * 10 + l9[3]", 47),
     "unknown index, handles": (BEFORE, "var v2 = 3.7\na.add(3)\nhs[Int(v2 * 1.0) & 1] = a\nhs[1].add(4)",
         "b.t * 10 + a.t", 7),
-    "call in a compound target": (NEXT, "for k in range(9011) { next().n += 1 }",
-        "calls", 9011),
-    "call in a target": (NEXT, "for k in range(9011) { next().n = calls }",
-        "calls * 2 + one.n", 27032),
-    "call in a made target": (KEEP, "for k in range(9011) { Keep(one, bump()).h.n += 1 }",
-        "calls", 9011),
-    "call in a compound index": (AT, "for k in range(9011) { xs[at()] += 1 }",
-        "calls + xs[0]", 12014),
-    "function that is not read, in an index": (UNREAD, "val xs = [1, 2, 3]\nvar t = 0\nfor k in range(9011) { t = xs[at(k)] }",
-        "calls", 9011),
-    "function that is not read, in a row": (UNREAD, "val xs = [[1], [2, 3], [3]]\nvar t = 0\nfor k in range(9011) { t = xs[at(k)].len() }",
-        "calls", 9011),
     "a number of an object, then of a row": (INC, "var t = 0\nfor k in range(9011) {\n    var v = Page()\n    inc(v.n)\n    var rows: [[Int; 2]; 2] = [[1, 2], [3, 4]]\n    for r in rows {\n        inc(rows[1][0])\n        t = t + r[0]\n    }\n}",
         "t", 36044),
     "nine parts of a tuple": (NINE, "var t = 0\nfor k in range(9011) {\n    nine(k)\n    t += 1\n}",
         "t", 9011),
+    # The language does not say in which order a loop goes over a map.
+    "#4030 deep: sum alias": (DEEP, "for k in range(3011) { GM.put(k % 5, k % 9)\n    addto(G.t, GM)\n    G.t = G.t % 1000 }",
+        "G.t", 470),
+    "#4030 deep: sum order": (DEEP, "var n = 0\nfor k in range(3011) { GM.put(k % 5, k % 9)\n    for (a, b) in GM { if n < 100 { n += b } }\n    n = n % 101 }",
+        "n", 100),
+    "#4030 top: top last": (DEEP, "for k in range(40) { GM.put(k % 7, k) }\nvar n = 0\nfor (a, b) in GM { n = b }",
+        "n", 35),
+    # What a condition that is not known leaves is not known either.
+    "#4030 lost handle": (COUNTED, "MH.put(1, GA)\nfor k in range(9000) { MH.get(1).t += 1\n    if k > 8000 { if uf(k) == 3 { MH.put(1, GB2) } } }",
+        "GB2.t", 998),
+    "#4030 lost handle in object": (COUNTED, "MP.put(1, Pr(GA, 2))\nfor k in range(9000) { MP.get(1).h.t += 1\n    if k > 8000 { if uf(k) == 3 { MP.put(1, Pr(GB2, 2)) } } }",
+        "GB2.t", 998),
 }
 
 # What a turn does under the lock, and what it reads then: the same in every

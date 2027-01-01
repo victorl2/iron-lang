@@ -18,6 +18,9 @@ bool iron_turn_fits(const struct Iron_Type *t, long long n);
 uint64_t iron_turn_text_key(const char *s, size_t n);
 /* A number as it is written, in the base ten. */
 bool iron_turn_literal(const char *s, long long *n);
+/* An enum without a payload, and the number of a variant of it; -1. */
+bool iron_turn_is_choice(const struct Iron_Type *t);
+int iron_turn_variant(const struct Iron_Type *t, const char *name);
 /* `x op y` in the type; false for what is not calculated here. */
 bool iron_turn_calculated(int op, long long x, long long y, const struct Iron_Type *type, long long *n);
 /* `-x`, `~x` and `T(x)` in the type. */
@@ -35,7 +38,8 @@ typedef struct { bool local; int at; const char *name; } Iron_NumberPlace;
 
 typedef enum {
     IRON_NUMBER_UNKNOWN,
-    IRON_NUMBER_KNOWN,    /* `n`; a `Bool` is 0 or 1 */
+    IRON_NUMBER_KNOWN,    /* `n`; a `Bool` is 0 or 1, an enum the number of its variant (iron_turn_variant),
+                           * a function that has a name its declaration */
     IRON_NUMBER_OBJECT,   /* the object or the list `obj`, or a handle to it */
     IRON_NUMBER_MADE      /* what the loop left there: an object that it made (iron_turn_numbers_made of `n`) */
 } Iron_NumberKind;
@@ -68,7 +72,7 @@ typedef struct {
 } Iron_NumberSource;
 
 /* What the loop named, and left there. */
-typedef struct { Iron_NumberPlace at; bool truth, written, known; long long n; } Iron_NumberLeft;
+typedef struct { Iron_NumberPlace at; const struct Iron_Type *type; bool written, known; long long n; } Iron_NumberLeft;
 /* (A list, or a map or a set. `replaced`: it is another list. `entries`: stb_ds, the caller's to free.) */
 typedef struct { int obj; const struct Iron_Type *type; bool table, written, replaced, known; const Iron_ListNumber *in; Iron_TableEntry *entries; } Iron_ListLeft;
 

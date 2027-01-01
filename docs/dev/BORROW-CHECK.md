@@ -4050,35 +4050,72 @@ then. One with more than 64 entries is kept beside the slots of its object
 (`Obj.entries`), as a long list is.
 
 *What #4030 added.* A function that calls itself may return an object, a list or
-a tuple: it is taken to be one that the function makes, and when the reading of
+a tuple, or a handle to what it was given or a global has: an object is taken to be one that the function makes, and when the reading of
 the function says otherwise the loop is not read (`taken_as_own`). A list stage
 (`map`, `filter`, `reduce`, `forEach`) with a function that is written there is
 read where it stands, so that it finds what it captured (`stage`), and so is the
 body of a local `val f = func(..)` at each call (`inlined`). So an expression may write a
 name of the round (`xs[f()] += 1`), which counts as a write (`own_names`). `T.of(k)` of an `init`
 with a name makes an object as `T(k)` does. A `nocopy` value is lent where it lies.
-A field that is an enum without a payload, nullable or a function may be set in
-the `init` to a variant, `null` or a function, and is then not known
-(`is_carried`).
+A field that is nullable, or a function that is written in place, may be set in the
+`init`, and is then not known (`is_carried`).
 
 A map may have objects that are nothing but numbers and handles, and lists may
 have maps. What is put into one lasts longer than the round, so it is copied to
 where no round ends it (`settled`), and is made an object of the run afterwards
-(`from_loop`). A handle to something that the loop made is not put there. After a handle was
-put into a map, a way through the map leads to what the handle does, so such a
-loop is run to its end or nothing is known (`untold`). The
-order of the entries is not said by the language, so `for (k, v) in m`, and a
-loop over `keys()` or `values()`, is read only when it does nothing but `n += e` and
-`n -= e`, where no `e` and no condition asks such an `n` (`any_order`); `len()` and
-`sum()` of `keys()` and `values()` have no order. Such a loop is run from its first
-round (`at_once`), since the first rounds, node by node, would lose the sum.
+(`from_loop`, which makes one object of a node that two names lead to). After a
+handle was put into a map, a way through the map leads to what the handle does, so
+such a loop is run to its end or nothing is known (`untold`).
 
-Not read, so that the turns after such a loop are accepted: types with a `drop`
-or a `copy` block; what an enum, an optional, an interface value or a function
-in a field is; a loop over a map whose result may be up to the order, also `t = (t
-+ v) % 1000`; `find`; a handle that the loop made and puts into a map; an index in
-the place of an assignment that writes something; `xs[N] += f()` where `f` changes
-`N` (#4035). `long_loop_matrix.py` has them in `GAPS`.
+*A loop over a map.* The order of the entries is not said by the language, so what
+such a loop comes to is told only when each order gives it (`any_order`). For
+each target the loop writes, all that it does to it has to be of one kind
+(`one_way`): `n += e` and `n -= e`; `n = max(n, e)`, or `if e > n { n = e }`; the
+same for the least; `n *= e`; one of `|=`, `&=` and `^=`; or `n = (n + e) % M`. No
+`e` and no condition may ask such a target. The last one has an order when a sum
+on the way is negative or `n` starts outside of 0 to `M - 1`: that is looked at when it runs
+(`OP_WRAPS`), and the loop is then not known. A target may be a field or a `var`
+parameter; two of those that may be one place are taken for one. `len()` and `sum()` of `keys()` and
+`values()` have no order. Such a loop is run from its first round (`at_first`), since
+the first rounds, node by node, would lose the sum.
+
+*What is asked first.* `place = value` asks the value and then the place; `place op=
+value` asks the place once, then the value, and writes where the place was
+(`OP_ADD`). A method asks its receiver before its arguments, so `rows[N].push(f())`
+is for the row that `N` said before `f`. When an argument writes, an index that is an
+element of a list is not told, since the program reads it late (#4083,
+`settled_index`). That was measured to be so for the receiver of a method that may
+change it and for a `var` argument; a `readonly` method, a handle, a list, a view and
+what is given by value are read in time.
+
+*Arrays of a fixed length* are gone over as they were, also by the list stages, and
+a view of one shows what is written meanwhile. In the run of `main` node by node, an
+element that a loop over the array has read keeps its number for the rounds
+after (`SlotName.was`, `redone_of`). Two loops over one array inside each other are not
+followed when it changes.
+
+*Enums and `match`.* A variant without a payload is its number (`iron_turn_variant`).
+`match` asks its subject once and runs the first arm that fits. A list or a map of
+enums and a variant with a payload are not known.
+
+*Drop and copy blocks* (`own_blocks`). A name whose type has one is noted in its scope
+(`names_ending`). Where the scope ends, also by `break`, `continue` and
+`return`, the blocks run in the reverse order of the names (`OP_SCOPE`, `OP_ENDS`),
+after what is returned was calculated. A value that is returned by its name is not
+ended (`OP_TAKEN`). `val b = a` runs the `copy` block on the new value. A
+value with a block anywhere else stops the reading: one that no name has, that
+is replaced, captured, put into a map, or lies in another object.
+
+*Function values.* `d.f(k)`, `f(k)` of a parameter and `val g = f` run the function
+that the field or the name has (`OP_CALL_VALUE`, `called`), when it is a function
+with a name that writes nothing. A function that is written in place or that
+writes is not followed there.
+
+Not read, so that the turns after such a loop are accepted: what is named above
+as not followed; an interface value in a field; a function that returns one of
+two globals by a number; a field that is given another function; `find`;
+`xs[N] += f()` where `f` changes `N` (#4035). The matrices have them in `GAPS` and
+`NOT_TOLD`, and what may never be told in `UNTOLD`.
 
 What is given by value is read as it was at the call, also when the function
 changes the original (`G.t += 1` in `of(a: Acc)`, called with `G`; a `readonly`
@@ -4111,7 +4148,8 @@ of one, a slice, `fill` and `copy_from`, and `map`, `filter`, `reduce` and
 streams: numbers in variables, globals that `main` changes, objects and lists,
 what a number picks, in locals of the turns and in globals of `main`, and what a
 loop makes. `turn_carry_fuzz.py` does so for what #4030 added and for the narrow
-whole number types. `long_loop_matrix.py` has each shape with the number it comes to.
+whole number types. `long_loop_matrix.py` and `long_loop_order_matrix.py` have each
+shape with the number it comes to.
 
 *An element whose index is not known* (`is_vague`: its slot is named by the value,
 `[#..?]`). It may be any element, so writing it makes the others unknown, and

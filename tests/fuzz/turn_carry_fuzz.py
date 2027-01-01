@@ -11,7 +11,9 @@ believed. The one whose turns meet when it is the number (`race`) is counted
 when it is refused; not each is, since not each loop is followed.
 
 A part of the programs calculates in the narrow whole number types, with shifts,
-divisions and conversions of numbers of either sign.
+divisions and conversions of numbers of either sign. Another
+has values with drop and copy blocks, enums, functions in fields, loops over a
+map, and places that are led to by a call which writes.
 
 Usage: turn_carry_fuzz.py IRONC WORKDIR [--seed N] [--count N] [--jobs N]
 """
@@ -247,12 +249,119 @@ def fixed(rnd):
     return decls, "    val z = go(%s, %s)\n" % (lent, name["FA"]), end
 
 
+ENDING = """
+enum Col { Red, Green, Blue }
+var ENDS = 1
+var CV = Col.Red
+object En { var n: Int
+    init(k: Int) { self.n = k }
+    init twice(k: Int) { self.n = k * 2 }
+    func add(k: Int) -> Int { self.n = (self.n * 3 + k) % 91
+        return self.n }
+    drop { ENDS = (ENDS * 3 + self.n) % 1009 } }
+object Cy { var n: Int
+    init(k: Int) { self.n = k }
+    copy { ENDS = (ENDS * 5 + self.n) % 1009 } }
+object Bo { var n: Int
+    init(k: Int) { self.n = k }
+    copy { ENDS = (ENDS * 5 + self.n) % 1009 }
+    drop { ENDS = (ENDS * 7 + self.n) % 1009 } }
+nocopy object No { var n: Int
+    init(k: Int) { self.n = k }
+    drop { ENDS = (ENDS + self.n * 2) % 1009 } }
+object Fu { val f: func(Int) -> Int
+    var c: Col
+    var n: Int
+    init(f: func(Int) -> Int, n: Int) { self.f = f
+        self.c = Col.Green
+        self.n = n }
+    func go(k: Int) { self.n = self.f(self.n + k) % 97
+        match self.c {
+            Col.Red -> { self.c = Col.Blue }
+            Col.Green -> { self.n += 1 }
+            else -> { self.c = pick(k) } } } }
+object Fi { var a: [Int; 3]
+    init() { self.a = [1, 2, 3] } }
+func pick(k: Int) -> Col { if k % 3 == 0 { return Col.Red }
+    if k % 5 < 2 { return Col.Green }
+    return Col.Blue }
+func num(c: Col) -> Int { match c {
+        Col.Red -> { return 1 }
+        Col.Green -> { return 20 }
+        Col.Blue -> { return 300 } } }
+func dbl(k: Int) -> Int { return k * 2 + 1 }
+func ask(k: Int) -> Int { return k + ENDS % 7 + F3[0] }
+func app(f: func(Int) -> Int, k: Int) -> Int { return f(k) + f(k + 1) }
+func see(d: En, k: Int) -> Int { return d.n + k }
+func seen(d: En, k: Int) -> Int { ENDS = (ENDS + k) % 1009
+    return d.n + ENDS }
+func tick() -> Int { F3[0] = (F3[0] + 1) % 3
+    return F3[0] }
+func made(k: Int) -> En { val x = En(k % 11)
+    return En(x.n + 1) }
+func early(k: Int) -> Int { val a = En(k % 7)
+    if k % 3 == 0 { return ENDS + a.n }
+    val b = Bo(k % 5)
+    for j in range(3) { val c = En(j)
+        if j == k % 4 { return ENDS * 2 + b.n } }
+    return ENDS % 50 }
+func total(var n: Int, m: Map[Int, Int], k: Int) { for (a, b) in m { n += a * b + k } }
+var F3: [Int; 3] = [0, 1, 2]
+var FU = Fu(dbl, 1)
+val FH = shared Fu(ask, 2)
+val FI = shared Fi()
+var MM: Map[Int, Int] = Map()
+var L3 = [3, 4, 5]
+var RO = [[1], [2, 3]]
+"""
+
+
+def ending(rnd):
+    """Values with drop and copy blocks, enums and `match`, functions in fields,
+    loops over a map, and places that are led to by a call which writes."""
+    count = [0]
+
+    def number(depth=0):
+        if depth > 1 or rnd.random() < 0.4:
+            return rnd.choice(["k", "ENDS", "t", "FU.n", "FH.n", "F3[k % 3]", "L3[k % 3]", "FI.a[k % 3]", "num(CV)", "MM.len()", str(rnd.randrange(1, 9))])
+        a, b = number(depth + 1), number(depth + 1)
+        return rnd.choice(["(%s + %s)" % (a, b), "(%s * 3 + %s) % 211" .replace("% 211", "%% 211") % (a, b), "num(pick(%s))" % a, "app(dbl, %s % 90)".replace("% 90", "%% 90") % a, "app(ask, k % 9)",
+                           "FU.f(%s %% 50)" % a, "FH.f(k % 50)", "tick()", "early(k % 40)", "FU.n * tick()", "tick() * F3[0]"])
+
+    def block(depth, names):
+        lines = []
+        for _ in range(rnd.randrange(1, 4)):
+            count[0] += 1
+            v, a = "v%d" % count[0], number()
+            kinds = [["t = (t * 3 + %s) %% 1000" % a]] * 2 + [
+                ["val %s = En(%s %% 13)" % (v, a)], ["var %s = En.twice(%s %% 13)" % (v, a), "t += %s.add(k)" % v], ["val %s = Bo(%s %% 13)" % (v, a), "val %sb = %s" % (v, v), "t += %sb.n" % v],
+                ["val %s = Cy(%s %% 13)" % (v, a), "var %sb = %s" % (v, v), "%sb.n += 1" % v, "t += %sb.n * %s.n" % (v, v)], ["val %s = No(%s %% 13)" % (v, a), "t += %s.n" % v],
+                ["val %s = En(%s %% 13)" % (v, a), "t += see(%s, ENDS)" % v], ["val %s = En(%s %% 13)" % (v, a), "t += seen(%s, k %% 5) + %s.n" % (v, v)],
+                ["val %s = made(k)" % v, "t += %s.n" % v], ["CV = pick(%s)" % a], ["FU.go(k)"], ["FH.go(%s %% 30)" % a], ["FU.c = pick(k)"],
+                ["F3[tick()] = %s %% 3" % a], ["L3[tick()] = %s %% 60" % a], ["L3[F3[1] % 3] = (L3[0] + k) % 60"], ["L3[tick()] += F3[0]"], ["RO[k & 1].push(tick())", "if RO[1].len() > 30 { RO[1].clear() }", "if RO[0].len() > 30 { RO[0].clear() }"],
+                ["for x in F3 { F3[k % 3] = (x + k) % 3", "    t = (t * 3 + x) % 1000 }"], ["for x in FI.a { FI.a[1] = (x + k) % 40", "    t = (t * 3 + x) % 1000 }"],
+                ["MM.put(k %% 5, %s %% 30)" % a], ["for (a, b) in MM { t = (t + a * b) % 1000 }"], ["var %s = 0" % v, "for b in MM.values() { if b > %s { %s = b } }" % (v, v), "t += %s" % v],
+                ["for b in MM.keys() { L3[1] ^= b + 1 }"], ["total(t, MM, k % 3)"], ["for (a, b) in MM { FU.n += b }", "FU.n = FU.n % 97"], ["for (a, b) in MM { t = t * 2 + b }", "t = t % 1000"], ["for (a, b) in MM { L3[2] = b }"],
+                ["t += [1, k % 7].map(func(x: Int) -> Int { val e = En(x)", "    return e.n + ENDS % 9 }).sum()"]]
+            if depth < 2:
+                kinds += [["if %s %% %d == 0 {" % (a, rnd.randrange(2, 4))] + ["    " + x for x in block(depth + 1, names)] + ["}"]] * 3
+                kinds += [["for j%s in range(%d) {" % (v, rnd.randrange(1, 4))] + ["    " + x for x in block(depth + 1, names)] + (["    if j%s == k %% 3 { %s }" % (v, rnd.choice(["break", "continue"]))] if rnd.random() < 0.5 else []) + ["    val %s = En(j%s)" % (v, v)] + ["}"]] * 2
+                kinds += [["match %s {" % what] + ["    %s -> {" % arm] + ["        " + x for x in block(depth + 1, names)] + ["    }", "    else -> { t += 1 } }"] for what, arm in (("CV", "Col.Red"), ("pick(k)", "Col.Green"), ("k % 4", "2"), ("%s % 3 - 1" .replace("% 3", "%% 3") % a, "-1"))]
+            lines += rnd.choice(kinds)
+        return lines
+    body = "".join("        %s\n" % l for l in block(0, []))
+    end = "((ENDS + t * 3 + FU.n * 5 + FH.n * 7 + num(CV) + num(FU.c) * 11 + num(FH.c) * 13 + F3[0] + F3[1] * 17 + F3[2] * 19 + L3.sum() * 23 + L3[1] * 29 + FI.a[1] + MM.values().sum() + RO[0].len() * 31 + RO[1].sum()) % 100003)"
+    return ENDING, "    var t = 0\n    for k in range(%d) {\n%s        t = t %% 1000\n    }\n" % (rnd.choice([3, 1500, 3001]), body), end
+
+
 def program(seed):
     rnd = random.Random("carry%d" % seed)
     if seed % 8 == 5:
         return fixed(rnd)
     if seed % 4 == 0:
         return narrow(rnd)
+    if seed % 8 in (3, 6):
+        return ending(rnd)
     rounds = rnd.choice([1500, 2003, 3001]) if rnd.random() < 0.9 else rnd.randrange(1, 40)
     return DECLS, "    var t = 0\n    for k in range(%d) {\n%s    }\n" % (rounds, Body(rnd).text()), END
 
