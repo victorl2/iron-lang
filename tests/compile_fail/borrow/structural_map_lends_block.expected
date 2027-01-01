@@ -1,0 +1,1 @@
+error[E0377]: this value may be copied, replaced or ended here, which runs the `drop` block of `Entry`: it changes the map that lends list `g[..]`, while a `for` loop over it is running

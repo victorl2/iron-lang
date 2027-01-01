@@ -1,0 +1,85 @@
+-- A MysqlPool gives each statement a connection of its own, under its own
+-- lock: any number of tasks may use one (#4177). A connection, a statement
+-- and a result may not be shared that way (native_state_matrix.py). The
+-- server is a stand-in that answers every statement with an empty OK.
+import mysql
+import net
+
+object Store {
+    val db: shared MysqlPool
+}
+
+val WAIT = 20000
+
+func bytes(values: [Int]) -> String {
+    var s = ""
+    for v in values { s = s + String.from_byte(v) }
+    return s
+}
+
+func packet(seq: Int, payload: String) -> String {
+    val n = payload.byte_len()
+    return bytes([n % 256, (n / 256) % 256, n / 65536, seq]) + payload
+}
+
+func greeting() -> String {
+    val low = 1 + 4 + 8 + 512 + 8192 + 32768
+    val high = 1 + 2 + 4 + 8 + 32 + 256
+    var p = String.from_byte(10) + "8.4.0-stand-in" + String.from_byte(0)
+    p = p + bytes([42, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0])
+    p = p + bytes([low % 256, low / 256, 255, 2, 0, high % 256, high / 256, 21])
+    p = p + bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    p = p + bytes([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0])
+    return packet(0, p + "mysql_native_password" + String.from_byte(0))
+}
+
+func ok_packet(seq: Int) -> String {
+    return packet(seq, bytes([0, 0, 0, 2, 0, 0, 0]))
+}
+
+-- One connection of the stand-in, until the client leaves.
+func answer(l: TcpListener) -> Int {
+    val s = TcpListener.accept(l, WAIT).expect("accept")
+    TcpSocket.write(s, greeting(), WAIT).expect("greeting")
+    val _ = TcpSocket.read(s, 65536, WAIT)
+    TcpSocket.write(s, ok_packet(2), WAIT).expect("login")
+    var statements = 0
+    while true {
+        match TcpSocket.read(s, 65536, WAIT) {
+            Result.Ok(sent) -> {
+                if sent == null { break }
+                if sent.byte_len() < 6 { break }
+                statements += 1
+                TcpSocket.write(s, ok_packet(1), WAIT).expect("reply")
+            }
+            Result.Err(_) -> { break }
+        }
+    }
+    TcpSocket.close(s)
+    return statements
+}
+
+func work(store: shared Store) -> Int {
+    var done = 0
+    for i in range(100) {
+        store.db.run("UPDATE t SET a = {i}").expect("run")
+        done += 1
+        done += 0 * (store.db.size() + store.db.idle() + store.db.in_use())
+    }
+    return done
+}
+
+func main() {
+    val listener = Net.tcp_listen("127.0.0.1", 0).expect("listen")
+    val port = TcpListener.port(listener).expect("port")
+    val one = spawn("server") { return answer(listener) }
+    val two = spawn("server") { return answer(listener) }
+    val url = "mysql://app@127.0.0.1:{port}/shop?tls=disabled"
+    val store = shared Store(Mysql.open_pool_url(url, MysqlPoolOptions(2, 2)).expect("pool"))
+    val other = spawn("other") { return work(store) }
+    val mine = work(store)
+    println("{mine + await other}")
+    store.db.close()
+    println("{await one + await two}")
+    TcpListener.close(listener)
+}

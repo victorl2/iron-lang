@@ -1005,7 +1005,7 @@ object BoundingBox {
 }
 
 -- CPU-side audio wave data. `_data` is raylib's `void *data`. (TYPE-26)
-nocopy object Wave {
+threadsafe nocopy object Wave {
     val frameCount: UInt32
     val sampleRate: UInt32
     val sampleSize: UInt32
@@ -1017,7 +1017,7 @@ nocopy object Wave {
 -- Audio stream — both `_buffer` and `_processor` are raylib-internal
 -- opaque pointers (Kind 2 — NO Iron accessors). sampleRate/sampleSize/
 -- channels are plain UInt32. (TYPE-27)
-nocopy object AudioStream {
+threadsafe nocopy object AudioStream {
     val _buffer: Int
     val _processor: Int
     val sampleRate: UInt32
@@ -1027,14 +1027,14 @@ nocopy object AudioStream {
 }
 
 -- Sound effect — embeds AudioStream by value. (TYPE-28)
-nocopy object Sound {
+threadsafe nocopy object Sound {
     val stream: AudioStream
     val frameCount: UInt32
 }
 
 -- Music stream — embeds AudioStream plus metadata plus an opaque
 -- `_ctxData` pointer (Kind 2 — NO Iron accessors). (TYPE-29)
-nocopy object Music {
+threadsafe nocopy object Music {
     val stream: AudioStream
     val frameCount: UInt32
     val looping: Bool

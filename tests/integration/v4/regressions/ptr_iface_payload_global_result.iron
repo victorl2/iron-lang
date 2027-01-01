@@ -1,9 +1,8 @@
 // @expect-panic: stale pointer dereference
-// #2278 (left over from #2124): the pointer is the result of a function
-// that returns into the value a global holds, and another function assigns
-// the global. No summary says the result points into the value of `g`.
-// The borrow checker accepts the program; the run-time check of #2105
-// stops it.
+// #2278: the pointer is the result of a function that returns into the
+// value a global holds (`into(global g>result)`), and another function
+// assigns the global. E0376 with the borrow checker; without it the
+// run-time check of #2105 stops the program.
 interface Shape {
     func cell() -> *Cell
 }

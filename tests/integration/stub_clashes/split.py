@@ -61,7 +61,6 @@ KNOWN = {
     # Rejected against the stub alone: the rule on operands takes the receiver
     # of a method without a body as lent.
     'operand_deep_plain_type': 'on', 'structural_clash_near_misses': 'on',
-    'view_beside_near_misses': 'on',
     # The same for a method that runs a callback from a field (#3078).
     # These fixtures can be split now that the hook can be public (#1835).
     'for_loop_guard_near_misses': 'on', 'for_round_drop_parts': 'on',
