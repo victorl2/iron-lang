@@ -7290,15 +7290,20 @@ static bool loop_refused(const Ctx *c, const Iron_Node *loop) {
  * other one reads, found by following the
  * first turns with the values they have (#3818, borrow_turn_run.c), and the
  * locks they hold (#3829): none orders what is found, so this is said of a
- * loop that is left to the checked modes as well. */
-static void turn_clashes(Ctx *c, Iron_Node *loop) {
+ * loop that is left to the checked modes as well. Was a turn followed to its
+ * end? */
+static bool turn_clashes(Ctx *c, Iron_Node *loop, const Iron_Node ***quiet) {
     Iron_TurnClash *found = NULL;
-    iron_borrow_turn_run(c->summaries, c->program, (const Iron_ForStmt *)loop, c->arena, &found);
-    char who[160], name[200], act[240], msg[900];
+    const bool ended = iron_borrow_turn_run(c->summaries, c->program, (const Iron_ForStmt *)loop, c->arena, &found, quiet);
+    char who[160], name[200], act[240], what[240], msg[900];
     task_name(loop, who, sizeof(who));
     for (ptrdiff_t i = 0; i < arrlen(found); i++) {
         const Iron_TurnClash *x = &found[i];
         const Iron_Node *key = global_key(x->global, x->name);
+        /* (else what a value from outside the loop has a handle to, #4129) */
+        bool global = (x->global->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)x->global)->is_global) ||
+                      (x->global->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)x->global)->is_global);
+        snprintf(what, sizeof(what), global ? "the global `%s`" : "an object that `%s` shares with every turn", x->name);
         if (hmgeti(c->turn_reported, key) >= 0) continue;
         hmput(c->turn_reported, key, 1);
         hmput(c->reported, key, 1);
@@ -7308,34 +7313,34 @@ static void turn_clashes(Ctx *c, Iron_Node *loop) {
         else snprintf(act, sizeof(act), "calls `%s`", callee_label(x->callee, name, sizeof(name)));
         bool reads = x->first_reads || x->second_reads;
         const char *does = x->second_reads ? "reads" : "writes", *before = x->first_reads ? "reads" : "writes";
-        if (reads) snprintf(msg, sizeof(msg), "%s %s, which %s the global `%s` without a lock: turn %lld %s `%s` and turn %lld%s %s it",
-                            who, act, does, x->name, x->first, before, x->place, x->second,
+        if (reads) snprintf(msg, sizeof(msg), "%s %s, which %s %s without a lock: turn %lld %s `%s` and turn %lld%s %s it",
+                            who, act, does, what, x->first, before, x->place, x->second,
                             x->counted ? "" : " (when there are as many)", does);
-        else snprintf(msg, sizeof(msg), "%s %s, which writes the global `%s` without a lock: turns %lld and %lld%s both write `%s`",
-                 who, act, x->name, x->first, x->second, x->counted ? "" : " (when there are as many)", x->place);
+        else snprintf(msg, sizeof(msg), "%s %s, which writes %s without a lock: turns %lld and %lld%s both write `%s`",
+                 who, act, what, x->first, x->second, x->counted ? "" : " (when there are as many)", x->place);
         if (reads && (x->first_lock || x->second_lock)) {
             char first[120] = "no lock that others take", second[120] = "no lock that others take";
             if (x->first_lock) snprintf(first, sizeof(first), "`%s`", x->first_lock);
             if (x->second_lock) snprintf(second, sizeof(second), "`%s`", x->second_lock);
             snprintf(msg, sizeof(msg),
-                     "%s %s, which %s the global `%s`, and no one lock is held at every use: turn %lld %s `%s` while it holds "
+                     "%s %s, which %s %s, and no one lock is held at every use: turn %lld %s `%s` while it holds "
                      "%s and turn %lld%s %s it while it holds %s",
-                     who, act, does, x->name, x->first, before, x->place, first, x->second,
+                     who, act, does, what, x->first, before, x->place, first, x->second,
                      x->counted ? "" : " (when there are as many)", does, second);
         } else if (x->first_lock || x->second_lock) {
             char first[120] = "no lock that others take", second[120] = "no lock that others take";
             if (x->first_lock) snprintf(first, sizeof(first), "`%s`", x->first_lock);
             if (x->second_lock) snprintf(second, sizeof(second), "`%s`", x->second_lock);
             snprintf(msg, sizeof(msg),
-                     "%s %s, which writes the global `%s`, and no one lock is held at every write: turns %lld and %lld%s "
+                     "%s %s, which writes %s, and no one lock is held at every write: turns %lld and %lld%s "
                      "both write `%s`, the first while it holds %s and the second while it holds %s",
-                     who, act, x->name, x->first, x->second, x->counted ? "" : " (when there are as many)", x->place,
+                     who, act, what, x->first, x->second, x->counted ? "" : " (when there are as many)", x->place,
                      first, second);
         }
         Iron_Span none;
         memset(&none, 0, sizeof(none));
-        iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, x->call->span,
-                                     iron_arena_strdup(c->arena, msg, strlen(msg)), "called here", none, NULL,
+        iron_borrow_violation_always(c->fn, c->arena, c->diags, global ? IRON_ERR_BORROW_GLOBAL_RACE : IRON_ERR_BORROW_NOT_SENDABLE,
+                                     x->call->span, iron_arena_strdup(c->arena, msg, strlen(msg)), "called here", none, NULL,
                                      reads ? "take one lock at every use of it, or send the turns objects of their own"
                                      : x->first_lock || x->second_lock ? "take one lock at every write of it, or keep it in a `Mutex` or an atomic"
                                      : strcmp(x->place, x->name) == 0 ? "keep it in a `Mutex` or an atomic, or send the value on a `Channel`"
@@ -7344,6 +7349,135 @@ static void turn_clashes(Ctx *c, Iron_Node *loop) {
                                                   "or keep it in a `Mutex` or an atomic");
     }
     arrfree(found);
+    return ended;
+}
+
+/* The `copy` block of a value from outside the loop that writes behind a handle
+ * in it, or the `drop` block of the copy (#4129): every turn has a copy of that
+ * handle, so they write one object. Following the turns by value says so where it
+ * knows what the value holds (turn_clashes). This is for a value it does not
+ * know, as a list that is a parameter: whether it has the part with the block is
+ * up to the value, but it is one answer for every turn. Said only of a copy that
+ * each turn comes to, where no lock can order them, and of a block that takes
+ * none and puts no other handle in place of the one it was given. Where the copy
+ * ends is not looked up, so a `drop` block counts in a loop that takes no lock at
+ * all, and for a `val`, whose handles stay the ones it was given. */
+typedef struct {
+    Ctx *c;
+    const TurnWrites *turn;
+    const Iron_LockPlaces *places;
+    const Iron_Node *at, *block;
+    const Iron_CaptureEntry *cap;
+    const Iron_Node **quiet;  /* copies that run no block that does something (iron_borrow_turn_run) */
+    const Iron_Node *named;   /* what the last `val` is declared with */
+} OuterCopy;
+
+static bool same_in_every_turn(const Iron_Node *key) {
+    return key && (key->kind == IRON_NODE_INT_LIT || key->kind == IRON_NODE_STRING_LIT || key->kind == IRON_NODE_BOOL_LIT);
+}
+
+/* The name from outside the loop that `e` is a part of, the same part in every
+ * turn. */
+static const Iron_CaptureEntry *outer_place(const TurnWrites *t, const Iron_Node *e) {
+    for (int depth = 0; e && depth < 64; depth++) {
+        if (e->kind == IRON_NODE_FIELD_ACCESS) {
+            e = ((const Iron_FieldAccess *)e)->object;
+        } else if (e->kind == IRON_NODE_INDEX) {
+            if (!same_in_every_turn(((const Iron_IndexExpr *)e)->index)) return NULL;
+            e = ((const Iron_IndexExpr *)e)->object;
+        } else if (e->kind == IRON_NODE_IDENT) {
+            const Iron_CaptureEntry *cap = turn_capture(t, e);
+            if (cap) return cap;
+            /* An entry of a map, which the loop over it copies. */
+            const Iron_Node *d = iron_flow_ident_binding(e).decl;
+            const Iron_ForStmt *f = d && d->kind == IRON_NODE_FOR && d != (const Iron_Node *)t->loop ? (const Iron_ForStmt *)d : NULL;
+            if (!f || f->is_parallel) return NULL;
+            e = f->iterable;
+        } else {
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
+/* What `n` copies, when it is a part of a value. */
+static const Iron_Node *copied_place(const Iron_Node *n) {
+    if (n->kind == IRON_NODE_SLICE) {
+        const Iron_SliceExpr *s = (const Iron_SliceExpr *)n;
+        return (!s->start || same_in_every_turn(s->start)) && (!s->end || same_in_every_turn(s->end)) ? s->object : NULL;
+    }
+    if (n->kind != IRON_NODE_METHOD_CALL) return n;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    if (mc->method && (strcmp(mc->method, "copy") == 0 || strcmp(mc->method, "values") == 0)) return mc->object;
+    /* `get`: of a key or a number that is the same in every turn. */
+    return mc->arg_count == 1 && same_in_every_turn(mc->args[0]) ? mc->object : NULL;
+}
+
+/* `values()` of a map, which copies each of them. */
+static bool copies_values(const Iron_Node *n) {
+    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    const Iron_Type *t = mc && mc->object && mc->arg_count == 0 && mc->method && strcmp(mc->method, "values") == 0
+                             ? iron_receiver_type(((const Iron_ExprNode *)mc->object)->resolved_type) : NULL;
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.elem2 && iron_builtin_receiver_use(t, "values") != IRON_RECEIVER_UNKNOWN;
+}
+
+static bool outer_copy_visit(Iron_Visitor *v, Iron_Node *n) {
+    OuterCopy *o = v->ctx;
+    Ctx *c = o->c;
+    if (o->at || n->kind == IRON_NODE_LAMBDA || is_task(n)) return false;   /* (which run at a time of their own) */
+    iron_borrow_blocks_note(c->summaries, n, &c->block_reads);
+    if (n->kind == IRON_NODE_VAL_DECL) o->named = ((const Iron_ValDecl *)n)->init;
+    const Iron_Node **blocks = NULL;
+    iron_borrow_shown_blocks_at(n, c->block_reads, &blocks);
+    for (ptrdiff_t i = 0; !o->at && i < arrlen(blocks); i++) {
+        if (blocks[i] == c->fn->decl || blocks[i]->kind != IRON_NODE_METHOD_DECL || !(iron_borrow_copied_at(n, c->block_reads) || copies_values(n))) continue;
+        if (((const Iron_MethodDecl *)blocks[i])->is_drop && (n != o->named || iron_lock_places_any(o->places))) continue;
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, blocks[i]);
+        const Iron_BorrowParamSummary *self = s && s->has_self ? iron_borrow_summary_param(s, 0) : NULL;
+        if (!self || !self->shared_writes || self->moves || s->locks || s->by_hand || s->touches_guarded) continue;
+        if (!s->steady && !iron_borrow_only_passes(c->summaries, blocks[i])) continue;
+        bool quiet = false;
+        for (ptrdiff_t k = 0; k < arrlen(o->quiet) && !((const Iron_MethodDecl *)blocks[i])->is_drop; k++)
+            quiet |= o->quiet[k] == n || (n->kind == IRON_NODE_IDENT && o->quiet[k] == iron_flow_ident_binding(n).decl);   /* (what a loop over a map copied) */
+        const Iron_CaptureEntry *cap = quiet ? NULL : outer_place(o->turn, copied_place(n));
+        if (!cap || !(iron_lock_places_open(o->places, n, IRON_OPEN_ALL) & IRON_OPEN_ALWAYS)) continue;
+        o->at = n;
+        o->block = blocks[i];
+        o->cap = cap;
+    }
+    arrfree(blocks);
+    return !o->at;
+}
+
+static void turn_outer_copies(Ctx *c, Iron_Node *loop, const Iron_Node **quiet) {
+    const Iron_ForStmt *f = (const Iron_ForStmt *)loop;
+    if (!c->blocks || !f->body || !f->pfor_capture_count) return;
+    bool some = false;
+    for (int i = 0; i < f->pfor_capture_count; i++) some |= arrlen(iron_borrow_operand_blocks_of(f->pfor_captures[i].type)) > 0;
+    if (!some) return;
+    bool whole = iron_borrow_whole_program(c->program);
+    if (whole && !c->methods)
+        c->methods = iron_method_index_new(c->program->decls, c->program->decl_count);
+    Iron_LockPlaces *places = iron_lock_places(c->summaries, whole ? c->methods : NULL, c->fn->decl, f->body, true);
+    if (!places) return;
+    TurnWrites tw = { .c = c, .loop = f };
+    OuterCopy o = { .c = c, .turn = &tw, .places = places, .quiet = quiet };
+    Iron_Visitor v = { &o, outer_copy_visit, NULL };
+    iron_ast_walk(f->body, &v);
+    iron_lock_places_free(places);
+    if (!o.at || !turn_report(c, o.at)) return;
+    const char *type = ((const Iron_MethodDecl *)o.block)->type_name, *name = o.cap->name ? o.cap->name : "?";
+    char who[160], msg[640];
+    task_name(loop, who, sizeof(who));
+    snprintf(msg, sizeof(msg),
+             "%s runs the `%s` block of `%s`, which writes an object that `%s` shares with every turn without a lock",
+             who, ((const Iron_MethodDecl *)o.block)->is_drop ? "drop" : "copy", type ? type : "?", name);
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, o.at->span, msg, "copied here, by any turn",
+                                 o.cap->sym->decl_node ? o.cap->sym->span : none,
+                                 o.cap->sym->decl_node ? "declared here, outside the loop" : NULL,
+                                 "give each turn an object of its own, or keep it in a `Mutex` or an atomic");
 }
 
 static void turn_globals(Ctx *c, Iron_Node *loop) {
@@ -7518,7 +7652,10 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
                  * run, whatever was found above: a global is not a
                  * capture. */
                 if (compared) turn_globals(c, node);
-                if (compared && !told) turn_clashes(c, node);
+                const Iron_Node **quiet = NULL;
+                bool ended = compared && !told && turn_clashes(c, node, &quiet);
+                if (compared && !ended && iron_borrow_violations_always(c->fn) == always) turn_outer_copies(c, node, quiet);
+                arrfree(quiet);
                 if (compared && !in_task) own_element_globals(c, node);
             }
             break;
