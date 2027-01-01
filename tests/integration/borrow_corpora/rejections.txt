@@ -55,6 +55,7 @@ tests/integration/ending_place/programs/stops_lent_field.iron | E0377 | correct-
 tests/integration/ending_place/programs/stops_part_of_lent_object.iron | E0377 | correct-rejection
 tests/integration/ending_place/programs/nested_after_end.iron | E0377 | over-rejection
 tests/integration/ending_place/programs/variant_after_end.iron | E0377 | over-rejection
+tests/integration/fixed_array_captured/interface_array_beside_function.iron | E0377 | correct-rejection
 tests/integration/fixed_array_index_after_call/bounded_field_object_replaced.iron | E0377 | correct-rejection
 tests/integration/fixed_array_index_after_call/bounded_read.iron | E0377 | correct-rejection
 tests/integration/fixed_array_index_after_call/element_assignment.iron | E0377 | correct-rejection
