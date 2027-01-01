@@ -303,6 +303,12 @@ func first_after(xs: [[String]], f: func() -> Int) -> Int {
 -- The same through a handle, and through another function of the library.
 pub func visit(c: shared Cell, f: func() -> Int) -> Int { return first_after(c.grid, f) }
 pub func visit_far(c: shared Cell, f: func() -> Int) -> Int { return visit(c, f) + 1 }
+pub func visit_kept(c: shared Cell, f: func() -> Int) -> Int {
+    var g = f
+    val kept = [hand_back(g)]
+    return first_after(c.grid, kept[0])
+}
+pub func hand_back(f: func() -> Int) -> func() -> Int { return f }
 pub func count_hidden() -> Int { return hidden_names.len() }
 pub func swap_read(k: String, c: shared Cell) -> String {
     c.s = "another string that is long enough for the heap"
@@ -406,6 +412,7 @@ changes_of() {   # $1: the declaration line, $2: what its line of changes holds 
     grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qE -- "^ *//iron:changes .*$2" ||
         { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
 }
+changes_of 'pub func visit_kept(c: shared Cell, f: func() -> Int) -> Int {' 'runs\(1\).* lends\(1\)param\(0\)\{shared Cell\}\.grid'
 changes_of 'pub func over(v: View[Row], f: func() -> Int) -> Int {' 'lends\(1\)param\(0\)\{View\[Row\]\}\[\]'
 changes_of 'pub func over_two(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=param\(1\)\{ViewMut\[Row\]\}\[\] held\(o\)param\(0\)\{View\[Row\]\}\[\]'
 changes_of 'pub func over_two_far(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=param\(1\)\{ViewMut\[Row\]\}\[\] held\(o\)param\(0\)\{View\[Row\]\}\[\]'
@@ -686,6 +693,15 @@ IRON
 both lent_far E0377 pinned <<'IRON'
     val c = make_cell(name(1))
     val got = visit_far(c, func() -> Int {
+        c.grid = [[name(2)]]
+        return 1
+    })
+    println("{got}")
+IRON
+# The library put the function in a `var` and a list first (#2148).
+both lent_kept E0377 pinned <<'IRON'
+    val c = make_cell(name(1))
+    val got = visit_kept(c, func() -> Int {
         c.grid = [[name(2)]]
         return 1
     })
