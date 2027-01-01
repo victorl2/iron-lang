@@ -4715,6 +4715,23 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
     }
 }
 
+/* `b.p.xs.len()`, `b.p.m.has(1)`: a built-in method that changes nothing and gives a number,
+ * a flag or a string, or a new list of these (#4251). One that is given a function may change what that reaches, and what
+ * another one gives may be a place in the list. */
+static bool is_word(const Iron_Type *t) {
+    return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_STRING);
+}
+static bool only_looks(const Iron_Node *call) {
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    const Iron_Type *gives = mc->resolved_type;
+    const bool copy = gives && mc->method && strcmp(mc->method, "copy") == 0 && gives->kind == IRON_TYPE_ARRAY && is_word(gives->array.elem);
+    if (!t || !mc->method || is_handle(t) || !(is_word(gives) || copy) || iron_builtin_receiver_use(t, mc->method) != IRON_RECEIVER_READ) return false;
+    for (int i = 0; i < mc->arg_count; i++)
+        if (!mc->args[i] || !is_word(((const Iron_ExprNode *)mc->args[i])->resolved_type)) return false;
+    return true;
+}
+
 static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
     HolderScan *hs = v->ctx;
     if (n->kind == IRON_NODE_FIELD_ACCESS) {
@@ -4732,7 +4749,7 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
                     continue;
                 }
                 if ((p->kind == IRON_NODE_ASSIGN && ((const Iron_AssignStmt *)p)->target == child) ||
-                    (p->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)p)->object == child))
+                    (p->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)p)->object == child && !only_looks(p)))
                     write = true;
                 break;
             }
