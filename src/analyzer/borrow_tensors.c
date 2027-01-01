@@ -3461,7 +3461,11 @@ static void drop_made_by_runs(Iron_Tensors *t, From **from) {
 /* What was sent, as the receiver has it: itself, with its graph, or what it
  * gives when it is run. */
 static const From *sent_as(Iron_Tensors *t, ptrdiff_t i, const Way *way) {
-    if (!way->gives) return sent_from(t, i, way->adds);
+    /* (a tensor that comes out of a channel of functions, by way of another
+     * channel, is what one of them gave: not what it holds) */
+    const Iron_Type *type = t->sends[i].how == GIVEN_ITSELF ? type_of(t->sends[i].value) : NULL;
+    const bool gave = type && type->kind == IRON_TYPE_FUNC && !way->run && !way->caught && !way->adds;
+    if (!way->gives && !gave) return sent_from(t, i, way->adds);
     if (!t->sends[i].ran) {
         t->sends[i].ran = true;
         const Send s = t->sends[i];
@@ -3631,6 +3635,10 @@ static bool sent_twice_of(Iron_Tensors *t, const From *a, const From *b, bool ea
                 for (ptrdiff_t q = 0; q < arrlen(ys); q++) {
                     if (!same_from(&xs[p], &ys[q]) || xs[p].kind == FROM_CHANNEL) continue;
                     if (!each && xs[p].kind == FROM_UNKNOWN) continue;    /* (not to be told of) */
+                    /* One runs what was sent, and the other has a tensor: what
+                     * the function only holds it does not change. */
+                    if ((a->way.run || a->way.caught) && !changes_it(t, &x, &xs[p], a->way.run)) continue;
+                    if ((b->way.run || b->way.caught) && !changes_it(t, &y, &ys[q], b->way.run)) continue;
                     if (sent_again(t, &xs[p], loop, each)) return true;
                     if (i == k) {
                         /* (the callee sends each element of it) */
@@ -3653,8 +3661,10 @@ static bool sent_twice(Iron_Tensors *t, const From *a, const From *b) {
     memset(&pair, 0, sizeof(pair));
     pair.a = a->node;
     pair.b = b->node;
-    pair.how = (uint64_t)((a->way.run || a->way.caught) && (b->way.run || b->way.caught)) | (uint64_t)a->way.adds << 1 |
-               (uint64_t)b->way.adds << 2 | (uint64_t)a->way.gives << 3 | (uint64_t)b->way.gives << 4;
+    const Way *const ways[2] = { &a->way, &b->way };
+    for (int i = 0; i < 2; i++)
+        pair.how = pair.how << 4 | (uint64_t)ways[i]->run << 3 | (uint64_t)ways[i]->caught << 2 | (uint64_t)ways[i]->adds << 1 |
+                   (uint64_t)ways[i]->gives;
     if (t->fed == arrlen(t->sends)) {
         const ptrdiff_t at = hmgeti(t->twice, pair);
         if (at >= 0) return t->twice[at].value;
