@@ -139,6 +139,7 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import pf_watch  # noqa: E402
 from pf_lang import Bail, Expected  # noqa: E402
 
 AREAS = ('stmt', 'coll', 'obj', 'closure', 'conc', 'arena', 'num', 'generic', 'ptr', 'comptime',
@@ -481,12 +482,11 @@ def run_once(cmd, env, expected, panic, d, mode):
     try:
         # helgrind and DRD run a threaded program 20 to 100 times slower
         slow = 4 if mode in ('helgrind', 'drd') else 1
-        r = subprocess.run(cmd, capture_output=True, text=True,
-                           timeout=int(os.environ.get('PF_TIMEOUT', '120')) * slow, env=env,
-                           encoding='utf-8',
-                           errors='replace')
+        limit = int(os.environ.get('PF_TIMEOUT', '120')) * slow
+        r = pf_watch.timed_run(cmd, text=True, timeout=limit, env=env,
+                               encoding='utf-8', errors='replace')
     except subprocess.TimeoutExpired:
-        return 'timeout', '', ('timeout', '')
+        return 'timeout', ' '.join(map(str, cmd)), ('timeout', '')
     # Panic identity excludes stack traces, whose addresses vary per run.
     # Retain the panic header and source site, excluding native stack frames.
     panic_line = '\n'.join(line for line in r.stderr.splitlines()
@@ -683,7 +683,8 @@ def reduce_program(ironc, outdir, area, seed, mode='plain', rtlib=None, jobs=8):
 
 def _check_job(a):
     try:
-        return a[3], check(*a)
+        with pf_watch.active(a[2], a[3]):
+            return a[3], check(*a)
     except RuntimeError as e:
         return a[3], ('nogen', str(e))
 
@@ -729,6 +730,11 @@ def run(ironc, outdir, area, seeds, mode='plain', rtlib=None, quiet=False, jobs=
 
 
 def _borrow_job(a):
+    with pf_watch.active('borrow', a[2]):
+        return _borrow_program(a)
+
+
+def _borrow_program(a):
     import pf_borrow
     ironc, outdir, seed, rtlib = a
     name = f'borrow_{seed}'
@@ -1089,4 +1095,7 @@ def available():
 
 
 if __name__ == '__main__':
+    if os.name == 'posix' and 'PF_CTEST_TIMEOUT' in os.environ:
+        sys.exit(pf_watch.supervise([sys.executable, '-u', *sys.argv],
+                                    int(os.environ['PF_CTEST_TIMEOUT'])))
     sys.exit(main(sys.argv[1:]))

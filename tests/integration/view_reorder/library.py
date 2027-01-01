@@ -20,10 +20,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import matrix
 
-# (A library has no prelude, where a StringBuilder comes from, and a list kept
-# in columns that a library and its program both use does not link yet.)
-SOURCES = {k: v for k, v in matrix.SOURCES.items()
-           if k not in matrix.SETUP and not k.startswith('columns')}
+# (A library has no prelude, where a StringBuilder and `sort_by` come from, and a
+# list kept in columns that a library and its program both use does not link yet.)
+SOURCES = {k: (*v[:4], {c: does for c, does in v[4].items() if c != 'sort_by'})
+           for k, v in matrix.SOURCES.items()
+           if k not in matrix.SETUP and 'columns' not in k}
 
 
 def run(cmd, **kw):

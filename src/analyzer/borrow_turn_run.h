@@ -6,10 +6,11 @@
 #include "analyzer/borrow_summary.h"
 #include "util/arena.h"
 
-/* Two turns at one place of a global that they both write, or that one writes
- * and the other one reads. */
+/* Two turns at one place of a global, or of what the function has, that they
+ * both write, or that one writes and the other one reads. */
 typedef struct {
-    const Iron_Node *global;    /* its declaration, and which of its names */
+    const Iron_Node *global;    /* its declaration, and which of its names; of a name from outside the
+                                 * loop that is no global, when the place lies behind a handle in it */
     const char      *name;
     const Iron_Node *call;      /* the call in the body of the loop that does it, in the later turn */
     const Iron_Node *callee;    /* the function, or the lambda, that call runs; NULL: `call` is a statement of the body */
@@ -24,9 +25,16 @@ typedef struct {
 
 /* Follows the first turns of `loop`, one after the other and each on its
  * own, for as long as it is known what they do. Appends the writes that two
- * of them make of one place to `out` (stb_ds), one for each global. */
-void iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
-                          Iron_Arena *arena, Iron_TurnClash **out);
+ * of them make of one place to `out` (stb_ds), one for each global. False: that
+ * nothing was found says little, since no turn was followed to its end whatever
+ * it asked, or one asked more than whether a value holds anything. `quiet` (stb_ds, or NULL): the copies in
+ * the loop of a value whose blocks are known to do nothing there. */
+bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
+                          Iron_Arena *arena, Iron_TurnClash **out, const Iron_Node ***quiet);
+
+/* Does the `copy` or `drop` block the same whenever it is given the same, but
+ * for what a clock, a random number or the log gives (Iron_BorrowSummary.passes)? */
+bool iron_borrow_only_passes(const Iron_BorrowSummaries *table, const Iron_Node *block);
 
 /* The same as a number, for the key of the function that has the loops. */
 uint64_t iron_borrow_turn_run_hash(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_Node *decl);
