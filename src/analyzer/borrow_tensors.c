@@ -491,11 +491,27 @@ static void give_as(Iron_Tensors *t, const Iron_Node *d, const Iron_Node *expr, 
 }
 
 /* The same, of something that a call left there in another form. */
+static const Iron_Type *type_of_decl(const Iron_Node *d) {
+    switch ((int)d->kind) {
+        case IRON_NODE_VAL_DECL: return ((const Iron_ValDecl *)d)->declared_type;
+        case IRON_NODE_VAR_DECL: return ((const Iron_VarDecl *)d)->declared_type;
+        case IRON_NODE_PARAM:    return ((const Iron_Param *)d)->resolved_type;
+        case IRON_NODE_FOR: {
+            const Iron_Type *of = type_of(((const Iron_ForStmt *)d)->iterable);
+            return of && of->kind == IRON_TYPE_ARRAY ? of->array.elem : NULL;
+        }
+        default: return is_call(d) ? type_of(d) : NULL;
+    }
+}
+
 static void give_how(Iron_Tensors *t, const Iron_Node *d, const Iron_Node *expr, bool locked, int how) {
     if (!d || !expr) return;
     give_as(t, d, expr, NULL, true, locked);
     arrlast(t->given[hmgeti(t->given, d)].value).how = how;
-    if (how == GIVEN_GRAPH || how == GIVEN_HOOK) hmputs(t->grown, (NodeSet){ d });
+    /* (a tensor holds no function value but its hooks) */
+    const Iron_Type *type = how == GIVEN_RUN || how == GIVEN_RUN_LOCKED || how == GIVEN_CAUGHT || how == GIVEN_CAUGHT_LOCKED
+                                ? type_of_decl(d) : NULL;
+    if (how == GIVEN_GRAPH || how == GIVEN_HOOK || (type && !may_hide(type) && !hides(type))) hmputs(t->grown, (NodeSet){ d });
 }
 
 static void give(Iron_Tensors *t, const Iron_Node *d, const Iron_Node *expr, const char *name) {
@@ -1911,6 +1927,10 @@ static void graph_of_args(Origins *o, const Call *c) {
     const uint64_t out = c->makes && c->s ? slot_bit(iron_borrow_summary_self_slot(c->s)) : IRON_BORROW_HANDS_IN_RESULT;
     for (ptrdiff_t i = 0; i < arrlen(c->args); i++) {
         if (says && !c->args[i].p) continue;
+        /* `hooked(acc)`: a hook on it changes `acc` in `backward`. */
+        if (says && (c->args[i].p->run_hands & out)) changed_by_run(o, c->args[i].expr, GIVEN_RUN, o->made);
+        if (says && (c->args[i].p->run_hands_locked & out)) changed_by_run(o, c->args[i].expr, GIVEN_RUN_LOCKED, o->made);
+        o->way = way;
         const bool back = says && (c->args[i].p->hands & (c->makes ? out : IRON_BORROW_HANDS_RESULT | IRON_BORROW_HANDS_IN_RESULT |
                                                                            IRON_BORROW_HANDS_OUT_OF));
         const bool computed = !says || (c->args[i].p->graph_hands & out);
@@ -2433,6 +2453,8 @@ static From *graph_from(Iron_Tensors *t, const Iron_Node *e, const Iron_Node *us
                 const Given g = hmget(t->given, d)[k];
                 if (g.how == GIVEN_GRAPH && !gradients_off(t, g.expr)) origins(&o, g.expr);
                 if (g.how == GIVEN_HOOK && hooks) add_hook(hooks, g.expr);
+                if (g.how == GIVEN_RUN || g.how == GIVEN_RUN_LOCKED || g.how == GIVEN_CAUGHT || g.how == GIVEN_CAUGHT_LOCKED)
+                    changed_by_run(&o, g.expr, g.how, hmget(t->parent, g.expr));
             }
         }
     }
@@ -2461,7 +2483,9 @@ static void add_graph_use(Iron_Tensors *t, const Iron_Node *at, const Iron_Node 
     for (ptrdiff_t i = 0; i < arrlen(found); i++) {
         const Feed f = found[i].kind == FROM_CHANNEL ? feed_of(t, found[i].node, true) : (Feed){ NULL, NULL };
         for (ptrdiff_t k = 0; k < arrlen(f.sends); k++) {
-            (void)sent_from(t, f.sends[k], true);
+            const From *in = sent_from(t, f.sends[k], true);
+            for (ptrdiff_t m = 0; m < arrlen(in); m++)
+                if (in[m].way.run) arrput(run, in[m]);
             const Iron_Node **more = t->sends[f.sends[k]].hooks;
             for (ptrdiff_t m = 0; m < arrlen(more); m++) add_hook(&hooks, more[m]);
         }
@@ -4467,6 +4491,22 @@ static void tell_lambda(Found *f, const Iron_Node *lambda, uint64_t to) {
     }
 }
 
+/* A function value that changes `from` goes to `to`. False: that is made here. */
+static bool tell_run(Found *f, const From *from, uint64_t to) {
+    const bool locked = from->way.lock.root != NULL;
+    const int at = slot_from(f->params, from);
+    if (at >= 0) {
+        Iron_BorrowParamSummary *p = &f->own->params[f->params[at].slot];
+        if (to != slot_bit(f->params[at].slot)) f->changed |= grown64(locked ? &p->run_hands_locked : &p->run_hands, to);
+        return true;
+    }
+    if (!of_global(from)) return false;
+    Iron_BorrowGlobal g = { 0 };
+    *(locked ? &g.run_hands_locked : &g.run_hands) = to;
+    tell_global(f, from->node, from->name, g);
+    return true;
+}
+
 /* A function value or a layer in `e` goes to `to` (IRON_BORROW_HANDS_*, and
  * `gains` is where it is said that it changes something made here). */
 static void tell_values(Found *f, const Iron_Node *e, uint64_t to, uint32_t *gains) {
@@ -4505,20 +4545,8 @@ static void tell_values(Found *f, const Iron_Node *e, uint64_t to, uint32_t *gai
         }
         iron_tensors_uses_free(uses);
     }
-    for (ptrdiff_t i = 0; i < arrlen(all); i++) {
-        const bool locked = all[i].way.lock.root != NULL;
-        const int at = slot_from(f->params, &all[i]);
-        if (at >= 0) {
-            Iron_BorrowParamSummary *p = &f->own->params[f->params[at].slot];
-            if (to != slot_bit(f->params[at].slot)) f->changed |= grown64(locked ? &p->run_hands_locked : &p->run_hands, to);
-        } else if (of_global(&all[i])) {
-            Iron_BorrowGlobal g = { 0 };
-            *(locked ? &g.run_hands_locked : &g.run_hands) = to;
-            tell_global(f, all[i].node, all[i].name, g);
-        } else if (all[i].kind == FROM_CALL && !locked) {
-            f->changed |= grown32(gains, IRON_BORROW_TENSOR_GAINS);
-        }
-    }
+    for (ptrdiff_t i = 0; i < arrlen(all); i++)
+        if (!tell_run(f, &all[i], to) && all[i].kind == FROM_CALL && !all[i].way.lock.root) f->changed |= grown32(gains, IRON_BORROW_TENSOR_GAINS);
     arrfree(all);
     arrfree(values);
 }
@@ -4547,6 +4575,7 @@ static void tell_result(Found *f) {
         From *out = handed_out(f->t, in ? SIDE_IN : SIDE_ANY);
         for (ptrdiff_t i = 0; i < arrlen(out); i++) {
             if (!in && out[i].kind != FROM_CHANNEL && !out[i].way.loose && !out[i].way.lock.root) continue;
+            if (out[i].way.run && !may_hide(type)) continue;   /* (a hook on it has that) */
             const int at = slot_from(f->params, &out[i]);
             if (at >= 0) f->changed |= grown64(&f->own->params[f->params[at].slot].behind_hands, IRON_BORROW_HANDS_IN_RESULT);
             else if (of_global(&out[i]) && (!in || hides(iron_borrow_type_of_global(out[i].node, out[i].name))))
@@ -4570,6 +4599,9 @@ static void tell_result(Found *f) {
         for (ptrdiff_t k = 0; k < arrlen(hooks); k++) tell_values(f, hooks[k], IRON_BORROW_HANDS_IN_RESULT, &f->own->result_tensors);
         arrfree(hooks);
         arrfree(plain);
+        /* (a hook that a callee left on what it is, or is computed from) */
+        for (ptrdiff_t k = 0; k < arrlen(graph); k++)
+            if (graph[k].way.run && !graph[k].way.caught) tell_run(f, &graph[k], IRON_BORROW_HANDS_IN_RESULT);
         arrfree(graph);
         for (ptrdiff_t k = 0; k < arrlen(gave); k++) tell_behind(f, gave[k], IRON_BORROW_TENSOR_GIVES_RUN);
         arrfree(gave);
@@ -4622,6 +4654,7 @@ static void tell_graph_of(Found *f, const Iron_Node *e, uint64_t to) {
     struct { From *found; } o = { graph_from(f->t, e, NULL, NULL) };
     for (ptrdiff_t i = 0; i < arrlen(o.found); i++) {
         const int at = slot_from(f->params, &o.found[i]);
+        if (o.found[i].way.run && !may_hide(type_of(e))) continue;   /* (a hook changes it) */
         /* (`hands` says what is given back without its graph) */
         if (at >= 0 && o.found[i].way.numbers && f->own->params[f->params[at].slot].hands) continue;
         if (at >= 0) {
