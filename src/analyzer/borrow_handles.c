@@ -55,6 +55,7 @@
  * not followed, as a global that is one is not listed (I4). */
 
 #include "analyzer/borrow_handles.h"
+#include "analyzer/borrow_runs.h"
 
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
@@ -165,6 +166,7 @@ typedef struct {
     void                       *write_ctx;
     Iron_Arena                 *arena;
     ValueMap                   *values;  /* stb_ds */
+    bool                        none_yet; /* a block is asked about that ends nothing (replaces_some) */
     const Iron_Node           **returns; /* stb_ds */
     int                        *return_seqs; /* stb_ds, beside `returns` */
     const Iron_Node           **bodies;  /* stb_ds: closures around the node */
@@ -303,6 +305,9 @@ static void call_of(const Handles *h, const Iron_Node *n, Call *c) {
     c->node = n;
     c->decl = iron_borrow_call_target(h->table, n);
     if (!c->decl) c->decl = iron_borrow_bound_callee(n);
+    /* `val f = poke` of the program, called by its name (#3673). */
+    if (!c->decl && n->kind == IRON_NODE_CALL)
+        c->decl = iron_borrow_global_callee(h->table, ((const Iron_CallExpr *)n)->callee);
     c->s = c->decl ? iron_borrow_summary_of(h->table, c->decl) : NULL;
     c->told = c->s && (!iron_borrow_decl_is_foreign(c->decl) ||
                        iron_origin_is_library_stub(c->decl->span.filename));
@@ -594,6 +599,42 @@ static bool is_var_param(const Iron_Node *decl, int i) {
            ((const Iron_Param *)params[i])->is_var;
 }
 
+static int slot_of(const Handles *h, const Iron_Symbol *sym);
+
+/* The parameter of this function that `e`, a function value, is. */
+static const Iron_Node *function_param(const Handles *h, const Iron_Node *e) {
+    const Iron_Type *t = bare(type_of(e));
+    const Iron_Node *f = t && t->kind == IRON_TYPE_FUNC ? iron_borrow_function_value(e) : NULL;
+    if (!f || f->kind != IRON_NODE_PARAM) return NULL;
+    Iron_Symbol sym;
+    memset(&sym, 0, sizeof(sym));
+    sym.decl_node = (Iron_Node *)f;
+    return slot_of(h, &sym) >= 0 ? f : NULL;
+}
+
+/* A function the caller gave is run here, or by a callee it is handed to:
+ * what it is given then is stored under that parameter, as far as the
+ * caller is concerned, who knows which function it is (#3673). */
+static void given_to_function(Handles *h, const Iron_Node *n, const Call *c) {
+    if (!h->own) return;
+    ptrdiff_t count = arrlen(c->args);
+    const Iron_Node *run = n->kind == IRON_NODE_CALL ? function_param(h, ((const Iron_CallExpr *)n)->callee) : NULL;
+    for (ptrdiff_t f = run ? -1 : 0; f < count; f++) {
+        const Iron_Node *to = f < 0 ? run : function_param(h, c->args[f].expr);
+        /* (`func() -> Void` is given nothing.) */
+        const Iron_Type *ft = type_of(f < 0 ? run : c->args[f].expr);
+        while (ft && ft->kind == IRON_TYPE_NULLABLE) ft = ft->nullable.inner;
+        if (ft && ft->kind == IRON_TYPE_FUNC && ft->func.param_count == 0) continue;
+        if (!to || (f >= 0 && c->told && !iron_borrow_summary_param(c->s, c->args[f].slot)->calls)) continue;
+        for (ptrdiff_t i = 0; i < count; i++)
+            if (i != f && !orders(type_of(c->args[i].expr)))
+                add_value(h, to, (Value){ .how = VALUE_INTO, .shared = true, .expr = c->args[i].expr });
+        for (int g = 0; f >= 0 && c->told && g < c->s->handed_global_count; g++)
+            if (iron_borrow_global_given_to(&c->s->handed_globals[g], c->args[f].slot))
+                add_value(h, to, (Value){ .how = VALUE_INTO, .shared = true, .global = &c->s->handed_globals[g] });
+    }
+}
+
 /* May the callee put another handle in what it is given for `p`? A function
  * that is not in view may, and one that calls itself is taken for one: what
  * is known of it so far may be too little. */
@@ -727,11 +768,17 @@ static void call_values(Handles *h, const Iron_Node *n) {
     }
     for (ptrdiff_t f = 0; f < count; f++) {
         const Iron_LambdaExpr *l = lambda_of(c.args[f].expr);
-        for (int p = 0; l && p < l->param_count; p++)
+        for (int p = 0; l && p < l->param_count; p++) {
             for (ptrdiff_t i = 0; i < count; i++)
                 if (i != f && !orders(type_of(c.args[i].expr)))
                     add_value(h, l->params[p], (Value){ .how = VALUE_PART, .expr = c.args[i].expr });
+            /* And the handles of globals the callee gives it. */
+            for (int g = 0; c.told && g < c.s->handed_global_count; g++)
+                if (iron_borrow_global_given_to(&c.s->handed_globals[g], c.args[f].slot))
+                    add_value(h, l->params[p], (Value){ .how = VALUE_PART, .shared = true, .global = &c.s->handed_globals[g] });
+        }
     }
+    given_to_function(h, n, &c);
     arrfree(c.args);
 }
 
@@ -2174,7 +2221,7 @@ static void ask(Handles *h, const Iron_Node *e, Ask what) {
 static void begin(Handles *h, const void *object) {
     h->object = object;
     h->now = h->asked = h->read = h->seq;
-    h->way = (Way){ .fixed = true, .elem = ELEM_NONE };
+    h->way = (Way){ .fixed = !h->none_yet, .elem = ELEM_NONE };
     hmfree(h->seen);
     h->seen = NULL;
     arrsetlen(h->found, 0);
@@ -2344,6 +2391,19 @@ static void write_globals(Handles *h, const Call *c) {
     }
 }
 
+bool iron_borrow_function_writes_given(const Iron_BorrowSummaries *table, const Iron_Node *f) {
+    const Iron_Node *fn = iron_borrow_function_value(f);
+    if (!fn) fn = iron_borrow_global_callee(table, f);
+    if (!fn) return true;
+    if (fn->kind != IRON_NODE_FUNC_DECL) return false;
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(table, fn);
+    for (int k = 0; s && k < s->param_count; k++)
+        if (s->params[k].shared_writes || s->params[k].writes || s->params[k].changes) return true;
+    return !s;
+}
+
+bool iron_borrow_global_given_to(const Iron_BorrowGlobal *g, int slot) { return (g->hands & slot_bit(slot)) != 0; }
+
 static void call_writes(Handles *h, const Iron_Node *n) {
     Call c;
     call_of(h, n, &c);
@@ -2397,21 +2457,195 @@ static void call_writes(Handles *h, const Iron_Node *n) {
             if (!h->found[k].direct) arrdel(h->found, k);
         written(h);
     }
+    /* `for f in HANDLERS { f(g) }`: nothing shows which function runs. */
+    const Iron_Node *held = NULL;
+    if (n->kind == IRON_NODE_CALL && !c.decl && iron_borrow_value_call(h->table, n, &held) && !held) {
+        for (ptrdiff_t i = 0; i < count; i++)
+            if (!orders(type_of(c.args[i].expr))) write_given(h, c.args[i].expr, IRON_BORROW_SHARED_WITHIN, NULL, NULL);
+    }
     /* A function given by name is called with what the call is given. */
     for (ptrdiff_t f = 0; f < count; f++) {
         const Iron_Type *ft = bare(type_of(c.args[f].expr));
         if (!ft || ft->kind != IRON_TYPE_FUNC) continue;
-        const Iron_Node *fn = iron_borrow_function_value(c.args[f].expr);
-        const Iron_BorrowSummary *s = fn && fn->kind == IRON_NODE_FUNC_DECL
-                                          ? iron_borrow_summary_of(h->table, fn) : NULL;
-        bool writes = false;
-        for (int k = 0; s && k < s->param_count; k++)
-            writes = writes || s->params[k].shared_writes || s->params[k].writes || s->params[k].changes;
-        for (ptrdiff_t i = 0; writes && i < count; i++)
+        if (!iron_borrow_function_writes_given(h->table, c.args[f].expr)) continue;
+        for (ptrdiff_t i = 0; i < count; i++)
             if (i != f && !orders(type_of(c.args[i].expr)))
                 write_given(h, c.args[i].expr, IRON_BORROW_SHARED_WITHIN, NULL, NULL);
+        /* And with the handles of globals the callee gives it. */
+        for (int g = 0; c.told && g < c.s->handed_global_count; g++) {
+            if (!iron_borrow_global_given_to(&c.s->handed_globals[g], c.args[f].slot)) continue;
+            begin(h, NULL);
+            found(h, (Origin){ .slot = -1, .global = &c.s->handed_globals[g] });
+            written(h);
+        }
     }
     arrfree(c.args);
+}
+
+/* `Map()`, `[]`: a table with nothing in it. */
+static bool made_empty(const Iron_Node *e) {
+    if (!e) return false;
+    if (e->kind == IRON_NODE_ARRAY_LIT) return ((const Iron_ArrayLit *)e)->element_count == 0;
+    const Iron_Type *t = type_of(e);
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name ||
+        (strcmp(t->object.decl->name, "Map") != 0 && strcmp(t->object.decl->name, "Set") != 0))
+        return false;
+    return (e->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)e)->arg_count == 0) ||
+           (e->kind == IRON_NODE_CONSTRUCT && ((const Iron_ConstructExpr *)e)->arg_count == 0);
+}
+
+/* The block runs for what the call `n` replaces in a table of the function
+ * (`m.put(k, v)`): had the table anything in it before? With nothing, the
+ * block does not run, and that no argument says which object it is does not
+ * make it one object for every call (#3702). Any doubt is a yes. */
+static bool replaces_some(Handles *h, const Iron_Node *n, const Iron_BlockRun *run) {
+    const Iron_Node *o = run->when == IRON_RUN_AT && n->kind == IRON_NODE_METHOD_CALL && run->run->kind == IRON_NODE_METHOD_CALL
+                             ? ((const Iron_MethodCallExpr *)run->run)->object : NULL;
+    const Iron_Symbol *sym = o && o->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)o)->resolved_sym : NULL;
+    if (!sym || !sym->decl_node || is_global(sym->decl_node) || slot_of(h, sym) >= 0 ||
+        (sym->decl_node->kind != IRON_NODE_VAL_DECL && sym->decl_node->kind != IRON_NODE_VAR_DECL))
+        return true;
+    ptrdiff_t at = hmgeti(h->values, sym->decl_node);
+    if (at < 0) return true;
+    const Value *values = h->values[at].value;
+    bool made = false;
+    for (ptrdiff_t i = 0; i < arrlen(values); i++) {
+        if (values[i].how == VALUE_WHOLE && made_empty(values[i].expr)) { made = true; continue; }
+        /* (Of the call itself, unless a loop or a closure runs it again.) */
+        if (values[i].seq == h->seq && !turns_back(h, h->seq, h->seq, NOWHERE) && scope_at(h, h->seq, SCOPE_LATER) < 0) continue;
+        if (values[i].seq > h->seq && !before(h, values[i].seq, h->seq)) continue;
+        return true;
+    }
+    return !made;
+}
+
+/* An `init` that only stores what it is given: no call, no closure and no
+ * global in it. */
+static bool stores_only_visit(Iron_Visitor *v, Iron_Node *n) {
+    bool *only = v->ctx;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    switch ((int)n->kind) {
+        case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: case IRON_NODE_CONSTRUCT: case IRON_NODE_LAMBDA:
+        case IRON_NODE_SPAWN: case IRON_NODE_FOR: case IRON_NODE_RC: case IRON_NODE_HEAP: case IRON_NODE_AWAIT:
+            *only = false;
+            break;
+        default:
+            if (sym && is_global(sym->decl_node)) *only = false;
+    }
+    return *only;
+}
+
+static bool stores_only(const Iron_Node *d) {
+    if (d->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)d)->is_init || !((const Iron_MethodDecl *)d)->body)
+        return false;
+    bool only = true;
+    Iron_Visitor v = { &only, stores_only_visit, NULL };
+    iron_ast_walk(((const Iron_MethodDecl *)d)->body, &v);
+    return only;
+}
+
+/* Is `block` one of what an object of type `t` holds, not of the object
+ * itself? */
+static bool runs_only_parts(const Iron_Type *t, const Iron_Node *block) {
+    const Iron_ObjectDecl *od = t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    const Iron_Node **blocks = iron_borrow_operand_blocks_of(t);
+    if (!od || !od->name) return false;
+    for (ptrdiff_t i = 0; i < arrlen(blocks); i++) {
+        const Iron_MethodDecl *md = blocks[i]->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)blocks[i] : NULL;
+        if (block != blocks[i]) continue;
+        if (!md || !md->type_name || strcmp(md->type_name, od->name) == 0) return false;
+    }
+    return true;
+}
+
+/* `xs.copy()` of a list, a map or a set, `x.copy()` of an object with no
+ * method of that name. */
+static bool copies_all(const Iron_MethodCallExpr *mc) {
+    const Iron_Type *t = type_of(mc->object);
+    return mc->is_builtin_copy || (t && t->kind == IRON_TYPE_ARRAY && mc->method && strcmp(mc->method, "copy") == 0);
+}
+
+/* Is there surely nothing in `e` that runs `block` when it is copied or ends:
+ * `null`, an empty table, a name that was given only such values, an object
+ * made of them? Then the block does not run. `at`: when it is asked about,
+ * NOWHERE for the end of the names. Any doubt is a no.
+ *
+ * This says nothing of what a callee does with such an argument: it may write
+ * by `xs.len()` or `a == null`, one place for every turn. */
+static bool holds_none(Handles *h, const Iron_Node *e, const Iron_Node *block, int at, int depth) {
+    enum { DEPTH = 16 };
+    if (!e || depth > DEPTH) return false;
+    if (is_null(e) || made_empty(e)) return true;
+    const Iron_Type *t = type_of(e);
+    if (t && !iron_borrow_operand_ends(t, block)) return true;
+    Iron_Node *const *parts = NULL;
+    int count = 0;
+    switch ((int)e->kind) {
+        case IRON_NODE_FIELD_ACCESS: return holds_none(h, ((const Iron_FieldAccess *)e)->object, block, at, depth + 1);
+        case IRON_NODE_INDEX:        return holds_none(h, ((const Iron_IndexExpr *)e)->object, block, at, depth + 1);
+        case IRON_NODE_METHOD_CALL:
+            return copies_all((const Iron_MethodCallExpr *)e) &&
+                   holds_none(h, ((const Iron_MethodCallExpr *)e)->object, block, at, depth + 1);
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (!d || is_global(d) || slot_of(h, sym) >= 0) return false;
+            ptrdiff_t row = hmgeti(h->values, d);
+            if (row < 0) return false;
+            const Value *values = h->values[row].value;
+            bool given = false;
+            /* A declaration that gives a value is the first to do so. */
+            bool gives = (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->init) ||
+                         (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->init);
+            int born = gives && arrlen(values) ? values[0].seq : NOWHERE;
+            for (ptrdiff_t i = 0; i < arrlen(values); i++) {
+                if (values[i].name && sym->name && strcmp(values[i].name, sym->name) != 0) continue;
+                /* (Every turn around the declaration has a name of its own.) */
+                if (at != NOWHERE && values[i].seq > at && !turns_back(h, values[i].seq, at, born) &&
+                    scope_at(h, at, SCOPE_LATER) < 0)
+                    continue;
+                if (values[i].call || !holds_none(h, values[i].expr, block, at, depth + 1)) return false;
+                given = true;
+            }
+            return given;
+        }
+        case IRON_NODE_CONSTRUCT: case IRON_NODE_CALL: {
+            const bool call = e->kind == IRON_NODE_CALL;
+            const Iron_Node *init = iron_borrow_call_target(h->table, e);
+            if ((call ? ((const Iron_CallExpr *)e)->desugared : ((const Iron_ConstructExpr *)e)->desugared) ||
+                (init ? !stores_only(init) : call) || !t || !runs_only_parts(t, block))
+                return false;
+            parts = call ? ((const Iron_CallExpr *)e)->args : ((const Iron_ConstructExpr *)e)->args;
+            count = call ? ((const Iron_CallExpr *)e)->arg_count : ((const Iron_ConstructExpr *)e)->arg_count;
+            break;
+        }
+        case IRON_NODE_ARRAY_LIT:
+            parts = ((const Iron_ArrayLit *)e)->elements;
+            count = ((const Iron_ArrayLit *)e)->element_count;
+            break;
+        case IRON_NODE_ENUM_CONSTRUCT:
+            parts = ((const Iron_EnumConstruct *)e)->args;
+            count = ((const Iron_EnumConstruct *)e)->arg_count;
+            break;
+        default: return false;
+    }
+    for (int i = 0; i < count; i++)
+        if (!holds_none(h, parts[i], block, at, depth + 1)) return false;
+    return true;
+}
+
+/* Is it no fixed place that the block writes? A caller is not told of one:
+ * which value the block runs on, and whether there is one, is told by
+ * following the turns (borrow_turn_run.c). Nor is it one for the entries a
+ * `for` copies out of a map, each in a round of its own. */
+static bool runs_on_none(Handles *h, const Iron_BlockRun *run) {
+    const Iron_Node *block = iron_borrow_run_block(run->run);
+    if (h->own) return true;
+    if (run->when == IRON_RUN_AFTER && block && block->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)block)->is_copy)
+        return true;
+    return block && run->run->kind == IRON_NODE_METHOD_CALL &&
+           holds_none(h, ((const Iron_MethodCallExpr *)run->run)->object, block,
+                      run->when == IRON_RUN_AT ? h->seq : NOWHERE, 0);
 }
 
 static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -2430,6 +2664,13 @@ static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
         }
     } else if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT) {
         call_writes(h, n);
+    }
+    /* The blocks that run there. */
+    const Iron_BlockRun *runs = iron_borrow_runs_of(n);
+    for (ptrdiff_t i = 0; i < arrlen(runs); i++) {
+        h->none_yet = !replaces_some(h, n, &runs[i]) || runs_on_none(h, &runs[i]);
+        call_writes(h, runs[i].run);
+        h->none_yet = false;
     }
     return true;
 }
@@ -2608,6 +2849,7 @@ bool iron_borrow_handles_infer(const Iron_Node *decl, const Iron_BorrowSummaries
     h.table = table;
     h.own = own;
     h.arena = arena;
+    iron_borrow_runs_read(table, decl);
     run(&h);
     return h.changed;
 }
@@ -2621,6 +2863,7 @@ void iron_borrow_handle_writes(const Iron_Node *decl, const Iron_BorrowSummaries
     h.table = table;
     h.write = write;
     h.write_ctx = ctx;
+    iron_borrow_runs_read(table, decl);
     run(&h);
 }
 
@@ -2643,6 +2886,10 @@ bool iron_borrow_handles_matter(const Iron_Program *program) {
         if (d->kind == IRON_NODE_FUNC_DECL) {
             const char *name = ((const Iron_FuncDecl *)d)->name;
             has_main = has_main || (name && strcmp(name, "main") == 0);
+        } else if (d->kind == IRON_NODE_METHOD_DECL) {
+            /* A turn of a parallel `for` runs it on a value that the others have
+             * too (#4129). One of a library is not followed. */
+            if ((((const Iron_MethodDecl *)d)->is_copy || ((const Iron_MethodDecl *)d)->is_drop) && !iron_borrow_decl_is_foreign(d) && iron_stdlib_origin_classify(d->span.filename) != 1) return true;
         } else if (d->kind == IRON_NODE_VAR_DECL) {
             if (global_matters(d, ((const Iron_VarDecl *)d)->name, true)) return true;
         } else if (d->kind == IRON_NODE_VAL_DECL) {

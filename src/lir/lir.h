@@ -330,6 +330,13 @@ struct IronLIR_Instr {
              * slot is the live storage — emit_c must free/drop the slot,
              * not the value that initialised it. */
             bool        addr_taken;
+            /* The slot of a temporary that owns something: it is dropped
+             * where the statement or the call that made it is done with it,
+             * before the function's scope ends. temp_gen: a pointer may be
+             * made into it, so it has a generation of its own that ends
+             * with the drop (#2125, iron_lir_prune_stack_scopes). */
+            bool        owned_temp;
+            bool        temp_gen;
             /* A slot nothing but this function's own instructions can
              * reach (never addressed, not shared with a closure, not a
              * global): no call pins an optional in it, so a store to it
@@ -423,6 +430,17 @@ struct IronLIR_Instr {
              * is in range and the check of a round is not asked (#3479,
              * bce_ask_before_loop). Ignoring it is always correct. */
             IronLIR_ValueId bounds_ok;
+            /* GET_INDEX of a bounded vector only (#2361): a slot with the
+             * type of the element, or IRON_LIR_VALUE_INVALID. Where the
+             * index is not below the length the vector has now, the element
+             * read, and its address, are the slot's and nothing stops. Set
+             * for the place in the list of a part of a `for` variable that
+             * the round keeps: the round may have shortened the vector in
+             * the list, and the variable still has the part. `gone_keep` is
+             * the keep of that round (round_keep), without which nothing
+             * changes the vector and the access is an ordinary one. */
+            IronLIR_ValueId gone;
+            int             gone_keep;
             /* GET_INDEX only: this is the element read of a `for` loop over
              * a list of interface values whose variable is kept for the
              * round (#2218, hir_to_lir.c): the C emitter copies an
@@ -502,6 +520,21 @@ struct IronLIR_Instr {
              * it takes out, and the key takes the bytes of the place
              * again. */
             int             hold_key_round;
+            /* On a `$match_hold` or a `$lent_guard` whose operand is the
+             * variable of a `for` loop or a part of it (#2517): the slot
+             * the keys of the holds of the round lie in (`$round_hold`,
+             * `$parts_hold`, or the `$match_hold` of the round), whose
+             * value may have left the element when the operation begins
+             * (iron_lent_of_round). It is no operand: where the holds of
+             * the round were taken out, the emitter finds no hold of this
+             * slot and writes nothing (emit_lent_of_round). Invalid on
+             * every other call. */
+            IronLIR_ValueId round_slot;
+            /* Of a `$match_hold` that no longer yields (its third operand
+             * was taken back, emit_settle_lent_holds): the value the
+             * operation is given all the same, for the key of a hold with
+             * a `round_slot`. Written by the emitter; invalid elsewhere. */
+            IronLIR_ValueId round_given;
             /* A `$match_hold` taken for a type match that is lent its
              * subject (lower_lent_subject, #2397), not for a call. The
              * arms read the value the hold yields, and an arm that changes
@@ -1407,6 +1440,10 @@ const char *iron_lir_dispatcher_name(Iron_Arena *arena, const char *iface, const
 /* How much of `func_name` is the interface's name, when it is the name of a
  * dispatcher (the method follows the dot); 0 for any other name. */
 size_t iron_lir_dispatcher_iface_len(const char *func_name);
+/* Whether `v` is the slot of `self` in the pointer-receiver method fn: a name
+ * of the receiver itself, which is given by address (`f(self)` for a `var`
+ * parameter). */
+bool iron_lir_is_self_slot(const IronLIR_Func *fn, IronLIR_ValueId v);
 
 IronLIR_Instr *iron_lir_func_ref(IronLIR_Func *fn, IronLIR_Block *block,
                                 const char *func_name,

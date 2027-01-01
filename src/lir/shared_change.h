@@ -207,6 +207,23 @@ bool iron_lir_lent_by_guarded_copy(IronLIR_Module *module, const Iron_Type *t);
  * was read from and owns nothing. */
 int iron_lir_hold_lent_params(IronLIR_Module *module, const Iron_Program *program);
 
+/* The tables iron_lir_callee_hold_stays reads, each computed when it is
+ * first needed. Start from zero; iron_lir_callee_holds_free frees them. */
+typedef struct {
+    IronLIR_SharedChangeEntry *map;      /* changes a place that is not its own */
+    IronLIR_SharedChangeEntry *writes;   /* writes a number in one */
+    IronLIR_SharedChangeEntry *written;  /* writes into an implementor */
+    bool                       computed; /* `map` is */
+} IronLIR_CalleeHolds;
+
+/* Whether the copy `in` of `fn`, which has a call.hold_for, stays in the
+ * program: iron_lir_hold_lent_params takes out those that do not. A pass
+ * before it that makes the slot of such a copy the owner of the value
+ * (keep_move.c) has to clear hold_for, or the slot owns nothing (#4253). */
+bool iron_lir_callee_hold_stays(IronLIR_Module *module, IronLIR_Func *fn, const IronLIR_Instr *in,
+                                IronLIR_CalleeHolds *tables);
+void iron_lir_callee_holds_free(IronLIR_CalleeHolds *tables);
+
 /* Whether a value of type `t` is made of numbers and nothing else: a number,
  * an array of fixed size or an object of them, without a `drop` or `copy`
  * block. A change of one frees nothing, moves nothing and runs no code of
