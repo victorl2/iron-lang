@@ -1,0 +1,33 @@
+-- The loop is over a field of what the map lends, and a method of the
+-- receiver changes the map (#1627).
+nocopy object Tok {
+    val n: Int
+    val xs: [Int]
+}
+func toks(n: Int) -> [Tok] {
+    var l: [Tok] = []
+    l.push(Tok(n, [n, 2]))
+    return l.take()
+}
+nocopy object Page {
+    val items: [Tok]
+}
+nocopy object Book {
+    var pages: Map[Int, Page]
+    init() {
+        self.pages = Map()
+        self.pages.put(1, Page(toks(1)))
+    }
+    func drop_page(n: Int) { self.pages.remove(n) }
+    //iron:borrow
+    func show() {
+        for t in self.pages.get(1).items {
+            self.drop_page(1)
+            println("{t.xs[0]}")
+        }
+    }
+}
+func main() {
+    var b = Book()
+    b.show()
+}

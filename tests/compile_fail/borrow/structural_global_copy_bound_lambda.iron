@@ -1,0 +1,22 @@
+-- B3 (#1826): a lambda bound to a `val` is code of the place that calls it,
+-- which is before the assignment of the global.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var h: shared G = shared G()
+
+//iron:borrow
+func main() {
+    val k = h
+    val wipe = func() {
+        h.list = []
+    }
+    for x in k.list {
+        wipe()
+        println("{x}")
+    }
+    h = shared G()
+}

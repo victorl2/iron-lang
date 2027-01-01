@@ -1,0 +1,1 @@
+error[E0376]: the arena `a` is reset while task `report`, which uses `w`, may be running

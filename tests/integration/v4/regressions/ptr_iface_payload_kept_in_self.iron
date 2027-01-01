@@ -1,9 +1,8 @@
 // @expect-panic: stale pointer dereference
-// #2278 (left over from #2124): one method keeps the pointer in a field of
-// `self`, another replaces the interface field it points into, a third
-// reads it. What a field points into is not carried from one method to
-// the next. The borrow checker accepts the program; the run-time check of
-// #2105 stops it.
+// #2278: one method keeps the pointer in a field of `self`
+// (`into(self.sh>self.p)`), another replaces the interface field it points
+// into, a third reads it (`reads(self.p)`). E0376 with the borrow checker;
+// without it the run-time check of #2105 stops the program.
 interface Shape {
     func cell() -> *Cell
 }

@@ -599,6 +599,7 @@ tests/integration/v4/regressions/extern_int32_c_int.iron | E0374 | raw-memory
 tests/integration/v4/regressions/extern_int_is_int64.iron | E0374 | raw-memory
 tests/integration/v4/regressions/extern_param_passed_on.iron | E0374 | raw-memory
 tests/integration/v4/regressions/extern_string_result.iron | E0374 | raw-memory
+tests/integration/v4/regressions/for_iface_list_element_full_order.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/for_iface_list_impl_change_ok.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/for_iface_list_later_element_new_impl.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/for_iface_list_new_impl_by_callee.iron | E0377 | correct-rejection
@@ -658,6 +659,9 @@ tests/integration/operand_kept/stopped_stage_view_lambda.iron | E0377 | correct-
 tests/integration/type_match_lent/default_enum_param.iron | E0377 | correct-rejection
 tests/integration/type_match_lent/default_for_defer.iron | E0377 | correct-rejection
 tests/integration/type_match_lent/default_param_lambda_kinds.iron | E0377 | correct-rejection
+tests/integration/type_match_lent/stops_element_removed.iron | E0377 | correct-rejection
+tests/integration/type_match_lent/stops_list_cleared.iron | E0377 | correct-rejection
+tests/integration/type_match_lent/stops_view_changed.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_drop_part_string_reasons.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_drop_part_string_ways.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_loop_variable_nocopy_stored_again.iron | E0377 | correct-rejection

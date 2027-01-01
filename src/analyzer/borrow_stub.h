@@ -98,7 +98,18 @@
  * `extern(NAME)in(PACKAGE)`, even when the global is private (#3767).
  *
  * Format 17 marks the getter of a public function field with
- * `//iron:callback_getter` so a client can call the stored function (#1835). */
+ * `//iron:callback_getter` so a client can call the stored function (#1835).
+ *
+ * Format 19 says which `for` loops of a function are running while it calls
+ * the function it is given with places it names: a clash `for(..)` with
+ * `runs(N) run_with[..]`, or with `calls[..] held[..]` for a list of its own
+ * (`table,` when that is a map or a set), and `loop(N,given)` for a loop over
+ * what lies behind a global handle that a callee was given (#2130).
+ *
+ * Format 24 adds the summary items `into(self.a>result)`, `reads(self.p)`,
+ * `reads-late(self.p)`, `sets(self.p)` and `reads(none)` (#2278). In a stub of an older
+ * format nothing is said: a pointer into the value of an interface place
+ * that a function of the library hands out is not followed, as it was. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -111,7 +122,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 17
+#define IRON_STUB_BORROW_VERSION 24
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
