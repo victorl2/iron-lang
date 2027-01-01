@@ -69,12 +69,15 @@
  * 29 adds TorchScript modules and their values (#2815). 30 adds files
  * torch.save wrote (#2815). 31 adds hooks on autograd nodes, hooks after a
  * gradient is accumulated and callbacks queued for the end of a backward
- * (#2815).
+ * (#2815). 32 changes no declaration: with cuDNN missing, a TorchScript
+ * graph that reaches it runs without it or fails, where a bridge before it
+ * ends the process (#2927). 33 changes no declaration: cuDNN's joined
+ * convolution and ReLU get only operands LibTorch's kept plans describe,
+ * where a bridge before it can give wrong numbers (#4174).
  * 34 converts only the floating point and complex tensors of a module, and
  * their gradients, in iron_ml_module_to, and refuses another element type
  * (#4159): a program built for it must not get a bridge that turns a count
- * or an index into a floating point number. 32 and 33 are taken by other
- * branches. */
+ * or an index into a floating point number. */
 
 #include <stdint.h>
 
