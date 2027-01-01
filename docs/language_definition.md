@@ -10440,14 +10440,14 @@ ACME 4
 Some types of the standard library keep what their methods change in C
 code, where no field shows it. Such a type counts as written, like an object
 with a `var` field: a `Hasher`, a `JsonWriter`, a `MysqlConn`, a `MysqlStmt`,
-a `MysqlResult`, an `MlOptimizer`, an `MlGenerator`, a raylib `Image` or
-`Font`. Share one under a lock. Those that two tasks may use at once are
+a `MysqlResult`, an `MlGenerator`, an `MlScriptModule` or `MlIValue`, a raylib
+`Image` or `Font`. Share one under a lock. Those that two tasks may use at once are
 declared `threadsafe object` in the library, and tasks share them as they are: files (`FileHandle`, `MappedFile`, `CompressReader`,
 `CompressWriter`), sockets and their pollers, the HTTP servers, connections
-and `HttpClient`, `WebSocket`, `MysqlPool`, and raylib's `Wave`, `Sound`,
-`Music` and `AudioStream`. A `Tensor` and an `MlModule` are not
-checked this way: tasks may compute with one, and the program must see to it
-that none changes it in place (`add_`, an optimizer's step) meanwhile.
+and `HttpClient`, `WebSocket`, `MysqlPool`, `MlNode`, and raylib's `Wave`, `Sound`,
+`Music` and `AudioStream`. A `Tensor`, a model and an optimizer are not
+checked by their type: tasks may compute with one, and it is an error when one
+changes it in place (`add_`, an optimizer's step) meanwhile, as said above.
 
 A `val` field of an interface type holds one of the types that implement
 the interface. When one of them has a `var` field, and the interface has a
@@ -10518,6 +10518,45 @@ func main() {
 ```output
 7
 ```
+
+<!-- unreleased -->
+A `Tensor`, a layer, a model and an optimizer of the ml library (section
+9.11.3) share what LibTorch keeps for them, and their types do not say who
+writes it: `t.mul_tensor(u)` only reads `t`, `t.mul_tensor_(u)` changes it.
+The rule asks what each side does. Two that only read go together; when one
+changes a tensor that the other uses, it is `E0379`:
+
+<!-- doctest-expect-error: E0379 -->
+```iron
+import ml
+
+func count(t: Tensor) {
+    for i in range(1000) {
+        val _ = t.add_scalar_(MlScalar.int(1))
+    }
+}
+
+func run(seen: Tensor) {
+    val t = spawn("count") {
+        count(seen)
+        return 0
+    }
+    count(seen)
+    await t
+}
+
+func main() {
+    match Ml.zeros([1]) {
+        MlResult.Ok(t) -> run(t)
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}
+```
+
+A view of a tensor (`narrow`, `detach`, `m.parameters()`) is the same tensor
+here, and the result of an operator that computes one is another. Two
+parameters may be the same tensor. `docs/ml.md` lists what changes a model.
+<!-- /unreleased -->
 
 <!-- doctest-expect-error: E0379 -->
 ```iron
@@ -10889,6 +10928,9 @@ given, and the caller is checked against that:
 | `into(self.a>result)`, `into(a.f>b.p)`, `into(global g>result)` | the result, or the field `p` of `b`, holds a pointer into the value the place of interface type named first has now: a use of it after the place took another value is E0376 |
 | `reads(self.p)`, `reads-late(self.p)`, `passes(self.p)`, `sets(self.p)`, `leaves-stale(self.p)`, `leaves-stale(self.a>self.p)`, `stores(self.p)`, `shares(self.p)`, `takes(self.p)`, `returns(self.p)`, `outlives(self.p)` | what it does with the pointers an object it is given keeps, for an object that holds interface values too: it may read what the field `p` held before the call; it may use that after it replaced an interface value of the object; it may leave it in another place; it gives `p` another value on every path; `p` may hold a pointer older than the last such replacement, or than that of the value of `a`, when it returns; it may hold one the function stored; such a pointer may be in another place too; `p` may hold what another field or argument held; the result may hold what `p` holds; it may hold a pointer into a value outside the object that was replaced since |
 | `revalues(self)`, `reads(self)` | it may replace an interface value of the object; it does none of these |
+| `updates(a)` | a layer of the ml library in `a` may update the running statistics it keeps |
+| `locked(a)`, `locked-writes(a)`; `unlocked(a)`, `unlocked-writes(a)`; `open(a)`, `open-writes(a)` | it uses, or changes, tensors that `a` keeps in a lock: under the lock; after they left it, or came out of a channel; and those `a` has beside the lock |
+| `hands-locked(a>b)`, `hands-locked(a>result)` | a tensor from `a` may be put in a lock or a channel of `b`, or taken out of one and returned |
 <!-- /unreleased -->
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
 | `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |

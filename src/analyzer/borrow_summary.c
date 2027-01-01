@@ -37,6 +37,14 @@ typedef struct {
     const char *type_name;    /* NULL for a function */
 } DeclShape;
 
+/* The words for Iron_BorrowParamSummary.behind. */
+static const struct { const char *word; uint8_t bit; } BEHIND[] = {
+    { "locked", IRON_BORROW_BEHIND_LOCKED_READS }, { "locked-writes", IRON_BORROW_BEHIND_LOCKED_WRITES },
+    { "unlocked", IRON_BORROW_BEHIND_READS },      { "unlocked-writes", IRON_BORROW_BEHIND_WRITES },
+    { "open", IRON_BORROW_BEHIND_OPEN_READS },     { "open-writes", IRON_BORROW_BEHIND_OPEN_WRITES },
+    { NULL, 0 },
+};
+
 static bool decl_shape(const Iron_Node *d, DeclShape *out) {
     memset(out, 0, sizeof(*out));
     if (!d) return false;
@@ -167,7 +175,7 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         if (p->to_result || p->to_param || p->task.line || p->escapes || p->restructures || p->resets ||
             p->releases || p->consumes || p->stale || p->calls || p->writes || p->changes || p->lent ||
-            p->shared_writes || p->hands || p->replaces)
+            p->shared_writes || p->updates || p->behind || p->behind_hands || p->hands || p->replaces)
             return false;
     }
     return true;
@@ -587,6 +595,8 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->changes && !d->changes) { d->changes = true; changed = true; }
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
         if (p->moves && !d->moves) d->moves = changed = true;
+        if (p->behind & ~d->behind) { d->behind |= p->behind; changed = true; }
+        if (p->behind_hands & ~d->behind_hands) { d->behind_hands |= p->behind_hands; changed = true; }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
         changed |= add_fixed_set(&d->fixed, &p->fixed, arena);
@@ -789,6 +799,13 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
         if (p->changes) text_add(t, "changes(%s)", p->name);
         if (p->shared_writes & IRON_BORROW_SHARED_OWN) text_add(t, "writes-shared(%s)", p->name);
         if (p->shared_writes & IRON_BORROW_SHARED_WITHIN) text_add(t, "writes-within(%s)", p->name);
+        if (p->updates) text_add(t, "updates(%s)", p->name);
+        for (int j = 0; BEHIND[j].word; j++)
+            if (p->behind & BEHIND[j].bit) text_add(t, "%s(%s)", BEHIND[j].word, p->name);
+        if (p->behind_hands & IRON_BORROW_HANDS_IN_RESULT) text_add(t, "hands-locked(%s>result)", p->name);
+        for (int j = 0; p->behind_hands && j < s->param_count; j++)
+            if ((p->behind_hands >> (j < IRON_BORROW_HANDS_SLOTS ? j : IRON_BORROW_HANDS_SLOTS - 1)) & 1u)
+                text_add(t, "hands-locked(%s>%s)", p->name, s->params[j].name);
         if (p->hands & IRON_BORROW_HANDS_RESULT) text_add(t, "hands(%s>result)", p->name);
         if (p->hands & IRON_BORROW_HANDS_OUT_OF) text_add(t, "hands(%s.part>result)", p->name);
         if (p->hands & IRON_BORROW_HANDS_IN_RESULT) text_add(t, "hands-part(%s>result)", p->name);
@@ -2481,6 +2498,30 @@ static void read_item(Hint *h, const char *s, size_t len) {
         if (is_word(name, name_len, "changes")) {
             int slot = slot_of(h, arg, arg_len);
             if (slot >= 0) sum->params[slot].changes = true;
+            return;
+        }
+        for (int j = 0; BEHIND[j].word; j++)
+            if (is_word(name, name_len, BEHIND[j].word)) {
+                int slot = slot_of(h, arg, arg_len);
+                if (slot >= 0) sum->params[slot].behind |= BEHIND[j].bit;
+                return;
+            }
+        if (is_word(name, name_len, "hands-locked")) {
+            const char *mid = memchr(arg, '>', arg_len);
+            if (!mid) return;
+            const char *to = mid + 1;
+            size_t from_len = (size_t)(mid - arg), to_len = arg_len - from_len - 1;
+            int from = slot_of(h, arg, from_len);
+            int slot = from < 0 || is_word(to, to_len, "result") ? -1 : slot_of(h, to, to_len);
+            if (from >= 0 && is_word(to, to_len, "result")) sum->params[from].behind_hands |= IRON_BORROW_HANDS_IN_RESULT;
+            else if (from >= 0 && slot >= 0)
+                sum->params[from].behind_hands |=
+                    (uint64_t)1 << (slot < IRON_BORROW_HANDS_SLOTS ? slot : IRON_BORROW_HANDS_SLOTS - 1);
+            return;
+        }
+        if (is_word(name, name_len, "updates")) {
+            int slot = slot_of(h, arg, arg_len);
+            if (slot >= 0) sum->params[slot].updates = true;
             return;
         }
         if (is_word(name, name_len, "writes-shared") || is_word(name, name_len, "writes-within")) {

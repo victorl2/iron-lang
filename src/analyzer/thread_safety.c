@@ -122,13 +122,14 @@ static void frozen_free(Ctx *c) {
  * state, and any thread may use it (#4177). tests/integration/
  * native_state_matrix.py names every such type and its answer.
  *
- * A tensor and a module are written by some of their methods only (#4184), and
- * tasks that compute with one model are ordinary code, so for these two the
- * type is not the answer; they count only inside a list, a map or a set. */
+ * Tensors, modules, optimizers and the others of iron_thread_native_decl are
+ * no part of this: some of their methods write and others do not, tasks that
+ * compute with one model are ordinary code, and borrow_tensors.c asks what
+ * each side does with them, in a list too (#4184). */
 static bool native_state(const Ctx *c, const Iron_ObjectDecl *od) {
     if (!od->name || od->is_threadsafe || !iron_origin_is_standard(od->span.filename)) return false;
+    if (iron_thread_native_decl(od)) return false;
     if (c->in_table && od->is_nocopy) return true;
-    if (strcmp(od->name, "MlTensorOwner") == 0 || strcmp(od->name, "MlModuleOwner") == 0) return false;
     static const char *const names[] = { "handle", "fd", "raw", "map", NULL };
     for (int i = 0; i < od->field_count; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
@@ -993,4 +994,25 @@ void iron_thread_check_stores(Iron_Program *program, Iron_Arena *arena, Iron_Dia
         else snprintf(msg, sizeof(msg), "a `threadsafe` function value is required, but %s", why);
         promise_error(arena, diags, c->value->span, msg);
     }
+}
+
+/* ── Objects LibTorch keeps ──────────────────────────────────────────────── */
+
+bool iron_thread_native_decl(const Iron_ObjectDecl *od) {
+    static const char *const names[] = { "MlTensorOwner", "MlModuleOwner", "MlOptimizerOwner", "MlSchedulerOwner",
+                                         "MlGradScalerOwner", "MlInputArchiveOwner", "MlOutputArchiveOwner", NULL };
+    if (!od || !od->name || strncmp(od->name, "Ml", 2) != 0 || !iron_origin_is_standard(od->span.filename)) return false;
+    for (int i = 0; names[i]; i++)
+        if (strcmp(od->name, names[i]) == 0) return true;
+    return false;
+}
+
+bool iron_thread_native_owner(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_OBJECT && iron_thread_native_decl(t->object.decl);
+}
+
+bool iron_thread_native_archive(const Iron_Type *t) {
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    return od && od->name && iron_origin_is_standard(od->span.filename) &&
+           (strcmp(od->name, "MlOutputArchive") == 0 || strcmp(od->name, "MlOutputArchiveOwner") == 0);
 }

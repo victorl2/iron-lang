@@ -116,6 +116,14 @@
  * (`table,` when that is a map or a set), and `loop(N,given)` for a loop over
  * what lies behind a global handle that a callee was given (#2130).
  *
+ * Format 34 adds what the thread rule asks of tensors (#4184): `updates(a)`, a
+ * layer in it may update the statistics it keeps; `locked(a)`,
+ * `locked-writes(a)`, `unlocked(a)`, `unlocked-writes(a)`, `open(a)`,
+ * `open-writes(a)` and `hands-locked(a>b)`, what is done with the tensors
+ * behind a lock or a channel of `a`; and the task fact name
+ * `MlTensorOwner.result`. In a stub of an older format nothing is said: the
+ * call is accepted, as it was.
+ *
  * Format 33 adds the summary items `into(self.a>result)`, `reads(self.p)`,
  * `reads-late(self.p)`, `sets(self.p)` and `reads(none)` (#2278). In a stub of an older
  * format nothing is said: a pointer into the value of an interface place
@@ -132,7 +140,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 33
+#define IRON_STUB_BORROW_VERSION 34
 /* The first format that states what a `drop` or `copy` block touches. */
 #define IRON_STUB_BLOCKS_FORMAT 27
 

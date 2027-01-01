@@ -49,12 +49,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 31); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 33); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi31 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi33 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -235,7 +235,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 31, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi31; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 33, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi33; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -754,6 +754,55 @@ another thread than the one that registered them, and on several at once
 when several threads run backward over graphs sharing one hook. To count or
 collect from a hook, capture a `shared Mutex[T]`.
 
+<!-- unreleased -->
+**Tasks that share a tensor or a model.** LibTorch lets any number of threads
+read a tensor and has no lock for one that changes it: two tasks that call
+`t.add_scalar_(..)` on one tensor lose updates. The compiler refuses it
+(`E0379`, section 6.9 of the manual) when a task changes a tensor that the
+code beside it, or another task, uses. What counts as a change:
+
+- an operator that ends in `_`, the `out` of one that takes it, `MlInit`;
+- `set_grad`, `zero_grad`, `register_hook`, `Ml.clip_grad_norm`;
+- `step` of an optimizer, of a scheduler and of a gradient scaler, for the
+  tensors it was made of;
+- `train`, `eval`, `to`, `load` and `load_from` of a module;
+- `forward` of an `MlBatchNorm` layer, which updates its running statistics.
+  The compiler does not know whether `eval()` was called, so this holds for
+  inference too: give each task a model of its own, or keep it in a `Mutex`.
+
+Everything else reads. Tasks may run `forward` of one model at once, and
+`backward` of losses of one model: LibTorch adds up the gradients of a
+parameter under a lock of its own. A view (`narrow`, `detach`, `reshape`), the
+tensors of `parameters()` and a copy of a `Tensor` are the tensor they came
+from; `clone()` makes another.
+
+To share a tensor that changes, keep it in a `Mutex[Tensor]` and use it while
+the guard is alive, or send it on a `Channel` and do not use it after that.
+
+The compiler does not see these, and the program must order them itself:
+
+- `backward` beside code that clears or reads the gradients it adds to;
+- a first hook of an `MlNode`, or a post-accumulate hook of a leaf, registered
+  while another thread runs a `backward` that reaches it;
+- a function value that is stored, returned or passed on, and changes a tensor
+  it is given or has captured;
+- a tensor that a function takes out of a lock kept in a global;
+- an object with one tensor both in its lock and beside it, where a function
+  only sees the object as its parameter;
+- a layer with `inplace` set, `MlEmbedding` with a `max_norm`, an
+  `MlBatchNorm` inside an `MlSequential` or behind `MlLayer`, and an
+  `MlInstanceNorm` that tracks statistics.
+
+It refuses some programs that are correct, because it does not see what keeps
+the two sides apart: tasks that each change their own part of one tensor
+(`chunk`, `narrow`), tensors that tasks get from one list with `pop()`, a
+tensor that two threads pass back and forth over two channels, one that is
+changed first and then put behind a lock, a lock that a function picks from a
+list by a computed index or that is behind an interface, and handles that a
+`while` awaits (`for h in hs` is followed). Give each task a tensor of its own
+(`clone()`) and join the results, or pass the lock itself to the function.
+<!-- /unreleased -->
+
 The bridge keeps a hook until it is removed, and a function until its graph
 node is freed. Either is released on the thread that frees it, which may be
 another thread than the one that made it. A LibTorch device thread was not
@@ -1072,7 +1121,8 @@ number, a type) are errors with TorchScript's message, and grad mode is
 the thread's, so a forward under `MlNoGradGuard` records no graph. The
 parameters of a loaded module are ordinary tensors: they take gradients,
 and an optimizer over `parameters()` trains the module, whose `save`
-writes a file `torch.jit.load` in Python reads. Copies of an
+writes a file `torch.jit.load` in Python reads. Tasks that use one
+`MlScriptModule` or `MlIValue` share it under a lock. Copies of an
 `MlScriptModule` share the module, as upstream's `Module` does (it is a
 reference): a submodule from `named_children` changes the parent's,
 and `clone()` and `deepcopy()` make a module of their own with copies of
@@ -1957,14 +2007,15 @@ The consequences:
 
 **Repeatability.** With `Ml.set_cudnn_deterministic(true)` and benchmark mode off, a convolution and its gradients, an `MlLSTM` forward and backward and batch norm give the same bits twice. `repro.iron` (an embedding, a convolution, batch norm and an LSTM, trained under `Ml.enable_full_determinism`) repeats its 20 training steps and a restart bit for bit on `cuda:0` with cuDNN on. Benchmark mode (`Ml.set_cudnn_benchmark(true)`) lets cuDNN time its algorithms and keep the fastest, which may differ between runs: leave it off where bits must repeat.
 
-**cuDNN's own operators** (`Ml.cudnn_convolution`, `cudnn_convolution_transpose`, `cudnn_convolution_relu`, `cudnn_convolution_add_relu`, `cudnn_batch_norm` and its backward, `cudnn_affine_grid_generator` and `cudnn_grid_sampler` with their backwards and out forms) call cuDNN directly and have no other kernel; each is compared bit for bit with native C++ on `cuda:0` by the parity test. `Ml.cudnn_is_acceptable(t)` says whether LibTorch would give `t` to cuDNN: true for a Float32, Float64 or Float16 tensor on a GPU with cuDNN on.
+**cuDNN's own operators** (`Ml.cudnn_convolution`, `cudnn_convolution_transpose`, `cudnn_convolution_relu`, `cudnn_convolution_add_relu`, `cudnn_batch_norm` and its backward, `cudnn_affine_grid_generator` and `cudnn_grid_sampler` with their backwards and out forms) call cuDNN directly; each is compared bit for bit with native C++ on `cuda:0` by the parity test. `cudnn_convolution_relu` and `cudnn_convolution_add_relu` reach cuDNN only with operands LibTorch's kernels handle: one element type (Float32, Float16 or BFloat16), an input with a batch dimension, and a summand `z` that broadcasts to the output. Any other call is computed as `relu(conv(x) + alpha * z)` with LibTorch's plain operators, or refused as they refuse it. LibTorch itself keeps a compiled plan without noting the shape of `z` or the stride of the bias, and with a `z` that has to be broadcast it gives wrong numbers after a call with one of the output's size; so did Iron before bridge ABI 33, also in a module after `optimize_for_inference()`. `Ml.cudnn_is_acceptable(t)` says whether LibTorch would give `t` to cuDNN: true for a Float32, Float64 or Float16 tensor on a GPU with cuDNN on.
 
 **Without cuDNN.** A package whose cuDNN libraries are missing (installed by an older compiler, or with files removed) has cuDNN off: the bridge checks for every library cuDNN loads beside `libcudnn.so.9` when it starts, and `iron ml status` says whether the selected package holds cuDNN. Then:
 - `Ml.cudnn_is_available()` is false, `Ml.cudnn_version()` is null and `Ml.cudnn_is_acceptable` is false;
 - the operators that would pick cuDNN run LibTorch's own CUDA kernels, slower; scaled dot-product attention picks among flash, memory-efficient and math attention;
 - cuDNN's own operators return a `DeviceUnavailable` error that says cuDNN is not installed and to reinstall the package with `iron ml install --force`. (Before bridge ABI 24 they ended the process.)
+- a TorchScript module follows the same rules. A traced module records cuDNN's switch as on in each of its convolutions; they run LibTorch's own kernel all the same. So do the convolutions that `optimize_for_inference()` joins with a ReLU, which LibTorch gives to cuDNN. A graph that calls one of cuDNN's own operators, or an operator of quantized tensors on the GPU, which LibTorch has only from cuDNN, gets the `DeviceUnavailable` error. (Before bridge ABI 32 each of these ended the process.)
 
-`gpu/cudnn_absent.iron` checks all of it against a copy of the package without cuDNN's libraries and against one with a single library missing (cuDNN left on there fails in the backward pass of a convolution), and `gpu/determinism.iron`, `gpu/switches_gpu.iron` and `gpu/gpu_train.iron` run in both states.
+`gpu/cudnn_absent.iron` and, for TorchScript, `gpu/jit_cudnn.iron` check all of it against a copy of the package without cuDNN's libraries and against one with a single library missing (cuDNN left on there fails in the backward pass of a convolution), and `gpu/determinism.iron`, `gpu/switches_gpu.iron` and `gpu/gpu_train.iron` run in both states.
 <!-- /unreleased -->
 <!-- released:
 `gpu/determinism.iron` calls every entry point that picks cuDNN by its own switch, on `cuda:0`.

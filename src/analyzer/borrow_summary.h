@@ -41,6 +41,14 @@ typedef enum {
 #define IRON_BORROW_SHARED_OWN    1u
 #define IRON_BORROW_SHARED_WITHIN 2u
 
+/* Iron_BorrowParamSummary.behind (borrow_tensors.c). */
+#define IRON_BORROW_BEHIND_LOCKED_READS  1u
+#define IRON_BORROW_BEHIND_LOCKED_WRITES 2u
+#define IRON_BORROW_BEHIND_READS         4u
+#define IRON_BORROW_BEHIND_WRITES        8u
+#define IRON_BORROW_BEHIND_OPEN_READS    16u   /* of a parameter with a lock, what is beside the lock */
+#define IRON_BORROW_BEHIND_OPEN_WRITES   32u
+
 /* Where a handle goes: it is the result, it can be reached from the result,
  * or it is stored under a parameter, which has the bit of its slot. */
 #define IRON_BORROW_HANDS_RESULT    ((uint64_t)1 << 63)
@@ -150,6 +158,19 @@ typedef struct Iron_BorrowParamSummary {
      * hold one, so that the way to something else is another afterwards:
      * `h.next = x`, not `h.n += 1` (#3806). Inferred only. */
     bool        moves;
+    /* A layer in it may update the statistics it keeps (`updates(m)`,
+     * #4184): it does while the model trains and does not after `eval()`. Not
+     * joined for a call through an interface: one such layer anywhere in the
+     * program would make every model that is reached that way a written one. */
+    bool        updates;
+    /* Of a parameter that keeps tensors behind a lock or in a channel
+     * (#4184): what the function does with them under that lock
+     * (`locked(m)`, `locked-writes(m)`), and out of it or received
+     * (`unlocked(m)`, `unlocked-writes(m)`). */
+    uint8_t     behind;
+    /* Where a tensor goes out of the lock or the channel of this parameter,
+     * or into that of another: as `hands` (`hands-locked(a>b)`). */
+    uint64_t    behind_hands;
     uint64_t    hands;
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */

@@ -66,14 +66,19 @@ ANSWER = {
     "ModelAnimation": (WRITTEN, "ModelAnimation", "raylib"),
     "MlGeneratorOwner": (WRITTEN, "MlGenerator", "ml"),
     "MlSamplerOwner": (WRITTEN, "MlSampler", "ml"),
-    "MlOptimizerOwner": (WRITTEN, "MlOptimizer", "ml"),
-    "MlSchedulerOwner": (WRITTEN, "MlScheduler", "ml"),
-    "MlGradScalerOwner": (WRITTEN, "MlGradScaler", "ml"),
-    "MlOutputArchiveOwner": (WRITTEN, "MlOutputArchive", "ml"),
-    "MlInputArchiveOwner": (WRITTEN, "MlInputArchive", "ml"),
-    # Written by some methods only (#4184); tasks that compute stay accepted.
+    # Written by some methods only: tests/integration/ml/tensor_threads.py has
+    # what each side may do (#4184), and tasks that compute stay accepted.
     "MlTensorOwner": (BY_METHOD, "Tensor", "ml"),
     "MlModuleOwner": (BY_METHOD, "MlModule", "ml"),
+    "MlOptimizerOwner": (BY_METHOD, "MlOptimizer", "ml"),
+    "MlSchedulerOwner": (BY_METHOD, "MlScheduler", "ml"),
+    "MlGradScalerOwner": (BY_METHOD, "MlGradScaler", "ml"),
+    "MlOutputArchiveOwner": (BY_METHOD, "MlOutputArchive", "ml"),
+    "MlInputArchiveOwner": (BY_METHOD, "MlInputArchive", "ml"),
+    # Registering and removing a hook takes a lock in the bridge; the rest reads.
+    "MlNodeOwner": (SAFE, "MlNode", "ml"),
+    "MlIValueOwner": (WRITTEN, "MlIValue", "ml"),
+    "MlScriptModuleOwner": (WRITTEN, "MlScriptModule", "ml"),
     # Of the thread that made them, or lent for one call.
     "MlAutogradContext": (WRITTEN, None, "ml"),
     "MlNoGradGuard": (WRITTEN, None, "ml"),
@@ -164,8 +169,7 @@ def main():
             body = cell(tag, spelled, kind)
             first = "".join(text).count("\n") + 1
             text.append(body)
-            # Only a list, a map or a set of tensors counts by its type.
-            race = answer == WRITTEN or (answer == BY_METHOD and shape in ("list", "map"))
+            race = answer == WRITTEN
             places.setdefault(module, []).append((first, first + body.count("\n"), tag, race))
     cells = 0
     with tempfile.TemporaryDirectory() as work, concurrent.futures.ThreadPoolExecutor(2) as pool:
