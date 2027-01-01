@@ -966,7 +966,7 @@ static void *setup_malloc(vorb *f, size_t size)
       f->setup_offset += sz;
       return p;
    }
-   return sz ? malloc(sz) : NULL;
+   return sz ? RL_MALLOC(sz) : NULL; // Iron
 }
 
 static void setup_free(vorb *f, void *p)
@@ -985,7 +985,7 @@ static void *setup_temp_malloc(vorb *f, size_t size)
       f->temp_offset -= sz;
       return (char *) f->alloc.alloc_buffer + f->temp_offset;
    }
-   return malloc(sz);
+   return RL_MALLOC(sz); // Iron
 }
 
 static void setup_temp_free(vorb *f, void *p, int sz)
@@ -3768,8 +3768,12 @@ static int start_decoder(vorb *f)
       c->sparse = ordered ? 0 : get_bits(f,1);
 
       if (c->dimensions == 0 && c->entries != 0)    return error(f, VORBIS_invalid_setup);
-      // Iron: the tables below have a float for each of these, counted in an int
-      if (c->dimensions != 0 && c->entries > (1 << 26) / c->dimensions) return error(f, VORBIS_invalid_setup);
+      // Iron: the tables below have a float for each of these, and a few bytes can name millions of
+      // entries; the largest books of an encoder have some ten thousand values
+      if (c->entries > (1 << 20) / (c->dimensions ? c->dimensions : 1)) return error(f, VORBIS_invalid_setup);
+
+      // Iron: and unless a run of them is given by its length, each entry is a bit of the file, or five
+      if (!ordered && !fits_in_stream(f, c->entries / 8 * (c->sparse ? 1 : 5), 1)) return error(f, VORBIS_invalid_setup);
 
       if (c->sparse)
          lengths = f->setup_lengths = (uint8 *) setup_temp_malloc(f, c->entries);
@@ -3898,6 +3902,7 @@ static int start_decoder(vorb *f)
             c->lookup_values = c->entries * c->dimensions;
          }
          if (c->lookup_values == 0) return error(f, VORBIS_invalid_setup);
+         if (!fits_in_stream(f, c->lookup_values / 8 * c->value_bits, 1)) return error(f, VORBIS_invalid_setup); // Iron
          mults = (uint16 *) setup_temp_malloc(f, sizeof(mults[0]) * c->lookup_values);
          if (mults == NULL) return error(f, VORBIS_outofmem);
          for (j=0; j < (int) c->lookup_values; ++j) {
