@@ -254,6 +254,7 @@ void     iron_list_row_unhold(const void *buf, int64_t index);
 /* Whether a reverse (else a sort) of the `count` elements puts another one
  * where a call has an element. */
 bool     iron_list_row_moves(const void *buf, int64_t count, bool reversed);
+bool     iron_list_row_leaves(const void *buf, size_t count, const size_t *from); /* (sort_by) */
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
@@ -327,6 +328,17 @@ void     iron_view_sort_check(const void *base, int64_t count, size_t stride,
             iron_view_rows_check((const void *)(base), (int64_t)(count), sizeof(*(base)), \
                                  (size_t)((const char *)&(lv) - (const char *)(base)),    \
                                  sizeof(lv), (how));                                \
+    } while (0)
+/* The same before a `sort_by()`, which knows its order (#4113): the value at
+ * from[i] goes to i, and a view of one that stays goes on. */
+void     iron_view_rows_sort_check(const void *base, int64_t count, size_t stride, size_t at,
+                                   size_t size, int how, const size_t *from);
+#define IRON_VIEW_ROWS_SORT_CHECK(base, count, lv, how, from)                       \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_rows_sort_check((const void *)(base), (int64_t)(count), sizeof(*(base)), \
+                                      (size_t)((const char *)&(lv) - (const char *)(base)), \
+                                      sizeof(lv), (how), (from));                   \
     } while (0)
 /* `sort()` of a list or a bounded vector of Strings: one that is in order
  * already leaves every row where it is. */
@@ -834,6 +846,16 @@ void  *iron_match_unhold(const void *key);
  * bytes of the loop variable itself (#2327): the variable is the copy,
  * and IRON_ROUND_REFRESH leaves it as the method left the element. */
 void   iron_round_hold(const void *place, const void *key, void *copy, size_t size);
+/* The operation `key`, which is given the variable of a `for` loop or a
+ * part of it, has taken its hold or its guards on the element. The holds
+ * of the round have their keys in the `size` bytes at `slot`: where one of
+ * them has parked what the round reads, the element holds another value by
+ * now, and nothing of the operation stays on it (#2517). */
+void   iron_lent_of_round(const void *key, const void *slot, size_t size);
+/* Asked before that, where the key takes the bytes of the value: is what
+ * the round read at `place` parked? The key then takes what the operation
+ * is given, and not the value that lies at `place` now. */
+bool   iron_lent_left_round(const void *place, const void *slot, size_t size);
 void   iron_round_refresh_slow(const void *place, const void *element);
 #define IRON_ROUND_REFRESH(place, element)                                          \
     do {                                                                            \
@@ -956,6 +978,9 @@ void   iron_list_reversing_slow(const void *base, size_t count, size_t size);
              atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed)))   \
             iron_list_reversing_slow((const void *)(base), (size_t)(count), (size)); \
     } while (0)
+/* The same before a sort_by, for the order in which the value at from[i]
+ * goes to i; the list asks for the elements lent by position itself. */
+void   iron_list_permuting(const void *base, size_t count, size_t size, const size_t *from);
 /* `place.take()` on an optional kept in a field, an element, a `var`
  * parameter or a global (#1473) moves the `size` bytes at `place` to a
  * new owner. A hold on the place, or on a place inside it, belongs to an
@@ -1072,6 +1097,47 @@ void   iron_lent_copy_guard(const void *key, const void *addr, size_t size);
 void   iron_lent_copy_guard_object(const void *key, const void *addr, size_t size);
 void   iron_lent_copy_ends_replaced(const void *key);
 bool   iron_lent_copy_replaced(const void *place, size_t size);
+/* The record of an interface value (iron_lent_copy_guard) is no reason to
+ * stop when the value is replaced: the operation goes on with the one it
+ * was given. It ends there (#2577), so that the value that lies in those
+ * bytes next may be changed. IRON_REPLACED_END ends it for an assignment,
+ * unless something was handed out while the old value was released (a `drop`
+ * block may take a part out of it and store that again), and
+ * IRON_LENT_BYTES_GONE for a list that is emptied or freed.
+ * IRON_LENT_VALUE_ENDS is for what stores or clears with none of them and
+ * runs no code of the program to release the value.
+ * A value that is handed out (`pop()`, `remove(i)`, `take()`) goes on
+ * elsewhere (IRON_LENT_VALUE_OUT, and the handout checks below): the objects
+ * in it are known by their value from there on (iron_lent_copy_guard_in,
+ * #4254), and a record that does not know its objects stays where it is, as
+ * the value may come back. Both end when the result is thrown away by the
+ * statement: IRON_LENT_OUT_WAITS before it is released, which speaks for the
+ * last value this thread was handed, and
+ * IRON_LENT_OUT_ENDS after that, as IRON_REPLACED_END does. So every `pop()` and `remove(i)` of a
+ * type whose values are recorded says which one that is, with a NULL place
+ * for a value no record is of. */
+void   iron_lent_value_ends(const void *place, size_t size);
+void   iron_lent_value_out(const void *place, size_t size);
+void   iron_lent_out_waits(void);
+void   iron_lent_out_ends(void);
+#define IRON_LENT_VALUE_ENDS(place, size)                                           \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS())                                                     \
+            iron_lent_value_ends((const void *)(place), (size_t)(size));            \
+    } while (0)
+#define IRON_LENT_VALUE_OUT(place, size)                                            \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS())                                                     \
+            iron_lent_value_out((const void *)(place), (size_t)(size));             \
+    } while (0)
+#define IRON_LENT_OUT_WAITS()                                                       \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS()) iron_lent_out_waits();                              \
+    } while (0)
+#define IRON_LENT_OUT_ENDS()                                                        \
+    do {                                                                            \
+        if (iron_lent_left_count) iron_lent_out_ends();                             \
+    } while (0)
 #define IRON_LENT_REPLACE_CHECK(place, size)                                        \
     do {                                                                            \
         if (IRON_LENT_GUARDS() &&                                                   \
@@ -1100,6 +1166,15 @@ bool   iron_lent_copy_rearranged(const void *place, size_t size, size_t element)
     } while (0)
 bool   iron_lent_copy_holds(const void *place, size_t size);
 void   iron_lent_changed_panic(void);
+/* The same with the C name of the type of what is at `place`: an object that
+ * was handed out (iron_lent_copy_guard_in) is known by its type and value. */
+bool   iron_lent_copy_holds_of(const void *place, size_t size, const char *type);
+#define IRON_LENT_CHANGE_CHECK_OF(place, size, type)                                \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS() &&                                                   \
+            iron_lent_copy_holds_of((const void *)(place), (size), (type)))         \
+            iron_lent_changed_panic();                                              \
+    } while (0)
 #define IRON_LENT_CHANGE_CHECK(place, size)                                         \
     do {                                                                            \
         if (IRON_LENT_GUARDS() &&                                                   \
@@ -1341,6 +1416,16 @@ typedef int  (*IronLentSame)(const void *a, const void *b, bool fixed);
 typedef void (*IronLentPart)(void *to, size_t off, size_t size, size_t align, IronLentSame same,
                              const char *type);
 typedef void (*IronLentParts)(const void *el, IronLentPart part, void *to);
+/* iron_lent_copy_guard with a walk over the objects in the recorded bytes
+ * (#4254): `parts` is written for the type of the value at `value`, which the
+ * `size` bytes at `addr` lie in, and names every object there whose methods
+ * ask before they change it. A value that is handed out (`pop`, `remove`,
+ * `take`) goes on at an address nobody knows. The record then goes by the
+ * value of each of those objects, as for an element of a loop (#3104), and
+ * the first change of one stops the program wherever it lies by then. */
+void   iron_lent_copy_guard_in(const void *key, const void *addr, size_t size,
+                               const void *value, IronLentParts parts);
+/* (without `parts`, where no such object can lie there, it is iron_lent_copy_guard) */
 /* An object kept in columns is about to be changed; `object` is a copy of
  * its bytes: iron_lent_copy_holds for an object that left its array. */
 bool   iron_lent_gone_changes(const void *object, size_t size);
@@ -1579,9 +1664,12 @@ int    iron_mem_cmp(const void *a, const void *b, size_t n);
 unsigned iron_simd_cpu_features(void);
 size_t iron_cstr_len(const char *s);
 int    iron_cstr_cmp(const char *a, const char *b);
-void   iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
-                    const void *keys, int64_t key_count, size_t width,
-                    int (*compare)(const void *, const void *));
+/* sort_by(): the order, NULL when nothing moves, then the move of the rows
+ * or of each column (iron_os.c). `tracked` is what the list is pinned by. */
+size_t *iron_sort_by_order(int64_t count, const void *tracked,
+                           const void *keys, int64_t key_count, size_t width,
+                           int (*compare)(const void *, const void *));
+void   iron_sort_by_move(size_t *from, void *rows, int64_t count, size_t stride);
 void   iron_sort(void *base, size_t count, size_t size,
                  int (*cmp)(const void *, const void *));
 /* Allocation failure in a runtime container (iron_oom.c): reports `where`
@@ -2009,6 +2097,14 @@ extern _Atomic(iron_atomic_u64 *) iron_gen_chunks[IRON_GEN_CHUNKS];
 /* A fresh live generation (a new slot, or a recycled one with the next
  * sequence number). arena: the arena bit of the result. */
 uint64_t iron_gen_new(bool arena);
+/* The storage behind an interface descriptor made for one call (#2125): a
+ * concrete object given to a `var` parameter of an interface type is lent by
+ * a descriptor (IRON_IFACE_REF) whose generation `gen` ends with the call,
+ * while the object lives on. iron_gen_source answers the generation of the
+ * object, for a pointer made into it, and `gen` itself when no source was set
+ * for it. */
+void     iron_gen_set_source(uint64_t gen, uint64_t source);
+uint64_t iron_gen_source(uint64_t gen);
 /* End a generation: every pointer carrying it goes stale. Returns false
  * when gen was not live (already ended: a double free). */
 bool     iron_gen_end(uint64_t gen);
@@ -3896,6 +3992,7 @@ bool           Iron_poolwait_completed(Iron_PoolWait *w);
 int            Iron_poolwait_wait_ms(Iron_PoolWait *w, int timeout_ms);
 /* Test hook: wakes who waits on `w` without completing it. */
 void           iron_poolwait_test_wake(Iron_PoolWait *w);
+uint64_t       iron_pool_test_starts(void);
 bool           Iron_poolwait_set_abandoned(Iron_PoolWait *w);
 void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
                                            void *result,

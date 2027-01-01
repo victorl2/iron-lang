@@ -125,6 +125,12 @@ typedef struct Iron_OperandWrite {
      * this (#2288). Not set: the place may lose or replace what it holds.
      * Written to a stub as `+` after the place. */
     bool                  adds;
+    /* What the place holds is given another value, owns no memory, and has a
+     * `drop` block (an object of numbers with one, or what holds such an
+     * object): nothing is freed, and the block runs. Shown to the variable
+     * of a `for` loop alone, which is a copy of the bytes of its element
+     * (#2392). Written to a stub as `~` after the place. */
+    bool                  drops;
     /* IRON_OPW_ALL read from a library stub: what the function changes far
      * from what the call gives it (through a handle it kept, by running a
      * function it kept, in the methods and blocks of the program) is listed
@@ -205,6 +211,17 @@ void iron_borrow_operand_stub_edges(const Iron_BorrowSummaries *table, const Iro
  * function, a type parameter). stb_ds, kept until the next program; NULL
  * when there is none. A pointer runs no block of its pointee. */
 const Iron_Node **iron_borrow_operand_blocks_of(const struct Iron_Type *t);
+/* The same question about one value. A function value ends what a lambda of
+ * the program captured (or what a library says its own hold), not any block;
+ * and one closure or one object runs its own blocks, so two blocks the type
+ * stands for need not both run. `ends`: may the end of a value of type `t`
+ * run `block`? `ends_then`: may the end of one value run `a` and then `b`?
+ * True when it cannot be told. */
+bool iron_borrow_operand_ends(const struct Iron_Type *t, const Iron_Node *block);
+bool iron_borrow_operand_ends_then(const struct Iron_Type *t, const Iron_Node *a, const Iron_Node *b);
+/* What those two answers rest on, for a unit's key: 0 for a type that runs
+ * no block. */
+uint64_t iron_borrow_operand_ways_hash(const struct Iron_Type *t);
 /* The expressions that only look into a value, which runs no block
  * (stb_ds map, the caller's). iron_borrow_blocks_note() is given every
  * node of a body, parents first, and marks them. */
@@ -243,6 +260,10 @@ void iron_borrow_shown_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const
 typedef enum { IRON_COPY_NOT_SHOWN, IRON_COPY_MAYBE_HERE, IRON_COPY_HERE } Iron_CopyTime;
 Iron_CopyTime iron_borrow_copy_time(const Iron_Node *n, const Iron_BlockReads *set,
                                     const Iron_Node *block);
+/* Is a value with a block copied where `n` is written: a name or a part of a
+ * value that is kept, a slice, or what `copy()` or `get` read out? `set` as
+ * there. */
+bool iron_borrow_copied_at(const Iron_Node *n, const Iron_BlockReads *set);
 /* The `drop` blocks that run where something ends that no expression and
  * no assignment stands for (#3130), each a stb_ds array of the caller's in
  * which a block may be there twice. `owned`: those of what ends there for
@@ -285,6 +306,9 @@ typedef enum {
 } Iron_Temporaries;
 void iron_borrow_blocks_of_temporaries(const Iron_Node *n, Iron_Temporaries which,
                                        const Iron_Node ***out);
+/* Those of the value of `n` when it is a temporary, which nothing takes
+ * over: none for a place. */
+void iron_borrow_blocks_of_temporary(const Iron_Node *n, const Iron_Node ***out);
 /* Those of the temporaries a `match` on `subject` keeps to its end beside the
  * value it is on: what a view or a pointer without a name, which the subject
  * is read through, is of (#3142). */
@@ -309,6 +333,7 @@ void iron_borrow_kept_operands(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *
 bool iron_borrow_operand_any_blocks(void);
 /* Is `is_one` true of some `drop` or `copy` block of the program (those a
  * library's stub declares included)? */
+bool iron_borrow_operand_is_stub_blocks(const Iron_Node *d);   /* `__iron_changes_blocks_<package>` */
 bool iron_borrow_operand_some_block(bool (*is_one)(const Iron_Node *block, void *ctx), void *ctx);
 /* Forget what was read of a program (its `drop` and `copy` blocks). */
 void iron_borrow_operand_forget(void);
