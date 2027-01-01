@@ -578,10 +578,84 @@ nocudnn_package() {
     done
 }
 
+# jit_checks DEVICE: TorchScript modules exported from Python (#2815).
+# `jit pytorch` runs the archives fixtures/make_jit_fixtures.py wrote with
+# PyTorch 2.15.0 and must print what PyTorch printed on DEVICE (the
+# recorded lines); `jit checks` the rest of the surface, with a copy of the
+# scripted archive whose first record has one changed byte. frontend/jit
+# compares a scripted LSTM with torch::jit::load in C++ (run_frontend.sh,
+# on the CPU and with --gpu on cuda:0).
+jit_checks() {
+    build jit "$HERE/jit.iron" || return
+    F="$HERE/fixtures"
+    if [ "$1" = cuda ]; then
+        set -- cuda "$HERE/gpu/jit_pytorch_cuda.out" "$HERE/gpu/jit_cuda.out"
+    else
+        set -- cpu "$HERE/jit_pytorch.out" "$HERE/jit.out"
+    fi
+    d="$WORK/jit-$1"
+    mkdir -p "$d"
+    # One byte inside the first record (its bytes start at offset 64).
+    cp "$F/jit_model_2_15.pt" "$d/damaged.pt"
+    byte=$(od -An -tu1 -j70 -N1 "$d/damaged.pt" | tr -d ' ')
+    printf "$(printf '\\%03o' $(((byte + 1) % 256)))" | dd of="$d/damaged.pt" bs=1 seek=70 conv=notrunc 2>/dev/null
+    for mode in pytorch:"$2" checks:"$3" loops:"$HERE/jit_loops.out"; do
+        asan="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}"
+        # A list that contains itself is never freed, in C++ neither.
+        case "$mode" in loops:*) asan="${asan:+$asan:}detect_leaks=0" ;; esac
+        (cd / && OMP_NUM_THREADS=1 ASAN_OPTIONS="$asan" \
+            "$WORK/elsewhere/jit" "${mode%%:*}" "$F" "$1" "$d") >"$WORK/jit.actual" 2>"$WORK/jit.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "${mode#*:}" "$WORK/jit.actual"; then
+            echo "ok jit ${mode%%:*} $1"
+        else
+            echo "FAIL jit ${mode%%:*} $1: exit $rc"
+            cat "$WORK/jit.stderr"
+            fails=$((fails + 1))
+        fi
+    done
+}
+
+# pickle_checks DEVICE: files torch.save wrote in Python, read with
+# Ml.pickle_load, and Ml.pickle_save (#2815). On cuda the expected lines are
+# the CPU's with each tensor on cuda:0, since a file's values do not depend
+# on where they are loaded, without the line about the CPU package.
+pickle_checks() {
+    build pickle "$HERE/pickle.iron" || return
+    F="$HERE/fixtures"
+    if [ "$1" = cuda ]; then
+        for f in pickle_pytorch pickle; do
+            sed -e 's/Tensor \([A-Za-z0-9]*\) \[/Tensor \1 device=cuda:0 [/' \
+                -e '/^load_to cuda:0 with the CPU package/d' "$HERE/$f.out" >"$WORK/${f}_cuda.out"
+        done
+        set -- cuda "$WORK/pickle_pytorch_cuda.out" "$WORK/pickle_cuda.out"
+    else
+        set -- cpu "$HERE/pickle_pytorch.out" "$HERE/pickle.out"
+    fi
+    d="$WORK/pickle-$1"
+    mkdir -p "$d"
+    # One byte inside the first record (its bytes start at offset 64).
+    cp "$F/pickle_nested_2_15.pt" "$d/damaged.pt"
+    byte=$(od -An -tu1 -j70 -N1 "$d/damaged.pt" | tr -d ' ')
+    printf "$(printf '\\%03o' $(((byte + 1) % 256)))" | dd of="$d/damaged.pt" bs=1 seek=70 conv=notrunc 2>/dev/null
+    for mode in pytorch:"$2" checks:"$3"; do
+        (cd / && OMP_NUM_THREADS=1 ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" \
+            "$WORK/elsewhere/pickle" "${mode%%:*}" "$F" "$1" "$d") >"$WORK/pickle.actual" 2>"$WORK/pickle.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "${mode#*:}" "$WORK/pickle.actual"; then
+            echo "ok pickle ${mode%%:*} $1"
+        else
+            echo "FAIL pickle ${mode%%:*} $1: exit $rc"
+            cat "$WORK/pickle.stderr"
+            fails=$((fails + 1))
+        fi
+    done
+}
+
 case "$MODE" in
 cpu)
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
-                hooks hook_threads class_labels; do
+                hooks hook_threads node_hooks class_labels; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
     # An archive native C++ wrote against an older package still loads.
@@ -605,6 +679,8 @@ cpu)
     # Switches round-trip and fail where LibTorch fails.
     build switches "$HERE/switches.iron" && check switches
     amp_checks cpu
+    jit_checks cpu
+    pickle_checks cpu
     # Reproducible training and inference (#1449).
     if build repro "$HERE/repro.iron"; then
         # LibTorch's default thread count: two runs, a restart and a fresh
@@ -728,7 +804,7 @@ cpu)
     # CPU package.
     RUN_ASAN_OPTIONS=detect_leaks=1:protect_shadow_gap=0
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
-                hooks hook_threads class_labels; do
+                hooks hook_threads node_hooks class_labels; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
     checkpoint_checks cpu
@@ -736,6 +812,8 @@ cpu)
     param_groups cpu
     tied_checks cpu
     amp_checks cpu
+    jit_checks cpu
+    pickle_checks cpu
     ;;
 --tsan)
     # The Iron side (the loader, its workers and the channels between
@@ -914,6 +992,8 @@ cpu)
         fi
     fi
     amp_checks cuda
+    jit_checks cuda
+    pickle_checks cuda
     # Which CUDA operations raise or repeat under deterministic
     # algorithms, the table docs/ml.md gives; each one, and every entry
     # point that would pick cuDNN by its own switch, runs on cuda:0.

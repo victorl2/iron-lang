@@ -850,7 +850,10 @@ changes is where the bytes are<!-- unreleased -->, and that such a list has no v
 - When a method, pointer parameter, or `var` parameter borrows a whole
   element, field access refers directly to the corresponding column.
   A whole-value read gathers the current fields and assignment updates all
-  columns immediately. Other references to the same row observe those writes.
+  columns immediately. Other references to the same row observe those writes.<!-- unreleased -->
+  A by-value parameter that borrows its argument (one of a `nocopy` type,
+  6.7) refers to the columns in the same way: `read(ps[1])` reads what the
+  row is, also after another name has changed it.<!-- /unreleased -->
   The lifetime rules are the same as for the default layout. The pointer lives for the
   call (a copy the callee keeps is stale afterwards), the list is pinned
   while the call runs, and the address cannot be kept (`E0330`).
@@ -1214,8 +1217,9 @@ func main() {
 value is written `(a, b)`; its elements are any expressions, other tuple
 literals and generic constructions with written type arguments included
 (`((Box[Int?](1), false), 2)`). Tuples are used to return several values; they
-are taken apart with a destructuring `val` (section 4.2); `t.copy()` is the
-only other operation (there is no positional access). A list cannot hold tuples
+are taken apart with a destructuring `val` (section 4.2); `t.copy()` <!-- unreleased -->copies a
+tuple. Tuples also compare element by element (section 3.2)<!-- /unreleased --><!-- released: is the
+only other operation --> (there is no positional access). A list cannot hold tuples
 (`E0202`), wherever the list comes from: an annotation, a literal, `map`,
 `fill(n, v)` and the `keys()` / `values()` of a table (section 9.10) alike,
 and an optional tuple is no more an element than a tuple is. An optional
@@ -1744,7 +1748,9 @@ content), enum values and `null`.<!-- unreleased --> Two pointers or two
 handles of the same type are equal when they refer to the same storage.
 Two nullable pointers or handles are also equal when both are `null`.
 A nullable pointer or handle compares equal to its non-nullable form
-when both refer to the same storage.<!-- /unreleased --> Two enum values are equal when they are
+when both refer to the same storage. Two tuples of the same type compare
+when every element type has equality. They are equal when all corresponding
+elements are equal. This rule applies to nested tuples too.<!-- /unreleased --> Two enum values are equal when they are
 the same variant with equal payloads; an enum with an object or list in a
 payload compares only against a unit variant (`shape == Shape.Empty`).
 Objects and lists have no `==`: compare their fields or elements.
@@ -2397,6 +2403,10 @@ Patterns:
 - For an interface subject, `Type(name)` matches when the value holds a
   `Type` and binds it as `name`, giving access to the object's fields. The
   arm takes a single name; a nested pattern in its place is an error (`E0202`).
+<!-- unreleased -->
+  To match without binding, write `Type` or `Type(_)`. Empty parentheses
+  (`Type()`) are an error (`E0225`).
+<!-- /unreleased -->
 
 A binding of an arm is immutable. Whether it is a copy of the payload or a
 view of it inside the subject depends on the payload's type, and an arm
@@ -2556,6 +2566,30 @@ val name = match subject {
 An arm that ends in anything else (a declaration, an assignment, an `if`,
 a loop), an empty arm, and a match of which no arm gives a value are
 errors (`E0397`). A call that returns nothing is not a value (`E0388`).
+<!-- unreleased -->
+
+Even `OS.exit(1)` gives the arm no value. To leave the function when
+conversion fails, use `return` in that arm. If failure should stop the
+program, the whole match can be written `text.to_int().expect("an integer")`.
+
+```iron
+func show(text: String) {
+    val n = match text.to_int() {
+        Ok(v) -> v
+        Err(_) -> return
+    }
+    println("{n}")
+}
+
+func main() {
+    show("12")
+    show("bad")
+}
+```
+```output
+12
+```
+<!-- /unreleased -->
 
 **Type.** When the match initializes a binding with a declared type, is
 assigned to a place, or is returned, that type is the one every arm must
@@ -5137,7 +5171,8 @@ after the arena was reset, restored past it or left is a compile error
 
 An object body may contain a `drop { ... }` block, run once when each
 instance is destroyed (stack scope exit, `free`, last `shared` handle released,
-list cleared), with `self` bound to the dying value. It may contain a
+list cleared), with `self` bound to the dying value.<!-- unreleased --> A block has no name
+to call it by: `x.drop()` is an error, unless the object has a method `drop`.<!-- /unreleased --> It may contain a
 `copy { ... }` block, run after each implicit or explicit copy of the value
 (`x.copy()` copies an object explicitly, retaining its `shared` fields and
 cloning its list fields; on an interface value it is the same copy of the
@@ -7007,7 +7042,13 @@ after it is accepted: the next round reads its own element. A loop over an
 array of fixed size or a bounded vector is the exception: it walks the
 elements as they were when it started, so there such a call is `E0377`
 whenever another round of the loop may follow it, read or not. Leaving
-the loop right after the call (`break`, `return`) is accepted.<!-- unreleased --> A loop over
+the loop right after the call (`break`, `return`) is accepted.<!-- unreleased --> A part
+of the element that owns no memory and has a `drop` block (an object of
+numbers with one, `nocopy` or not) is held in the same way, whoever makes
+the change, the body of the loop included: `xs[0].tok = Token(2)` is `E0377`
+where borrow checking is on when the variable is read after it in the same
+round, and is accepted when it is not, also in a loop over an array. Without
+the check the program stops where the block would run. A loop over
 a view of such an array or vector (`for s in arr.view()`) walks no copy:
 each round reads its element where it is, so it is held as the loop over a
 list is, by the read of the variable after the call.<!-- /unreleased --> What such a
@@ -9531,7 +9572,10 @@ the program has ("Values that hide state" below).
   one binding (`b.xs[i] = ...`), is one element of that object: the turn
   may not use an object of that type through another binding from outside
   the loop (`c.xs[0]`, with `val c = b`), unless one of the two bindings
-  holds a new object that nothing else holds. Turns that run one at a time are not compared at all: the first
+  holds a new object that nothing else holds.<!-- unreleased --> A `copy` or a `drop` block is a call that a
+  turn makes where it copies a value, or where the copy ends: when every turn copies one
+  value from outside the loop, and the block writes an object that the value has a `shared`
+  handle to, the turns write one object.<!-- /unreleased --> Turns that run one at a time are not compared at all: the first
   statement of the body takes a lock declared outside the loop and holds
   it to the end of the turn (7.4). All of these are `E0379`. A write of an outer binding the body
   makes itself is `E0208` (7.4), in every build.
@@ -9590,7 +9634,8 @@ the program has ("Values that hide state" below).
   itself, one that is given to a function that takes it, a `defer` and a
   `drop` block are left to the checked modes when the turn uses any lock.
   Unless two turns are seen, with the numbers and the locks they have, to
-  write the global at once: turn 0 under a guard of `a` and turn 1 under one
+  write the global at once, or one to write what the other one reads (an
+  object of the global that it took out of a channel): turn 0 under a guard of `a` and turn 1 under one
   of `b`, both under locks of their own, or both behind
   `for k in range(m.lock().get())`, whose guard has ended when the body runs.
   The message names the turns, and the locks when they hold different ones.<!-- /unreleased --><!-- released: A function that is not borrow-checked does not
@@ -12368,7 +12413,11 @@ apart from the check the error is about (6.9.14).
 - `xs[i]`: the list, then the index, then the bounds check;
 - `place = value`: the value first, then the expressions inside the place
   (the receiver, the index), then the store; `place op= value`: the place's
-  expressions first, once, then the value;
+  expressions first, once, then the value;<!-- unreleased --> an
+  index of the place, and a handle, a pointer or a view it is reached
+  through, keeps the value it had before `value` ran, so the element or the
+  object that is read is the one that is written (`xs[n] += next()` where
+  `next` changes `n`);<!-- /unreleased -->
 - `return e`: `e` first, then the exit of each block it leaves.
 
 When a block exits (falling off its end, `return`, `break`, `continue`) its
@@ -14676,7 +14725,11 @@ Ctrl+Break or the closing of the console), the main thread leaves its
 end. This holds on every system and whichever thread the system gives the
 signal to. Only a sleep the main thread is in when the signal arrives is
 cut: a signal that arrived
-while it was awake cuts no later sleep, and a sleep in another thread runs
+while it was awake cuts no later sleep<!-- unreleased -->, except one that
+`OS.shutdown_signal()` has not returned to the program yet, which ends the next
+sleep of the main thread as it begins (one sleep, not every later one), so the
+loop does not sleep through a signal that came between its poll and its
+sleep<!-- /unreleased -->, and a sleep in another thread runs
 to its end, so a task that must notice a shutdown quickly sleeps in short
 steps<!-- unreleased -->, or is started in a `TaskGroup` that `main` cancels: a sleep in a
 task that is asked to stop ends at once (section 7.6)<!-- /unreleased -->.
@@ -15090,7 +15143,9 @@ is not called on a copy that shares nothing with the table (`E0235`,
 section 5.3).
 `for (k, v) in m` visits every entry with read-only copies of the key and
 the value, except that a value holding an interface (also inside a list,
-a map or a set) or a `nocopy` part is lent to the body. The body cannot change the table while it lends the
+a map or a set) or a `nocopy` part is lent to the body. <!-- unreleased -->The value of a turn
+is the one of the entry whose key was copied, also when the `copy` block of
+the key made the copy equal to another key or to none.<!-- /unreleased --> The body cannot change the table while it lends the
 value. A map of such values that belongs to something else (`for (k, v) in
 m.get(a)`, `in ms[i]`, `in m.get(a).items`) is read where it is, never
 copied: until the loop ends the body cannot change it, change the table
@@ -17292,6 +17347,11 @@ name of the output file (`target/<name>`, `target/lib<name>.a`), so it may
 not be empty, `.` or `..`, or contain `/ \ : " < > | ? *` or control
 characters; `iron init` without a name derives it from the directory, with
 such characters replaced by `_`. `type` is `"bin"` or `"lib"`.
+<!-- unreleased -->A library uses the standard library as a program does, imports included; its
+stub imports the modules it imports, so that a program that uses it has their
+types. `Channel`, `Mutex` and `RWLock` are the exception: the stub cannot say
+which objects a function hands to another thread, so naming one of them in a
+library is an error (`E0202`).<!-- /unreleased -->
 
 The `iron` constraint uses full `X.Y.Z` versions with the operators `>=`,
 `>`, `<=`, `<`, `=` (or no operator for an exact version), `^` (same
@@ -18293,6 +18353,15 @@ ptr_type       ::= '*' [ 'unchecked' ] type
 tuple_type     ::= '(' type ',' type { ',' type } ')' [ '?' ]
 list_type      ::= '[' elem_type { ',' list_attr } [ ';' [ '<=' ] expr ] ']' [ '?' ]
 elem_type      ::= func_type | 'shared' type | 'weak' type | list_type | ptr_type | tuple_type | named_type
+```
+
+<!-- unreleased -->
+```ebnf
+                 | '?' ptr_type
+```
+<!-- /unreleased -->
+
+```ebnf
 list_attr      ::= 'layout' ':' ( 'soa' | 'aos' ) | 'unordered' | 'align' ':' ( INT | 'cacheline' )
 func_type      ::= [ 'threadsafe' ] 'func' [ '(' [ type { ',' type } ] ')' ] '->' type
 named_type     ::= IDENT '?' [ type_args ] | IDENT [ type_args ] [ '?' ]

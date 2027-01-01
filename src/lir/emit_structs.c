@@ -572,6 +572,21 @@ static SoaMember *soa_members(EmitCtx *ctx, Iron_ObjectDecl *od, const char *bar
     return ms;
 }
 
+/* The number of columns a list of `od` has when it is kept in columns. */
+int emit_soa_column_count(EmitCtx *ctx, Iron_ObjectDecl *od) {
+    SoaMember *ms = soa_members(ctx, od, od->name);
+    int n = (int)arrlen(ms);
+    arrfree(ms);
+    return n;
+}
+
+const Iron_Type *emit_soa_column_type(EmitCtx *ctx, Iron_ObjectDecl *od, int at) {
+    SoaMember *ms = soa_members(ctx, od, od->name);
+    const Iron_Type *t = ms[at].type;
+    arrfree(ms);
+    return t;
+}
+
 /* Appends `text` with @ replaced by the list type and $ by the element. */
 static void soa_template(Iron_StrBuf *sb, const char *text, const char *elem) {
     for (const char *p = text; *p; p++) {
@@ -802,6 +817,10 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     /* Project a place lent as a whole row back into the physical columns. */
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
+        /* (The same as a place, for a parameter that is lent by value: of
+         * a row the value is gathered into `room`, #3240.) */
+        "static inline $ *@_seen_ref($ *p, $ *room) { IronRowRef r; "
+        "if (!iron_row_find(p, &r)) return p; *room = @_read(*(const @ *)r.list, r.index); return room; }\n"
         "static inline void @_store_ref($ *p, $ value) { IronRowRef r; "
         "if (iron_row_find(p, &r)) { @_store((@ *)r.list, r.index, value); return; } "
         "@_viewed_at(p, 1); *p = value; @_shortened_at(p); }\n"
@@ -992,6 +1011,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof($), \"pop\");\n"
         "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof($), \"pop\");\n"
+        "  else IRON_LENT_VALUE_OUT(NULL, 0);\n"
         "  $ out = @_read(*self, --self->count);\n"
         "  if (self->soa) @_left(self, self->count);\n"
         "  if (!self->soa) IRON_SLOT_LEFT(&self->items[self->count], sizeof($));\n"
@@ -1002,6 +1022,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[i], sizeof($), \"remove\");\n"
         "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[i], sizeof($), \"remove\");\n"
+        "  else IRON_LENT_VALUE_OUT(NULL, 0);\n"
         "  $ out = @_read(*self, i);\n"
         "  if (self->soa) @_left(self, i);\n"
         "  if (!self->soa) IRON_MATCH_SHIFTED(&self->items[i + 1], &self->items[i], (size_t)(self->count - i - 1) * sizeof($));\n"
@@ -1866,11 +1887,9 @@ static void emit_object_struct_body(EmitCtx *ctx, IronLIR_TypeDecl *td,
                 /* (A tuple field has no name: its resolved type spells
                  * Iron_Tuple_..., the annotation path dereferenced NULL.) */
                 if ((ta->generic_arg_count > 0 || ta->is_weak_rc || ta->is_rc || iface_list ||
-                     ta->is_array || (ta->is_func && ta->is_nullable) ||
+                     ta->is_array || ta->is_nullable ||
                      ta->is_pointer || ta->is_tuple || !ta->name ||
-                     strcmp(ta->name, "Arena") == 0 ||
-                     (ta->is_array && ta->is_nullable) ||
-                     (ta->is_array && (ta->bounded || ta->array_size || ta->array_elem_ann))) &&
+                     strcmp(ta->name, "Arena") == 0) &&
                     f->resolved_type && f->resolved_type->kind != IRON_TYPE_ERROR) {
                     /* Box[T], a generic enum, weak rc T, a pointer (`*T` is
                      * an Iron_FatPtr, `?*T` its optional), a bounded vector or
@@ -3047,6 +3066,8 @@ void emit_settle_lent_holds(EmitCtx *ctx) {
                         emit_place_may_be_iface_ref(fn, in->call.args[0]))
                         continue;
                 }
+                /* (what the operation is given: the key may take it, #2517) */
+                if (in->call.arg_count == 3) in->call.round_given = in->call.args[2];
                 iron_lir_hold_yield_place(fn, in);
             }
         }

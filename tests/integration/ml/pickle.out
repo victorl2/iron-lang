@@ -1,0 +1,41 @@
+missing file: Torch Ml.pickle_load names 'open file failed': true
+not a zip archive: Torch Ml.pickle_load names 'PytorchStreamReader failed': true
+the legacy format: InvalidArgument Ml.pickle_load names 'legacy format': true
+model.state_dict() itself: InvalidArgument Ml.pickle_load names 'OrderedDict': true
+a whole nn.Module: Torch Ml.pickle_load names 'Model': true
+a TorchScript archive: Torch Ml.pickle_load names 'unknown type __torch__': true
+a damaged file: Torch Ml.pickle_load names 'is damaged: the record': true
+an empty path: InvalidArgument Ml.pickle_load names 'the path is empty': true
+load_to cuda:0 with the CPU package: DeviceUnavailable Ml.pickle_load_to names 'CUDA is not available': true
+to_tensor_dict of the optimizer's state: Type MlIValue.to_tensor_dict names 'not a Tensor': true
+state_dict: fc1.weight fc1.bias norm.weight norm.bias norm.running_mean norm.running_var norm.num_batches_tracked fc2.weight fc2.bias
+copied 9 of 9 entries; fc2.bias Tensor Float [2] strides [1] 13817043656772681728 13823799056213737472
+nested saved and loaded: printed the same true, type Dict[Any, Any]
+tensors saved and loaded: 12 of 12 the same; row still shares base true
+a state_dict saved here: type Dict[str, Tensor]; loaded back weight=true bias=true
+save into a directory that does not exist: Torch Ml.pickle_save names 'cannot write': true
+a list that contains itself: InvalidArgument Ml.pickle_load_to names 'contains itself': true
+a dict that contains itself: InvalidArgument Ml.pickle_load_to names 'contains itself': true
+200000 lists deep: InvalidArgument Ml.pickle_load_to names 'nested more than 1000 levels': true
+200000 tuples deep: InvalidArgument Ml.pickle_load_to names 'nested more than 1000 levels': true
+a record shorter than its tensor: InvalidArgument Ml.pickle_load names 'states 16000 bytes and its record holds 16': true
+a storage of negative size: Torch Ml.pickle_load names '': true
+the record's own size: Tensor Float [4] strides [1] 4607182418800017408 4611686018427387904 4613937818241073152 4616189618054758400
+a sparse index past the size: Torch Ml.pickle_load names 'size is inconsistent with indices': true
+a sparse tensor: Tensor Float [4] strides [1] 0 4611686018427387904 0 4607182418800017408
+one list twice: List 2
+  List 2
+    Int 1
+    Int 2
+  List 2
+    Int 1
+    Int 2
+a key of 5 bytes is 1
+a key of 2 bytes is 2
+an empty OrderedDict: Dict 2
+  model: None
+  n: Int 1
+save 1001 tuples deep: InvalidArgument Ml.pickle_save names 'nested more than 1000 levels': true
+a file is left behind: false
+1000 deep saves and loads: true
+live tensors at exit: 0

@@ -1,0 +1,14 @@
+-- Pool(name, workers) with the worker count of the command line (#1989):
+-- one that is out of range stops the program after "before", which has to
+-- reach the output. Run by concurrency_failure_convention.sh.
+func main(args: [String]) {
+    println("before")
+    match args[0].to_int() {
+        Result.Ok(workers) -> {
+            val io = Pool("jobs", workers)
+            val h = spawn("job", io) { return 1 }
+            if await h == 1 { println("after") }
+        }
+        Result.Err(_) -> println("not a number")
+    }
+}
