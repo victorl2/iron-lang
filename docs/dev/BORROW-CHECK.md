@@ -7064,6 +7064,28 @@ interface value out of a list of interface values is not kept here: the
 loop holds it by its entry in the order of the list (#2218,
 `$round_hold`; `for_element_iface`).
 
+*A part the list no longer has (#2361).* A call or a match in the round
+that is given a part of the variable holds the place of that part in the
+list, and reads the place again to name it: `__for_list[at].shapes[1]` for
+`x.shapes[1]`. The round may have made the bounded vector shorter there (an
+assignment, `clear()`, the element replaced whole), and the check of the
+index against the length there stopped a program whose variable has the
+element. `for_element_place` (`hir_to_lir.c`) gives each element of a
+bounded vector on that path the part of the variable it was copied to
+(`index.gone`): where the vector does not have the element any more, the
+element read, and its address, are those of a slot with the bytes of the
+variable (`emit_bvec_elem_or_gone`). A hold, a guard or a record on it is
+then on bytes nothing releases, and what the part owns is kept by the round.
+So this is done only for a variable whose round keeps what it owns, not for
+one that has a guard alone; `iron_lir_prune_round_keeps` takes it out with
+the keep of the round, since nothing changes the vector then. What such a
+hold pins are the buffers of the round's own value, so the round may not end
+before the hold does: `iron_lir_settle_round_ends` counts the end of the
+hold as a read of the variable. An index that is computed is evaluated once:
+the place is named with the value the operand was read with
+(`for_part_indexes_bound`; `f(x.rows[next()])` ran `next()` twice).
+`tests/integration/for_round_gone/matrix.py` has the shapes.
+
 **The copy a loop over an array owns (#2136, second half of decision
 A).** A loop over an array of fixed size or a bounded vector reads every
 element out of a copy of the array (`iterable_val` is a load of the whole
