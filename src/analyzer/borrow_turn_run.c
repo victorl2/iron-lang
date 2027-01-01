@@ -282,7 +282,7 @@ typedef struct { int obj; const char *name; } SlotName;
 
 /* A task that was started and did nothing until now (starts_later). `obj`: its handle;
  * `uses`: how often a lock or an atomic is used before it runs. */
-typedef struct { const Iron_SpawnStmt *task; int around, obj, uses; } Waiting;
+typedef struct { const Iron_SpawnStmt *task; int around, depth, obj, uses; } Waiting;   /* `depth`: of the block its handle ends with; -1: it has none */
 typedef struct { const char *path, *name; } PathName;
 
 /* What `main` left when it came to the loop. */
@@ -477,6 +477,7 @@ typedef struct {
     int                         reached_once;   /* how often the program comes to the loop at the most, MANY_TIMES: that is not told; -1: that was not looked up */
     bool                        ahead;      /* the way to the loop is followed with each answer (follow_paths); `in_main` too */
     int                         turned;     /* the turns of the loops on it run in another order (turned_round), and its tasks later (starts_later) */
+    int                         beside;     /* turns of a parallel loop run on it: what they read of a clock is in no order */
     bool                        any_order;  /* one of the ways was `one_order` */
     Waiting                    *waiting;    /* stb_ds */
     bool                        asked_again;   /* the function that has the loop used a lock or an atomic twice before it */
@@ -880,7 +881,10 @@ static int new_obj(Run *r, bool list) {
     return (int)arrlen(r->objs) - 1;
 }
 
+static void read_there(Run *r, int obj, const char *name);
+
 static Slot *slot_in(Run *r, int obj, const char *name) {
+    if (r->pair) read_there(r, obj, name);   /* (also who looks at it in another way than slot_get) */
     Slot *s = r->objs[obj].slots;
     for (ptrdiff_t i = 0; i < arrlen(s); i++)
         if (s[i].name == name || strcmp(s[i].name, name) == 0) return &s[i];
@@ -1200,8 +1204,6 @@ static bool same_at_any_time(Run *r, int obj, const char *name, const Iron_Type 
 
 /* Has the turn used nothing until here that may order it against others? */
 static bool in_no_order(const Run *r) { return arrlen(r->taken) == 0 && r->events == r->events_before; }
-
-static void read_there(Run *r, int obj, const char *name);
 
 static Val slot_get(Run *r, int obj, const char *name, const Iron_Type *type) {
     read_there(r, obj, name);
@@ -1572,6 +1574,8 @@ static bool has_list(const Run *r, int obj, int depth) {
 /* A value that is copied where it is kept: an object is, with the objects in
  * it, but for what its handles share. A list never is, unless the program
  * says so (`deep`). */
+static void copied_whole(Run *r, int obj);
+
 static Val copied(Run *r, Val v, bool deep) {
     if (v.kind != V_OBJ || (r->objs[v.obj].list && !r->objs[v.obj].fixed && !deep)) return v;
     if (r->objs[v.obj].ended) return stop(r);
@@ -1582,6 +1586,7 @@ static Val copied(Run *r, Val v, bool deep) {
     }
     int of = v.obj, at = new_obj(r, r->objs[of].list);
     const Obj from = r->objs[of];
+    copied_whole(r, of);
     Obj *o = &r->objs[at];
     o->base = of;
     o->deep = deep;
@@ -1968,6 +1973,7 @@ static bool stays(Run *r, int obj) {
 
 static void comes_between(Run *r, const Lock *want);
 static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle);
+static void starts_now(Run *r, ptrdiff_t at);
 
 /* A lock, an atomic or a channel is used in a round of a loop without an
  * order, where the turns run in one state: which one is first is told to the
@@ -2191,7 +2197,10 @@ static void not_followed(Run *r);
 /* A write of the slot, or of all of the object (NULL). */
 static void wrote(Run *r, int obj, const char *name) {
     const Obj *o = &r->objs[obj];
-    if (r->left || !o->shared || !holder_of(o) || r->in_main || (!r->call && !(o->global && counts_reads(r)))) return;
+    if (r->left || !o->shared || !holder_of(o) || r->in_main || (!r->call && !(o->global && counts_reads(r)))) {
+        if (!r->left && o->shared) not_followed(r);
+        return;
+    }
     r->wrote++;
     if (arrlen(r->writes) - r->written >= WRITES_MAX) {
         (void)stop(r);
@@ -4641,7 +4650,7 @@ static Val unseen(Run *r, const Iron_Node *call, const Iron_BorrowSummary *s, Ir
      * gives that was told a range, `Random.int_range(0, 1)`, may not. */
     const char *clock = clock_of(call);
     if (is_int(type_of(call)) && (s->steady || r->in_main))
-        term_put(r, v.key, clock ? (Iron_TurnTerm){ .kind = IRON_TERM_LENGTH, .part = IRON_PART_ANY, .type = type_of(call), .path = clock, .n = r->readings }
+        term_put(r, v.key, clock ? (Iron_TurnTerm){ .kind = IRON_TERM_LENGTH, .part = IRON_PART_ANY, .type = type_of(call), .path = r->task_objs || r->beside ? NULL : clock, .n = r->readings }
                                   : (Iron_TurnTerm){ .kind = IRON_TERM_NUMBER, .part = s->passes && argc == 0 ? IRON_PART_ANY : IRON_PART_VALUE, .type = type_of(call) });
     return v;
 }
@@ -5120,10 +5129,14 @@ static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle) {
     if (!r->ahead || !r->turned || r->task_objs || r->declaring || r->apart.on || r->left || !t->body || !arrlen(r->frames)) return false;
     for (int i = 0; i < t->capture_count; i++)
         if (iron_borrow_copy_block_in(t->captures[i].type) || ends_out(r, t->captures[i].type)) return false;
+    /* (A handle that ends waits for its task, also one that `h = spawn(..)` lets go of.) */
+    const Iron_Node *by = r->doing;
+    const bool named = by && by->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)by)->init == (const Iron_Node *)t;
+    if (!named && by != (const Iron_Node *)t) return false;
     const int obj = new_obj(r, false);
     r->objs[obj].task = true;
     *handle = (Val){ .kind = V_OBJ, .obj = obj };
-    arrput(r->waiting, ((Waiting){ t, arrlast(r->frames).id, obj, r->turned < TURNED_MAX ? r->turned : INT_MAX }));
+    arrput(r->waiting, ((Waiting){ t, arrlast(r->frames).id, !named ? -1 : r->depth, obj, r->turned < TURNED_MAX ? r->turned : INT_MAX }));
     r->one_order = true;
     return true;
 }
@@ -6775,6 +6788,8 @@ static Go run_block(Run *r, const Iron_Node *body) {
     int depth = ++r->depth;
     ptrdiff_t held = arrlen(r->held);
     for (int i = 0; i < b->stmt_count && go == GO_ON && !r->left; i++) go = run_statement(r, b->stmts[i]);
+    for (ptrdiff_t i = arrlen(r->waiting) - 1; i >= 0 && !r->left; i--)
+        if (r->waiting[i].depth >= depth && r->waiting[i].around == arrlast(r->frames).id) starts_now(r, i);
     /* What was deferred runs first, the last one first, with the locals and
      * the guards of the block still there (manual 4.9, 6.2). */
     while (!r->left && arrlen(r->defers) && arrlast(r->defers).depth >= depth) {
@@ -7416,7 +7431,9 @@ static Go turns_in_order(Run *r, const Iron_ForStmt *f) {
     const bool stirs = r->stirs;
     r->watched = (int)arrlen(r->objs);
     r->stirs = false;
+    r->beside++;
     const Go go = run_loop(r, f);
+    r->beside--;
     r->one_order |= r->events != events && (r->stirs || r->left);
     r->watched = watched;
     r->stirs |= stirs;
@@ -8967,7 +8984,7 @@ static const AtPlace *left_on(Run *r, Path *p, uint64_t place) {
  * are not told to be one clock. */
 static bool in_their_order(Run *r, Claims *c, uint64_t x, uint64_t y) {
     const Iron_TurnTerm a = hmget(r->terms, x), b = hmget(r->terms, y);
-    if (!a.path || !b.path || strcmp(a.path, b.path) != 0 || a.n == b.n) return false;
+    if (!a.path || !b.path || strcmp(a.path, b.path) != 0 || a.n == b.n || strcmp(a.path, "unix_ms") == 0) return false;   /* (that one may be set back) */
     const uint64_t first = a.n < b.n ? x : y, second = first == x ? y : x, key = name_of(100 + IRON_TOK_LESS, second, first);
     term_sum(r, key, IRON_TOK_LESS, second, first, NULL);
     claim(c, key, IRON_TOK_EOF, 0, false, false);
@@ -10393,8 +10410,8 @@ typedef struct {
 } Step;
 
 typedef struct { const char *path; int held; } Stood;
-typedef struct { const char *path; int turn; bool read; } Seen;
-typedef struct { const char *path; int held; } SeenNow;
+typedef struct { const char *path; long long turn; int obj; bool read; } Seen;   /* `turn`: of the loop */
+typedef struct { const char *path; int held, obj; } SeenNow;
 
 /* How far each turn is, and what there is. */
 typedef struct { int at[ORDER_TURNS]; int cells, last; } Order;
@@ -10418,6 +10435,8 @@ typedef struct Orders {
     /* For never_together: */
     Seen       *seen;        /* stb_ds: what turns read and write of what each of them finds */
     SeenNow    *reads;       /* stb_ds: read since it last used a lock or an atomic */
+    int        *copies;      /* stb_ds: objects that were copied as a whole */
+    bool        putting;     /* put_cells looks at the slots, and no turn */
     bool        open;        /* something was not followed, so that no two turns met says nothing */
 } Orders;
 
@@ -10501,6 +10520,7 @@ static int cells_now(Run *r, Orders *o) {
 
 /* What the others did until now is there. */
 static void put_cells(Run *r, Orders *o, int cells) {
+    o->putting = true;
     TurnState turn = turn_aside(r, -1);
     const Cells to = o->cells[cells];
     for (ptrdiff_t i = 0; i < arrlen(to.all) && !r->left; i++) {
@@ -10515,6 +10535,7 @@ static void put_cells(Run *r, Orders *o, int cells) {
         }
     const bool there = !r->left && cells_now(r, o) == cells;
     turn_back(r, &turn);
+    o->putting = false;
     if (!there) (void)stop(r);
 }
 
@@ -10522,26 +10543,52 @@ static void not_followed(Run *r) {
     if (r->pair && r->pair->orders) r->pair->orders->open = true;
 }
 
-static void seen(Orders *o, const char *path, int turn, bool read) {
+static void seen(Orders *o, const char *path, long long turn, int obj, bool read) {
     for (ptrdiff_t i = 0; i < arrlen(o->seen); i++)
         if (o->seen[i].turn == turn && o->seen[i].read == read && strcmp(o->seen[i].path, path) == 0) return;
     if (arrlen(o->seen) >= 4 * WRITES_MAX) o->open = true;
-    else arrput(o->seen, ((Seen){ path, turn, read }));
+    else arrput(o->seen, ((Seen){ path, turn, obj, read }));
 }
 
 /* What is in a lock or an atomic is only read where the turn has just paused. */
 static void read_there(Run *r, int obj, const char *name) {
     Orders *o = r->pair ? r->pair->orders : NULL;
-    if (!o || !o->proves || r->left || !r->objs[obj].shared || strcmp(name, IN_LOCK) == 0) return;
+    if (!o || !o->proves || o->putting || r->left || !r->objs[obj].shared || strcmp(name, IN_LOCK) == 0) return;
     if (obj >= (int)arrlen(r->start.objs) || is_vague(name)) o->open = true;
-    else arrput(o->reads, ((SeenNow){ path_of(r, &r->objs[obj], name), (int)arrlen(r->held) }));
+    else arrput(o->reads, ((SeenNow){ path_of(r, &r->objs[obj], name), (int)arrlen(r->held), obj }));
+}
+
+/* Each of its parts is read then, and some of them maybe later (Obj.base). */
+static void copied_whole(Run *r, int obj) {
+    Orders *o = r->pair ? r->pair->orders : NULL;
+    if (!o || !o->proves || !r->objs[obj].shared) return;
+    for (ptrdiff_t i = 0; i < arrlen(o->copies); i++)
+        if (o->copies[i] == obj) return;
+    arrput(o->copies, obj);
+}
+
+/* A place is only said to be read by nobody else when nothing but handles lead to the
+ * object that has it: a value that lies in another one, or in a list, is read with that. */
+static bool behind_handles(const Run *r, const Orders *o, int obj) {
+    const Obj *is = obj >= 0 && obj < (int)arrlen(r->start.objs) ? &r->start.objs[obj] : NULL;
+    if (!is || is->list || !is->type || is->whole || is->keys || is->entries || is->variant) return false;
+    for (ptrdiff_t i = 0; i < arrlen(o->copies); i++)
+        if (o->copies[i] == obj) return false;
+    for (ptrdiff_t i = 0; i < arrlen(r->start.objs); i++) {
+        if (r->start.objs[i].base == obj) return false;
+        for (ptrdiff_t k = 0; k < arrlen(r->start.objs[i].slots); k++)
+            if (r->start.objs[i].slots[k].v.kind == V_OBJ && r->start.objs[i].slots[k].v.obj == obj) return false;
+    }
+    for (ptrdiff_t i = 0; i < arrlen(r->start.envs); i++)
+        for (ptrdiff_t k = 0; k < arrlen(r->start.envs[i].bindings); k++)
+            if (r->start.envs[i].bindings[k].v.kind == V_OBJ && r->start.envs[i].bindings[k].v.obj == obj) return false;
+    return true;
 }
 
 static void wrote_in_order(Run *r, const Obj *o, const char *path) {
     Orders *all = r->pair->orders;
-    (void)o;
     if (r->apart.on || r->declaring || strchr(path, '?')) all->open = true;
-    if (all->proves) seen(all, path, r->turn, false);
+    if (all->proves) seen(all, path, r->pair->now, (int)(o - r->objs), false);
 }
 
 /* A place that the turn read since it last used a lock or an atomic, and did not
@@ -10551,7 +10598,7 @@ static void reads_done(Run *r, Orders *o) {
     for (ptrdiff_t i = 0; i < arrlen(o->reads); i++) {
         bool wrote = false;
         for (ptrdiff_t k = 0; k < arrlen(o->stood) && !wrote; k++) wrote = o->stood[k].held <= o->reads[i].held && strcmp(o->stood[k].path, o->reads[i].path) == 0;
-        if (!wrote) seen(o, o->reads[i].path, r->turn, true);
+        if (!wrote) seen(o, o->reads[i].path, r->pair->now, o->reads[i].obj, true);
     }
     arrsetlen(o->reads, 0);
 }
@@ -10771,6 +10818,7 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
     for (ptrdiff_t i = 0; i < arrlen(o.seen) && never; i++)
         for (ptrdiff_t k = 0; k < arrlen(o.seen) && never && o.seen[i].read; k++)
             never = o.seen[k].read || o.seen[k].turn == o.seen[i].turn || strcmp(o.seen[k].path, o.seen[i].path) != 0;
+    for (ptrdiff_t i = 0; i < arrlen(o.seen) && never; i++) never = o.seen[i].read || behind_handles(r, &o, o.seen[i].obj);
     hmfree(seen);
     arrfree(now);
     arrfree(then);
@@ -10781,6 +10829,7 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
     arrfree(o.stood);
     arrfree(o.seen);
     arrfree(o.reads);
+    arrfree(o.copies);
     hmfree(o.cells_of);
     hmfree(o.step_of);
     arrsetlen(p->after, 0);
@@ -10865,22 +10914,29 @@ static void from_way(Run *r, Path *w, long long *steps, Iron_TurnClash **out) {
     r->others_ran = false;
 }
 
+/* What is in a value beside its kind and `n`. */
+static uint64_t way_value(Val v) {
+    if (v.kind == V_UNKNOWN || v.may_be_null) return hash_u64(hash_u64(v.key, (uint64_t)v.negated), (uint64_t)v.obj);
+    return hash_u64(hash_u64(hash_u64((uint64_t)v.obj, (uint64_t)(uintptr_t)v.func), (uint64_t)v.count), (uint64_t)v.frame);
+}
+
 /* What the way left, and what was answered on it, as one number. */
 static uint64_t way_hash(const Path *w) {
     uint64_t h = hash_u64(hash_u64(0x776179, w->others_ran), (uint64_t)arrlen(w->start.objs));
     for (ptrdiff_t i = 0; i < arrlen(w->assumed); i++) h = hash_u64(hash_u64(h, w->assumed[i].key), w->assumed[i].value);
     for (ptrdiff_t i = 0; i < arrlen(w->start.objs); i++) {
         const Obj *o = &w->start.objs[i];
-        h = hash_u64(hash_u64(hash_u64(h, (uint64_t)arrlen(o->slots)), (uint64_t)o->len), (uint64_t)o->lost << 1 | o->ended);
+        h = hash_u64(hash_u64(hash_u64(h, (uint64_t)arrlen(o->slots)), (uint64_t)o->len), (uint64_t)o->head << 3 | o->jumbled << 2 | o->lost << 1 | o->ended);
+        h = hash_u64(hash_u64(hash_u64(h, (uint64_t)(uintptr_t)o->many), (uint64_t)(uintptr_t)o->type), (uint64_t)(uintptr_t)o->variant);
         for (ptrdiff_t k = 0; k < arrlen(o->slots); k++) {
             const Val v = o->slots[k].v;
-            h = hash_u64(hash_u64(hash_u64(hash_str(h, o->slots[k].name), v.kind), (uint64_t)v.n), v.kind == V_UNKNOWN || v.may_be_null ? v.key : (uint64_t)v.obj);
+            h = hash_u64(hash_u64(hash_u64(hash_str(h, o->slots[k].name), v.kind), (uint64_t)v.n), way_value(v));
         }
     }
     for (ptrdiff_t i = 0; i < arrlen(w->start.envs); i++)
         for (ptrdiff_t k = 0; k < arrlen(w->start.envs[i].bindings); k++) {
             const Val v = w->start.envs[i].bindings[k].v;
-            h = hash_u64(hash_u64(hash_u64(h, v.kind), (uint64_t)v.n), v.kind == V_UNKNOWN || v.may_be_null ? v.key : (uint64_t)v.obj);
+            h = hash_u64(hash_u64(hash_u64(h, v.kind), (uint64_t)v.n), way_value(v));
         }
     return h;
 }
@@ -10926,10 +10982,23 @@ static void from_each_way(Run *r, Iron_TurnClash **out) {
  * what another one writes, they do not race. A task that was started before the loop is no
  * turn of it, and may do so all the same. Anything that is not followed to its end
  * leaves the error where it is. */
+/* A `copy` or a `drop` block that changes nothing outside is not run (reaches_out), and may
+ * read what another turn writes. */
+static bool all_blocks_run(const Run *r) {
+    for (int i = 0; i < r->program->decl_count; i++) {
+        const Iron_Node *d = r->program->decls[i];
+        const Iron_MethodDecl *m = d && d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+        if (!m || !(m->is_copy || m->is_drop) || iron_borrow_decl_is_foreign(d) || iron_stdlib_origin_classify(d->span.filename) == 1) continue;
+        const Iron_Block *body = m->body && m->body->kind == IRON_NODE_BLOCK ? (const Iron_Block *)m->body : NULL;
+        if (!(body && body->stmt_count == 0) && !reaches_out(r, d)) return false;
+    }
+    return true;
+}
+
 static bool never_together(Run *r) {
     if (r->together_known) return r->together_never;
     r->together_known = true;
-    if (!r->program || !iron_borrow_whole_program(r->program)) return false;
+    if (!r->program || !iron_borrow_whole_program(r->program) || !all_blocks_run(r)) return false;
     ways_to_loop(r);
     bool never = r->main_told && arrlen(r->from_main) > 0;
     for (ptrdiff_t i = 0; i < arrlen(r->from_main) && never; i++) never = !r->from_main[i].guessed && !r->from_main[i].held && !r->from_main[i].others_ran && !r->from_main[i].tasks;

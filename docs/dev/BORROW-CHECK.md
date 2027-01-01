@@ -4237,13 +4237,61 @@ there. `if i == 7 { on.set(2) }` and `if on.get() > i { val c = b }`:
   A task has no such exception: what comes after its `spawn` may change what it reads.
 - What a block did not do on one way, or for the first of two calls, says nothing of the others.
   So a copy is not `quiet` for it, and the loop is not `told`.
+- A start that another way left too is looked at once (`way_hash`), and each way has a part of
+  the steps (`WAYS_SHARE`), so that one that asks much does not use up those of the others.
+- An answer that no numbers allow, beside what was answered before, is not taken
+  (`may_be_so`). So `v > 2` and then `v + 1 > 2` are asked both ways as far as both can be.
 
-What is not told (#4215): a race for which a turn has to be interrupted in more than one place, or for
-which more than two turns that change a lock have to run in some other order; what
-is behind a handle that such an initializer made; turns after the `TURNS_DEEP` first that no number
-of the program names; a list that may be longer than that. A correct loop is refused where a turn
-asks an atomic or a lock for a value that it never has (a caller may have put it there), and where
-a number is told by more ways than are followed. A race that only another caller of the function would have is no error where
+*Every order of the steps (#4215).* The runs above put one turn into the middle of another
+one. A race for which a turn is interrupted twice, or for which two turns go on in turns, is
+not among them. `in_every_order` cuts each turn into steps: it pauses before it uses a lock or
+an atomic and before it writes what every turn finds. No turn can be left and gone on with
+later, so a step is found by running the turn again from its start, alone, with what the
+others had done by then put there at each pause (`put_cells`). The orders are looked through
+with the fewest changes from one turn to another first. What is there at a pause (`Cells`) is
+what differs in the slots of the objects that the way to the loop left. A turn that changed
+something else, such as the length of a list, is not followed further (`PAUSE_LOST`). At most
+`ORDER_TURNS` turns that do something are looked at, with `ORDERS_MAX` states and
+`STEPS_ORDER` steps for one way with one way to answer.
+
+*An error that is taken back (#4215).* `if on.get() == 2 { val c = b }`, where `on` is 0 and is
+only ever set to 1: `against_each_other` takes it that a caller may have put the 2 there. Where
+every way of `main` to the loop is told, `never_together` follows every order of the steps of
+all turns from each of them, with every answer. The error is taken back only when no two turns
+are ever about to write one place. It stays where anything is not followed to its end: a
+turn that is lost, a budget that is used up, more than `WAY_TURNS` turns or a number of them
+that is not told, a lock of which it is not told whether it is another one, a task (also one
+before the loop, which may still run), or a place that one turn reads and another one writes
+where the reading turn does not write it in the same step.
+
+*Two readings of one clock (#4215).* A clock never says less than before. `in_their_order` says
+so of `Time.now_ms()` read twice, and of `now_ns`. (`unix_ms` may be set back.) So `if u > t` may be so for
+a `u` that was read after `t`, and `if t > u` never is. Of two different clocks nothing is told.
+
+*Late turns by what they ask (#4215).* No number of the program is near the first turn of `if i
+* i > 100000`. `turns_apart` calculates the conditions that the number of a turn alone tells,
+and looks at the first two turns for each way in which they come out.
+
+*Other orders before the loop (#4215).* Where turns or tasks before the loop use a lock or an
+atomic, `main` is followed `TURNED_MAX` more times: the turns of those loops run backwards, from
+the middle, and the last one first (`turned_round`), and a task waits until a lock or an atomic
+was used once, twice, or until it is awaited (`starts_later`). These ways only add findings. So
+a function that asks an atomic twice before its loop is looked at from `main` too, also when
+its own ways say that no turns race (`asked_again`).
+
+*Initializers that copy (#4215).* `val Z = Y` runs the `copy` block of what `Y` has. When that
+may change a global, the initializers are run as for `val Z = bump()`.
+
+What is not told: a race for which more steps are needed than the limits above allow, or for which
+the turns of an earlier loop have to be interrupted or to run in an order that is not among
+those; what is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
+neither a number of the program nor a condition on the number of the turn leads to (`if
+far(i)`); a list that may be longer than that. A task that still runs beside the loop is held
+against its turns by nothing here. A correct loop is refused where a turn asks an atomic or a
+lock for a value that it never has and the search does not come to its end (a turn that waits in
+a loop, two calls of which the first changes what is under a lock), and where a number is told
+by more ways than are followed.
+A race that only another caller of the function would have is no error where
 `main` is told: the program is what is compiled.
 
 A loop over a map of unknown length comes to the entries that are named, and then

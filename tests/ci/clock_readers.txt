@@ -44,7 +44,7 @@ tests/integration/turn_before_loop_matrix.py 17
 tests/integration/turn_outer_handle_matrix.py 4
 tests/integration/turn_own_question_matrix.py 15
 tests/integration/turn_past_clock_matrix.py 10
-tests/integration/turn_shared_matrix.py 235
+tests/integration/turn_shared_matrix.py 267
 tests/integration/v3-archive/smoke_test.iron 1
 tests/integration/v3-archive/test_time.iron 1
 tests/integration/v3-archive/time_additions.iron 2

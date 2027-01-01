@@ -995,6 +995,21 @@ func main() {
     work(n, AtomicInt.new(0), W(shared Page()))
 }
 '''),
+    'cl_set_back': (False, '''func work(n: Int, on: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val t = Time.unix_ms()
+    val u = Time.unix_ms()
+    var n = 0
+    if t > u { n += 1 }
+    if t > u { n += 1 }
+    work(n, AtomicInt.new(0), W(shared Page()))
+}
+'''),
     'cl_back': (False, '''func work(n: Int, on: AtomicInt, b: W) {
     for i in range(4) parallel {
         if n > i { val c = b }
@@ -2126,6 +2141,501 @@ func main() {
     work(f, W(shared Page()))
 }
 '''),
+    'rd_first': (True, '''func work(on: AtomicInt, b: W, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            println("{b.p.n}")
+        }
+        if i == 4 {
+            val c = b
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), Mutex(0))
+}
+'''),
+    'rd_last': (True, '''func work(on: AtomicInt, b: W, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val c = b
+        }
+        if i == 4 {
+            println("{b.p.n}")
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), Mutex(0))
+}
+'''),
+    'rd_in_copy': (True, '''object R {
+    val p: shared Page
+    init(p: shared Page) { self.p = p }
+    copy { println("{self.p.n}") }
+}
+func work(on: AtomicInt, b: W, r: R, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val c = b
+        }
+        if i == 4 {
+            val c = r
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), R(p), Mutex(0))
+}
+'''),
+    'rd_in_drop': (True, '''object R {
+    val p: shared Page
+    init(p: shared Page) { self.p = p }
+    drop { println("{self.p.n}") }
+}
+func work(on: AtomicInt, b: W, r: R, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val c = b
+        }
+        if i == 4 {
+            val c = r
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), R(p), Mutex(0))
+}
+'''),
+    'rd_whole': (True, '''object Q {
+    var x: Int
+    init() { self.x = 0 }
+}
+object Sheet {
+    var q: Q
+    init() { self.q = Q() }
+}
+object Of {
+    val p: shared Sheet
+    init(p: shared Sheet) { self.p = p }
+    copy { self.p.q.x += 1 }
+}
+func work(on: AtomicInt, b: W, o: Of, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val c = o
+        }
+        if i == 4 {
+            val z = o.p.q
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), Of(shared Sheet()), Mutex(0))
+}
+'''),
+    'rd_whole_kept': (True, '''object Q {
+    var x: Int
+    init() { self.x = 0 }
+}
+object Sheet {
+    var q: Q
+    init() { self.q = Q() }
+}
+object Of {
+    val p: shared Sheet
+    init(p: shared Sheet) { self.p = p }
+    copy { self.p.q.x += 1 }
+}
+func work(on: AtomicInt, b: W, o: Of, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val c = o
+        }
+        if i == 4 {
+            val z = [o.p.q]
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), Of(shared Sheet()), Mutex(0))
+}
+'''),
+    'rd_part': (True, '''object Q {
+    var x: Int
+    init() { self.x = 0 }
+}
+object Sheet {
+    var q: Q
+    init() { self.q = Q() }
+}
+object Of {
+    val p: shared Sheet
+    init(p: shared Sheet) { self.p = p }
+    copy { self.p.q.x += 1 }
+}
+func work(on: AtomicInt, b: W, o: Of, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val c = o
+        }
+        if i == 4 {
+            val z = o.p.q.x
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), Of(shared Sheet()), Mutex(0))
+}
+'''),
+    'rd_first_not': (False, '''func work(on: AtomicInt, b: W, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val g = m.lock()
+            println("{b.p.n}")
+        }
+        if i == 4 {
+            val g = m.lock()
+            val c = b
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), Mutex(0))
+}
+'''),
+    'rd_last_not': (False, '''func work(on: AtomicInt, b: W, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val g = m.lock()
+            val c = b
+        }
+        if i == 4 {
+            val g = m.lock()
+            println("{b.p.n}")
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), Mutex(0))
+}
+'''),
+    'rd_in_copy_not': (False, '''object R {
+    val p: shared Page
+    init(p: shared Page) { self.p = p }
+    copy { println("{self.p.n}") }
+}
+func work(on: AtomicInt, b: W, r: R, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val g = m.lock()
+            val c = b
+        }
+        if i == 4 {
+            val g = m.lock()
+            val c = r
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), R(p), Mutex(0))
+}
+'''),
+    'rd_in_drop_not': (False, '''object R {
+    val p: shared Page
+    init(p: shared Page) { self.p = p }
+    drop { println("{self.p.n}") }
+}
+func work(on: AtomicInt, b: W, r: R, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val g = m.lock()
+            val c = b
+        }
+        if i == 4 {
+            val g = m.lock()
+            val c = r
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), R(p), Mutex(0))
+}
+'''),
+    'rd_whole_not': (False, '''object Q {
+    var x: Int
+    init() { self.x = 0 }
+}
+object Sheet {
+    var q: Q
+    init() { self.q = Q() }
+}
+object Of {
+    val p: shared Sheet
+    init(p: shared Sheet) { self.p = p }
+    copy { self.p.q.x += 1 }
+}
+func work(on: AtomicInt, b: W, o: Of, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val g = m.lock()
+            val c = o
+        }
+        if i == 4 {
+            val g = m.lock()
+            val z = o.p.q
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), Of(shared Sheet()), Mutex(0))
+}
+'''),
+    'rd_whole_kept_not': (False, '''object Q {
+    var x: Int
+    init() { self.x = 0 }
+}
+object Sheet {
+    var q: Q
+    init() { self.q = Q() }
+}
+object Of {
+    val p: shared Sheet
+    init(p: shared Sheet) { self.p = p }
+    copy { self.p.q.x += 1 }
+}
+func work(on: AtomicInt, b: W, o: Of, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val g = m.lock()
+            val c = o
+        }
+        if i == 4 {
+            val g = m.lock()
+            val z = [o.p.q]
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), Of(shared Sheet()), Mutex(0))
+}
+'''),
+    'rd_part_not': (False, '''object Q {
+    var x: Int
+    init() { self.x = 0 }
+}
+object Sheet {
+    var q: Q
+    init() { self.q = Q() }
+}
+object Of {
+    val p: shared Sheet
+    init(p: shared Sheet) { self.p = p }
+    copy { self.p.q.x += 1 }
+}
+func work(on: AtomicInt, b: W, o: Of, m: Mutex[Int]) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 2 { val c = b } }
+        if i == 7 { if on.get() == 3 { on.set(2) } }
+        if i == 3 {
+            val g = m.lock()
+            val c = o
+        }
+        if i == 4 {
+            val g = m.lock()
+            val z = o.p.q.x
+        }
+    }
+}
+func main() {
+    val p = shared Page()
+    work(AtomicInt.new(0), W(p), Of(shared Sheet()), Mutex(0))
+}
+'''),
+    'te_left': (True, '''func work(on: AtomicInt, b: W, n: Int) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    val h = spawn("t") {
+        f.set(1)
+        return 1
+    }
+    var n = 0
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    'te_bare': (True, '''func work(on: AtomicInt, b: W, n: Int) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    spawn("t") { f.set(1) }
+    var n = 0
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    'te_between': (True, '''func work(on: AtomicInt, b: W, n: Int) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    val h = spawn("t") {
+        f.set(1)
+        return 1
+    }
+    var n = 0
+    if f.get() == 0 { n += 1 }
+    if f.get() == 1 { n += 1 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    'te_block_not': (False, '''func work(on: AtomicInt, b: W, n: Int) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    {
+        val h = spawn("t") {
+            f.set(1)
+            return 1
+        }
+    }
+    var n = 0
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    'te_block_bare': (True, '''func work(on: AtomicInt, b: W, n: Int) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    {
+        spawn("t") { f.set(1) }
+    }
+    var n = 0
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    'te_call_not': (False, '''func start(f: AtomicInt) {
+    val h = spawn("t") {
+        f.set(1)
+        return 1
+    }
+}
+func work(on: AtomicInt, b: W, n: Int) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    start(f)
+    var n = 0
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    'te_early_not': (False, '''func start(f: AtomicInt, e: Bool) -> Int {
+    val h = spawn("t") {
+        f.set(1)
+        return 1
+    }
+    if e { return 0 }
+    return await h
+}
+func work(on: AtomicInt, b: W, n: Int) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    val q = start(f, true)
+    var n = 0
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    'te_turns_not': (False, '''func work(on: AtomicInt, b: W, n: Int) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    for k in range(2) {
+        val h = spawn("t") {
+            val z = f.add(1)
+            return 1
+        }
+    }
+    var n = 0
+    if f.get() < 2 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
 }
 # Whole programs, of which the block asks something (HEAD and BLOCKS are not used): a turn that
 # is not followed to its end, and a copy that does nothing on one way or for one call.
@@ -2266,7 +2776,8 @@ func main() {
 }
 '''),
 }
-GAPS = {"nv_spin", "qu_two_calls_not", "ts_main_sets_1", "pv_global_not", "ways_not", "mw_own_not", "wr_c"}
+GAPS = {"nv_spin", "qu_two_calls_not", "ts_main_sets_1", "pv_global_not", "ways_not", "mw_own_not", "wr_c", "rd_first_not", "rd_last_not",
+        "rd_in_copy_not", "rd_in_drop_not", "rd_whole_not", "rd_whole_kept_not", "rd_part_not"}
 
 
 def main():

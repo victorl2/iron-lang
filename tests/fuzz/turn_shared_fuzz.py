@@ -15,7 +15,8 @@ be about to write at once.
   - one in which they do is refused with E0379. Up to MISSED of a hundred may be accepted.
 
 STRICTER are seeds of correct loops that are refused: a turn asks for a value that the
-atomic or the lock never has, and it is taken that a caller may put it there.
+atomic or the lock never has, and it is not shown that no caller puts it there
+(never_together in borrow_turn_run.c).
 
 Usage: turn_shared_fuzz.py IRONC OUT_DIR FIRST LAST [-jN] [--mode off|on|strict] [--list]
 """
@@ -28,7 +29,7 @@ import subprocess
 import sys
 
 MISSED = 1      # of a hundred
-STRICTER = {84, 209, 583}
+STRICTER = {84, 150, 209}
 STATES = 60000  # of the turns, for one start; a loop with more is left out
 BLOCKS = ["copy { self.p.n += 1 }", "drop { self.p.n += 1 }", "copy { for k in range(200000) { self.p.n = (self.p.n * 3 + 1) % 1000003 } }"]
 OPERATORS = {"<": lambda a, b: a < b, ">": lambda a, b: a > b, "==": lambda a, b: a == b, "!=": lambda a, b: a != b, ">=": lambda a, b: a >= b}
