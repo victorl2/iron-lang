@@ -388,6 +388,7 @@ tests/integration/operand_kept/kept_view_later_operand.iron | E0377 | correct-re
 tests/integration/operand_kept/released_interface_drop_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_fixed_array.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_for_variable.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_large_variant_drop_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_large_variant_lock_in_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_large_variant_nocopy_sibling.iron | E0377 | correct-rejection
@@ -400,6 +401,7 @@ tests/integration/operand_kept/released_interface_take.iron | E0377 | correct-re
 tests/integration/operand_kept/released_lent_copy_lock_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_block_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_enum_payload.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_lent_for_variable.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_interface_in_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_large_variant_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_lock_in_object.iron | E0377 | correct-rejection
@@ -559,6 +561,7 @@ tests/integration/v4/regressions/extern_int32_c_int.iron | E0374 | raw-memory
 tests/integration/v4/regressions/extern_int_is_int64.iron | E0374 | raw-memory
 tests/integration/v4/regressions/extern_param_passed_on.iron | E0374 | raw-memory
 tests/integration/v4/regressions/extern_string_result.iron | E0374 | raw-memory
+tests/integration/v4/regressions/for_iface_list_element_full_order.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/for_iface_list_impl_change_ok.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/for_iface_list_later_element_new_impl.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/for_iface_list_new_impl_by_callee.iron | E0377 | correct-rejection
@@ -581,6 +584,7 @@ tests/integration/v4/regressions/spawn_var_after_await.iron | E0379 | correct-re
 tests/integration/v4/regressions/spawn_var_outlives_block.iron | E0379 | correct-rejection
 tests/integration/v4/regressions/string_method_through_pointer.iron | E0374 | raw-memory
 tests/integration/v4/regressions/syntax_forms_4.iron | E0374 | raw-memory
+tests/integration/v4/regressions/try_receiver_handle.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/tuple_equality_kinds.iron | E0374 | raw-memory
 tests/integration/v4/regressions/view_element_operand_is_kept.iron | E0376 E0377 | over-rejection
 tests/integration/v4/try/try_payloads.iron | E0376 | over-rejection
