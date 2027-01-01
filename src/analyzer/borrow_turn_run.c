@@ -320,6 +320,7 @@ typedef struct {
     uint64_t **about;     /* stb_ds, beside it: the places of the question; NULL: not told (or none) */
     bool       guessed;
     bool       others_ran;   /* Run.others_ran */
+    bool       tasks;        /* Run.tasks */
     bool       held;         /* a lock is held while the turns run */
     signed char possible;    /* there are values for which it is come to: 1, not told: -1, not looked up: 0 (way_is_possible) */
     struct { uint64_t key; AtPlace value; } *at;   /* stb_ds: those that were looked up */
@@ -490,6 +491,7 @@ typedef struct {
     Iron_TurnPinned            *values;     /* stb_ds: what the places have that the answers on it were calculated from, with `drawn` */
     int                         drawn;      /* the turns get the answers of these; 0: each answer in turn */
     bool                        was_ordered;   /* ... on the way of Run.was */
+    bool                        tasks;      /* a task was started on it, which may still run beside the turns */
     bool                        others_ran; /* ... and there were turns or calls on it that were not run: a global that is first named after them is not what it was declared with */
     bool                        stirred_first;   /* what a global is declared with changes another one (run_initializers) */
     int                         came;       /* how often this way came to the loop */
@@ -5109,6 +5111,7 @@ static Val task_done(Run *r, const Iron_SpawnStmt *t) {
 static Val run_task(Run *r, const Iron_SpawnStmt *t) {
     const int events = r->events;
     not_followed(r);
+    r->tasks = true;
     const Val v = task_done(r, t);
     /* (Also when it changed nothing: what comes after it may, before the task reads it.
      * That is no order of the turns of a loop, which is waited for: turns_in_order.) */
@@ -7338,7 +7341,7 @@ static void keep_path(Run *r) {
     const Start was = r->start;
     memset(&r->start, 0, sizeof(r->start));
     keep_start(r);
-    Path p = { .start = r->start, .guessed = r->guessed, .others_ran = r->others_ran, .held = arrlen(r->held) > 0 };
+    Path p = { .start = r->start, .guessed = r->guessed, .others_ran = r->others_ran, .tasks = r->tasks, .held = arrlen(r->held) > 0 };
     r->start = was;
     if (!p.start.known) (void)stop(r);
     for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++) {
@@ -8713,7 +8716,7 @@ static bool all_paths(Run *r, const Iron_Node *fn, Path **out) {
             other++;
         }
         forget(r);
-        r->guessed = r->never = r->one_order = r->others_ran = false;
+        r->guessed = r->never = r->one_order = r->others_ran = r->tasks = false;
         r->came = 0;
         if (r->stirred_first && !r->at_home) run_initializers(r);
         if (r->left) (void)0;
@@ -10857,7 +10860,8 @@ static void from_each_way(Run *r, Iron_TurnClash **out) {
  * 2`, where `on` is 0 and is set to 1 (against_each_other). Where every way of `main` to
  * the loop is told, every order of the steps of all turns is followed from each, with
  * every answer. When no two turns are ever about to write one place, and none reads
- * what another one writes, they do not race. Anything that is not followed to its end
+ * what another one writes, they do not race. A task that was started before the loop is no
+ * turn of it, and may do so all the same. Anything that is not followed to its end
  * leaves the error where it is. */
 static bool never_together(Run *r) {
     if (r->together_known) return r->together_never;
@@ -10865,7 +10869,7 @@ static bool never_together(Run *r) {
     if (!r->program || !iron_borrow_whole_program(r->program)) return false;
     ways_to_loop(r);
     bool never = r->main_told && arrlen(r->from_main) > 0;
-    for (ptrdiff_t i = 0; i < arrlen(r->from_main) && never; i++) never = !r->from_main[i].guessed && !r->from_main[i].held && !r->from_main[i].others_ran;
+    for (ptrdiff_t i = 0; i < arrlen(r->from_main) && never; i++) never = !r->from_main[i].guessed && !r->from_main[i].held && !r->from_main[i].others_ran && !r->from_main[i].tasks;
     if (!never) return false;
     const Start start = r->start;
     const bool worlds = r->worlds, joint = r->joint, trusts = r->trusts, leaves = r->leaves, asks = r->asks, unsaid = r->unsaid, more = r->asks_more;
