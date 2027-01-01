@@ -4753,9 +4753,11 @@ static bool only_looks(Ctx *c, const Iron_Node *call) {
     const Iron_MethodDecl *md = d && d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
     /* (what is copied is new, and its handles are looked at where they are used) */
     const bool copy = mc->is_builtin_copy || (gives && strcmp(mc->method, "copy") == 0 && gives->kind == IRON_TYPE_ARRAY && is_word(gives->array.elem));
-    const bool list = gives && gives->kind == IRON_TYPE_ARRAY && is_word(gives->array.elem) && !md && (strcmp(mc->method, "map") == 0 || strcmp(mc->method, "filter") == 0);
-    const bool reads = md ? !md->is_static && (md->is_readonly || md->is_pure) : iron_builtin_receiver_use(t, mc->method) == IRON_RECEIVER_READ;
-    if (!(copy || (reads && (is_word(gives) || list)))) return false;
+    /* (it goes over numbers, flags or strings, and gives what the function gives) */
+    const bool each = t->kind == IRON_TYPE_ARRAY && is_word(t->array.elem) && (strcmp(mc->method, "map") == 0 || strcmp(mc->method, "filter") == 0 || strcmp(mc->method, "forEach") == 0);
+    const bool none = each && (!gives || gives->kind == IRON_TYPE_VOID || (gives->kind == IRON_TYPE_ARRAY && is_word(gives->array.elem)));
+    const bool reads = iron_builtin_receiver_use(t, mc->method) == IRON_RECEIVER_READ || (md && !md->is_static && (md->is_readonly || md->is_pure));
+    if (!(copy || none || (reads && is_word(gives)))) return false;
     for (int i = 0; i < mc->arg_count; i++)
         if (!mc->args[i] || (!is_word(((const Iron_ExprNode *)mc->args[i])->resolved_type) && !body_in_turn(c, mc->args[i]))) return false;
     c->looks = true;

@@ -253,6 +253,45 @@ LOCKED_BODIES = {
     'for': (None, 'for k in range(3) { val z = o.p.q }'),
     'match': (None, 'match o.p.q.x {\n    0 -> { }\n    else -> { }\n}'),
 }
+# A `copy` block writes what the call reads, or another field.
+BLOCKS = '''object Q {
+    var x: Int
+    init() { self.x = 0 }
+}
+object Sheet {
+    var n: Int
+    var s: String
+    var q: Q
+    var xs: [Int]
+    init() {
+        self.n = 0
+        self.s = "ab"
+        self.q = Q()
+        self.xs = [1, 2]
+    }
+}
+object W {
+    val p: shared Sheet
+    init(p: shared Sheet) { self.p = p }
+    copy { %s }
+}
+func run(b: W) {
+    for i in range(3) parallel {
+        if i == 0 { val c = b }
+        if i == 1 {
+            %s
+        }
+    }
+}
+func main() { run(W(shared Sheet())) }
+'''
+BLOCKS_BODIES = (
+    ('len', 'self.p.s = "x{self.p.n}"', 'val z = b.p.s.len()'),
+    ('contains', 'self.p.s = "x{self.p.n}"', 'val z = b.p.s.contains("a")'),
+    ('qcopy', 'self.p.q.x += 1', 'val z = b.p.q.copy()'),
+    ('map', 'self.p.xs[0] = 4', 'val z = b.p.xs.map(func(k: Int) -> Int { return k + 1 })'),
+    ('filter', 'self.p.xs[0] = 4', 'val z = b.p.xs.filter(func(k: Int) -> Bool { return k > 1 })'),
+)
 GAPS = {"look", "copy block lam read 1", "lam param look"}
 
 
@@ -271,6 +310,9 @@ def programs():
             continue
         yield name, True, LOCKED % indent(text, 12)
         yield name + " locked", False, LOCKED % indent("val g = m.lock()\n" + text, 12)
+    for name, block, text in BLOCKS_BODIES:
+        yield name, True, BLOCKS % (block, text)
+        yield name + ", another field", False, BLOCKS % ("self.p.n += 1", text)
 
 
 def main():
