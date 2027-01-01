@@ -5640,13 +5640,19 @@ static void emit_capture_value(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, 
     }
 }
 
+/* Set while the address of a part of a value is written
+ * (emit_addr_part_of_value): a value with a C variable of its own (a
+ * parameter given by value, the result of a call that is used more than
+ * once) is a place then, and a part of it is addressed inside it. */
+static EmitCtx *g_value_place_ctx;
+
 static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid) {
     /* A by-value parameter that is lent names the caller's place, which
      * the C parameter points to. Taken for a value, a part of it was
      * copied where it was lent on, and the next callee read the copy
      * after the caller's value had been released (#3068). */
     if (vid != IRON_LIR_VALUE_INVALID && vid <= (IronLIR_ValueId)fn->param_count)
-        return fn->param_is_lent && fn->param_is_lent[vid - 1];
+        return g_value_place_ctx || (fn->param_is_lent && fn->param_is_lent[vid - 1]);
     IronLIR_Instr *in = emit_def_instr(fn, vid);
     if (!in) return false;
     if (emit_is_optional_unwrap(fn, in) ||
@@ -5687,7 +5693,32 @@ static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid) {
         if (fn->is_mut_receiver_method && obj == 1) return true;
         return emit_vid_is_storage_path(fn, obj);
     }
-    return false;
+    /* (A value written out where it is used has no variable.) */
+    return g_value_place_ctx &&
+           (in->kind == IRON_LIR_CALL || in->kind == IRON_LIR_CONSTRUCT ||
+            in->kind == IRON_LIR_ARRAY_LIT) &&
+           !(g_value_place_ctx->inline_eligible &&
+             hmgeti(g_value_place_ctx->inline_eligible, vid) >= 0);
+}
+
+/* Writes the address of `vid` when it is a part of a value: an element, a
+ * field of an element, the value of a narrowed optional or interface value
+ * (`z[0]`, `z.a[i].t` of a parameter given by value). The read of the part
+ * is a temporary, another one for every read, and two pointers made of its
+ * address were not equal (#4308). Nothing is written, and the result is
+ * false, for any other value. */
+static bool emit_addr_part_of_value(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                                    IronLIR_ValueId vid) {
+    IronLIR_Instr *in = emit_def_instr(fn, vid);
+    if (!in || (in->kind != IRON_LIR_GET_INDEX && in->kind != IRON_LIR_GET_FIELD &&
+                in->kind != IRON_LIR_CAST) ||
+        emit_vid_is_storage_path(fn, vid))
+        return false;
+    g_value_place_ctx = ctx;
+    bool part = emit_vid_is_storage_path(fn, vid);
+    if (part) emit_receiver_addr(sb, fn, ctx, vid, ctx->current_block_id);
+    g_value_place_ctx = NULL;
+    return part;
 }
 
 /* The storage a mutating split-collection operation (push / pop) works
@@ -19390,7 +19421,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_receiver_addr(sb, fn, ctx, obj, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ").%s", field_c);
                 } else {
-                    emit_expr_to_buf(sb, obj, fn, ctx, ctx->current_block_id, 0);
+                    Iron_StrBuf part = iron_strbuf_create(64);
+                    if (emit_addr_part_of_value(&part, fn, ctx, obj))
+                        iron_strbuf_appendf(sb, "(*%s)", iron_strbuf_get(&part));
+                    else
+                        emit_expr_to_buf(sb, obj, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_free(&part);
                     iron_strbuf_appendf(sb, ".%s", field_c);
                 }
                 iron_strbuf_appendf(sb, "), .gen = ");
@@ -19437,7 +19473,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (emit_vid_is_storage_path(fn, instr->addr_of.target)) {
                 emit_receiver_addr(sb, fn, ctx, instr->addr_of.target,
                                    ctx->current_block_id);
-            } else {
+            } else if (!emit_addr_part_of_value(sb, fn, ctx, instr->addr_of.target)) {
                 iron_strbuf_appendf(sb, "&");
                 emit_val(sb, instr->addr_of.target);
             }

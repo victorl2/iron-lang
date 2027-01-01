@@ -1,0 +1,90 @@
+-- Two pointers are equal when they refer to the same storage: a part of a
+-- parameter, of `self`, of a narrowed optional or interface value, whole or
+-- not, and an element that is kept beside one lent to the call. Copies are
+-- other storage, and a pointer to an element that was popped is not one to
+-- the element pushed in its place. (#4308)
+interface S { readonly func k() -> Int }
+object Q {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object P {
+    var x: Int
+    var q: Q
+    init(x: Int) { self.x = x  self.q = Q(x + 100) }
+}
+object T impl S {
+    var t: P
+    init(x: Int) { self.t = P(x) }
+    readonly func k() -> Int { return self.t.x }
+}
+object In impl S {
+    var a: [P; 2]
+    var t: P
+    init(x: Int) { self.a = [P(x), P(x + 1)]  self.t = P(x + 2) }
+    readonly func k() -> Int { return self.t.x }
+    readonly func own() -> Bool { return same(self.a[0], self.a[0]) }
+}
+func same(a: *P, b: *P) -> Bool { return a == b }
+func sameq(a: *Q, b: *Q) -> Bool { return a == b }
+func samei(a: *Int, b: *Int) -> Bool { return a == b }
+func samet(a: *T, b: *T) -> Bool { return a == b }
+func mka(x: Int) -> [P; 2] { return [P(x), P(x + 1)] }
+func mkt(x: Int) -> T? { if x > 99 { return null }  return T(x) }
+func mks(x: Int) -> S { if x > 99 { return In(x) }  return T(x) }
+func mksi(x: Int) -> S { if x > 99 { return T(x) }  return In(x) }
+func part(t: T) { println("param.t {same(t.t, t.t)}") }
+func parto(z: T?) { if z != null { println("paramopt {same(z.t, z.t)} {samet(z, z)}") } }
+func parts(z: S) { if z is T { println("paramis {same(z.t, z.t)} {samet(z, z)}") } }
+func partsi(z: S) { if z is In { println("paramisa {same(z.a[0], z.a[0])}") } }
+func stale() {
+    var v: [P; <=3] = [P(1), P(2)]
+    val p: *P = v[1]
+    println("live {same(p, v[1])} {same(p, v[0])}")
+    v.pop()
+    v.push(P(9))
+    val q: *P = v[1]
+    println("after pop {same(p, v[1])} {p == q} {same(q, v[1])}")
+    val a = heap P(1)
+    val pa: *P = a
+    println("heap {same(pa, a)}")
+}
+func main() {
+    val z = mkt(5)
+    if z != null {
+        println("opt.t {same(z.t, z.t)}")
+        println("opt.tq {sameq(z.t.q, z.t.q)}")
+        println("opt.whole {samet(z, z)}")
+    }
+    val s = mks(5)
+    if s is T {
+        println("is.t {same(s.t, s.t)}")
+        println("is.whole {samet(s, s)}")
+    }
+    val si = mksi(5)
+    if si is In { println("is.a {same(si.a[0], si.a[0])}") }
+    val n: [Int; 2] = [1, 2]
+    println("int {samei(n[0], n[0])}")
+    val a = mka(5)
+    val b = a
+    println("apart {same(a[0], b[0])} {same(a[0], a[1])}")
+    var va = mka(5)
+    var vb = va
+    println("apartvar {same(va[0], vb[0])}")
+    val o = In(3)
+    println("own {o.own()}")
+    part(T(3))
+    parto(T(3))
+    parts(T(3))
+    partsi(In(3))
+    val mo: [T?; 2] = [T(1), null]
+    val mm = mo[0]
+    if mm != null { println("optelem {same(mm.t, mm.t)}") }
+    val b2 = mkt(5)
+    val kept = b2
+    if kept != null {
+        val r: *T = kept
+        println("optkept {samet(r, kept)}")
+    }
+    stale()
+}
