@@ -4450,11 +4450,29 @@ atomic: where one answer is for all turns, nothing was told of `t`, and the seco
 *Floats in lists and in text (#4284).* A list of a turn holds Floats as it holds Ints (`Iron_ListNumber.real`), and a Float is
 printed and read as the runtime does it (`iron_turn_real_text`, `iron_turn_to_real`).
 
-What is not told (#4306): a wait that gives up after many rounds (`if tries > 100000 { break }`);
-`sort()` and `sum()` of Floats late in a long loop; an entry of a map of task handles that is taken out with a
-key that only the clock or a caller gives; a captured number that is changed between the start of a task and where it is waited
-for, or a lock that is taken again in between; a loop that waits and writes, in a second run of the same loop; a race for which more steps are needed than the limits above allow, or for which
-the turns of an earlier loop have to be interrupted; what
+*A wait that gives up (#4306).* `if tries > 100000 { break }` in a wait: a round that only counted is followed by those that only
+count as well, up to the first one that does something else (`passes_wait`, `iron_turn_numbers_part`), and that one is followed.
+Nobody did anything in between, which is an order that the turns may have (`Run.gives_up`).
+
+*A task between its start and its end (#4306).* `tasks_outlive` starts a task where it is written, as late as its handle ends, and
+before each of the first `OUTLIVES_MAX` uses of a lock or an atomic in between. A captured `var` is read where the task runs, so a
+change of it while the task waits counts (`name_changes`). A loop that lets one turn run at a time is followed too, for the tasks
+that the functions it calls leave behind (`only_tasks`), and a closure given to a function whose task runs it after the call is
+looked at as one that is written in the task (`check_closure_run` in `concurrency.c`, E0208).
+
+*A second call (#4306).* On a way of `main` to the loop, a question about `args` is answered by whoever starts the program
+(`is_args` in `on_path`), so `if args.len() > 2 { run(b, f, 3) }` is a way like one that a clock chooses. In a loop that ran before, a
+`while` that goes on for `WAITS_AFTER` rounds waits for another turn: the other turns run there, each from its start to its end, and
+then it goes on (`others_while_waiting`).
+
+*Floats (#4306).* `sum()` and `sort()` of Floats are calculated in a long loop, from the first element on. Where 0.0 and -0.0 are both
+in the list, which one is first after `sort()` is not told.
+
+What is not told (#4306): an entry of a map of task handles that is taken out with a key that only the clock or a caller gives; a
+clock that is held against a number that is not told (`Time.now_ms() % 7 == n + i`, where `n` was added up from `args`); two turns that
+read `now_ms` and `now_ns` in another order, beside an atomic; `sum()` of a list of more than `LIST_MAX` Floats; a turn that only an
+`extern func` chooses; a task that runs after more than `OUTLIVES_MAX` uses; a race for which more steps are needed than the limits above allow, or for which
+the turns of an earlier loop have to be interrupted elsewhere than in a wait; what
 is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
 neither a number of the program nor a condition on the number of the turn leads to (`if
 far(i)`); a list that may be longer than that. A task that still runs beside the loop is held
@@ -4485,7 +4503,7 @@ tasks, late rounds that a changing value leads to, and loops that a lock or an a
 `turn_reads_fuzz.py` has turns that only read what others write, with the locks that each
 holds, and `turn_reads_matrix.py` such reads, long loops before a write, and handles in fields and lists.
 `turn_library_matrix.py`, `turn_owner_matrix.py`, `turn_late_values_matrix.py`, `turn_barrier_matrix.py` and
-`turn_only_reads_matrix.py` have the shapes of #4263, each beside a correct one, and `turn_left_matrix.py` those of #4284.
+`turn_only_reads_matrix.py` have the shapes of #4263, each beside a correct one, `turn_left_matrix.py` those of #4284, and `turn_between_matrix.py` those of #4306.
 `turn_task_fuzz.py` has random turns that start tasks under a lock, and follows every order of their steps.
 
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
