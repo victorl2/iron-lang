@@ -453,7 +453,7 @@ func run(b: W) {
     }
 }
 func main() { run(W(shared Page())) }
-== gap race counts breaks off
+== race counts breaks off
 func run(b: W) {
     val f = AtomicInt.new(0)
     val m: Mutex[Int] = Mutex(0)
@@ -581,7 +581,7 @@ func run(b: W) {
     }
 }
 func main() { run(W(shared Page())) }
-== gap race sorted in the rounds
+== race sorted in the rounds
 func run(b: W) {
     for i in range(3) parallel {
         var a = [5.0, 1.0]
@@ -599,7 +599,7 @@ func run(b: W) {
     }
 }
 func main() { run(W(shared Page())) }
-== gap race sum of floats
+== race sum of floats
 func run(b: W) {
     for i in range(3) parallel {
         var a = [1.0, 2.0]
