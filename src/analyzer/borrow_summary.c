@@ -159,7 +159,8 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     if (!s) return true;
     if (s->task_fact_count || s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
         s->read_global_count || s->written_global_count || s->changed_global_count ||
-        s->handed_global_count || s->touches_guarded || s->main_thread || s->unfollowed_call || s->calls_field)
+        s->handed_global_count || s->touches_guarded || s->main_thread || s->unfollowed_call || s->calls_field ||
+        s->into_count || s->own_fields_known)
         return false;
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
@@ -262,6 +263,96 @@ static bool add_fixed_set(Iron_BorrowFixedSet *set, const Iron_BorrowFixedSet *f
     if (set->items == from->items) return false;
     for (int i = 0; i < from->count; i++) grew |= iron_borrow_fixed_add(set, &from->items[i], arena);
     return grew;
+}
+
+static int name_order(const char *a, const char *b) {
+    return a && b ? strcmp(a, b) : (a ? 1 : 0) - (b ? 1 : 0);
+}
+
+/* The entries are kept in this order: the set does not depend on which of
+ * two implementations was read first. */
+static int into_order(const Iron_BorrowInto *a, const Iron_BorrowInto *b) {
+    int c = a->to != b->to ? a->to - b->to : a->slot != b->slot ? a->slot - b->slot : a->depth - b->depth;
+    if (!c) c = name_order(a->field, b->field);
+    if (!c) c = name_order(a->global_name, b->global_name);
+    if (!c) c = (a->global ? 1 : 0) - (b->global ? 1 : 0);
+    for (int i = 0; i < a->depth && !c; i++) {
+        c = name_order(a->steps[i], b->steps[i]);
+        if (!c) c = a->index[i] - b->index[i];
+    }
+    return c;
+}
+
+/* More of them than this are not kept: a pointer into one that is left out
+ * is stopped where it is read. */
+#define INTO_MAX 32
+
+bool iron_borrow_summary_add_into(Iron_BorrowSummary *s, const Iron_BorrowInto *into, Iron_Arena *arena) {
+    int at = 0;
+    for (; at < s->into_count; at++) {
+        int c = into_order(&s->into[at], into);
+        if (c == 0) return false;
+        if (c > 0) break;
+    }
+    if (s->into_count >= INTO_MAX) return false;
+    Iron_BorrowInto *items = BORROW_ARRAY(arena, Iron_BorrowInto, (size_t)s->into_count + 1);
+    for (int i = 0; i < at; i++) items[i] = s->into[i];
+    items[at] = *into;
+    for (int i = at; i < s->into_count; i++) items[i + 1] = s->into[i];
+    s->into = items;
+    s->into_count++;
+    return true;
+}
+
+bool iron_borrow_into_place(const Iron_BorrowSummary *s, const Iron_BorrowInto *in, char *out, size_t size) {
+    size_t at = (size_t)snprintf(out, size, "%s%s", in->slot < 0 ? "global " : "",
+                                 in->slot < 0 ? in->global_name : s->params[in->slot].name);
+    for (int k = 0; k < in->depth && at < size; k++) {
+        if (in->steps[k]) at += (size_t)snprintf(out + at, size - at, ".%s", in->steps[k]);
+        else if (in->index[k] >= 0) at += (size_t)snprintf(out + at, size - at, "[%d]", in->index[k]);
+        else at += (size_t)snprintf(out + at, size - at, "[]");
+    }
+    return at < size;
+}
+
+bool iron_borrow_summary_own_field(Iron_BorrowSummary *s, const Iron_BorrowOwnField *f, Iron_Arena *arena) {
+    int at = 0;
+    for (; at < s->own_field_count; at++) {
+        int c = s->own_fields[at].slot - f->slot;
+        if (!c) c = strcmp(s->own_fields[at].name, f->name);
+        if (c > 0) break;
+        if (c < 0) continue;
+        /* (The set is the summary's own.) */
+        Iron_BorrowOwnField *have = &((Iron_BorrowOwnField *)s->own_fields)[at];
+        bool grew = (f->reads && !have->reads) || (f->late && !have->late) || (f->sets && !have->sets) ||
+                    (f->passes && !have->passes) || (f->leaves_stale && !have->leaves_stale) ||
+                    (f->leaves_stale && have->leaves_stale && have->stale_by &&
+                     (!f->stale_by || strcmp(f->stale_by, have->stale_by) != 0)) ||
+                    (f->shares && !have->shares) || (f->takes && !have->takes) || (f->outlives && !have->outlives) ||
+                    (f->stores && !have->stores) || (f->returns && !have->returns);
+        have->stores |= f->stores;
+        have->returns |= f->returns;
+        have->shares |= f->shares;
+        have->takes |= f->takes;
+        have->outlives |= f->outlives;
+        have->passes |= f->passes;
+        /* (Of one value, then of another: of any.) */
+        if (f->leaves_stale && !have->leaves_stale) have->stale_by = f->stale_by;
+        else if (f->leaves_stale && have->stale_by && (!f->stale_by || strcmp(f->stale_by, have->stale_by) != 0))
+            have->stale_by = NULL;
+        have->leaves_stale |= f->leaves_stale;
+        have->reads |= f->reads;
+        have->late |= f->late;
+        have->sets |= f->sets;
+        return grew;
+    }
+    Iron_BorrowOwnField *items = BORROW_ARRAY(arena, Iron_BorrowOwnField, (size_t)s->own_field_count + 1);
+    for (int i = 0; i < at; i++) items[i] = s->own_fields[i];
+    items[at] = *f;
+    for (int i = at; i < s->own_field_count; i++) items[i + 1] = s->own_fields[i];
+    s->own_fields = items;
+    s->own_field_count++;
+    return true;
 }
 
 bool iron_borrow_global_is_one_place(const Iron_BorrowGlobal *g) {
@@ -507,6 +598,9 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
             changed = true;
         }
     }
+    for (int i = 0; i < src->into_count; i++)
+        if (src->into[i].to < dst->param_count && src->into[i].slot < dst->param_count)
+            changed |= iron_borrow_summary_add_into(dst, &src->into[i], arena);
     for (int i = 0; i < src->task_fact_count; i++) {
         const Iron_TaskFact *f = &src->task_facts[i];
         changed |= iron_borrow_add_task_fact(dst, f->kind, f->name, f->at, arena);
@@ -712,6 +806,35 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
         text_add(t, "%s(%s)", word[f->kind], f->name);
     }
     t->span = none;
+    for (int i = 0; i < s->into_count; i++) {
+        const Iron_BorrowInto *in = &s->into[i];
+        char place[320];
+        if (!iron_borrow_into_place(s, in, place, sizeof(place))) continue;
+        text_add(t, "into(%s>%s%s%s)", place, in->to < 0 ? "result" : s->params[in->to].name,
+                 in->field ? "." : "", in->field ? in->field : "");
+    }
+    for (int slot = 0; slot < s->param_count && slot < IRON_BORROW_SUMMARY_MAX_SLOTS; slot++) {
+        if (!((s->own_fields_known >> slot) & 1)) continue;
+        const char *of = s->params[slot].name;
+        bool some = false;
+        for (int i = 0; i < s->own_field_count; i++) {
+            const Iron_BorrowOwnField *f = &s->own_fields[i];
+            if (f->slot != slot) continue;
+            some = true;
+            if (f->reads) text_add(t, f->late ? "reads-late(%s.%s)" : "reads(%s.%s)", of, f->name);
+            if (f->passes) text_add(t, "passes(%s.%s)", of, f->name);
+            if (f->sets) text_add(t, "sets(%s.%s)", of, f->name);
+            if (f->leaves_stale && f->stale_by) text_add(t, "leaves-stale(%s.%s>%s.%s)", of, f->stale_by, of, f->name);
+            else if (f->leaves_stale) text_add(t, "leaves-stale(%s.%s)", of, f->name);
+            if (f->shares) text_add(t, "shares(%s.%s)", of, f->name);
+            if (f->takes) text_add(t, "takes(%s.%s)", of, f->name);
+            if (f->outlives) text_add(t, "outlives(%s.%s)", of, f->name);
+            if (f->stores) text_add(t, "stores(%s.%s)", of, f->name);
+            if (f->returns) text_add(t, "returns(%s.%s)", of, f->name);
+        }
+        if ((s->own_changes >> slot) & 1) text_add(t, "revalues(%s)", of);
+        else if (!some) text_add(t, "reads(%s)", of);
+    }
     if (s->calls_field) text_add(t, "calls(self.%s)", s->calls_field);
     for (int i = 0; i < s->shared_type_count; i++)
         text_add(t, "restructures-shared(%s)", s->shared_types[i]);
@@ -1613,7 +1736,7 @@ static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
     "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), hands(a>result), hands(a.part>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, main-thread, task-reads(T), task-writes(T), task-locked(T), "
-    "result-reads(T), result-writes(T), result-locked(T), none";
+    "result-reads(T), result-writes(T), result-locked(T), into(self.a>result), reads(self), reads(self.p), reads-late(self.p), passes(self.p), sets(self.p), leaves-stale(self.p), revalues(self), none";
 
 typedef struct {
     Iron_Arena         *arena;
@@ -1877,6 +2000,59 @@ static void read_calls(Hint *h, const char *arg, size_t arg_len, const char *ite
     }
 }
 
+/* `into(self.a[2].b>result)`, `into(global g.a>x.p)`. */
+static bool read_into(Hint *h, const char *arg, size_t len) {
+    Iron_BorrowInto in;
+    memset(&in, 0, sizeof(in));
+    in.to = -1;
+    const char *end = arg + len, *mid = memchr(arg, '>', len);
+    if (!mid) return false;
+    const char *p = arg;
+    bool global = mid - p > 7 && memcmp(p, "global ", 7) == 0;
+    if (global) p += 7;
+    const char *q = p;
+    while (q < mid && *q != '.' && *q != '[') q++;
+    if (global) {
+        if (!is_name(p, (size_t)(q - p))) return false;
+        in.slot = -1;
+        in.global_name = summary_string(h->arena, p, (size_t)(q - p));
+        in.global = slice_global(h->program, p, (size_t)(q - p));
+    } else {
+        in.slot = slot_of(h, p, (size_t)(q - p));
+        if (in.slot < 0) return true;   /* reported */
+    }
+    while (q < mid) {
+        if (in.depth >= IRON_BORROW_INTO_STEPS) return false;
+        in.index[in.depth] = -1;
+        if (*q == '.') {
+            const char *name = ++q;
+            while (q < mid && *q != '.' && *q != '[') q++;
+            if (!is_name(name, (size_t)(q - name))) return false;
+            in.steps[in.depth++] = summary_string(h->arena, name, (size_t)(q - name));
+        } else {
+            int index = 0;
+            const char *digits = ++q;
+            for (; q < mid && *q >= '0' && *q <= '9' && index < 100000000; q++) index = index * 10 + (*q - '0');
+            if (q >= mid || *q != ']') return false;
+            if (q > digits) in.index[in.depth] = index;
+            in.depth++;
+            q++;
+        }
+    }
+    const char *to = mid + 1, *dot = memchr(to, '.', (size_t)(end - to));
+    const char *to_end = dot ? dot : end;
+    if (is_word(to, (size_t)(to_end - to), "result")) {
+        if (!h->shape.has_result || dot) return false;
+    } else {
+        in.to = slot_of(h, to, (size_t)(to_end - to));
+        if (in.to < 0) return true;
+        if (dot && !is_name(dot + 1, (size_t)(end - dot - 1))) return false;
+        if (dot) in.field = summary_string(h->arena, dot + 1, (size_t)(end - dot - 1));
+    }
+    iron_borrow_summary_add_into(h->summary, &in, h->arena);
+    return true;
+}
+
 static void read_item(Hint *h, const char *s, size_t len) {
     trim(&s, &len);
     int shown = (int)(len > 80 ? 80 : len);
@@ -2018,6 +2194,52 @@ static void read_item(Hint *h, const char *s, size_t len) {
             }
             iron_borrow_add_task_fact(sum, objects[k].kind, summary_string(h->arena, arg, arg_len),
                                       h->span, h->arena);
+            return;
+        }
+        bool late = is_word(name, name_len, "reads-late"), sets = is_word(name, name_len, "sets");
+        bool passes = is_word(name, name_len, "passes"), stale = is_word(name, name_len, "leaves-stale");
+        bool revalues = is_word(name, name_len, "revalues"), shares = is_word(name, name_len, "shares");
+        bool takes = is_word(name, name_len, "takes"), outlives = is_word(name, name_len, "outlives");
+        bool stores = is_word(name, name_len, "stores"), returns = is_word(name, name_len, "returns");
+        bool other = sets || stale || shares || takes || outlives || stores || returns;   /* not of what it held */
+        if (late || other || sets || passes || stale || revalues || is_word(name, name_len, "reads")) {
+            /* `leaves-stale(self.a>self.p)`: of the value of `a` only. */
+            const char *mid = stale ? memchr(arg, '>', arg_len) : NULL, *by = NULL;
+            if (mid) {
+                size_t len = (size_t)(mid - arg);
+                const char *at = memchr(arg, '.', len);
+                size_t left = at ? len - (size_t)(at - arg) - 1 : 0;
+                if (!at || !is_name(at + 1, left)) {
+                    hint_error(h, "name two fields of one object: leaves-stale(self.a>self.p)",
+                               "invalid item `%.*s` in `//iron:summary`", shown, s);
+                    return;
+                }
+                by = summary_string(h->arena, at + 1, left);
+                arg_len -= len + 1;
+                arg = mid + 1;
+            }
+            const char *dot = memchr(arg, '.', arg_len);
+            size_t of = dot ? (size_t)(dot - arg) : arg_len;
+            size_t field = dot ? arg_len - of - 1 : 0;
+            if (dot ? revalues || !is_name(dot + 1, field) : late || other || passes) {
+                hint_error(h, "name a field of the receiver or of a parameter: reads(self.p)",
+                           "invalid item `%.*s` in `//iron:summary`", shown, s);
+                return;
+            }
+            int slot = slot_of(h, arg, of);
+            if (slot < 0 || slot >= IRON_BORROW_SUMMARY_MAX_SLOTS) return;
+            sum->own_fields_known |= (uint64_t)1 << slot;
+            if (revalues) sum->own_changes |= (uint64_t)1 << slot;
+            if (!dot) return;
+            Iron_BorrowOwnField f = { slot, summary_string(h->arena, dot + 1, field), !other, late, passes, sets, stale,
+                                      shares, takes, outlives, stores, returns, by };
+            iron_borrow_summary_own_field(sum, &f, h->arena);
+            return;
+        }
+        if (is_word(name, name_len, "into")) {
+            if (!read_into(h, arg, arg_len))
+                hint_error(h, "name the place and what holds the pointer: into(self.a>result)",
+                           "invalid item `%.*s` in `//iron:summary`", shown, s);
             return;
         }
         if (is_word(name, name_len, "releases")) {

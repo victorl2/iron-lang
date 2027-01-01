@@ -2417,10 +2417,6 @@ KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds',
 #   ptr_field_set a list reached through a pointer field of a `var` holder,
 #                 which a method may point elsewhere: which list the field
 #                 names is not followed (B3, `field_pointee`)
-#   payload_getter  a pointer into the value of an interface place that
-#                 reaches the caller through a method of the object the
-#                 place is a field of: the summary does not say that the
-#                 result lies in that value (B1, #2124)
 #   global_handle_copy  a local copy of a global handle that B3 does not
 #                 follow: the global is assigned later in the copy's block,
 #                 a lambda mentions the copy, the loop runs a function
@@ -2430,8 +2426,6 @@ def area_gap(tags):
     t = set(tags)
     if 'hcopy' in t and t & {'late_assign', 'lambda_names_copy', 'fn_param', 'field_handle'}:
         return 'global_handle_copy'
-    if 'payload_getter' in t:
-        return 'payload_getter'
     if {'ptrfield', 'retarget'} <= t:
         return 'ptr_field_set'
     if {'iter2', 'iface'} <= t:
@@ -12275,7 +12269,8 @@ def area_ifacepay(g):
     `maker`: bound to a `val` (`bind`), returned by a function that was
     handed the place as `var` (`helper`), stored in a field of a local
     (`store`), kept there by a function (`keep`), or an operand of a call
-    whose later operand makes the change (`operand`), bound and then such
+    whose later operand makes the change (`operand`), returned by a method
+    of the object that holds the interface value (`getter`, #2278), bound and then such
     an operand (`boundop`), or the pointer field of an object the method
     returns (`part`). An operand holds the pointer as it is, in an array
     literal, an enum value or a construction, or through a call that
@@ -12298,9 +12293,7 @@ def area_ifacepay(g):
     change of another place of the same type (`other`), the pointer made
     again after the change (`remade`), the read before the change
     (`before`).
-
-    Not followed (`payload_getter`, BORROW-CHECK.md): the pointer comes
-    out of a method of the object that holds the interface value."""
+"""
     g.family = 'ifacepay'
     place = g.pick('local', 'local', 'field', 'field', 'elem', 'heap', 'global', 'param')
     maker = g.pick('bind', 'bind', 'bind', 'helper', 'store', 'keep', 'operand', 'getter',
@@ -12554,7 +12547,6 @@ func ysetg(n: Int) { yg = ymk(n) }""")
     b.line('println("done")')
     g.tag(place, maker, change, shape, near or 'breaks', *(['cond'] if cond else []),
           *(['viaclosure'] if viaclosure else []),
-          *(['payload_getter'] if maker == 'getter' else []),
           *(['repair_call'] if maker == 'keep' and near == 'remade' else []))
     g.safe = near is not None
     g.must = False
