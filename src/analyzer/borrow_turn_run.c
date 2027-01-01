@@ -2734,9 +2734,6 @@ static bool may_be_any(const Run *r, uint64_t about, About place) {
     return told;
 }
 
-/* A question about a value that is not known: the answer that this way of
- * the turn assumes. `of` and `n`: the value and the constant it is held
- * against, for one that is no ASK_YES. */
 /* What was answered to this on the way; NULL: it was not asked. `while Time.now_ms() < end { }` asks
  * something else in each of thousands of rounds, and most of it is found to be new by its bit. */
 static const Assumed *answer_to(Run *r, uint64_t key) {
@@ -2755,6 +2752,9 @@ static const Assumed *answer_to(Run *r, uint64_t key) {
     return NULL;
 }
 
+/* A question about a value that is not known: the answer that this way of
+ * the turn assumes. `of` and `n`: the value and the constant it is held
+ * against, for one that is no ASK_YES. */
 static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long n, About place) {
     const bool own = !key && r->deep && !r->worlds && !r->left && !r->declaring && !r->in_main;
     if (own) {
@@ -5177,7 +5177,7 @@ static Val from_outside(Run *r, const Iron_Node *call, const Iron_Node *decl, Ir
     }
     if (r->left) return unknown(0);
     const Val v = same && key ? unknown(key) : read_out_of(r);
-    if (same || r->weighs || r->in_main) {
+    if (same || r->weighs || r->in_main || r->way) {   /* (on a way to the loop it has to be told that it may be anything: may_be_any) */
         const char *name = ((const Iron_MethodCallExpr *)call)->method;
         const bool counts = strcmp(name, "pid") == 0 || strcmp(name, "cpu_count") == 0;   /* (from one on) */
         const bool other = strcmp(name, "file_exists") == 0 || strcmp(name, "is_dir") == 0 || strcmp(name, "has_env") == 0 || strcmp(name, "env_or") == 0;
