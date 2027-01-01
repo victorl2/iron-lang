@@ -75,6 +75,10 @@ ANSWER = {
     "MlGradScalerOwner": (BY_METHOD, "MlGradScaler", "ml"),
     "MlOutputArchiveOwner": (BY_METHOD, "MlOutputArchive", "ml"),
     "MlInputArchiveOwner": (BY_METHOD, "MlInputArchive", "ml"),
+    # Registering and removing a hook takes a lock in the bridge; the rest reads.
+    "MlNodeOwner": (SAFE, "MlNode", "ml"),
+    "MlIValueOwner": (WRITTEN, "MlIValue", "ml"),
+    "MlScriptModuleOwner": (WRITTEN, "MlScriptModule", "ml"),
     # Of the thread that made them, or lent for one call.
     "MlAutogradContext": (WRITTEN, None, "ml"),
     "MlNoGradGuard": (WRITTEN, None, "ml"),

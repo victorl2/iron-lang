@@ -233,6 +233,8 @@ void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList
 /* Has a rule recorded a violation with this code at this position of `fn`
  * during the check in progress? */
 bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span span);
+/* The same for any place inside `span`. */
+bool iron_borrow_violation_within(const Iron_BorrowFunc *fn, int code, Iron_Span span);
 /* How many of the violations found so far are errors of every build. */
 int iron_borrow_violations_always(const Iron_BorrowFunc *fn);
 
@@ -320,6 +322,16 @@ bool iron_borrow_task_arg_refused(const struct Iron_BorrowSummaries *summaries, 
 bool iron_borrow_task_objects_infer(const Iron_Node *decl, Iron_Program *program,
                                     struct Iron_BorrowSummaries *table, Iron_Arena *arena,
                                     const _Atomic bool *cancel_flag, bool tensors);
+/* The spawns and parallel `for` loops of `decl` whose tasks are over when it
+ * returns, and beside which it runs no code that is not in view. An stb_ds
+ * array of the caller's. */
+const Iron_Node **iron_borrow_joined_tasks(const Iron_Node *decl, Iron_Program *program,
+                                           const struct Iron_BorrowSummaries *table, Iron_Arena *arena,
+                                           const _Atomic bool *cancel_flag);
+/* May the summary of `decl` leave `task(param)` out for those tasks: a
+ * parameter whose value reaches others through `shared` and `weak` handles
+ * only, where no other parameter can be a place in what it shares? */
+bool iron_borrow_joined_param(const Iron_Node *decl, const Iron_Node *param);
 void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
                               const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               Iron_DiagList *diags, const _Atomic bool *cancel_flag);
@@ -362,6 +374,9 @@ const Iron_Node *iron_borrow_view_source(const Iron_Node *e);
  * view a name stands for in such a reading (borrow_structural.c, #2427). */
 void iron_borrow_read_site(const Iron_Node *decl, void (*run)(void *ctx, Iron_Node *n), void *ctx,
                            Iron_Node *n);
+/* Did the structural rule report what `call` changes at another place, in a
+ * lambda that the call runs and no name shows (#2582)? */
+bool iron_borrow_told_elsewhere(const Iron_Node *call);
 const Iron_Node *iron_borrow_view_origin_read(const Iron_Node *e);
 /* In such a reading: the name of a view parameter of a lambda stands for a
  * view a callee gives it, a view of the place `root` and `steps[0..*depth)`

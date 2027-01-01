@@ -1,0 +1,41 @@
+// The arm removes the element its match was lent (#2411).
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+interface Job {
+    readonly func id() -> Int
+    func extend(n: Int)
+}
+object Running impl Job {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func id() -> Int { return self.tok.n }
+    func extend(n: Int) { self.tok.n = n }
+}
+object Batch impl Job {
+    var steps: [Int]
+    var label: Int
+    init(i: Int) {
+        self.steps = [i]
+        self.label = i
+    }
+    readonly func id() -> Int { return self.label }
+    func extend(n: Int) { self.steps.push(n) }
+}
+object Queue {
+    var jobs: [Job]
+    init() { self.jobs = [] }
+    func finish(i: Int) { val gone = self.jobs.remove(i) }
+    func step(i: Int) {
+        match self.jobs[i] {
+            Running(r) -> { println("running {r.id()}") }
+            Batch(b) -> { self.finish(i) }
+        }
+    }
+}
+func main() {
+    var q = Queue()
+    q.jobs.push(Batch(1))
+    q.step(0)
+}

@@ -45,10 +45,10 @@ a walk visits), then what the callee read in the same way.
     is rejected on every build (E0328), whatever the callee does with it
     (must_reject);
   - every other program runs to its end, and the callee read what the
-    direct read gave: the table as it was at the call (must_run). Among
-    them an object whose table is optional and an array of fixed size:
-    these are copied for the call, tables included, so the change goes on
-    and the callee reads its own copy.
+    direct read gave: the table as it was at the call (must_run).
+
+An object whose table is optional and an array of fixed size are lent with
+their tables like an object with a table in a field (#2430).
 
 A set and a map must come out the same in every cell; the test fails on a
 cell where they differ.
@@ -263,10 +263,6 @@ def expectation(kept, route, change):
     # the callee does with it.
     if kept == "direct" and route == "varparam":
         return "rejected"
-    # An object with an optional table and an array of fixed size are
-    # copied for the call, tables included: the callee reads its own.
-    if kept in ("optional", "array"):
-        return "run"
     return "run" if change in READS else "stop"
 
 
