@@ -179,14 +179,13 @@ while_exit_2_b4:;
 
 uint64_t Iron_ryu_digits(uint64_t _v1, int64_t _v2, uint64_t _v3, uint64_t _v4, uint64_t _v5, int64_t _v6, bool _v7, int64_t *_v8) {
     const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
+    bool _v270;
     int64_t _v280;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 106
     bool _v377;
-    uint64_t _v372;
-    uint64_t _v371;
-    uint64_t _v370;
+    bool _v373;
     bool _v369;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 89
@@ -221,28 +220,15 @@ entry_b1:;
 #define IRON_SITE "ryu.iron", 68
     bool _v352;
     bool _v351;
-    uint64_t _v345;
+    bool _v346;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 66
     bool _v344;
     bool _v343;
     bool _v342;
-    uint64_t _v341;
-    bool _v340;
-    uint64_t _v339;
-    bool _v338;
     bool _v337;
-    uint64_t _v336;
-    uint64_t _v335;
-    bool _v334;
-    uint64_t _v333;
-    bool _v332;
     bool _v331;
-    uint64_t _v330;
-    bool _v329;
     bool _v328;
-    uint64_t _v327;
-    bool _v326;
     bool _v325;
 #define _v16 (*_v8)
 #undef IRON_SITE
@@ -269,8 +255,7 @@ entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 47
     bool _v37;
-    bool _v38 = false;
-    _v37 = _v38;
+    _v37 = false;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 48
     bool _v39;
@@ -333,15 +318,11 @@ if_then_0_b2:;
 #define IRON_SITE "ryu.iron", 51
     bool _v45 = _v43 <= ((int64_t)21LL);
     _v328 = _v40;
-    _v329 = _v38;
-    _v330 = _v30;
     if (_v45) goto if_then_3_b5; else goto if_merge_4_b6;
 if_merge_1_b3:;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 66
     bool _v318 = _v325;
-    bool _v311 = _v326;
-    uint64_t _v300 = _v327;
     _v343 = _v90;
     if (_v37) goto or_merge_22_b24; else goto or_rhs_21_b23;
 if_else_2_b4:;
@@ -358,8 +339,6 @@ if_then_3_b5:;
     if ((_v22 % ((uint64_t)5LL)) == ((uint64_t)0LL)) goto if_then_5_b7; else goto if_else_7_b9;
 if_merge_4_b6:;
     _v325 = _v328;
-    _v326 = _v329;
-    _v327 = _v330;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 49
     goto if_merge_1_b3;
@@ -370,13 +349,9 @@ if_then_5_b7:;
     bool _v52 = _v51 >= _v43;
     _v39 = _v52;
     _v331 = _v52;
-    _v332 = _v38;
-    _v333 = _v30;
     goto if_merge_6_b8;
 if_merge_6_b8:;
     _v328 = _v331;
-    _v329 = _v332;
-    _v330 = _v333;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 51
     goto if_merge_4_b6;
@@ -386,15 +361,10 @@ if_else_7_b9:;
     if (_v20) goto if_then_8_b10; else goto if_else_10_b12;
 if_then_8_b10:;
     int64_t _v57 = Iron_ryu_pow5_factor(((_v22 - ((uint64_t)1LL)) - _v3));
-    bool _v58 = _v57 >= _v43;
-    _v37 = _v58;
-    _v334 = _v58;
-    _v335 = _v30;
+    _v37 = (_v57 >= _v43);
     goto if_merge_9_b11;
 if_merge_9_b11:;
     _v331 = _v40;
-    _v332 = _v334;
-    _v333 = _v335;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 52
     goto if_merge_6_b8;
@@ -402,17 +372,11 @@ if_else_10_b12:;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 54
     int64_t _v62 = Iron_ryu_pow5_factor((_v22 + ((uint64_t)2LL)));
-    bool _v63 = _v62 >= _v43;
-    _v336 = _v30;
-    if (_v63) goto if_then_11_b13; else goto if_merge_12_b14;
+    if (_v62 >= _v43) goto if_then_11_b13; else goto if_merge_12_b14;
 if_then_11_b13:;
-    uint64_t _v66 = _v26 - ((uint64_t)1LL);
-    _v26 = _v66;
-    _v336 = _v66;
+    _v26 = (_v26 - ((uint64_t)1LL));
     goto if_merge_12_b14;
 if_merge_12_b14:;
-    _v334 = _v38;
-    _v335 = _v336;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 53
     goto if_merge_9_b11;
@@ -426,8 +390,6 @@ if_then_13_b15:;
     if (_v20) goto if_then_16_b18; else goto if_else_18_b20;
 if_merge_14_b16:;
     _v325 = _v337;
-    _v326 = _v338;
-    _v327 = _v339;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 49
     goto if_merge_1_b3;
@@ -440,25 +402,17 @@ if_else_15_b17:;
 if_then_16_b18:;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 60
-    bool _v73 = _v3 == ((uint64_t)1LL);
-    _v37 = _v73;
-    _v340 = _v73;
-    _v341 = _v30;
+    _v37 = (_v3 == ((uint64_t)1LL));
     goto if_merge_17_b19;
 if_merge_17_b19:;
     _v337 = _v71;
-    _v338 = _v340;
-    _v339 = _v341;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 58
     goto if_merge_14_b16;
 if_else_18_b20:;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 61
-    uint64_t _v76 = _v26 - ((uint64_t)1LL);
-    _v26 = _v76;
-    _v340 = _v38;
-    _v341 = _v76;
+    _v26 = (_v26 - ((uint64_t)1LL));
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 60
     goto if_merge_17_b19;
@@ -473,8 +427,6 @@ if_then_19_b21:;
     goto if_merge_20_b22;
 if_merge_20_b22:;
     _v337 = _v342;
-    _v338 = _v38;
-    _v339 = _v30;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 58
     goto if_merge_14_b16;
@@ -494,9 +446,8 @@ or_merge_24_b26:;
 if_then_25_b27:;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 67
-    uint64_t _v94 = (uint64_t)0LL;
-    _v93 = _v94;
-    _v345 = _v94;
+    _v93 = ((uint64_t)0LL);
+    _v346 = _v318;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 68
     goto while_header_27_b29;
@@ -509,14 +460,10 @@ if_merge_26_b28:;
 #define IRON_SITE "ryu.iron", 92
     bool _v241 = (_v26 / ((uint64_t)100LL)) > (_v31 / ((uint64_t)100LL));
     _v369 = _v234;
-    _v370 = _v36;
-    _v371 = _v300;
-    _v372 = _v25;
     if (_v241) goto if_then_72_b74; else goto if_merge_73_b75;
 while_header_27_b29:;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 68
-    uint64_t _v322 = _v345;
     bool _v101 = (_v26 / ((uint64_t)10LL)) > (_v31 / ((uint64_t)10LL));
     _v351 = _v111;
     if (_v101) goto or_merge_31_b33; else goto or_rhs_30_b32;
@@ -632,8 +579,7 @@ and_merge_57_b59:;
     _v39 = _v362;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 81
-    uint64_t _v186 = _v23 % ((uint64_t)10LL);
-    _v93 = _v186;
+    _v93 = (_v23 % ((uint64_t)10LL));
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 82
     _v23 = (_v23 / ((uint64_t)10LL));
@@ -647,7 +593,7 @@ and_merge_57_b59:;
 #define IRON_SITE "ryu.iron", 85
     int64_t _v196 = _v16;
     _v16 = (_v196 + ((int64_t)1LL));
-    _v345 = _v186;
+    _v346 = _v362;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 68
     goto while_header_27_b29;
@@ -704,32 +650,23 @@ if_then_72_b74:;
     _v233 = _v246;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 94
-    uint64_t _v249 = _v23 / ((uint64_t)100LL);
-    _v23 = _v249;
+    _v23 = (_v23 / ((uint64_t)100LL));
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 95
-    uint64_t _v252 = _v26 / ((uint64_t)100LL);
-    _v26 = _v252;
+    _v26 = (_v26 / ((uint64_t)100LL));
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 96
-    uint64_t _v255 = _v31 / ((uint64_t)100LL);
-    _v31 = _v255;
+    _v31 = (_v31 / ((uint64_t)100LL));
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 97
     int64_t _v256 = _v16;
     _v16 = (_v256 + ((int64_t)2LL));
     _v369 = _v246;
-    _v370 = _v255;
-    _v371 = _v252;
-    _v372 = _v249;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 92
     goto if_merge_73_b75;
 if_merge_73_b75:;
-    bool _v324 = _v369;
-    uint64_t _v306 = _v370;
-    uint64_t _v296 = _v371;
-    uint64_t _v293 = _v372;
+    _v373 = _v369;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 99
     goto while_header_74_b76;
@@ -739,7 +676,8 @@ if_merge_73_b75:;
         while_body_75_b77:;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 100
-        _v233 = ((_v23 % ((uint64_t)10LL)) >= ((uint64_t)5LL));
+        _v270 = (_v23 % ((uint64_t)10LL)) >= ((uint64_t)5LL);
+        _v233 = _v270;
 #undef IRON_SITE
 #define IRON_SITE "ryu.iron", 101
         _v23 = (_v23 / ((uint64_t)10LL));
@@ -753,6 +691,7 @@ if_merge_73_b75:;
 #define IRON_SITE "ryu.iron", 104
         _v280 = _v16;
         _v16 = (_v280 + ((int64_t)1LL));
+        _v373 = _v270;
         continue;
     }
     goto while_exit_76_b78;
