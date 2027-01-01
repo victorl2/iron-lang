@@ -1,0 +1,19 @@
+-- Calls the library and, itself, the same functions of the standard library:
+-- each side has its own copy of them. The library imports json, the program
+-- does not.
+import math
+func main() {
+    println("{make()} {n("abc")} {"abcd".len()} {total([1, 2, 3])} {[4, 5].sum()} {count([1, 1, 2])}")
+    match parsed("12") { Result.Ok(v) -> println("ok {v}") Result.Err(e) -> println(e) }
+    println("{root(9.0)} {Math.sqrt(16.0)}")
+    val t = Token(3)
+    var tab = Table()
+    tab.add("a", 1)
+    tab.add("a", 2)
+    println("{t.n} {tab.by.get("a").len()} {first([7, 8], 0)}")
+    var h = Holder(4)
+    var made: Token? = Token(5)
+    h.from_parameter(made)
+    println("{h.tok.n} {words("a  b c").len()} {"x y".split(" ").len()}")
+    println("{joined(held())} {is_json("[1]")} {is_json("[")}")
+}

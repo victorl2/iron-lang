@@ -42,8 +42,9 @@
  * iron_lir_pin_views_of_tasks, and `sharedcolumns` what
  * iron_lir_object_crosses_library says of an archive; the two are for
  * correct programs and optimize nothing, so `all` does not name them
- * (scripts/regen_protocol_kernels.py). */
-static bool lir_skip_names(const char *name) {
+ * (scripts/regen_protocol_kernels.py). `prelude` compiles an archive
+ * without the library's prelude (src/cli/build.c), for the same script. */
+bool iron_lir_skip_names(const char *name) {
     const char *env = getenv("IRON_LIR_SKIP");
     if (!env || !*env) return false;
     size_t n = strlen(name);
@@ -58,7 +59,7 @@ static bool lir_skip_names(const char *name) {
 }
 
 static bool lir_pass_skipped(const char *name) {
-    return lir_skip_names(name) || lir_skip_names("all");
+    return iron_lir_skip_names(name) || iron_lir_skip_names("all");
 }
 
 /* ── Internal helpers ─────────────────────────────────────────────────────── */
@@ -339,7 +340,7 @@ bool iron_lir_archive_abi(void) {
  * `IRON_LIR_SKIP=sharedcolumns`.) */
 bool iron_lir_object_crosses_library(const Iron_ObjectDecl *decl) {
     if (!decl) return false;
-    if (g_archive_abi) return !lir_skip_names("sharedcolumns");
+    if (g_archive_abi) return !iron_lir_skip_names("sharedcolumns");
     return iron_origin_is_library_stub(decl->span.filename);
 }
 
@@ -1170,8 +1171,10 @@ static bool lir_vid_is_caller_address(IronLIR_Func *fn, IronLIR_ValueId vid) {
     if ((ptrdiff_t)vid < arrlen(fn->value_table) && fn->value_table[vid])
         return false;
     /* (`self` of a method that is given its receiver by address: `var b =
-     * self` read what the method did to `self` later, #3356.) */
-    if (vid == 1 && (fn->is_mut_receiver_method || fn->is_init)) return true;
+     * self` read what the method did to `self` later, #3356. A readonly one
+     * is given the address of an object that has no copy, which holds a lock:
+     * what it lends to a task is that place, not a load of it.) */
+    if (vid == 1 && ((fn->is_mut_receiver_method && !fn->is_readonly) || fn->is_init)) return true;
     return fn->param_is_var && fn->param_is_var[vid - 1];
 }
 
@@ -3160,6 +3163,60 @@ static IronLIR_Instr *field_element_read(IronLIR_Func *fn, IronLIR_OptimizeInfo 
     return NULL;
 }
 
+/* The last instruction of the block that computes the index of an element
+ * where C may name that element, or a part of it, by its place. */
+typedef struct {
+    IronLIR_ValueId key;
+    int value;
+} PlaceIndexUse;
+
+/* Whether `in` may be written with the place `v` was read from. A number or a
+ * Bool is named by its place only where its address is given away; anything else
+ * that is done with one is done with the value that was read. */
+static bool use_may_name_place(IronLIR_Func *fn, const IronLIR_Instr *in, IronLIR_ValueId v) {
+    const IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                             ? fn->value_table[v] : NULL;
+    if (!d || !d->type || (!iron_type_is_numeric(d->type) && d->type->kind != IRON_TYPE_BOOL)) return true;
+    return in->kind == IRON_LIR_CALL || in->kind == IRON_LIR_ADDR_OF || in->kind == IRON_LIR_SPAWN ||
+           in->kind == IRON_LIR_PARALLEL_FOR || in->kind == IRON_LIR_MAKE_CLOSURE;
+}
+
+/* Instruction `at` of block `blk` uses `v`. An operation that is given an
+ * element by its address (the receiver of a method that changes it, a `var`
+ * argument, the pin of a list for a call) is written with the place spelled out
+ * again (emit_place_addr), its indexes included: `rows[at[0]].push(f())` names
+ * `rows[at[0]]` after `f` has run. The place is where the program names it, so
+ * its indexes are the values they had there (manual 7.5.1), and each of them is
+ * used here as well (#4083). One that is computed in another block is a value
+ * with a name of its own (`excluded`). The place itself is meant to be found
+ * here: a list the arguments have made longer is pushed to where it now is. */
+static void note_place_indexes(IronLIR_Func *fn, IronLIR_OptimizeInfo *info, IronLIR_BlockId blk, int at,
+                               IronLIR_ValueId v, PlaceIndexUse **last_use, IronLIR_InlineEligEntry **excluded) {
+    while (v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)) {
+        const IronLIR_Instr *d = fn->value_table[v];
+        if (!d) return;
+        if (d->kind == IRON_LIR_GET_FIELD) {
+            v = d->field.object;
+        } else if (d->kind == IRON_LIR_CAST) {
+            v = d->cast.value;
+        } else if (d->kind == IRON_LIR_GET_INDEX) {
+            IronLIR_ValueId index = d->index.index;
+            const IronLIR_Instr *id = index < (IronLIR_ValueId)arrlen(fn->value_table)
+                                      ? fn->value_table[index] : NULL;
+            ptrdiff_t def = id && id->kind != IRON_LIR_CONST_INT ? hmgeti(info->value_block, index) : -1;
+            if (def >= 0 && info->value_block[def].value != blk) {
+                hmput(*excluded, index, true);
+            } else if (def >= 0) {
+                ptrdiff_t known = hmgeti(*last_use, index);
+                if (known < 0 || (*last_use)[known].value < at) hmput(*last_use, index, at);
+            }
+            v = d->index.array;
+        } else {
+            return;
+        }
+    }
+}
+
 void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                                       IronLIR_OptimizeInfo *info) {
     /* Build exclusion sets for values that must NOT be inlined:
@@ -3173,6 +3230,8 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
      *   5. Values that have a memory-mutating instruction between their definition and
      *      use site within the same block (ordering hazard: the inlined expression would
      *      read memory after it was modified, producing wrong results).
+     *   6. Indexes of a place that is used in another block than the one they are
+     *      computed in, or after a memory-mutating instruction (note_place_indexes).
      */
 
     /* Map: ValueId -> BlockId of (first) use site */
@@ -3180,7 +3239,8 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
     /* Map: ValueId -> instr index of (first) use site within its block */
     struct { IronLIR_ValueId key; int value; }            *use_site_pos  = NULL;
     /* Set of values excluded from inlining */
-    struct { IronLIR_ValueId key; bool value; } *excluded = NULL;
+    IronLIR_InlineEligEntry *excluded = NULL;
+    PlaceIndexUse *place_index_use = NULL;
 
     /* Pass 1: collect exclusions and use-site blocks/positions */
     for (int bi = 0; bi < fn->block_count; bi++) {
@@ -3367,9 +3427,13 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             /* Record use-site block/position for all operands; mark cross-block uses.
              * (The question asked of a place is the use site of a value
              * only where the value has no other, below.) */
+            IronLIR_Operands named = iron_lir_operands(in);
+            IronLIR_ValueId op;
+            while (iron_lir_next_operand(&named, &op))
+                if (use_may_name_place(fn, in, op))
+                    note_place_indexes(fn, info, blk->id, ii, op, &place_index_use, &excluded);
             if (instr_is_place_question(fn, in)) continue;
             IronLIR_Operands operands = iron_lir_operands(in);
-            IronLIR_ValueId op;
             while (iron_lir_next_operand(&operands, &op)) {
                 ptrdiff_t ub_idx = hmgeti(use_site_block, op);
                 if (ub_idx < 0) {
@@ -3517,6 +3581,9 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 ptrdiff_t up_idx = hmgeti(use_site_pos, in->id);
                 if (up_idx >= 0) {
                     int use_pos = read_pos >= 0 ? read_pos : use_site_pos[up_idx].value;
+                    ptrdiff_t placed = hmgeti(place_index_use, in->id);
+                    if (placed >= 0 && place_index_use[placed].value > use_pos)
+                        use_pos = place_index_use[placed].value;
                     bool hazard = false;
                     for (int ki = ii + 1; ki < use_pos && !hazard; ki++) {
                         IronLIR_Instr *k = blk->instrs[ki];
@@ -3623,6 +3690,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
     hmfree(asked_reads);
     hmfree(use_site_block);
     hmfree(use_site_pos);
+    hmfree(place_index_use);
     hmfree(excluded);
     hmfree(stops);
 }
@@ -8292,14 +8360,36 @@ static int scope_of_place(IronLIR_Func *fn, IronLIR_ValueId v) {
     return 0;
 }
 
+bool iron_lir_is_self_slot(const IronLIR_Func *fn, IronLIR_ValueId v) {
+    if (!fn->is_mut_receiver_method || fn->param_count < 1 ||
+        v != (IronLIR_ValueId)(fn->param_count + 1) || v >= (IronLIR_ValueId)arrlen(fn->value_table)) return false;
+    const IronLIR_Instr *slot = fn->value_table[v];
+    if (!slot || slot->kind != IRON_LIR_ALLOCA || slot->alloca.reference_param || slot->alloca.global_name)
+        return false;
+    /* (Another value stored there makes it a variable of the method.) */
+    int stores = 0;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        const IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            const IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_STORE || in->store.ptr != v) continue;
+            if (in->store.value != 1) return false;
+            stores++;
+        }
+    }
+    return stores == 1;
+}
+
 /* Whether place `v` is (a field or inline element of) the receiver of the
  * pointer-receiver method fn. */
 static bool place_from_self(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
     if (!fn->is_mut_receiver_method || depth > 32) return false;
     if (v == 1) return true;
     if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table)) return false;
+    if (iron_lir_is_self_slot(fn, v)) return true;
     IronLIR_Instr *d = fn->value_table[v];
     if (!d) return false;
+    if (d->kind == IRON_LIR_LOAD) return iron_lir_is_self_slot(fn, d->load.ptr);
     if (d->kind == IRON_LIR_GET_FIELD) {
         Iron_Type *ot = gencheck_value_type(fn, d->field.object);
         if (d->field.object != 1 && (!ot || ot->kind == IRON_TYPE_PTR || ot->kind == IRON_TYPE_RC))
@@ -8346,64 +8436,6 @@ static bool self_gen_dispatch_target(IronLIR_Module *module, const char *name) {
             return true;
     }
     return false;
-}
-
-/* Receiver provenance (#542): which pointer-receiver methods need their
- * receiver's generation, to the fixed point (a method passing self to such
- * a method needs it too), and which calls hand it over. */
-static void mark_self_gen(IronLIR_Module *module) {
-    for (int fi = 0; fi < module->func_count; fi++) {
-        IronLIR_Func *fn = module->funcs[fi];
-        if (fn->is_extern || fn->block_count == 0 || !fn->is_mut_receiver_method) continue;
-        for (int bi = 0; bi < fn->block_count && !fn->needs_self_gen; bi++) {
-            IronLIR_Block *blk = fn->blocks[bi];
-            for (int ii = 0; ii < blk->instr_count; ii++) {
-                IronLIR_Instr *in = blk->instrs[ii];
-                if (in->kind == IRON_LIR_ADDR_OF && place_from_self(fn, in->addr_of.target, 0)) {
-                    fn->needs_self_gen = true;
-                    break;
-                }
-            }
-        }
-    }
-    for (bool changed = true; changed; ) {
-        changed = false;
-        for (int fi = 0; fi < module->func_count; fi++) {
-            IronLIR_Func *fn = module->funcs[fi];
-            if (fn->is_extern || fn->block_count == 0 || !fn->is_mut_receiver_method ||
-                fn->needs_self_gen) continue;
-            for (int bi = 0; bi < fn->block_count && !fn->needs_self_gen; bi++) {
-                IronLIR_Block *blk = fn->blocks[bi];
-                for (int ii = 0; ii < blk->instr_count; ii++) {
-                    IronLIR_Instr *in = blk->instrs[ii];
-                    if (in->kind != IRON_LIR_CALL || !in->call.self_by_addr || in->call.arg_count < 1)
-                        continue;
-                    IronLIR_Func *cf = gencheck_find_func(module, call_callee_name(fn, in));
-                    if (cf && cf->needs_self_gen && place_from_self(fn, in->call.args[0], 0)) {
-                        fn->needs_self_gen = true;
-                        changed = true;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    for (int fi = 0; fi < module->func_count; fi++) {
-        IronLIR_Func *fn = module->funcs[fi];
-        if (fn->is_extern || fn->block_count == 0) continue;
-        for (int bi = 0; bi < fn->block_count; bi++) {
-            IronLIR_Block *blk = fn->blocks[bi];
-            for (int ii = 0; ii < blk->instr_count; ii++) {
-                IronLIR_Instr *in = blk->instrs[ii];
-                if (in->kind != IRON_LIR_CALL || !in->call.self_by_addr || in->call.arg_count < 1)
-                    continue;
-                const char *cname = call_callee_name(fn, in);
-                IronLIR_Func *cf = gencheck_find_func(module, cname);
-                if (cf ? cf->needs_self_gen : self_gen_dispatch_target(module, cname))
-                    in->call.pass_self_gen = true;
-            }
-        }
-    }
 }
 
 /* Whether place `v` is (a field or inline element of) an element of a
@@ -11623,43 +11655,104 @@ static bool var_gen_mark(IronLIR_Func *fn, bool *need, IronLIR_ValueId v) {
     return true;
 }
 
-static EscSummary *var_gen_summaries(IronLIR_Module *module) {
+/* One pass over the module for the summaries of the var parameters; true when
+ * it changed one. */
+static bool var_gen_step(IronLIR_Module *module, EscSummary *sums) {
+    bool changed = false;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0 || !fn->name || !fn->param_is_var) continue;
+        bool *need = shget(sums, (char *)fn->name);
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind == IRON_LIR_ADDR_OF) {
+                    changed |= var_gen_mark(fn, need, in->addr_of.target);
+                    continue;
+                }
+                if (in->kind != IRON_LIR_CALL) continue;
+                if (in->call.pass_self_gen && in->call.arg_count > 0)
+                    changed |= var_gen_mark(fn, need, in->call.args[0]);
+                if (!in->call.var_scopes || var_gen_native(module, fn, in)) continue;
+                IronLIR_Func *cf = var_gen_callee(module, fn, in);
+                bool *cneed = cf ? shget(sums, (char *)cf->name) : NULL;
+                for (int ai = 0; ai < in->call.arg_count; ai++) {
+                    if (in->call.var_scopes[ai] < 0) continue;
+                    if (cneed && ai < cf->param_count && ai < 64 && !cneed[ai]) continue;
+                    changed |= var_gen_mark(fn, need, in->call.args[ai]);
+                }
+            }
+        }
+    }
+    return changed;
+}
+
+/* Receiver provenance (#542): which pointer-receiver methods need their
+ * receiver's generation (needs_self_gen), and which calls hand it over
+ * (pass_self_gen). A method needs it that takes the address of a place in
+ * `self`, and one that gives such a place to code that needs its generation
+ * (#2125): as the receiver of such a method, called by its name or through
+ * an interface, or for a `var` parameter whose generation the callee reads.
+ * One pass over the module; true when it marked a method or a call. */
+static bool self_gen_step(IronLIR_Module *module, EscSummary *sums) {
+    bool changed = false;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0) continue;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                bool open = fn->is_mut_receiver_method && !fn->needs_self_gen;
+                bool need = false;
+                if (in->kind == IRON_LIR_ADDR_OF) {
+                    need = open && place_from_self(fn, in->addr_of.target, 0);
+                } else if (in->kind == IRON_LIR_CALL) {
+                    if (in->call.self_by_addr && in->call.arg_count > 0) {
+                        if (!in->call.pass_self_gen) {
+                            const char *cname = call_callee_name(fn, in);
+                            IronLIR_Func *cf = gencheck_find_func(module, cname);
+                            if (cf ? cf->needs_self_gen : self_gen_dispatch_target(module, cname))
+                                in->call.pass_self_gen = changed = true;
+                        }
+                        need = open && in->call.pass_self_gen && place_from_self(fn, in->call.args[0], 0);
+                    }
+                    if (open && !need && in->call.var_scopes && !var_gen_native(module, fn, in)) {
+                        IronLIR_Func *cf = var_gen_callee(module, fn, in);
+                        bool *cneed = cf ? shget(sums, (char *)cf->name) : NULL;
+                        for (int ai = 0; ai < in->call.arg_count && !need; ai++)
+                            need = in->call.var_scopes[ai] >= 0 &&
+                                   !(cneed && ai < cf->param_count && ai < 64 && !cneed[ai]) &&
+                                   place_from_self(fn, in->call.args[ai], 0);
+                    }
+                }
+                if (need) fn->needs_self_gen = changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
+/* Both to their least fixpoint: each asks the other. Returns the summaries
+ * of the var parameters. */
+static EscSummary *mark_self_and_var_gens(IronLIR_Module *module) {
     EscSummary *sums = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
+        /* A library was built without the calls of the program: each of its
+         * methods takes what it is handed (emit_c.c), and which of them make
+         * a pointer from it is not known here. */
+        if (fn->is_library_decl && fn->is_mut_receiver_method) fn->needs_self_gen = true;
         if (fn->is_extern || fn->block_count == 0 || !fn->name) continue;
         bool *v = (bool *)calloc((size_t)(fn->param_count > 0 ? fn->param_count : 1), sizeof(bool));
-        if (!v) iron_oom_abort("lir_optimize.c:var_gen_summaries");
+        if (!v) iron_oom_abort("lir_optimize.c:mark_self_and_var_gens");
         shput(sums, (char *)fn->name, v);
     }
     for (bool changed = true; changed; ) {
         changed = false;
-        for (int fi = 0; fi < module->func_count; fi++) {
-            IronLIR_Func *fn = module->funcs[fi];
-            if (fn->is_extern || fn->block_count == 0 || !fn->name || !fn->param_is_var) continue;
-            bool *need = shget(sums, (char *)fn->name);
-            for (int bi = 0; bi < fn->block_count; bi++) {
-                IronLIR_Block *blk = fn->blocks[bi];
-                for (int ii = 0; ii < blk->instr_count; ii++) {
-                    IronLIR_Instr *in = blk->instrs[ii];
-                    if (in->kind == IRON_LIR_ADDR_OF) {
-                        changed |= var_gen_mark(fn, need, in->addr_of.target);
-                        continue;
-                    }
-                    if (in->kind != IRON_LIR_CALL) continue;
-                    if (in->call.pass_self_gen && in->call.arg_count > 0)
-                        changed |= var_gen_mark(fn, need, in->call.args[0]);
-                    if (!in->call.var_scopes || var_gen_native(module, fn, in)) continue;
-                    IronLIR_Func *cf = var_gen_callee(module, fn, in);
-                    bool *cneed = cf ? shget(sums, (char *)cf->name) : NULL;
-                    for (int ai = 0; ai < in->call.arg_count; ai++) {
-                        if (in->call.var_scopes[ai] < 0) continue;
-                        if (cneed && ai < cf->param_count && ai < 64 && !cneed[ai]) continue;
-                        changed |= var_gen_mark(fn, need, in->call.args[ai]);
-                    }
-                }
-            }
-        }
+        while (self_gen_step(module, sums)) changed = true;
+        while (var_gen_step(module, sums)) changed = true;
     }
     return sums;
 }
@@ -14101,7 +14194,7 @@ static void task_pin_function(TaskViews *tv, int fi) {
 }
 
 void iron_lir_pin_views_of_tasks(IronLIR_Module *module) {
-    if (!module || lir_skip_names("taskpins")) return;
+    if (!module || iron_lir_skip_names("taskpins")) return;
     bool views = false;
     for (int fi = 0; fi < module->func_count && !views; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
@@ -14292,17 +14385,24 @@ void iron_lir_prune_round_holds(IronLIR_Module *module) {
     iron_lir_shared_change_free(written);
 }
 
+/* A pointer is made into place `v`: when that is in a temporary, the
+ * temporary needs its own generation. */
+static void mark_temp_gen(IronLIR_Func *fn, IronLIR_ValueId v) {
+    IronLIR_ValueId root = scope_place_root(fn, v, 0);
+    if (root != IRON_LIR_VALUE_INVALID && fn->value_table[root]->alloca.owned_temp)
+        fn->value_table[root]->alloca.temp_gen = true;
+}
+
 void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
     if (!module) return;
     copy_lent_where_ordered(module);
     prune_match_holds(module, true);
     prune_iter_pins(module);
     prune_match_holds(module, false);
-    mark_self_gen(module);
+    EscSummary *var_sums = mark_self_and_var_gens(module);
     mark_pinned_receivers(module);
     mark_optional_pins(module);
     EscSummary *esc_sums = esc_param_summaries(module);
-    EscSummary *var_sums = var_gen_summaries(module);
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -14334,6 +14434,7 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
                 if (in->kind == IRON_LIR_CALL && in->call.pass_self_gen) {
                     int rs = scope_of_place(fn, in->call.args[0]);
                     in->call.recv_scope = rs;
+                    mark_temp_gen(fn, in->call.args[0]);
                     fn->has_addr_of = true;
                     if (rs > 0) hmput(used, rs, true);
                     else any_addr = true;
@@ -14342,6 +14443,7 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
                 if (in->kind != IRON_LIR_ADDR_OF) continue;
                 int sid = scope_of_place(fn, in->addr_of.target);
                 in->addr_of.scope_id = sid;
+                mark_temp_gen(fn, in->addr_of.target);
                 fn->has_addr_of = true;
                 /* A pointer that never leaves the function cannot be read
                  * after its scope ends: that scope needs no runtime identity
