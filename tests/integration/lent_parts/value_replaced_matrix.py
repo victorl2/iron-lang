@@ -322,10 +322,9 @@ MORE_CELLS = {
     'same_global_back_from_drop_block': ('gk = K(1, true)', 'gk', 'use_k',
                                          'gk = K(8, false)  gk.l = park.take()  gk.close()', STOP),
     'drop_block_hands_nothing_on': ('var k = K(1, false)', 'k', 'use_k', 'k = K(8, false)  k.close()', RUN),
-    # Not needed: nobody knows that what is stored is not what was handed
-    # out (`same_holders_stored_by_index`).
+    # What was handed out is known by its value (#4254, handed_out_matrix.py).
     'kept_popped_another_stored': (HS, 'hs[1].l', 'use',
-                                   'val t = hs.pop()  hs.push(H(7))  hs[1] = H(8)  hs[1].l.close()', STOP),
+                                   'val t = hs.pop()  hs.push(H(7))  hs[1] = H(8)  hs[1].l.close()', LEAVES),
 }
 
 

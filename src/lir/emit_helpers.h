@@ -600,6 +600,12 @@ void emit_copy_guard_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, co
  * bytes of a value of type `t`, for the note of where the elements of a loop
  * over an array are (iron_lent_track_span, #3104). Written on first use. */
 const char *emit_lent_objects_fn(EmitCtx *ctx, const Iron_Type *t);
+/* The walk `iron_lent_copy_guard_in` is given for a record in a value of type
+ * `t`, or in the implementor `im` where a list or a reference has it: every
+ * object in it whose methods ask before they change it (#4254). Written to
+ * lifted_funcs. */
+const char *emit_lent_parts_fn(EmitCtx *ctx, const Iron_Type *t);
+const char *emit_lent_impl_parts_fn(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* `<T>_lent_ends`, the walk over the objects declared `nocopy` that end with
  * a value of type `t`: in its bytes, and in everything it owns (#3234).
  * Written on first use; NULL when no such object can. The declaration goes
