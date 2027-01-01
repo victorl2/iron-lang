@@ -3227,12 +3227,39 @@ static Lock lock_id(Iron_Tensors *t, const Iron_Node *e) {
     return e && lock_place(t, e, &id) ? id : (Lock){ NULL, 0, false };
 }
 
+/* The value that `a.get()`, or `a.set(x)`, is asked of: a guard with a name. NULL. */
+static const Iron_Node *guard_asked(const Iron_Node *n, const char *method, const Iron_Node **given) {
+    const Iron_MethodCallExpr *mc = n && n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    if (!mc || !mc->method || strcmp(mc->method, method) != 0 || mc->arg_count != (given ? 1 : 0)) return NULL;
+    if (given) *given = mc->args[0];
+    const Iron_Node *d = mc->object && mc->object->kind == IRON_NODE_IDENT ? decl_of(mc->object) : NULL;
+    return d && d->kind == IRON_NODE_VAL_DECL && is_guard_call(init_of(d)) ? d : NULL;
+}
+
+/* `val x = a.get()`, `a.set(b.get())`, `b.set(x)`, one after the other: the two
+ * locks have what they had, the other way round. Is `put` what one is set to? */
+static bool in_swap(Iron_Tensors *t, const Iron_Node *put) {
+    const Iron_Node *call = hmget(t->parent, put), *in = call ? hmget(t->parent, call) : NULL;
+    if (!in || in->kind != IRON_NODE_BLOCK) return false;
+    const Iron_Block *block = (const Iron_Block *)in;
+    for (int i = 1; i + 1 < block->stmt_count; i++) {
+        if (block->stmts[i] != call && block->stmts[i + 1] != call) continue;
+        const Iron_Node *x = block->stmts[i - 1], *to_a = NULL, *to_b = NULL;
+        const Iron_Node *a = guard_asked(block->stmts[i], "set", &to_a), *b = guard_asked(block->stmts[i + 1], "set", &to_b);
+        if (!a || !b || a == b || x->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)x)->binding_count) continue;
+        if (guard_asked(init_of(x), "get", NULL) == a && guard_asked(to_a, "get", NULL) == b && to_b->kind == IRON_NODE_IDENT &&
+            decl_of(to_b) == x)
+            return true;
+    }
+    return false;
+}
+
 static void fill_named(Fill *f, const Iron_Node *d) {
     if (is_global(d) && !iron_borrow_decl_is_foreign(d)) fill_of(f, init_of(d), false);
     ptrdiff_t at = hmgeti(f->t->given, d);
     for (ptrdiff_t i = 0; at >= 0 && i < arrlen(hmget(f->t->given, d)); i++) {
         const Given g = hmget(f->t->given, d)[i];
-        if (g.how != GIVEN_ITSELF) continue;
+        if (g.how != GIVEN_ITSELF || (g.locked && in_swap(f->t, g.expr))) continue;
         /* (put there again and again: more than one lock, when it is a list) */
         const Iron_Node *loop = loop_around(f->t, g.expr);
         const bool many = g.kept && loop && !is_within(f->t, d, loop);
