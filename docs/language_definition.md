@@ -2295,9 +2295,34 @@ set stored in one (`xs[i].items.push(v)`). Each is an error on every build
 vector, with `xs[i] = v`, `xs[i] += t` and `xs.set(i, v)` alike, whatever
 the index: nothing would stop the program at run time, since the list
 itself does not change. Elements that are numbers, Bools or enums of plain
-variants may be assigned, and so may a number stored in an element. To
-change elements in place, loop over indices and read the element where it
-is:
+variants may be assigned, and so may a number stored in an element.
+
+What lies behind a growable list stored in the element is not part of the
+element: the loop variable has the list, and reads the buffer that list has
+now. So in a loop over the rows of a `[[String]]` a cell may be replaced
+(`rows[i][k] = v`), and so may `xs[i].items[k]`; the loop variable reads the
+new value. Adding to the row, removing from it or replacing it as a whole is
+the error above, and so is replacing a cell in a loop over the row itself,
+or when the row is an array of fixed size or a bounded vector, which holds
+its cells in the element:
+
+```iron
+func main() {
+    var rows = [["a", "b"], ["c", "d"]]
+    for row in rows {
+        rows[0][1] = row[0] + "!"
+        println(row[1])
+    }
+}
+```
+
+```output
+a!
+d
+```
+
+To change elements in place, loop over indices and read the element where
+it is:
 
 ```iron
 func main() {
