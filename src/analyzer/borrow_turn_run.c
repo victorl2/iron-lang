@@ -5254,7 +5254,8 @@ static bool captured_names(Run *r, const Iron_SpawnStmt *t, OwnName **names) {
         const Iron_Symbol *of = t->captures[i].sym;
         if (!of || !of->decl_node) return false;
         int at = binding_of(r, of);
-        if (at == OUTSIDE || (at >= 0 && at < IN_ENV && of->decl_node->kind == IRON_NODE_VAL_DECL)) continue;
+        const bool written = of->decl_node->kind == IRON_NODE_VAR_DECL || (of->decl_node->kind == IRON_NODE_PARAM && ((const Iron_Param *)of->decl_node)->is_var);
+        if (at == OUTSIDE || (at >= 0 && at < IN_ENV && !written)) continue;   /* (it has what goes along: starts_later) */
         for (int k = 0; at >= 0 && at < IN_ENV && r->bindings[at].is_place && k < 8; k++) {
             if (!r->bindings[at].place.local) break;
             at = r->bindings[at].place.at;
