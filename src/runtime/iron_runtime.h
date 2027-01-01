@@ -1082,10 +1082,12 @@ bool   iron_lent_copy_replaced(const void *place, size_t size);
  * IRON_LENT_VALUE_ENDS is for what stores or clears with none of them and
  * runs no code of the program to release the value.
  * A value that is handed out (`pop()`, `remove(i)`, `take()`) goes on
- * elsewhere and may come back, so its record stays where it is
- * (IRON_LENT_VALUE_OUT, and the handout checks below), unless the result is
- * thrown away by the statement: IRON_LENT_OUT_WAITS before it is released,
- * which speaks for the last value this thread was handed, and
+ * elsewhere (IRON_LENT_VALUE_OUT, and the handout checks below): the objects
+ * in it are known by their value from there on (iron_lent_copy_guard_in,
+ * #4254), and a record that does not know its objects stays where it is, as
+ * the value may come back. Both end when the result is thrown away by the
+ * statement: IRON_LENT_OUT_WAITS before it is released, which speaks for the
+ * last value this thread was handed, and
  * IRON_LENT_OUT_ENDS after that, as IRON_REPLACED_END does. So every `pop()` and `remove(i)` of a
  * type whose values are recorded says which one that is, with a NULL place
  * for a value no record is of. */
@@ -1398,6 +1400,7 @@ typedef void (*IronLentParts)(const void *el, IronLentPart part, void *to);
  * the first change of one stops the program wherever it lies by then. */
 void   iron_lent_copy_guard_in(const void *key, const void *addr, size_t size,
                                const void *value, IronLentParts parts);
+/* (without `parts`, where no such object can lie there, it is iron_lent_copy_guard) */
 /* An object kept in columns is about to be changed; `object` is a copy of
  * its bytes: iron_lent_copy_holds for an object that left its array. */
 bool   iron_lent_gone_changes(const void *object, size_t size);

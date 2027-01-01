@@ -603,7 +603,7 @@ const char *emit_lent_objects_fn(EmitCtx *ctx, const Iron_Type *t);
 /* The walk `iron_lent_copy_guard_in` is given for a record in a value of type
  * `t`, or in the implementor `im` where a list or a reference has it: every
  * object in it whose methods ask before they change it (#4254). Written to
- * lifted_funcs. */
+ * lifted_funcs; "NULL" for a type that can hold none. */
 const char *emit_lent_parts_fn(EmitCtx *ctx, const Iron_Type *t);
 const char *emit_lent_impl_parts_fn(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* `<T>_lent_ends`, the walk over the objects declared `nocopy` that end with

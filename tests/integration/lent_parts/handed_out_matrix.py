@@ -71,6 +71,38 @@ nocopy object Own impl Link {
     readonly func num() -> Int { return self.id }
     func close() { self.open = false }
 }
+enum St {
+    Open(Int),
+    Closed,
+}
+nocopy object State impl Link {
+    var st: St
+    init(i: Int) { self.st = St.Open(i) }
+    readonly func usable() -> Bool { match self.st { St.Open(n) -> { return true }\n St.Closed -> { return false } } }
+    readonly func num() -> Int { match self.st { St.Open(n) -> { return n }\n St.Closed -> { return 0 } } }
+    func close() { self.st = St.Closed }
+}
+object Wrap impl Link {
+    var p: Int
+    var l: [Inner; <=2]
+    var o: Inner?
+    init(i: Int) { self.p = 0  self.l = [In(i)]  self.o = null }
+    readonly func usable() -> Bool { return self.l[0].open() }
+    readonly func num() -> Int { return self.l[0].id() }
+    func close() { self.l[0].shut() }
+}
+interface Inner {
+    readonly func id() -> Int
+    readonly func open() -> Bool
+    func shut()
+}
+object In impl Inner {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+    readonly func id() -> Int { return self.c.id }
+    readonly func open() -> Bool { return self.c.open }
+    func shut() { self.c.close() }
+}
 nocopy object Gate {
     var open: Bool
     var id: Int
@@ -107,7 +139,7 @@ object V {
 }
 '''
 
-TYPES = ('Tcp', 'Count', 'Deep', 'Direct', 'Maybe', 'Own')
+TYPES = ('Tcp', 'Count', 'Deep', 'Direct', 'Maybe', 'Own', 'State', 'Wrap')
 
 # How the object leaves its place: the declaration, the lent place, the
 # function, the expression that hands it out (an interface value, or a holder
@@ -143,6 +175,7 @@ GOES = {
     'pushed_replaced': ('var ys: [@E@] = []  ys.push(@OUT@)  ys[0] = @N@(8)  ys[0]@L@.close()', 'run'),
     'kept_another_changed': ('val t = @OUT@  var n = @N@(8)  n@L@.close()', 'run'),
     'discarded_alike_changed': ('@OUT@  var n = @N@(@I@)  n@L@.close()', 'run'),
+    'kept_another_alike_type': ('val t = @OUT@  var n = @T@(8)  n.close()  println("{t@L@.num()}")', 'run'),
     'kept_another_type': ('val t = @OUT@  var g = Gate(@I@)  g.shut()', 'run'),
     'kept_alike_changed': ('val t = @OUT@  var n = @N@(@I@)  n@L@.close()', 'any'),
 }
@@ -212,7 +245,7 @@ def cases():
             for t in TYPES:
                 # (`H(8)` holds a Tcp: another object, whatever `t` is)
                 s = (text.replace('@OUT@', out).replace('@L@', way).replace('@E@', 'H' if way else 'Link')
-                     .replace('@N@', 'H' if way else t).replace('@I@', '2' if '[1]' in lent else '1'))
+                     .replace('@T@', t).replace('@N@', 'H' if way else t).replace('@I@', '2' if '[1]' in lent else '1'))
                 yield (t, 'plain'), f'{o}-{g}-{t}', (decl.replace('@T@', t), lent, fn, s), want
 
 

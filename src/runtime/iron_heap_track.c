@@ -2555,12 +2555,16 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
             part.at = s_guards[t].at + (x - a);
             part.size = y - x;
             part.home = s_guards[t].home;
+            part.parts = NULL;      /* (a part of the value has no walk) */
             guard_put(&part);
         }
         if (best != (size_t)-1) {
             e.at = s_guards[best].at + from - (round ? lo : s_guards[best].var) - s_guards[best].off;
             /* (the interface value has room for a larger implementor) */
             size_t whole = round ? 0 : s_guards[best].slot_size, in = whole ? from - s_guards[best].var : 0;
+            /* (and there is no interface value around the one in the list:
+             * the walk is for one) */
+            if (whole) e.parts = NULL;
             if (whole && e.size > whole - in) e.size = whole - in;
             e.home = s_guards[best].home;
             guard_put(&e);

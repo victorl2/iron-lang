@@ -4585,6 +4585,66 @@ static void ensure_iface_same_glue(EmitCtx *ctx, const Iron_Type *it) {
  * are: the object was changed since. `place` is only ever read as bytes of
  * the size of the object, and nothing behind it is. */
 static void emit_lent_same_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
+                                const char *a, const char *b, bool lent, int depth);
+
+/* What the tag of two enums, or of two interface values, says is in them,
+ * when the tags are equal: the payloads and the implementor of `t` in the
+ * bytes one by one, and one behind a pointer by its address (#4254). */
+static void emit_lent_same_active(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *a,
+                                  const char *b, int depth) {
+    size_t cap = strlen(a) + strlen(b) + 700;
+    char *pa = (char *)malloc(cap), *pb = (char *)malloc(cap);
+    if (!pa || !pb) iron_oom_abort("emit_helpers.c:emit_lent_same_active");
+    static const char *const by_address = "        if ((const void *)%s != (const void *)%s) return 0;\n";
+    Iron_StrBuf arms = iron_strbuf_create(128);
+    Iron_IfaceEntry *e = t->kind == IRON_TYPE_INTERFACE ? iface_entry_of(ctx, t) : NULL;
+    Iron_EnumDecl *ed = t->kind == IRON_TYPE_ENUM ? t->enu.decl : NULL;
+    for (int j = 0; j < (e ? e->impl_count : ed ? ed->variant_count : 0); j++) {
+        Iron_StrBuf arm = iron_strbuf_create(64);
+        const char *of, *name;
+        if (e) {
+            Iron_IfaceImpl *im = &e->impls[j];
+            of = emit_mangle_name(e->iface_name, ctx->arena);
+            name = emit_c_user_identifier(im->type_name, ctx->arena);
+            if (im->is_alive && im->decl) {
+                snprintf(pa, cap, "%s.data.%s", a, name);
+                snprintf(pb, cap, "%s.data.%s", b, name);
+                if (iface_variant_indirect(ctx, of, im->type_name))
+                    iron_strbuf_appendf(&arm, by_address, pa, pb);
+                else
+                    emit_lent_same_stmt(ctx, &arm, iron_type_make_object(ctx->arena, im->decl), pa, pb, true,
+                                        depth + 1);
+            }
+        } else {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            of = emit_type_to_c((Iron_Type *)t, ctx);
+            name = emit_c_user_identifier(ev->name, ctx->arena);
+            for (int k = 0; k < ev->payload_count; k++) {
+                Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
+                                ? t->enu.variant_payload_types[j][k] : NULL;
+                if (!pt || pt->kind == IRON_TYPE_VOID) continue;
+                snprintf(pa, cap, "%s.data.%s._%d", a, name, k);
+                snprintf(pb, cap, "%s.data.%s._%d", b, name, k);
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] && t->enu.payload_is_boxed[j][k])
+                    iron_strbuf_appendf(&arm, by_address, pa, pb);
+                else
+                    emit_lent_same_stmt(ctx, &arm, pt, pa, pb, true, depth + 1);
+            }
+        }
+        if (arm.len > 0)
+            iron_strbuf_appendf(&arms, "        case %s_TAG_%s:\n%s            break;\n", of, name,
+                                iron_strbuf_get(&arm));
+        iron_strbuf_free(&arm);
+    }
+    if (arms.len > 0)
+        iron_strbuf_appendf(sb, "        switch (%s) {\n%s        default: break;\n        }\n",
+                            emit_enum_tag(ctx, t, a), iron_strbuf_get(&arms));
+    iron_strbuf_free(&arms);
+    free(pa);
+    free(pb);
+}
+
+static void emit_lent_same_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
                                 const char *a, const char *b, bool lent, int depth) {
     if (!t || depth > 24) return;
     size_t cap = strlen(a) + strlen(b) + 352;
@@ -4631,6 +4691,7 @@ static void emit_lent_same_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *
                (t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.decl->has_payloads)) {
         iron_strbuf_appendf(sb, "        if (%s != %s) return 0;\n", emit_enum_tag(ctx, t, a),
                             emit_enum_tag(ctx, t, b));
+        if (lent) emit_lent_same_active(ctx, sb, t, a, b, depth);
     } else if (t->kind == IRON_TYPE_ENUM || t->kind == IRON_TYPE_BOOL || iron_type_is_numeric(t)) {
         iron_strbuf_appendf(sb, "        if (iron_mem_cmp(&%s, &%s, sizeof(%s)) != 0) return 0;\n", a, b, a);
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl && !t->object.elem && !t->object.elem2 &&
@@ -4654,7 +4715,8 @@ static void emit_lent_same_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *
 /* `<T>_lent_same` for the object type `t`, declared `nocopy`, written on
  * first use. With `lent` `<T>_lent_like`, for an object in a value a running
  * call reads a copy of (#4254): the program stops at the first change of any
- * object in it, so those declared `nocopy` are compared as well. `t` may then
+ * object in it, so those declared `nocopy` are compared as well, and
+ * what lies in an enum and in an interface value. `t` may then
  * be a type that only holds one. */
 static const char *emit_lent_same_fn(EmitCtx *ctx, const Iron_Type *t, bool lent) {
     const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
@@ -4824,11 +4886,12 @@ const char *emit_lent_objects_fn(EmitCtx *ctx, const Iron_Type *t) {
 }
 
 const char *emit_lent_parts_fn(EmitCtx *ctx, const Iron_Type *t) {
-    return lent_objects_fn(ctx, t, true);
+    return emit_type_lent_single(ctx, t) ? lent_objects_fn(ctx, t, true) : "NULL";
 }
 
 const char *emit_lent_impl_parts_fn(EmitCtx *ctx, const Iron_IfaceImpl *im) {
-    return lent_objects_fn(ctx, iron_type_make_object(ctx->arena, im->decl), true);
+    return emit_impl_lent_single(ctx, im) ? lent_objects_fn(ctx, iron_type_make_object(ctx->arena, im->decl), true)
+                                          : "NULL";
 }
 
 /* The types of the library that own values of another type: what they hold
