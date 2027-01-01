@@ -45,6 +45,10 @@ HANDLES = '''object J {
 object K {
     val j: J
 }
+enum E {
+    Has(J),
+    No
+}
 func start(f: AtomicInt) -> Task[Int] {
     val t = spawn("s") {
         val x = f.add(1)
@@ -108,7 +112,13 @@ func in_pool(p: Pool, f: AtomicInt) -> Task[Int] {
     return t
 }
 '''
-ALIVE = '''== give
+ALIVE = '''== enum
+val e = E.Has(give(f))
+== map that is counted
+var m: Map[Int, J] = Map()
+m.put(1, give(f))
+val k = m.len()
+== give
 val j = give(f)
 == give in var
 var j = J()
@@ -196,7 +206,59 @@ if a.h != null {
     b.h = t.take()
 }
 '''
-ENDED = '''== give dropped
+ENDED = '''== map removed
+var m: Map[Int, J] = Map()
+m.put(1, give(f))
+m.remove(1)
+== map put over
+var m: Map[Int, J] = Map()
+m.put(1, give(f))
+m.put(1, J())
+== map cleared
+var m: Map[Int, J] = Map()
+m.put(1, give(f))
+m.clear()
+== map replaced
+var m: Map[Int, J] = Map()
+m.put(1, give(f))
+m = Map()
+== enum replaced
+var e = E.Has(give(f))
+e = E.No
+== tuple replaced
+var p = (give(f), 1)
+p = (J(), 2)
+== group of each round
+for k in range(2) {
+    val g = TaskGroup()
+    spawn("w", g) { val z = f.add(1) }
+}
+== group of each round of a while
+var k = 0
+while k < 2 {
+    val g = TaskGroup()
+    spawn("w", g) { val z = f.add(1) }
+    k += 1
+}
+== last of the rounds
+var last = shared J()
+for k in range(2) {
+    val s = shared J()
+    s.h = start(f)
+    last = s
+}
+last = shared J()
+== group of a counted loop
+if n == 0 {
+    val g = TaskGroup()
+    for k in range(3) { spawn("w", g) { val z = f.add(1) } }
+}
+== pool of a counted loop
+if n == 0 {
+    val p = Pool("p", 1)
+    for k in range(3) { spawn("w", p) { val z = f.add(1) } }
+}
+== give dropped
 if n == 0 { val j = give(f) }
 == give unnamed
 give(f)

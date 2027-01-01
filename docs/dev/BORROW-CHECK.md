@@ -4390,12 +4390,16 @@ tasks wait on (`takes_handle`).
 told: borrow_turn_library.c has the library functions that do nothing but calculate, and
 borrow_turn_answers.c asks whether the conditions of two turns can hold together when a value in them is
 not known. What an `extern func` of the program gives is not told, and two turns that only it chooses
-are not reported.
+are not reported. Two readings may say something of each other: a clock does not go back, and where
+`is_dir` holds `file_exists` does. Where the conditions need two such readings nothing is reported (`at_odds`).
+A `Float` or a `String` that is given to the function may be any value only when its callers do not
+calculate it (`given_free`).
 
 *Who has the handle of a task (#4263).* A task that was started before the loop may run as late as its
 handle ends, so each binding, field and element that has one is followed (`names_end`, `has_owner`), with what is moved,
 put in the place of another or taken out of a list. A `Pool` with one worker runs its tasks in their
-order, and a group ends its tasks with itself (`Obj.crew`, `gets_worker`). A task may start others.
+order, and a group ends its tasks with itself (`Obj.crew`, `gets_worker`). A task may start others. Where the handle is
+in a map, a tuple or an enum, the task is taken to have run as soon as that is changed.
 
 *More of late rounds (#4263).* Closures, `defer` and Floats are calculated as numbers are (borrow_turn_numbers.c). In the
 middle of a long loop an atomic has a number that another turn may ask for: `pass_syncs` follows the
@@ -4406,7 +4410,9 @@ first (`Run.hurries`).
 *Turns that wait in a loop (#4263).* A round of `while f.get() < 3 { }` that leaves everything as it was brings
 the turn back to the pause at which the round began. The step to its next pause is then the same as that earlier one
 (`round_over`, `Step.again`), so there are only as many states as the others make, and a barrier that
-is one turn short is found. A round that counts (`tries += 1`) is a new state each time.
+is one turn short is found. A round that counts (`tries += 1`) is a new state each time. A second run of the loop,
+as in `for k in range(2) { run(b, f) }`, starts with what the first one left (`turns_were_there`), so the proof
+is asked for that start too.
 
 *What is copied or lent in the proof (#4263).* A value that is copied as a whole is read then, under the
 locks that are held then, and one that a call is lent is read then and each time the callee reads it (`Obj.lent_of`,

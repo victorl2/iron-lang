@@ -7,6 +7,8 @@ The borrow checker is off.
 WAITS     ways to write the wait. It waits for each turn, or for one too few: that one may still
           be writing under the lock when another turn reads without it.
 ORDERS    flags, turnstiles and locks that are made of an atomic.
+AGAIN     `main` runs the loop more than once. The second time the flag is up from the start, so
+          the turn that waits for it waits no more.
 
 Usage: turn_barrier_matrix.py IRONC
 """
@@ -222,6 +224,69 @@ while f.get() < 4 { }
 if i < 2 { val c = b }
 '''
 
+RUN = '''func run(b: W, f: AtomicInt) {
+    for i in range(2) parallel {
+        if i == 0 {
+            val c = b
+            f.set(1)
+        }
+        if i == 1 {
+            while f.get() < 1 { }
+            val c = b
+        }
+    }
+}
+func raise(f: AtomicInt) { for i in range(2) parallel { f.set(1) } }
+func all(b: W, f: AtomicInt) { for k in range(2) { run(b, f) } }
+'''
+# name | race or right
+AGAIN = '''
+== once | right
+run(b, f)
+== twice | race
+for k in range(2) { run(b, f) }
+== twenty times | race
+for k in range(20) { run(b, f) }
+== a thousand times | race
+for k in range(1000) { run(b, f) }
+== two loops | race
+for j in range(2) { for k in range(1) { run(b, f) } }
+== in a function | race
+all(b, f)
+== the later ones | race
+for k in range(4) { if k > 1 { run(b, f) } }
+== two of fifty | race
+for k in range(50) { if k == 7 or k == 30 { run(b, f) } }
+== one of fifty | right
+for k in range(50) { if k == 7 { run(b, f) } }
+== a loop of one | right
+for k in range(1) { run(b, f) }
+== while | race
+var k = 0
+while k < 2 {
+    run(b, f)
+    k += 1
+}
+== written twice | race
+run(b, f)
+run(b, f)
+== another loop after it | race
+for k in range(2) {
+    run(b, f)
+    raise(f)
+}
+== another loop before it | race
+raise(f)
+run(b, f)
+== taken down | right
+for k in range(2) {
+    f.set(0)
+    run(b, f)
+}
+== a new one each time | right
+for k in range(2) { run(b, AtomicInt.new(0)) }
+'''
+
 
 def indent(text):
     return "".join("        " + line + "\n" for line in text.rstrip("\n").split("\n"))
@@ -237,6 +302,12 @@ def programs():
         top, text = part.split("\n", 1)
         name, kind, turns = top.split(" | ")
         yield name, kind == "race", HEAD % (int(turns), indent(text))
+    top, _ = HEAD.split("func run(b: W)", 1)
+    for part in re.split(r"(?m)^== ", AGAIN)[1:]:
+        first, text = part.split("\n", 1)
+        name, kind = first.split(" | ")
+        body = "".join("    " + line + "\n" for line in text.rstrip("\n").split("\n"))
+        yield "again: " + name, kind == "race", top + RUN + "func main() {\n    val b = W(shared Page())\n    val f = AtomicInt.new(0)\n" + body + "}\n"
 
 
 def main():
