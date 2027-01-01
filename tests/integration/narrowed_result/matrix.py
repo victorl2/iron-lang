@@ -23,7 +23,7 @@ One program for every combination that makes sense of
            first, stored by a setter, a method, `push` or `put`
   change   what makes the variable one that can change: null or another
            value after the use, an assignment before the check, the variable
-           given to a `var` parameter, nothing at all
+           given to a `var` parameter, `take()`, nothing at all
 
 `off` accepts every program. Where the variable can change, `on` and
 `strict` report E0376 and the run stops with `stale pointer dereference`.
@@ -121,7 +121,7 @@ STORES = {
     'put': ('var m: Map[Int, *Holder] = Map[Int, *Holder]()', 'm.put(1, %s)',
             'val q = m.get(1)\n        if q != null { quiet(q) }'),
 }
-CHANGES = ('after', 'other', 'before', 'given', 'never')
+CHANGES = ('after', 'other', 'before', 'given', 'taken', 'never')
 
 
 def around(place, change, setup, body, ret=''):
@@ -140,6 +140,8 @@ def around(place, change, setup, body, ret=''):
         lines.append('o = ' + value % 9)
     elif change == 'given':
         lines.append(by + '(o)')
+    elif change == 'taken':
+        lines.append('val gone = o.take()')
     if ret:
         lines.append('return base')
     return 'func f()%s {\n    %s\n}\n' % (ret, '\n    '.join(lines))
@@ -147,10 +149,16 @@ def around(place, change, setup, body, ret=''):
 
 def matrix():
     out = []
+    # `take()` is for a value that holds a list.
+    listed = HEAD.replace('    var n: Int\n', '    var n: Int\n    var l: [Int]\n', 1).replace(
+        '        self.n = i\n', '        self.n = i\n        self.l = [i]\n', 1)
     for place, spec in PLACES.items():
         for change in CHANGES:
             stops = change != 'never'
+            head = listed if change == 'taken' else HEAD
             for carrier, (call, part, whole) in CARRIERS.items():
+                if change == 'taken' and (place, carrier) != ('value', 'method'):
+                    continue        # E0338: an address of it is taken
                 result = call % spec[3]
                 for use in USES:
                     if part is None and use in ('reader', 'field', 'returned'):
@@ -171,13 +179,15 @@ def matrix():
                         }[use]()
                         src, main = around(place, change, '', body), 'f()'
                     out.append(('-'.join((place, change, carrier, use)),
-                                HEAD + src + 'func main() { %s }\n' % main, None if stops else N1))
+                                head + src + 'func main() { %s }\n' % main, None if stops else N1))
             for store, (setup, call, use) in STORES.items():
+                if change == 'taken':
+                    continue
                 if place == 'value' and store in ('push', 'put'):
                     continue        # E0270: the value itself is not put in a list
                 src = around(place, change, setup, call % spec[3] + '\n        ' + use)
                 out.append(('-'.join((place, change, 'stored', store)),
-                            HEAD + src + 'func main() { f() }\n', None if stops else N1))
+                            head + src + 'func main() { f() }\n', None if stops else N1))
     return out
 
 

@@ -14,6 +14,7 @@ One function for every combination of
            assigned, given to a function with a `var` parameter
   use      how the `val` is used: the whole or a part of it given to a
            pointer parameter, bound to a pointer, handed back by a callee,
+           two pointers to one part, which are equal,
            through a second `val`, in a lambda, in a loop; and by value
   order    the pointer is made before the change, or after it
 
@@ -71,6 +72,18 @@ func k_d(p: *D) -> *D { return p }
 func v_p(p: P) -> Int { return p.x }
 func v_in(p: In) -> Int { return p.x }
 func v_d(p: D) -> Int { return p.x }
+func e_p(a: *P, b: *P) -> Int {
+    if a == b { return a.x }
+    return 0
+}
+func e_in(a: *In, b: *In) -> Int {
+    if a == b { return a.x }
+    return 0
+}
+func e_d(a: *D, b: *D) -> Int {
+    if a == b { return a.x }
+    return 0
+}
 func c_var(var o: In) { o = In(9) }
 func c_field(var o: Out) { o = Out(9) }
 func c_opt(var o: In?) { o = In(9) }
@@ -97,6 +110,8 @@ def uses(typ):
         yield 'val p = k_%s(%s)' % (s, place), 'p.x'
         yield 'val p = k_%s(%s)' % (s, place), 'p_%s(p)' % s
         yield 'val f = func() -> Int { return p_%s(%s) }' % (s, place), 'f()'
+        yield 'val p: *%s = %s' % (t, place), 'e_%s(p, %s)' % (s, place)
+        yield '', 'e_%s(k_%s(%s), %s)' % (s, s, place, place)
         yield '', 'v_%s(%s)' % (s, place)
         yield 'var n = 0\n        for i in range(3) { n += p_%s(%s) }' % (s, place), 'n / 3'
     yield 'val z = h', 'p_p(z.t)'

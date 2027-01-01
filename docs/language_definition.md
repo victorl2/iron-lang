@@ -6662,8 +6662,8 @@ only writes the field.
 
 <!-- unreleased -->
 The same holds for what any other call leaves behind. The value of a
-narrowed `var` of the function that is assigned anywhere in it, or given to
-a `var` parameter, is lent to one call, like a list element. The result of
+narrowed `var` of the function that is assigned anywhere in it, moved out
+with `take()`, or given to a `var` parameter, is lent to one call, like a list element. The result of
 `first(o)`, where `first` returns the pointer it is given, is stale when
 `first` returns: `show(first(o))` is `E0376`, and so is `val q = first(o)`
 where `q` is next used. Write `val h = o` and lend `h`, which nothing
@@ -11062,7 +11062,9 @@ body. It is not a proof about the program, for these reasons:
     and only called, is followed, and of what it does only arena
     resets and restores, and the assignment of an interface variable.
   - A pointer into a narrowed variable that a direct setter left in an
-    object, where the object is given whole to a function that reads it.
+    object, where it is read by another way than that field: the object is
+    given whole to a function or to its own method, copied, or captured by
+    a lambda.
   - A pointer to a captured `val` taken inside a lambda and kept in a local
     of the function around it, and a pointer to a captured `var` used
     after its cell is gone when a closure that shares the cell is kept

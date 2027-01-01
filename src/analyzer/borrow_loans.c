@@ -159,7 +159,7 @@ typedef struct {
     bool                has_lent_col;
     int                 lent_first, lent_end;   /* those columns */
     bool                lending;     /* the place looked at is an operand of a call (arg_sets) */
-    uint64_t           *handed;      /* per binding: given whole to a `var` parameter */
+    uint64_t           *handed;      /* per binding: given whole to a `var` parameter, or taken */
     int                *rc_col;      /* per binding: the column of the `rc` object it alone holds, or -1 */
     uint8_t            *rc_state;    /* per binding: RC_* */
     const char        **rc_field;    /* per binding: the field that holds the handle */
@@ -4794,6 +4794,11 @@ static void scan_call(Loans *c, Iron_Node *n) {
         recv = mc->object;
         args = mc->args;
         argc = mc->arg_count;
+        /* `o.take()` leaves `o` with nothing in it. */
+        if ((mc->moves_binding || mc->moves_place) && recv && recv->kind == IRON_NODE_IDENT) {
+            int from = binding_of(c, recv);
+            if (from >= 0 && from < c->n) set(c->handed, from);
+        }
         if (c->infer && recv) {
             bool shared;
             if (is_growable_list(expr_type(recv)) && is_structural(mc->method)) {
