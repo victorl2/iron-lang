@@ -998,7 +998,7 @@ func main() {
     work(n, AtomicInt.new(0), W(shared Page()))
 }
 '''),
-    'cl_set_back': (False, '''func work(n: Int, on: AtomicInt, b: W) {
+    'cl_set_back': (True, '''func work(n: Int, on: AtomicInt, b: W) {
     for i in range(4) parallel {
         if n > i { val c = b }
         val z = on.add(1)

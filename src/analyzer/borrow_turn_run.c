@@ -138,6 +138,7 @@ enum {
     ASKED_ALL = 400000,     /* ... and how often they are looked at */
     APART_MAX = 12,         /* conditions of a loop that the number of a round tells (rounds_apart), ... */
     APART_ALL = 6000000,    /* ... and how often they are looked at */
+    COUNT_ALL = 4000000,    /* nodes that are looked at to calculate what the rounds before set */
     LATE_MAX = 48,          /* turns after the ones that are followed, for a number that the program names (late_turns) */
     IN_ENV = 1 << 16     /* a binding of Run.envs, and not of Run.bindings */
 };
@@ -524,6 +525,7 @@ typedef struct {
     long long                   late_value[LATE_MAX];   /* beside it: what the loop variable is there */
     long long                   first;      /* what it is in the first turn */
     bool                        late_known;
+    long long                   count_used;    /* nodes looked at to calculate what such rounds set (counts_all) */
     long long                   apart_asked;   /* how often conditions of rounds were looked at (next_apart) */
     struct { uint64_t key; long long value; } *apart_rounds;   /* stb_ds: what that said */
     Path                       *in_order;   /* stb_ds: ways of `main` on which turns that use a lock ran one after the other. There are such, but not only these. */
@@ -6818,6 +6820,13 @@ static bool name_visit(Iron_Visitor *v, Iron_Node *n) {
     return !s->found;
 }
 
+static bool decl_visit(Iron_Visitor *v, Iron_Node *n) {
+    NameScan *s = v->ctx;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    s->found |= sym && sym->decl_node == s->decl;
+    return !s->found;
+}
+
 /* ── Late rounds of a long loop ──────────────────────────────────────────── */
 
 /* `for k in range(200000) { if k == 199999 { self.p.n += 1 } }` is not followed round
@@ -6954,6 +6963,12 @@ static bool told_in_round(const Kinds *a, const Iron_Node *e, long long k, long 
     if (!has_now(r, e, &v, 0) || (v.kind != V_INT && v.kind != V_BOOL)) return false;
     *n = v.n;
     return true;
+}
+
+/* Of a `var`. */
+static const Iron_Type *number_type(const Iron_Node *d) {
+    const Iron_VarDecl *v = d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
+    return !v ? NULL : v->declared_type ? v->declared_type : v->init ? type_of(v->init) : NULL;
 }
 
 static bool is_bool(const Iron_Type *t) { return t && t->kind == IRON_TYPE_BOOL; }
@@ -7200,6 +7215,147 @@ static bool only_counts(Kinds *a, const Iron_Node *s, long long k, bool *reads, 
     }
 }
 
+/* The numbers that the rounds set, while they are calculated. */
+typedef struct { const Iron_Node *decl; Binding *to; long long n; bool known; } Counted;
+enum { COUNTED_MAX = 8 };
+typedef struct { Counted all[COUNTED_MAX]; int count; long long left; bool over; } Counting;
+
+static bool number_of(const Kinds *a, Counting *c, const Iron_Node *e, long long k, long long *n, int depth) {
+    e = without_address(e);
+    if (!e || depth > 12 || c->left-- <= 0) return false;
+    const Iron_Symbol *sym = e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
+    for (int i = 0; sym && i < c->count; i++)
+        if (c->all[i].decl == sym->decl_node) {
+            *n = c->all[i].n;
+            return c->all[i].known;
+        }
+    if (sym && among_nodes(a->vals, sym->decl_node)) return number_of(a, c, ((const Iron_ValDecl *)sym->decl_node)->init, k, n, depth + 1);   /* (what it is made of may have changed: counts_all) */
+    const Iron_BinaryExpr *b = e->kind == IRON_NODE_BINARY ? (const Iron_BinaryExpr *)e : NULL;
+    const Iron_UnaryExpr *u = e->kind == IRON_NODE_UNARY ? (const Iron_UnaryExpr *)e : NULL;
+    if (u && u->op == (Iron_OpKind)IRON_TOK_NOT) {
+        if (!number_of(a, c, u->operand, k, n, depth + 1)) return false;
+        *n = !*n;
+        return true;
+    }
+    if (!b) return told_in_round(a, e, k, n, 0);
+    const int op = (int)b->op;
+    long long x, y;
+    const bool first = number_of(a, c, b->left, k, &x, depth + 1);
+    if (op == IRON_TOK_AND || op == IRON_TOK_OR) {
+        const bool ends = op == IRON_TOK_OR;
+        if (first && (x != 0) == ends) {
+            *n = ends;
+            return true;
+        }
+        const bool second = number_of(a, c, b->right, k, &y, depth + 1);
+        *n = second ? y != 0 : 0;
+        return second && (first || (y != 0) == ends);
+    }
+    if (!first || !number_of(a, c, b->right, k, &y, depth + 1)) return false;
+    const Iron_Type *t = type_of(b->left);
+    if (!is_int(t) && !(is_bool(t) && (op == IRON_TOK_EQUALS || op == IRON_TOK_NOT_EQUALS))) return false;
+    switch (op) {
+        case IRON_TOK_EQUALS:     *n = x == y; return true;
+        case IRON_TOK_NOT_EQUALS: *n = x != y; return true;
+        case IRON_TOK_LESS:       *n = x < y; return true;
+        case IRON_TOK_LESS_EQ:    *n = x <= y; return true;
+        case IRON_TOK_GREATER:    *n = x > y; return true;
+        case IRON_TOK_GREATER_EQ: *n = x >= y; return true;
+        default: return iron_turn_calculated(op, x, y, type_of(e), n);
+    }
+}
+
+/* Calculates the round `k`, of which only_counts said that it does nothing else. */
+static Go count_round(const Kinds *a, Counting *c, const Iron_Node *s, long long k) {
+    if (!s || c->over) return GO_ON;
+    long long n = 0;
+    if (c->left-- <= 0) c->over = true;
+    switch ((int)s->kind) {
+        case IRON_NODE_BLOCK:
+            for (int i = 0; i < ((const Iron_Block *)s)->stmt_count; i++)
+                if (count_round(a, c, ((const Iron_Block *)s)->stmts[i], k) != GO_ON) return GO_CONTINUE;
+            return GO_ON;
+        case IRON_NODE_VAL_DECL: return GO_ON;
+        case IRON_NODE_CONTINUE: return GO_CONTINUE;
+        case IRON_NODE_ASSIGN: {
+            const Iron_AssignStmt *to = (const Iron_AssignStmt *)s;
+            if (s == a->step) return GO_ON;
+            const Iron_Symbol *sym = ((const Iron_Ident *)without_address(to->target))->resolved_sym;
+            Counted *is = NULL;
+            for (int i = 0; i < c->count; i++)
+                if (c->all[i].decl == sym->decl_node) is = &c->all[i];
+            if (!is) {
+                c->over = true;
+                return GO_ON;
+            }
+            bool known = number_of(a, c, to->value, k, &n, 0);
+            if (known && to->op != (Iron_OpKind)IRON_TOK_ASSIGN) known = is->known && iron_turn_calculated(iron_turn_plain_operator(to->op), is->n, n, type_of(to->target), &n);
+            is->known = known;
+            is->n = n;
+            return GO_ON;
+        }
+        case IRON_NODE_IF: {
+            const Iron_IfStmt *f = (const Iron_IfStmt *)s;
+            for (int i = -1; i < f->elif_count; i++) {
+                if (!number_of(a, c, i < 0 ? f->condition : f->elif_conds[i], k, &n, 0)) {
+                    c->over = true;
+                    return GO_ON;
+                }
+                if (n) return count_round(a, c, i < 0 ? f->body : f->elif_bodies[i], k);
+            }
+            return count_round(a, c, f->else_body, k);
+        }
+        default: c->over = true; return GO_ON;
+    }
+}
+
+/* What the rounds from `k` to `next` set, when that can be calculated. */
+static bool counts_all(Kinds *a, long long k, long long next) {
+    Run *r = a->r;
+    Counting c = { .left = COUNT_ALL - r->count_used };
+    const long long had_left = c.left;
+    uint64_t key = hash_u64(hash_u64(hash_u64(0x636f756e74, (uint64_t)(uintptr_t)a->body), (uint64_t)k), (uint64_t)next);
+    for (ptrdiff_t i = 0; i < arrlen(a->vals); i++)   /* (one of something that changes later in the round) */
+        for (ptrdiff_t q = 0; q < arrlen(a->numbers); q++) {
+            NameScan s = { .decl = a->numbers[q], .name = "" };
+            Iron_Visitor v = { &s, decl_visit, NULL };
+            iron_ast_walk(((const Iron_ValDecl *)a->vals[i])->init, &v);
+            if (s.found) return false;
+        }
+    for (ptrdiff_t i = 0; i < arrlen(a->numbers); i++) {
+        const Iron_Node *d = a->numbers[i];
+        bool had = false;
+        for (int q = 0; q < c.count; q++) had |= c.all[q].decl == d;
+        if (had) continue;
+        Binding *to = NULL;
+        for (int q = (int)arrlen(r->bindings) - 1; q >= arrlast(r->frames).first && !to; q--)
+            if (r->bindings[q].decl == d) to = &r->bindings[q];
+        if (!to || to->is_place || to->v.kind > V_BOOL || c.count == COUNTED_MAX || (!is_int(number_type(d)) && !is_bool(number_type(d)))) return false;
+        const bool known = to->v.kind == V_INT || to->v.kind == V_BOOL;
+        c.all[c.count++] = (Counted){ d, to, known ? to->v.n : 0, known };
+        key = hash_u64(hash_u64(key, known), (uint64_t)(known ? to->v.n : 0));
+    }
+    for (int i = 0; i < a->count; i++) key = hash_u64(key, outer_numbers(a, a->all[i]->kind == IRON_NODE_MATCH ? ((const Iron_MatchStmt *)a->all[i])->subject : a->all[i], 0));
+    for (int i = (int)arrlen(r->bindings) - 1; i >= arrlast(r->frames).first; i--)   /* (any of them may be added) */
+        if (r->bindings[i].v.kind == V_INT || r->bindings[i].v.kind == V_BOOL) key = hash_u64(hash_u64(key, (uint64_t)(uintptr_t)r->bindings[i].decl), (uint64_t)r->bindings[i].v.n);
+    bool stored = c.count > 0;
+    for (int i = 0; i < c.count && stored; i++) {
+        const ptrdiff_t at = hmgeti(r->apart_rounds, hash_u64(key, (uint64_t)i * 2 + 1)), is = hmgeti(r->apart_rounds, hash_u64(key, (uint64_t)i * 2 + 2));
+        stored = at >= 0 && is >= 0;
+        if (stored) c.all[i].n = r->apart_rounds[at].value, c.all[i].known = r->apart_rounds[is].value;
+    }
+    for (long long q = k; q < next && !stored && !c.over; q++) (void)count_round(a, &c, a->body, q);
+    r->count_used += had_left - c.left;
+    if (c.over || c.left <= 0) return false;
+    for (int i = 0; i < c.count; i++) {
+        hmput(r->apart_rounds, hash_u64(key, (uint64_t)i * 2 + 1), c.all[i].n);
+        hmput(r->apart_rounds, hash_u64(key, (uint64_t)i * 2 + 2), c.all[i].known);
+        c.all[i].to->v = !c.all[i].known ? unknown(0) : is_bool(number_type(c.all[i].decl)) ? truth_of(c.all[i].n != 0) : number(c.all[i].n);
+        r->oldest = -1;
+    }
+    return true;
+}
+
 /* What the rounds that are passed over set is not known any more. */
 static bool lose_counts(Kinds *a) {
     Run *r = a->r;
@@ -7245,7 +7401,7 @@ static long long rounds_apart(Kinds *a, long long k, long long end, bool may_los
         if (next < 0) return k;
         if (next >= end) break;
     }
-    if (next <= k + 1 || !lose_counts(a)) return k;
+    if (next <= k + 1 || (!counts_all(a, k, next) && !lose_counts(a))) return k;
     if (reads) {
         not_followed(r);
         r->cut_short = true;   /* (others may come between, and were not tried there) */
