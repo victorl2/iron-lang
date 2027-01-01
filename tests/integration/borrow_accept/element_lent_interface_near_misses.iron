@@ -1,0 +1,68 @@
+-- #2788: an element is lent to a call, and what runs through an interface or
+-- a function value kept in a field leaves the list as it is, or gives back
+-- nothing that can hold the pointer.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var other: [Holder] = [Holder(5)]
+interface Job {
+    func take(p: *Holder) -> Void
+    func more() -> Void
+}
+object Worker impl Job {
+    val k: Int
+    func take(p: *Holder) -> Void {
+        for i in range(40) { other.push(Holder(i)) }
+        xs[1] = Holder(7)
+        println(p.note)
+    }
+    func more() -> Void { xs.push(Holder(9)) }
+}
+object X {
+    val same: func(*Holder) -> *Holder
+    val text: func(*Holder) -> String
+    val size: func(*Holder) -> Result[Int, String]
+}
+var job: Job = Worker(1)
+func read(p: *Holder) { println(p.note) }
+func same(p: *Holder) -> *Holder { return p }
+func text(p: *Holder) -> String { return p.note }
+func size(p: *Holder) -> Result[Int, String] { return Result.Ok(p.note.len()) }
+func of_local(x: X) -> Result[Int, String] {
+    val h = Holder(3)
+    return x.size(h)
+}
+func stock(p: *Holder, var l: [Holder]) {
+    l.push(Holder(4))
+    println(p.note)
+}
+func main() {
+    job.take(xs[0])
+    read(xs[0])
+    job.more()
+    read(xs[2])
+    var mine: [Holder] = [Holder(3)]
+    stock(xs[0], mine)
+    val x = X(same, text, size)
+    val t = x.text(xs[0])
+    job.more()
+    println(t)
+    val n = x.size(xs[0])
+    val g = size
+    val m = g(xs[0])
+    job.more()
+    for r in [n, m, of_local(x)] {
+        match r {
+            Result.Ok(v) -> { println("{v}") }
+            Result.Err(e) -> { println(e) }
+        }
+    }
+    val h = Holder(6)
+    read(x.same(h))
+    x.same(xs[0])
+    job.more()
+    println("{xs.len()} {mine.len()} {other.len()}")
+}

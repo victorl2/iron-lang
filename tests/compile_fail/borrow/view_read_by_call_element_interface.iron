@@ -1,7 +1,7 @@
 -- B3 (#2747): an element reached through a view is borrowed by a call until
 -- it returns, and the callee changes what the view is a view of.
--- The callee changes the list through an interface. (With the list named
--- this is accepted and stopped by the pin of the list; a view pins nothing.)
+-- The callee changes the list through an interface, as with the list named
+-- (#2788); a view pins nothing, so here it is an error of every build.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape { readonly func label() -> String }
 object Circle impl Shape {

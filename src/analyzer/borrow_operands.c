@@ -6397,8 +6397,8 @@ static int call_holds(Operands *c, const Iron_BorrowSummaries *table, CallScratc
                        : hold_of(c, table, operands[i], address[i] && !function, true);
         holds[i].during = true;
         /* By address: the receiver of a method, and an element given to a
-         * `var` parameter (the older part of this rule does not follow a
-         * change of the list that is made through an interface call). A
+         * `var` parameter (a change of the list around the element is
+         * reported by borrow_structural.c first, and not twice). A
          * `var` argument or a receiver behind a handle keeps the object
          * alive for the call (#544), and an interface value in a variable
          * or a field that is replaced while one of its methods runs stops
