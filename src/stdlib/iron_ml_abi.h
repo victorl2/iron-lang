@@ -65,7 +65,12 @@
  * the step (#1926). 27 saves an LBFGS that has stepped (#2829): a
  * program built for it must not get a bridge that refuses that save.
  * 28 refuses a second group of an LBFGS (#3245): a program built for it
- * must not get a bridge that takes the group and then fails every step. */
+ * must not get a bridge that takes the group and then fails every step.
+ * 34 converts only the floating point and complex tensors of a module, and
+ * their gradients, in iron_ml_module_to, and refuses another element type
+ * (#4159): a program built for it must not get a bridge that turns a count
+ * or an index into a floating point number. 29 to 33 are taken by other
+ * branches. */
 
 #include <stdint.h>
 
@@ -73,7 +78,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 28
+#define IRON_ML_ABI_VERSION 34
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)

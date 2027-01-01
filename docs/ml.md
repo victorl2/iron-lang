@@ -880,6 +880,18 @@ needs LibTorch's list with every name builds it from those names.
 `named_children()` and `named_modules()` are not changed: a submodule
 registered under two parents is listed under each.
 
+`to_dtype(dtype)` converts what PyTorch's `Module.to(dtype)` converts: the
+floating point and complex parameters, their gradients, and the floating
+point and complex buffers, of the module and of every submodule. An integer
+or Bool buffer (the count of a batch normalization, an index, a mask) keeps
+its type and its values. This is a deliberate difference from LibTorch's C++
+`Module::to(dtype)`, which converts every tensor and leaves the gradients.
+`dtype` is a floating point or complex type; another is an
+`InvalidArgument` error and changes nothing. A converted parameter stays the
+tensor an optimizer holds; what the optimizer itself has kept for it (a
+momentum) is not converted, as in PyTorch. `to(device)` moves the gradients
+with their parameters.
+
 `load` and `load_from` compare the archive with the module before they
 change anything, and then copy the archive's values into the module's own
 parameters and buffers. The module keeps its tensors, so an optimizer made
