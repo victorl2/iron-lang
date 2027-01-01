@@ -2081,7 +2081,8 @@ void iron_lent_guarded_panic(void) {
               "  that reads it is still running; the element, or a part of it, has a drop\n"
               "  block and cannot be replaced, dropped or moved out until the round is\n"
               "  done (change it after the loop, or loop over indices and read the\n"
-              "  element where it is)\n", stderr);
+              "  element where it is; a forEach, map, filter or reduce over an array of\n"
+              "  fixed size or a bounded vector is such a loop)\n", stderr);
     } else {
         fputs("iron: a part of a value that is in use was released\n", stderr);
         fputs("  a call that was given the value, or a for loop that reads it, is still\n"

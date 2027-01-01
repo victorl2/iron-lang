@@ -506,7 +506,9 @@ struct IronLIR_Instr {
              * holds the places of the parts of its elements (#2136,
              * LOOP_COPY_HOLDS in hir_to_lir.c): the holds of the same
              * elements end after their pins. The start says so by its
-             * second operand, the read of the array. */
+             * second operand, the read of the array; on a start this is the
+             * loop of a list stage, whose holds let an element be handed
+             * out (iron_match_hold_stage, #2670). */
             bool            loop_holds;
             /* A `$match_hold` that yields the value the operation is given
              * (#2088) takes the bytes of its key from that value

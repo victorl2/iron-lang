@@ -826,6 +826,12 @@ void   iron_match_hold_round(const void *place, const void *key, size_t size);
  * is kept by the pins of the round wherever the value goes. */
 void   iron_match_hold_round_view(const void *place, const void *key, size_t size,
                                   bool (*same)(const void *place, const void *key));
+/* The hold of a round for a list stage over an array of fixed size or a
+ * bounded vector (#2670). The stage keeps what each element owns by its
+ * pins and counts wherever the value goes, so this hold parks what is
+ * released at the place and stops no `take()`, `pop()` or `remove()`: it
+ * lets go of a value that is handed out, and of the place with it. */
+void   iron_match_hold_stage(const void *place, const void *key, size_t size);
 void  *iron_match_unhold(const void *key);
 /* The same hold for a round of a `for` loop over a list of interface
  * values (#2218). `place` is the element's entry in the order of the list.

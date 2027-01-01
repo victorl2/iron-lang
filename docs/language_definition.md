@@ -8932,7 +8932,12 @@ keeps an operand that is in use by value, in every mode:
   are in use element by element for the whole stage: what every element
   owns is kept, the stage reads the elements it was given, and replacing
   any of them stops the program when that would free a list, a map or a
-  set the element owns. A stage over a temporary list, or
+  set the element owns.<!-- unreleased --> Each element is in use until
+  the function has returned for it, as in a `for` loop over the array: one
+  the stage is done with may be replaced. An interface value or an enum
+  that is replaced in an element the stage has still to read is read as it
+  was, also when it owns a list or a `Box`, and is released when the
+  function has returned for that element.<!-- /unreleased --> A stage over a temporary list, or
   over a local list that no closure shares, keeps nothing: no function
   can name its elements.<!-- unreleased --> A function that captures a writable view names the
   elements of the list the view is of: a stage over a local list that is
@@ -8947,12 +8952,16 @@ keeps an operand that is in use by value, in every mode:
   lock, a channel or a `nocopy` object in a field of their own, hold
   such an interface value or are one: the stage reads the elements it
   was given, also when the object that holds the array is replaced, and
-  replacing an element while the stage runs stops the program when that
-  would free a `Box` the element or an implementor holds, as it does for
-  a list, a map or a set. In both, a part whose release runs code (a
-  lock, a channel, a `nocopy` object, an object with a `drop` block) is
-  guarded while the element is lent, as for any value lent by value:
-  replacing it stops the program. The value a `reduce` is started with is
+  replacing an element it has still to read stops the program when that
+  would free a `Box` in a field of the element, as it does for a list, a
+  map or a set. A part whose release runs code (a lock, a channel, a
+  `nocopy` object, an object with a `drop` block) is guarded while the
+  element of a list is lent, as for any value lent by value: replacing it
+  stops the program. Over an array an object with a `drop` block is
+  guarded until the function has returned for its element, as in a `for`
+  loop over the array; a lock and a channel are kept and may be replaced,
+  and a `nocopy` object without such a block may be replaced in any element
+  but the one the function is running for. The value a `reduce` is started with is
   the accumulator's own: a `shared` handle read from a variable is
   another reference to what the variable names, and the variable keeps
   its own.<!-- /unreleased -->

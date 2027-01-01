@@ -1311,6 +1311,10 @@ static struct {
      * come to hold another value. Such a hold parks only a release of the
      * value the round read (`same(place, key)`), and stops nothing. */
     bool (*same)(const void *place, const void *key);
+    /* The hold of a list stage over an array (iron_match_hold_stage,
+     * #2670): a value handed out takes the hold off its place, which is
+     * NULL from then on. */
+    bool lets_go;
 } *s_holds;
 static size_t s_nholds, s_holdcap;
 
@@ -3615,7 +3619,7 @@ void iron_lent_guard_moved_slow(const void *from, const void *to, size_t size) {
 static void match_hold_add(const void *place, const void *key, void **view,
                            const void *base, size_t size, uint64_t *gen,
                            void *rcopy, size_t rsize, bool round, size_t psize,
-                           bool (*same)(const void *, const void *)) {
+                           bool (*same)(const void *, const void *), bool lets_go) {
     pin_lock_no_guards();
     if (s_nholds == s_holdcap) {
         size_t cap = s_holdcap ? s_holdcap * 2 : 16;
@@ -3638,27 +3642,32 @@ static void match_hold_add(const void *place, const void *key, void **view,
     s_holds[s_nholds].next = 0;
     s_holds[s_nholds].psize = psize;
     s_holds[s_nholds].same = same;
+    s_holds[s_nholds].lets_go = lets_go;
     s_nholds++;
     atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     pin_unlock();
 }
 
 void iron_match_hold(const void *place, const void *key) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, false, 0, NULL);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, false, 0, NULL, false);
 }
 
 void iron_match_hold_round(const void *place, const void *key, size_t size) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, NULL);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, NULL, false);
+}
+
+void iron_match_hold_stage(const void *place, const void *key, size_t size) {
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, NULL, true);
 }
 
 void iron_match_hold_round_view(const void *place, const void *key, size_t size,
                                 bool (*same)(const void *place, const void *key)) {
     if (!same) return;
-    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, same);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, same, false);
 }
 
 void iron_round_hold(const void *place, const void *key, void *copy, size_t size) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL, copy, copy ? size : 0, false, 0, NULL);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, copy, copy ? size : 0, false, 0, NULL, false);
 }
 
 /* A method that changes its receiver has ended on the element whose entry
@@ -3676,7 +3685,7 @@ void iron_round_refresh_slow(const void *place, const void *element) {
 
 void iron_match_hold_view(const void *place, void **view, const void *base, size_t size,
                           uint64_t *gen) {
-    match_hold_add(place, view, view, base, size, gen, NULL, 0, false, 0, NULL);
+    match_hold_add(place, view, view, base, size, gen, NULL, 0, false, 0, NULL, false);
 }
 
 /* The generation of the pointers made from a view while it is at its
@@ -4017,12 +4026,18 @@ void iron_list_reversing_slow(const void *base, size_t count, size_t size) {
         iron_match_reversed_slow(base, count, size);
 }
 
-/* Does an armed hold lie in the `size` bytes at `place` (IRON_TAKE_CHECK)? */
+/* Does an armed hold lie in the `size` bytes at `place` (IRON_TAKE_CHECK)?
+ * They are about to be handed out: a hold that stops no such move ends. */
 bool iron_match_held_in(const void *place, size_t size) {
     bool held = false;
     pin_lock();
     for (size_t i = 0; i < s_nholds && !held; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
+        if (s_holds[i].lets_go) {
+            if (!s_holds[i].parked && at >= (uintptr_t)place && at - (uintptr_t)place < size)
+                s_holds[i].place = NULL;
+            continue;
+        }
         /* The hold of a round over a view stops nothing: what the round
          * reads is kept by its pins, wherever the value goes. */
         held = !s_holds[i].parked && !s_holds[i].same &&
