@@ -4260,15 +4260,23 @@ every way of `main` to the loop is told, `never_together` follows every order of
 all turns from each of them, with every answer. The error is taken back only when no two turns
 are ever about to write one place. It stays where anything is not followed to its end: a
 turn that is lost, a budget that is used up, more than `WAY_TURNS` turns or a number of them
-that is not told, a lock of which it is not told whether it is another one, a task (also one
+that is not told, a task (also one
 before the loop, which may still run), a parallel loop inside a turn, which is run in one order
 of many, or a place that one turn reads and another one writes
-where the reading turn does not write it in the same step. What a turn reads is told where a slot
-is looked at (`read_there`). Three things are read without that, and so the error stays for
+where the reading turn does not write it in the same step, unless both hold one lock there. What a turn reads is told where a slot
+is looked at (`read_there`). Two things are read without that, and so the error stays for
 them too: an object that is copied as a whole, or that lies in another one or in a list
-(`behind_handles`); what a `copy` or `drop` block reads that changes nothing outside, since it is
-not run (`all_blocks_run`); and what a round of a long loop reads that is calculated and not
+(`behind_handles`), and what a round of a long loop reads that is calculated and not
 followed, unless each round reads the same places (`reads_told`).
+
+*What keeps two turns apart in the proof (#4233).* Each place that a turn has read or is about to
+write is kept with the locks that the turn holds there (`held_now`). Two of them do not meet where
+both hold the same lock, which was there before the loop, and not both of them only to read
+(`kept_apart`). A `copy` or `drop` block that changes nothing outside is run in the proof too, so what it
+reads is told (`reaches_out`). A round of a long loop that asks an atomic or a lock and leaves all
+as it was (`round_was_idle`) tells what the rounds after it do as long as nobody changes that
+atomic: it is noted (`Orders.relied`), and the proof fails when any state it comes to has another
+value there.
 
 *Two readings of one clock (#4215).* A clock never says less than before. `in_their_order` says
 so of `Time.now_ms()` read twice by `main` itself, and of `now_ns`. So `if u > t` may be so for
@@ -4309,28 +4317,48 @@ object that each round makes is another one in each (`made_in_round`), so its fi
 A `while k < n` that adds 1 at its end, where nothing else sets `k`, is a loop over the same
 numbers (`counts_up`).
 
+*Late rounds that a changing value leads to (#4233).* `o.n = k` and then `if o.n == 150000 { val c = b }`:
+here the number of the round does not tell what it does. `calculated_part` calculates
+the rounds with `borrow_turn_numbers.c`, as it does for loops that do nothing else, up to the first one
+that does something which is not a number of this turn (`OP_ELSE`). That round is followed
+again. So a field, a `var` argument, a small integer that wraps, a sum and an element of a list lead to
+late rounds, in a `for` and in any `while`. The first run finds the round, and a second one ends
+before it and leaves the numbers as they are there. `PART_ALL` bounds the work of the whole analysis.
+
+*Float (#4233).* `Float(n)` of a number that is told is exact up to 2^24, and sums and products
+of such values are calculated (`compute`), so `Float(1) != 1.0` is never so.
+
 *Tasks that start late (#4223).* A task before the loop may also wait when it uses a lock that is
 held, or when its handle moves: with `take()`, into a list, or back to the caller. `Waiting` has the
 block with which the handle ends. The task starts at the latest there, where it is awaited, or
 where its handle may end before: the list is cleared, assigned or popped from, or the handle is
-given to a call (`waiting_end`). To start it earlier than it has to is an order it may have. It has
-the numbers of each `val` as they were where it was started.
+given to a call (`waiting_end`). To start it earlier than it has to is an order it may have. A handle that is assigned to another name, or that a function returns,
+also in a list, goes on with that name (`keeps_handle`). It has
+the numbers and the handles to locks and atomics as they were where it was started (`goes_along`).
+
+*Tasks that are interrupted (#4233).* The ways above start a task and let it run to its end. After
+them `main` is followed once more with the tasks beside it (`Run.scheduled`): each time `main` is about to
+use a lock or an atomic, and where it comes to the loop, each task may take any number of steps
+(`tasks_go_on`). A step ends before the task uses the next lock or atomic. A task cannot be left and
+gone on with, so it is run again from its start, with what its earlier steps left put back at each
+pause (`Piece`, `snap`). A task that would wait for a lock that another one holds takes no step
+(`waits_at`), and one that nothing lets go on makes an order that is none (`no_such_order`). Where
+the same state was there before, the way ends (`was_here`). `ORDERS_MAIN` steps are looked at for `main`,
+and after them `ORDERS_OTHER` orders by chance, for programs with more. These ways only add findings too.
 
 *The clock of the day (#4223).* `unix_ms` may be set back, so two readings of it may be in any
 order, also beside one of `now_ms`.
 
-What is not told (#4233): a race for which more steps are needed than the limits above allow, or for which
-the turns of an earlier loop, or a task before the loop, have to be interrupted or to run in an
-order that is not among those (two tasks of which each waits for another number of uses); what
+What is not told (#NEWNUM): a race for which more steps are needed than the limits above allow, or for which
+the turns of an earlier loop have to be interrupted; what
 is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
 neither a number of the program nor a condition on the number of the turn leads to (`if
-far(i)`); a list that may be longer than that; a late round that only a field, a `var` parameter or
-an element leads to which the rounds change; what follows where a name that has a handle is given another one
-(`k = h.take()`). A task that still runs beside the loop is held
+far(i)`); a list that may be longer than that. A task that still runs beside the loop is held
 against its turns by nothing here (#4232). A correct loop is refused where a turn asks an atomic or a
 lock for a value that it never has and the search does not come to its end (a turn that waits in
-a loop, two calls of which the first changes what is under a lock), where a number is told
-by more ways than are followed, and where it is a field that the rounds of a long loop change.
+a loop, two calls of which the first changes what is under a lock, a task that reads an atomic
+beside `main`), where what `main` does is told by more than `PATHS_MAX` ways, and where an object that
+another turn reads is copied as a whole.
 A race that only another caller of the function would have is no error where
 `main` is told: the program is what is compiled.
 
@@ -4348,7 +4376,9 @@ initializers, and `turn_shared_fuzz.py` follows every order of the steps of such
 know which race.
 `turn_late_matrix.py` has late rounds of long loops, tasks that start late and the clock of the
 day. `turn_late_fuzz.py` runs every round of such loops, and every order of the steps of such
-tasks, to know which race; `--more` has functions that are called twice and lists of handles.
+tasks, to know which race; `--more` has functions that are called twice and lists of handles, and
+`--orders` has tasks that wait for each other and are interrupted. `turn_orders_matrix.py` has such
+tasks, late rounds that a changing value leads to, and loops that a lock or an atomic keeps apart.
 
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
 followed to its end, or that asked more than whether a value holds anything
