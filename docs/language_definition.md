@@ -10766,7 +10766,7 @@ it is not the default. ` full` follows `verified` or `vouched` when the
 function can reach no function that is not verified.
 
 <!-- unreleased -->
-The line after it, `-- iron-stub-abi: 1`, is the version of the C interface
+The line `-- iron-stub-abi: 1` below it is the version of the C interface
 the library was compiled with: how arguments and results are passed and how
 values are laid out. A program refuses a library whose stub states another
 version than the compiler has, or none (`E0404`, in every mode of the
