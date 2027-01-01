@@ -4126,7 +4126,7 @@ typedef struct { IronLIR_ValueId key; bool value; } EmitValueSet;
 static bool emit_name_reads_collection(const char *name) {
     static const char *const list_reads[] = { "_len", "_get", "_contains", "_copy", "_clone", "_sum" };
     static const char *const hash_reads[] = { "get", "get_or", "find", "lookup", "lend", "pin", "has", "contains", "len",
-                                              "keys", "values", "copy", "clone" };
+                                              "keys", "values", "copy", "clone", "walk", "walk_get", "walk_lend" };
     size_t n = strlen(name);
     if (strncmp(name, "__hash.", 7) == 0) {
         for (size_t i = 0; i < sizeof(hash_reads) / sizeof(hash_reads[0]); i++)
@@ -4505,6 +4505,7 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
                 if (name && strcmp(name, "$match_moved") != 0 &&
                     (strncmp(name, "$is:", 4) == 0 || strcmp(name, "__hash.pin") == 0 ||
                      strcmp(name, "iron_list_iter_pin") == 0 || strcmp(name, "iron_list_iter_unpin") == 0 ||
+                     strcmp(name, "__hash.walk") == 0 || strcmp(name, "iron_table_unwalk") == 0 ||
                      strncmp(name, "$lent_", 6) == 0 || strncmp(name, "$hold_", 6) == 0 ||
                      strncmp(name, "$iter_", 6) == 0 || strncmp(name, "$loop_", 6) == 0 ||
                      strncmp(name, "$match_", 7) == 0 || strncmp(name, "$parts_", 7) == 0 ||
@@ -6446,6 +6447,60 @@ static bool emit_string_ordering(Iron_StrBuf *sb, IronLIR_Instr *instr,
     return true;
 }
 
+/* Build the two field paths together, descending into nested tuples.
+ * Both operands have the same type. A nullable pointer or handle only
+ * compares its value if both sides have one. */
+static void emit_tuple_part_eq(Iron_StrBuf *sb, EmitCtx *ctx, const Iron_Type *t,
+                               Iron_StrBuf *left, Iron_StrBuf *right) {
+    size_t l = left->len, r = right->len;
+    if (t->kind == IRON_TYPE_TUPLE) {
+        iron_strbuf_appendf(sb, "(");
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            if (i) iron_strbuf_appendf(sb, " && ");
+            iron_strbuf_appendf(left, ".v%d", i);
+            iron_strbuf_appendf(right, ".v%d", i);
+            emit_tuple_part_eq(sb, ctx, t->tuple.elem_types[i], left, right);
+            left->len = l;
+            right->len = r;
+            left->data[l] = right->data[r] = 0;
+        }
+        iron_strbuf_appendf(sb, ")");
+        return;
+    }
+    const char *a = iron_strbuf_get(left), *b = iron_strbuf_get(right);
+    if (t->kind == IRON_TYPE_NULLABLE) {
+        iron_strbuf_appendf(sb, "(%s.has_value == %s.has_value && (!%s.has_value || ", a, b, a);
+        iron_strbuf_appendf(left, ".value");
+        iron_strbuf_appendf(right, ".value");
+        emit_tuple_part_eq(sb, ctx, t->nullable.inner, left, right);
+        iron_strbuf_appendf(sb, "))");
+    } else if (t->kind == IRON_TYPE_STRING) {
+        iron_strbuf_appendf(sb, "iron_string_equals(&%s, &%s)", a, b);
+    } else if (t->kind == IRON_TYPE_PTR && !t->ptr.is_unchecked) {
+        iron_strbuf_appendf(sb, "iron_fatptr_equal(%s, %s)", a, b);
+    } else if (t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.decl->has_payloads) {
+        iron_strbuf_appendf(sb, "%s_eq(%s, %s)", emit_type_to_c(t, ctx), a, b);
+    } else {
+        iron_strbuf_appendf(sb, "%s == %s", a, b);
+    }
+}
+
+static void emit_tuple_equality(Iron_StrBuf *sb, IronLIR_Instr *instr, Iron_Type *type,
+                                IronLIR_Func *fn, EmitCtx *ctx,
+                                IronLIR_BlockId use_block_id, int depth) {
+    Iron_StrBuf left = iron_strbuf_create(64), right = iron_strbuf_create(64);
+    iron_strbuf_appendf(&left, "(");
+    emit_expr_to_buf(&left, instr->binop.left, fn, ctx, use_block_id, depth);
+    iron_strbuf_appendf(&left, ")");
+    iron_strbuf_appendf(&right, "(");
+    emit_expr_to_buf(&right, instr->binop.right, fn, ctx, use_block_id, depth);
+    iron_strbuf_appendf(&right, ")");
+    if (instr->kind == IRON_LIR_NEQ) iron_strbuf_appendf(sb, "!");
+    emit_tuple_part_eq(sb, ctx, type, &left, &right);
+    iron_strbuf_free(&left);
+    iron_strbuf_free(&right);
+}
+
 /* `==` / `!=` where an operand is a nullable pointer or handle (`?*T`,
  * `?*unchecked T`, `shared T?`, `weak T?`). Such a value is an
  * Iron_Optional_<T> struct, which C cannot compare. Two nullables are equal
@@ -6940,36 +6995,10 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
      * the top comparison of a branch condition goes bare (bare_cond). */
     case IRON_LIR_EQ: {
         if (emit_optional_equality(sb, instr, false, fn, ctx, use_block_id, depth)) break;
-        /* Phase 59 01d: tuple equality — element-wise && of primitive
-         * comparisons or iron_string_equals() for string elements. The
-         * typechecker has already guaranteed matching arity + types.
-         * Phase 59 P05: also handle plain `String == String` via
-         * iron_string_equals() rather than the broken pointer-compare
-         * `==` that the previous fall-through emitted. */
         Iron_Type *lty = emit_get_value_type(fn, instr->binop.left);
         if (lty && lty->kind == IRON_TYPE_TUPLE) {
             if (!bare_cmp) iron_strbuf_appendf(sb, "(");
-            iron_strbuf_appendf(sb, "(");
-            int nc = lty->tuple.elem_count;
-            for (int i = 0; i < nc; i++) {
-                if (i > 0) iron_strbuf_appendf(sb, " && ");
-                const Iron_Type *et = lty->tuple.elem_types[i];
-                bool is_string = et && et->kind == IRON_TYPE_STRING;
-                if (is_string) {
-                    iron_strbuf_appendf(sb, "iron_string_equals(&(");
-                    emit_expr_to_buf(sb, instr->binop.left, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ").v%d, &(", i);
-                    emit_expr_to_buf(sb, instr->binop.right, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ").v%d)", i);
-                } else {
-                    iron_strbuf_appendf(sb, "(");
-                    emit_expr_to_buf(sb, instr->binop.left, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ").v%d == (", i);
-                    emit_expr_to_buf(sb, instr->binop.right, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ").v%d", i);
-                }
-            }
-            iron_strbuf_appendf(sb, ")");
+            emit_tuple_equality(sb, instr, lty, fn, ctx, use_block_id, depth + 1);
             if (!bare_cmp) iron_strbuf_appendf(sb, ")");
             break;
         }
@@ -7016,32 +7045,10 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
     }
     case IRON_LIR_NEQ: {
         if (emit_optional_equality(sb, instr, true, fn, ctx, use_block_id, depth)) break;
-        /* Phase 59 01d: tuple inequality — !(elementwise ==).
-         * Phase 59 P05: handle plain String != String via iron_string_equals. */
         Iron_Type *lty = emit_get_value_type(fn, instr->binop.left);
         if (lty && lty->kind == IRON_TYPE_TUPLE) {
             if (!bare_cmp) iron_strbuf_appendf(sb, "(");
-            iron_strbuf_appendf(sb, "!(");
-            int nc = lty->tuple.elem_count;
-            for (int i = 0; i < nc; i++) {
-                if (i > 0) iron_strbuf_appendf(sb, " && ");
-                const Iron_Type *et = lty->tuple.elem_types[i];
-                bool is_string = et && et->kind == IRON_TYPE_STRING;
-                if (is_string) {
-                    iron_strbuf_appendf(sb, "iron_string_equals(&(");
-                    emit_expr_to_buf(sb, instr->binop.left, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ").v%d, &(", i);
-                    emit_expr_to_buf(sb, instr->binop.right, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ").v%d)", i);
-                } else {
-                    iron_strbuf_appendf(sb, "(");
-                    emit_expr_to_buf(sb, instr->binop.left, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ").v%d == (", i);
-                    emit_expr_to_buf(sb, instr->binop.right, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ").v%d", i);
-                }
-            }
-            iron_strbuf_appendf(sb, ")");
+            emit_tuple_equality(sb, instr, lty, fn, ctx, use_block_id, depth + 1);
             if (!bare_cmp) iron_strbuf_appendf(sb, ")");
             break;
         }
@@ -9834,9 +9841,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     /* ── Comparison ─────────────────────────────────────────────────────── */
 
     case IRON_LIR_EQ: {
-        /* Phase 59 01d: tuple equality at statement level.
-         * Phase 59 P05: also handle plain `String == String` via
-         * iron_string_equals(). */
         Iron_Type *lty = emit_get_value_type(fn, instr->binop.left);
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "bool ");
@@ -9847,27 +9851,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             break;
         }
         if (lty && lty->kind == IRON_TYPE_TUPLE) {
-            iron_strbuf_appendf(sb, "(");
-            int nc = lty->tuple.elem_count;
-            for (int i = 0; i < nc; i++) {
-                if (i > 0) iron_strbuf_appendf(sb, " && ");
-                const Iron_Type *et = lty->tuple.elem_types[i];
-                bool is_string = et && et->kind == IRON_TYPE_STRING;
-                if (is_string) {
-                    iron_strbuf_appendf(sb, "iron_string_equals(&(");
-                    emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ").v%d, &(", i);
-                    emit_expr_to_buf(sb, instr->binop.right, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ").v%d)", i);
-                } else {
-                    iron_strbuf_appendf(sb, "(");
-                    emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ").v%d == (", i);
-                    emit_expr_to_buf(sb, instr->binop.right, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ").v%d", i);
-                }
-            }
-            iron_strbuf_appendf(sb, ")");
+            emit_tuple_equality(sb, instr, lty, fn, ctx, ctx->current_block_id, 0);
         } else if (lty && lty->kind == IRON_TYPE_ENUM && lty->enu.decl &&
                    lty->enu.decl->has_payloads) {
             bool full = enum_eq_reads_payload(fn, instr, lty);
@@ -9909,27 +9893,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             break;
         }
         if (lty && lty->kind == IRON_TYPE_TUPLE) {
-            iron_strbuf_appendf(sb, "!(");
-            int nc = lty->tuple.elem_count;
-            for (int i = 0; i < nc; i++) {
-                if (i > 0) iron_strbuf_appendf(sb, " && ");
-                const Iron_Type *et = lty->tuple.elem_types[i];
-                bool is_string = et && et->kind == IRON_TYPE_STRING;
-                if (is_string) {
-                    iron_strbuf_appendf(sb, "iron_string_equals(&(");
-                    emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ").v%d, &(", i);
-                    emit_expr_to_buf(sb, instr->binop.right, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ").v%d)", i);
-                } else {
-                    iron_strbuf_appendf(sb, "(");
-                    emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ").v%d == (", i);
-                    emit_expr_to_buf(sb, instr->binop.right, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ").v%d", i);
-                }
-            }
-            iron_strbuf_appendf(sb, ")");
+            emit_tuple_equality(sb, instr, lty, fn, ctx, ctx->current_block_id, 0);
         } else if (lty && lty->kind == IRON_TYPE_ENUM && lty->enu.decl &&
                    lty->enu.decl->has_payloads) {
             bool full = enum_eq_reads_payload(fn, instr, lty);
