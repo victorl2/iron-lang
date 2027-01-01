@@ -1476,6 +1476,20 @@ void test_a_method_that_assigns_a_field_writes_the_global_it_is_called_on(void) 
     expect_summary(res, "Counter.init", "none");
 }
 
+void test_what_a_block_of_a_library_touches(void) {
+    Iron_BorrowResult *res = analyze(
+        "//iron:summary touches(r)\n"
+        "extern func reads(n: Int)\n"
+        "//iron:summary detaches, touches(w)\n"
+        "extern func writes(n: Int)\n"
+        "func main() {}\n",
+        STDLIB_FILE);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_BLOCK_READS, summary(res, "reads")->block_touches);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_BLOCK_WRITES, summary(res, "writes")->block_touches);
+    TEST_ASSERT_EQUAL_STRING("detaches, touches(w)", find(res, "writes")->summary);
+}
+
 void test_declared_globals_by_name(void) {
     Iron_BorrowResult *res = analyze(
         "var seed = 1\n"
@@ -1760,6 +1774,28 @@ void test_task_objects_are_inferred(void) {
     }
 }
 
+/* A task whose every access is made with the lock of the object held says so
+ * (#3702), beside the plain fact of a task under no lock. The text, which a
+ * stub states, has the plain fact alone, once: read back, it refuses more.
+ * (What a function tells is in inner_lock_matrix.py: this program has no
+ * standard library, and so no lock.) */
+void test_task_objects_under_their_own_lock(void) {
+    Iron_Span at = { 0 };
+    Iron_BorrowSummary held = { 0 }, both = { 0 };
+    TEST_ASSERT_TRUE(iron_borrow_add_task_fact(&held, IRON_TASK_WRITES, "Cell", true, at, &arena));
+    TEST_ASSERT_FALSE(iron_borrow_add_task_fact(&held, IRON_TASK_WRITES, "Cell", true, at, &arena));
+    TEST_ASSERT_EQUAL_STRING("task-writes(Cell)", iron_borrow_summary_text(&held, &arena));
+    TEST_ASSERT_TRUE(iron_borrow_add_task_fact(&both, IRON_TASK_WRITES, "Cell", false, at, &arena));
+    TEST_ASSERT_TRUE(iron_borrow_add_task_fact(&both, IRON_TASK_WRITES, "Cell", true, at, &arena));
+    TEST_ASSERT_TRUE(iron_borrow_add_task_fact(&both, IRON_TASK_WRITES, "Bell", true, at, &arena));
+    TEST_ASSERT_FALSE(iron_borrow_add_task_fact(&both, IRON_TASK_WRITES, "Cell", false, at, &arena));
+    TEST_ASSERT_EQUAL_INT(3, both.task_fact_count);
+    TEST_ASSERT_TRUE(both.task_facts[0].alone);
+    TEST_ASSERT_FALSE(both.task_facts[1].alone);
+    TEST_ASSERT_TRUE(both.task_facts[2].alone);
+    TEST_ASSERT_EQUAL_STRING("task-writes(Bell), task-writes(Cell)", iron_borrow_summary_text(&both, &arena));
+}
+
 /* `detaches` (6.9.9): a task the function does not await on every way out
  * (#1140). The await must run in the body the spawn is written in. */
 void test_detaches_needs_a_task_not_awaited_on_some_way_out(void) {
@@ -1835,6 +1871,7 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_task_objects_are_read_and_printed);
     RUN_TEST(test_task_objects_are_inferred);
+    RUN_TEST(test_task_objects_under_their_own_lock);
     RUN_TEST(test_detaches_needs_a_task_not_awaited_on_some_way_out);
     RUN_TEST(test_literal_short_circuit_callback);
     RUN_TEST(test_high_callback_preserves_uses_of_slot_zero);
@@ -1883,6 +1920,7 @@ int main(void) {
     RUN_TEST(test_parts_and_choices_are_inferred);
     RUN_TEST(test_replaces_is_read_printed_and_inferred);
     RUN_TEST(test_result_into_a_function_without_a_result_is_rejected);
+    RUN_TEST(test_what_a_block_of_a_library_touches);
     RUN_TEST(test_declared_globals_by_name);
     RUN_TEST(test_calls_unfollowed_is_read_printed_and_inferred);
     RUN_TEST(test_function_values_are_pessimistic);

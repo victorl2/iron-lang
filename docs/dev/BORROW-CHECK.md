@@ -391,8 +391,9 @@ the list under the loop were all accepted and stop at the list's
 run-time check; after, the 155 are rejected and the 145 near misses are
 accepted and run.
 
-Not closed, and the owner's to decide with #1740: in the loop rule, a
-function value whose function the code that runs it cannot see. An
+The loop rule leaves a documented gap (#1740, decided 2026-12-14). It
+does not follow a call through a function value when the caller cannot
+see which function it invokes. An
 element of a list of functions (`fs[0](it)`), the result of a call
 (`each(make())`), a `var`, a field, a global, and a parameter of a lambda
 bound to a `val` (`val r = func(f: func() -> Void) { f() }`, then
@@ -2839,7 +2840,7 @@ expression that may run a block which changes a list a `for` loop or a
 lent element holds is E0377 at that expression, once for each block in a
 function (`block_changes`, `report_block`):
 
-```
+```text
 error[E0377]: this value may be copied, replaced or ended here, which runs the `drop` block of `Res`: it changes list `items`, while a `for` loop over it is running
 ```
 
@@ -3183,7 +3184,7 @@ writes an outer binding. `E0208` reads the body alone, and it did not
 see through a `shared` handle: `method_call_mutates` took the type of the
 receiver, found a handle and not an object, and answered no. So
 
-```
+```text
 val ledger = shared Ledger()
 for i in range(100000) parallel {
     ledger.add(i)
@@ -3249,7 +3250,7 @@ of one spawn in a loop, and the checks are the ones that pair has:
 **Turns that run one at a time.** `prog_fuzz_sync` writes a `shared Map`
 from every turn under a lock that holds something else:
 
-```
+```text
 val lk = Mutex(0)
 for i in range(20) parallel {
     val g = lk.lock()
@@ -3349,7 +3350,7 @@ every mode (#2215): the next section.
 `E0208` and `check_turns` both leave a write of it alone. Nothing looked
 at what else the body does with `xs`:
 
-```
+```text
 for i in range(20000) parallel {
     out[i] = out[0] + " and more text to allocate {i}"
 }
@@ -3443,7 +3444,7 @@ and not a second time as a use.
 The rule above follows one root binding. When the list is in a `shared`
 object, another binding may hold the same object:
 
-```
+```text
 val board = shared Board()
 val again = board
 for i in range(20000) parallel {
@@ -3515,7 +3516,7 @@ and none had `view_mut`, `spare`, `commit` or `free`. A write through a
 view names the list nowhere: the place written has the view as its root,
 a call result or a binding of the turn.
 
-```
+```text
 for i in range(20000) parallel {
     xs.view_mut()[0] = "turn {i} writes element zero"
 }
@@ -4529,7 +4530,7 @@ one however many functions hand the value on (`check_turn_facts`: every
 call of the program once, then a worklist; it runs only when some
 parallel `for` gave a fact).
 
-```
+```text
 error[E0208]: cannot call 'B.run' here: its receiver and its parameter 'o' reach one value in this call ('b'), and its parallel for writes 'self.xs[i]' in every turn while it uses 'o.xs[0]': another turn may be writing what that reaches (E0208)
 ```
 
@@ -4849,7 +4850,7 @@ statement.
 **A method called on a part of the shared object (#2354).** The
 `--default --places --parallel` writing found a loop every mode accepted:
 
-```
+```text
 for q in range(2) parallel {
     val t = spawn("t") {
         cell.inner.bump()
@@ -5034,8 +5035,13 @@ numbers: the window of `a.start()` does
 not count an access from another root, and a value declared each turn
 renews. `task-locked(T)` says the lock is the caller's or a global;
 `start_lock` finds which one at the call, and gives none when more than
-one could be meant. `published_once` ends the window in the callee when it
-waits for the task's one signal.
+one could be meant. A lock that no caller can name, inside a function value or an
+interface value that the callee made or was handed, is told by
+`Iron_TaskFact.alone` instead (#3702): each access of the fact is made with the lock
+held that holds the object. `start_uses` gives it to `HolderUse.alone`, and two such
+uses are ordered by the rule for an object in one lock (`lone_use`, below).
+`published_once` ends the window in the callee when it waits for the task's one
+signal.
 
 Refused though correct, as the same code without the callee is: tasks
 kept in a list and all awaited; a call on a value that reaches the object
@@ -5044,14 +5050,267 @@ whose lock has no name for the caller. A function that starts a task,
 given to another function together with the handle, is refused as the
 same lambda is. The facts do not tell the fields of an object apart.
 
-Not followed, each with its issue: what a `drop` or a `copy` block starts
-or writes (#3684), a `shared` handle to an interface value under a second
-name (#3685), the `to_string` of an optional value in an interpolated
-string (#3686), and a function held by a global (#3673).
+Not followed: the `to_string` of an optional value in an interpolated
+string (#3686). A function held by a global, a `drop` or a `copy` block and a
+handle to an interface value are followed since #3673 (below).
 
 `tests/integration/handle_route_matrix.py` holds the routes by the ways of
 starting, each with neighbours that must pass, and
 `tests/integration/stub_task_objects.sh` the verdicts through a stub.
+
+### What runs without its name being written (#3673, #3684, #3685)
+
+The rule compares what the text of a function uses. Three things reach an
+object with nothing in the text to say so, and each was an accepted race.
+
+**A function value.** `F(cell)` with `val F = go`, or `f(cell)` in a function
+given `f`. A global whose type holds a function has a *code*
+(`iron_borrow_global_code`): a function declaration nobody wrote whose
+summary is the join of every function the program puts in the global, from
+its initializer and from each assignment. A call through the global has the
+code as its callee, so the summaries, the worklist and the cache treat it as
+any other call, and a change of one of the functions changes the summary of
+the callers. `runs_any` in a summary says that a function calls a value it was
+given or found and cannot name; the caller then answers for the functions it
+handed over. A lambda in the initializer of a global writes globals as a
+function does (`held_lambdas_visit`, `E0380`). In `borrow_lent.c` an object
+with no identity (ROOT_ANY) meets the object of a global that is written. For
+a function value that nothing names, only when some function or lambda that
+the program uses as a value touches that global (`build_values`): a service
+that keeps callbacks beside a task that reads its configuration is otherwise
+refused for a `load()` that no callback calls.
+
+**A block.** `borrow_runs.c` lists, for a function, each place where a `drop`
+or a `copy` block runs: at a node, after it, when a scope is left, when a
+binding is left by an early way out, and in a task that holds the value. It
+takes the places from `borrow_operands.c`, which already knew them for the
+view rules. Each run is a method call made up for it, `x.drop()`, whose
+pointer stays the same for as long as the tables live. The readers of the
+thread rule see a call of the block and need no case of their own; only the
+order (a scope ends after its last statement) and the wording of a message
+(`iron_borrow_run_text`) ask what it is. A block that starts no task, touches
+no global, reads nothing through a handle and makes no value with a block
+that does is left out at the start (`code_matters`), which is nearly all of them, and keeps the cost where it was.
+
+The list of a node is of what may run, not of what does. A function value is
+one closure and an interface value one object: `iron_borrow_operand_ends`
+keeps to what some lambda of the program captured and to the implementors
+(of a local, to the type it was made with where `held_type` shows it: below),
+and `iron_borrow_operand_ends_then` says whether one value may run one block
+and then another (its own block first, its fields from the last to the first,
+the parts of a container in any order). `window_runs` takes those that cannot
+follow the block the window starts at before it, so they still meet the task
+of an earlier round. The temporaries of one full expression end in the order
+they were made, and the `nocopy` ones after the others and from the last to
+the first (`iron_borrow_runs_then`). The flow computes the value of a plain
+assignment before the index and the receiver of its target, as the program
+does (section 4.3 of the manual), and those of `+=` first. A task that ends a value whose block
+leaves another running is not over when it is awaited (`leaves_visit`). A
+value whose end leaves a task running does not keep to
+itself what it reaches (`leaves_task`), even when nothing else names it.
+
+A local of an interface type ends an object of any implementor. With the
+stub of a library that includes a type the stub does not name, so a library
+with one block that harms would refuse each consumer that gives such a local
+to it. `held_type` (`borrow_runs.c`) keeps to the type of the object where
+that is known: the initializer constructs the object in place (`T(...)`, not
+a call of a function, a `match` or another name), and every other use of the
+name in the function calls a method of it or reads a field, and is in no
+closure, task or parallel turn that does not declare the local too. An
+assignment, an argument (it may be a `var` parameter), a capture, a `match` on
+it or a local with no initializer keep the declared type. The cells `held_*`
+and `runs_*` of `tests/integration/stub_task_objects.sh` have both sides.
+
+A library's stub states what its blocks do since format 27
+(`iron_borrow_block_touches`): the tasks they start, the globals they use, and
+`touches(r)` or `touches(w)` for the objects behind the handles of the value.
+`__iron_changes_blocks_<package>` has the join
+of those of private types and of what lambdas capture, for a value of an interface or a function type that may hold one. `__iron_changes_code_<global>`
+has the tasks that the functions of a public global start. The object a value
+is itself a handle to is left out: it is ending, so nobody else holds it.
+
+**An interface handle.** `object_of_type` answered nothing for `shared Shape`,
+so such a handle was compared by name only. It now answers the interface.
+A call through it does what the implementations do, joined.
+
+Not followed: the result of one function parameter given to another,
+`f(k())`, or used by the function itself, `f().v = 1` (#3699). An object a
+value in a lock reaches and the code outside names too is followed since
+#3700 (below).
+
+Refused though correct, each by a rule that was there: a function value that
+only reads what it is given when it comes from a parameter or a list (no
+function can be named, so it writes); a function that starts a task, given to
+another function (the task counts as started where the function is named); a
+value with a handle in it given to a function or read through an interface,
+beside a task, whatever its block does; two values of one type, one ended by
+a task and one beside it, each with an object of its own that has another
+name too.
+
+`tests/integration/unnamed_route_matrix.py` holds the three routes by what the
+code does (starts a task, reads, writes), with the neighbours that must pass
+and, in `OVER`, the correct programs above by name.
+
+### What a lock holds behind a handle or a guard (#3700)
+
+A lock orders its own users. An object it holds may also be named outside, so
+an access under a lock is still an access, with the lock written on it
+(`CallAccess.lock`). Two walks left it out. `reach_types_in` stopped at a
+`shared` handle to an object that threads may share as it is, because nothing
+in such an object can race, and so never saw the `Mutex[D]` inside it with a
+handle in `D`. And a `MutexGuard` was a type with nothing in it. `slot.put()` and
+`put(g)` beside a task that reads the object by name were accepted, and so was
+one object in two locks.
+
+The walk now has three settings: `LOCKS_CLOSED` (what is reached with no lock),
+`LOCKS_OWN` (also what the locks and guards of the value hold) and `LOCKS_ALL` (also
+through handles to shareable objects). An object that only `LOCKS_ALL` or a
+guard reaches is `under` a lock. A recursive enum is walked once
+(`enum_seen`): before, a tree enum given to a call beside a task took time
+exponential in the depth limit.
+
+Reaching more is safe only if the two sides of one lock are still recognized
+as such, so most of the change is the identity of the lock:
+
+- `steady_place` gives the place that a name stands for all its life: a `val`, a
+  parameter, a `var` never assigned again, and chains of `val` fields. It
+  follows copies of a handle, `weak()` and `shared()`, and a field of an object
+  made by the constructor the compiler writes (`made_from`).
+- `lock_beyond` finds the lock that a call takes in a value it is given: the one
+  chain of `val` fields from the value to a lock of what is reached. With two
+  chains, or a list on the way, there is no name and the access is
+  ordered by nothing.
+- `only_under` asks whether a lock guards all the ways to the object. A handle to
+  another lock inside it (`Mutex[[shared Mutex[D]]]`, a pool) is copied out and used
+  with the outer lock released, so the outer one does not order it. Nor does an
+  `RWLock` order what a lock inside it holds: two readers may each write there.
+- `block_self` and `block_lock` name the lock a `drop` or `copy` block takes from
+  the part of the value the block belongs to, not from `self`: two values of one
+  type ended by two threads were taken as one lock, and so were `o.m` and the `m` of
+  a part `o.f`. A part with no path of `val` fields gives no name.
+- A guard made in the call that lends it (`put(m.lock())`) or held by a `val`
+  (`put(g)`) has the lock that made it. Lending a guard does not end it.
+
+A private object (nobody else holds it) is left alone as before when the lock
+is not what reaches it. In `check_turns` a pair of turns that are both `under` a
+lock is reported by the checked modes only (`shut`), since a default build does
+not say which lock is held where; a pair with one side outside any lock is an
+error of every build.
+
+**An object in one lock.** `RegexEngine` keeps eight caches, each behind a lock of
+its own, and a search takes one of them: no name says which. None is needed when
+no object of the type is in two locks. `lock_stores` reads every value the program
+puts in a lock: each must be new at every depth with no other name (`fresh_in`),
+or be a local named only before it is put there (`named_before`: `val made = ..`,
+`made.v = 1`, `Mutex(made)`) or only while the guard is held (`named_while_held`). A
+parameter that an `init` puts in a lock is followed to the calls of the `init`
+(`only_param`). An `init` that takes an object out of a global lock or channel makes
+no new one (`construction_new`). A value that is anything else marks every type it leads to
+(`Ctx.mixed`). Two accesses that are both `alone`, each made with the lock that holds
+the object held and with nothing behind another lock in it (`each_lock_alone`,
+`guard_alone`), of a type that is not marked, are ordered (`lone_object`). What a
+guard hands out cannot reach a second lock: the guard rule keeps it in the guard.
+The answer is one for the program, so `iron_borrow_hidden_reach_hash` has it.
+
+**A callee that only replaces.** `takes_held` in a summary says that the function,
+or what it calls, takes a value with a handle in it out of a guard, a channel or a
+task. One that does not (`keep[i].lock().set([])`) uses none of the objects its
+locks hold (`replaced_only`), unless what it runs puts an object there and uses it by
+another name too (`callee_mixes`), or a `drop` or `copy` block of what they hold
+touches an object behind a handle (`blocks_quiet`).
+
+**A capture that keeps its objects.** An access through a capture nobody else can
+reach the objects of was left out, since the capture's own window finds the
+starter's use of it. That window reports nothing for a value that threads may
+share as it is, and `init(x) { self.a = Mutex(x) self.b = Mutex(x) }` was
+accepted. The access is kept, and compared with uses of the same capture only
+(`HolderUse.through`), when the code that makes the value, or is given it, may put one
+object in two locks (`construction_mixes`). That code is followed from the places
+`stores_mixed` marked (`Ctx.mixed_at`), so a lock made elsewhere in the program
+changes nothing for the value.
+
+**A read guard and an interface.** `l.read().get().up()` on a lock that holds a
+`shared Sh` was not taken for a write: what a handle to an interface value shares is
+known only while the hidden-reach table is on. `guard_use_writes` turns it on for that
+question alone.
+
+Refused though correct, when an object of the type may be in two locks: one lock whose
+handle comes from a list, a channel or a field that an `init` of the program sets, or is
+in a part of a value whose block takes it, since no name shows it is one lock.
+Not followed: a lock that a function takes from a channel it is given (#3707), and
+a lock named by the `val` of a loop whose task of an earlier turn still runs
+(#3703). A lock inside an interface or a function value is followed since #3702
+(below).
+
+`tests/integration/inner_lock_matrix.py` holds the ways to the lock by what is
+on the other side; `--tsan` builds each program and compares with the thread
+sanitizer. In the model `thread_fuzz.py --boxed` writes each lock as a field
+behind one or two `shared` handles.
+
+### A lock inside an interface or a function value (#3702)
+
+The type of such a value shows no lock. The hidden-reach table was built with
+locks closed, so an implementor or a capture that holds `Mutex[shared Cell]` showed
+nothing, and `b.put()` or `h.f()` beside a task that uses the `Cell` by name was
+accepted. The table is now built in three stages (`hidden_pass`): what the
+implementors and the lambdas reach in the open, then what their locks hold and
+nothing else reaches (`HiddenRow.held`), then through how many locks
+(`HeldType.one`).
+
+- `one` says that every implementor (every lambda of that signature) reaches the
+  object through one lock and one chain of `val` parts. It starts true and is taken
+  back until nothing changes; a value that holds another such value has the lock of
+  that one. A captured `var`, two locks or a list of them give no name.
+- With `one`, the value names the lock: `lock_path_in` ends the chain in the name of
+  the object's type, so two uses of one value meet and two values do not. Where the
+  code shows what the value is, `hidden_lock` gives the lock the name it has there:
+  `b.m` for `val f = func() { b.put() }`, for a lambda written as an argument and for
+  a field given one by the constructor. So `f()` and `b.put()` are one lock.
+  That holds without `one` too. A copy of a function value is followed as a copy of a
+  handle is (`copy_is_same`): the captures are made once.
+- A `threadsafe func` has a row of its own. A lambda that reaches an object in the
+  open cannot be one (`E0840`), and must not count against one of the same signature.
+- A summary is made without the table, so it does not say that a function uses a
+  lock inside an interface value a global holds. `uses_lock_global` reads the globals
+  it lists, or `touches_guarded` when the global is itself a lock.
+- `await t` ends what `t` did only when nothing it called left a task running. Now that
+  such a call has accesses, a call of a function value whose body is not in view needs
+  a finer answer than "it may": `fn_leaves` reads the bodies of the lambdas and of the
+  functions named as values of that type, and of what they may call. No task started
+  there, awaited or not, means none is left. The stub of a library in the program, or
+  a `drop` or `copy` block that starts a task, makes the answer "it may" for every type.
+- A function that leaves a task running which makes such an access tells its callers so
+  with `alone` set in the task fact (`object_fact`), beside the plain fact of another
+  task that is under no lock. The fact names the type, so the caller asks `lone_named`:
+  no type of the program that the name may stand for is in two locks. The answer needs
+  the whole program, and what a compiled library puts in its locks is not in it. So the
+  text of a summary leaves `alone` out: the stub of a library states the plain fact, and
+  its consumer refuses what it cannot show. (No library can use a lock today: `Mutex`
+  is unknown in one, `E0202`.)
+  The verdict on such a caller hangs on the whole program, so the key of a function
+  that calls, constructs or ends anything that leaves a task has the hidden-reach hash
+  (`runs_sig` in `borrow_cache.c`).
+- Such an access is `shut`: the turns of a parallel `for` that both make one are left
+  to the checked modes.
+
+Not seen: what a closure or an implementor made inside a compiled library reaches,
+since the library's stub has no bodies (#3712).
+
+Refused though correct: a value that has no name on one side. It comes from a list,
+a channel, a `copy()`, or is the function that a call returned beside the handle it
+captured. A function value that the code does not show, when another lambda of its
+signature (another implementor, for an interface value) reaches the object through two
+locks. A method or a function that leaves a task running which uses such a value,
+called beside another use of it, when an object of the type may be in two locks. Two
+interface values made over one lock. A pool of workers that runs `threadsafe func` jobs from a channel is
+refused when a job reaches, under a lock, an object that has a handle: two jobs may
+hold one object under two locks. Jobs whose locks hold plain values are not affected.
+
+`inner_lock_matrix.py` (`interfaces`, `functions`) holds the shapes, and
+`thread_fuzz.py --hidden` gives the lock of `--boxed` as a function that captured it.
+The tasks that a call leaves running are in the section `told` of the matrix and in
+`tests/fuzz/left_lock_fuzz.py`: random objects, locks and calls, where the way a program
+is made says whether two uses race, and whether each object is in one lock.
 
 ### A helper that waits for its task (#1840)
 
@@ -5548,7 +5807,7 @@ the fact reaches the call that makes the two names one, however many
 functions hand the place on. Functions that call each other are computed
 as effects are, callees first and again until no list changes.
 
-```
+```text
 error[E0377]: cannot call `G.walk` here: it changes list `g.list` while its own `for` loop over it is running
 ```
 
@@ -5569,7 +5828,7 @@ on by a function that makes the call on its own parameters. The methods
 are edges of the signature in the scan (`clash_scan`), so they are
 computed first and a cycle through an interface settles as any other.
 
-```
+```text
 error[E0377]: cannot call `sweep` here: it replaces a part of an element of list `xs` while its own `for` loop over it is running
 ```
 
@@ -7249,6 +7508,16 @@ end (`iron_heap_track.c`), which is the round's: a call or an arm inside
 the round frees nothing, and the value is dropped, with its `drop`
 blocks, when the round ends and nothing of it is pinned any more.
 
+Once a hold has parked its value, the place has another one, which the
+round does not read, and the guard of the round (#2382) lets a release
+there go. The hold keeps the address of that other value (`next`), and
+`reverse`, `remove` and `insert` move it as they move the holds and the
+guards (#4266). Kept at the place instead, it spoke for whatever the list
+moved there: with the checker off an object the loop still had to read was
+ended without a stop, and a change of the new value at its new place
+stopped a correct program. `moved_after_replace_matrix.py` runs scripts of
+such operations inside a round and follows each in a model.
+
 `emit_parts_holds` (`emit_helpers.c`) walks the type of the element and
 writes one `iron_match_hold` for each part, from the bytes in the round's
 slot: the slot says which parts there are (an optional that has a value,
@@ -7560,9 +7829,7 @@ invalid read.
   freeing a list the array lies in (the pin's panic). An element the
   loop has finished with may go.
   Where the array is no such place (the result of a call that is not a
-  temporary of the loop, an index that is computed below a list), where
-  it lies in a list laid out by column (`layout: soa`: its columns do not
-  carry the grow pin, and a hold in one would stop the next `push`), and
+  temporary of the loop, an index that is computed below a list), and
   where it is a parameter taken by value (the function's own bytes: the
   caller keeps the array for the call, and what is released is released
   at the caller's place; `value_reads_storage`), the
@@ -8574,7 +8841,9 @@ stage as well.
   list another name can reach does with `__for_list`: each round reads
   its element in the pinned buffer, and the element is kept for the call
   by its kind.
-- A fixed array or a bounded vector is its elements, and a loop over one
+- (Since #2670 the next lines hold only for an array whose loop takes no
+  copy of its own: "A stage over an array is the loop over it", below.)
+  A fixed array or a bounded vector is its elements, and a loop over one
   reads a copy of the bytes: a later round would read an element that an
   earlier round replaced, which was the second half of #2136 for a `for`
   loop (closed since: "The copy a loop over an array owns"). main kept the array as the receiver of the call (a copy that ran
@@ -8733,8 +9002,8 @@ reach, `ROUND_PARTS_UNREACHED`), the stage has none either, as the
   array of elements that own a list has done since #2266. Before, such
   a program ran when the replacement came after the last read and read
   freed memory when it came before
-  (`stopped_stage_array_of_interface.iron`,
-  `stopped_stage_array_interface_beside_box.iron`).
+  (`stopped_stage_array_interface_beside_box.iron`; an interface value in
+  the element goes on since #2670).
   The guard of #2390 is taken beside the keep, as before: the operand
   of such an array has one where a part of an element is released by
   code (a lock, a channel, a `nocopy` object, an object with a `drop`
@@ -8747,16 +9016,13 @@ reach, `ROUND_PARTS_UNREACHED`), the stage has none either, as the
   no guard at all (`kept_stage_array_nocopy_parts.iron`). A `for` loop
   over such an array is not changed here: its variable still reads the
   copy that nothing keeps (#2136, #2398).
-  One kind of program that ran before is stopped now: over an array of
+  One kind of program that ran before was stopped until #2670: over an array of
   interface values, or of elements that hold one beside a lock, each
   round held the place of the interface value it was handed, so a
   function that replaced it went on (and one that replaced a later
   element read freed memory); with an implementor that holds a `Box`
   the cell is now pinned for the stage. 15 of the 4,563 programs of the
-  new matrix kinds are of this kind (#2670). Keeping the place of every
-  element for the stage, or reading each element where it lies as a
-  list does, would let them run; both need the loop over an array to
-  read its elements in place, which is the open question of #2136.
+  new matrix kinds are of this kind.
 - The start value of a `reduce` (the same loop, #2266): a handle read
   from a binding was stored in the accumulator without a count, the
   first round released it when the result replaced it, and the binding
@@ -8784,15 +9050,70 @@ reach, `ROUND_PARTS_UNREACHED`), the stage has none either, as the
 
 What a program sees: the function reads the element it was handed; what
 was replaced is released when the round is over. An element that also
-owns a list, a map or a set, and an array whose elements own the cell
-of a `Box`, stop at the pin when the replacement would free the buffer
-or the cell (`stopped_stage_nocopy_implementor_array.iron`). Of the
+owns a list, a map or a set, or a `Box` of its own, stops at the pin
+when the replacement would free the buffer or the cell. Of the
 4,563 programs the twenty `gate_*` and `part_*` kinds add to
 `tests/integration/stage_keep/matrix.py`, 813 read freed memory before
 (2,472 ran to the end, 876 were stopped by a pin and 402 by the guard
 of #2390); now 3,057 run to the end, 1,056 are stopped by a pin and 450
 by the guard, and 15 that ran to the end before are stopped by a pin
 (above). No verdict of `ironc check` changes.
+
+**A stage over an array is the loop over it (#2670).** The two keeps
+above, of a whole fixed array or bounded vector for as long as the stage
+runs, were written when a `for` loop over an array kept nothing. The loop
+has kept its own copy since #2136 and #2398 were closed ("The copy a loop
+over an array owns"), and keeps it better: element by element, each until
+its own round is over, with the places of the interface values and enums
+held, and the objects with a `drop` block guarded only until they were
+read. So `lower_list_stage_loop` leaves the array to the loop wherever the
+loop takes a copy (`stage_is_array_loop`: the place is not a part of a
+`val`, nor of a loop variable nothing keeps, and `loop_copy_kind` is not
+`LOOP_COPY_NONE`). The loop it writes is then lowered as one the program
+wrote, without any of the exemptions of a stage (`stage_operand`).
+
+- The array is read before the start value of a `reduce` and the function
+  are evaluated, as before. They are evaluated by the loop, after it took
+  its keeps and before its first round (`StageOperands`,
+  `lower_stage_operands`), so what they replace is kept like what a round
+  replaces.
+- A stage let its function take an element out of a bounded vector
+  (`pop()`, `remove()`, `take()` of an optional part), where a loop that
+  holds places stops. The holds of a stage go on doing so:
+  `iron_match_hold_stage` parks what is released at its place and lets go
+  of the place when the value is handed out (`iron_match_held_in`), which
+  leaves the pins and counts of the loop, and those follow the value. Freeing
+  a buffer or a cell of a value that was taken out and is still to be read
+  stops at the pin. The start of the loop says it is a stage's by
+  `call.loop_holds`.
+- What a program sees: a replaced interface value or enum is read as it
+  was, also when it owns a `Box`, a list or a lock, whether the function
+  replaces its own element, a later one or the whole array; an element
+  whose round is over may be replaced, whatever it owns. A replacement that
+  frees a buffer or a cell of the element's own (a `[Int]`, a `Box` in a
+  field) stops while the element is still to be read. Replacing an object
+  with a `drop` block that is still to be read stops with the message of a
+  loop (`an element that a for loop is reading was released`).
+- Arrays for which the loop takes no copy keep the walk of the whole array.
+- The guard of the loop (`$loop_guard`, #2398) goes by the address of the
+  elements, and the emitter refused to write one for an array it has as a
+  value: a part of the variable of an enclosing loop whose round yields the
+  bytes it reads (`$lent_pin_round`, a large implementor beside a small
+  one), or of a parameter seen as one of its implementors (`match`, `is`).
+  Such a loop did not compile, and no more would its stage. Nothing is
+  released in those bytes, and the round, the call or the arm that made
+  them has the guard where the owner keeps the array, so the loop takes
+  none (`emit_loop_array_is_own_copy`,
+  `tests/integration/stage_keep/own_copy_matrix.py`).
+
+`tests/integration/stage_keep/matrix.py` has the changes `finished` (an
+element whose round is over), `pop` and `popkeep` for arrays, and says
+which programs have to run (`must_run`); `test_stage_array_fixed` and
+`test_stage_array_bounded` run one in eleven. `loop_twin.py` writes random
+programs with a stage over an array, each beside the same program with a
+`for` loop in its place (`test_stage_array_loop_twin`).
+`operand_kept/kept_stage_array_of_interface.iron` and
+`kept_stage_nocopy_implementor_array.iron` are the programs that stopped.
 
 **The function a stage runs (#2377).** The loop above retains the
 function value for as long as it runs. The emitter's loop, which every
@@ -9489,7 +9810,42 @@ pin of a list stops except the operations that take the holds along:
 | `remove(i)`, `pop()` of the element that is held, or that the held place lies in | stops: `remove() of an element that is in use`, `pop()` for `pop` (`IRON_LIST_HANDOUT_CHECK`, the stop of a bounded vector, #2045) |
 | `reverse()` | the holds go with the values (#2020) |
 | `clear()`, a new list in the place, the free of the list, anything else that frees or moves the buffer (`iron_mem_free`, `iron_mem_realloc`) | stops: `list changed while one of its elements is lent by value` |
-| any of these on a list kept in columns (`soa`) | stops as under any pin: each member has its own address there |
+| any of these on a list kept in columns (`soa`) | the same, member by member (#2917, below) |
+
+**A list in columns under the pin of an element lent by value (#2757,
+#2917).** A list kept in columns is one block with a column for each member,
+so a row has no one address: what holds, guards or notes an element goes by
+the address of each member in its column, and a part of a member by an
+address inside it. Until #2757 nothing moved those with the columns, and
+every operation above stopped the program there; a loop over an array in an
+element of such a list took no holds at all for that reason, and stopped when
+the element of the round was replaced. Now `emit_object_soa_impl` does for
+each column what a list in rows does for its buffer:
+
+- `_move` (the shift of `insert` and `remove`) is `IRON_MATCH_SHIFTED` of the
+  column: holds, guards, records and notes.
+- `_reserve_impl` asks `IRON_LIST_GROW_CHECK`, copies each column to the new
+  block and moves what goes by it (`IRON_LIST_COLUMN_GROWN`), moves the pin
+  and the home of the guards (`iron_list_columns_grown`), and frees the old
+  block last, as `iron_list_grow_slow` does.
+- `pop` and `remove` ask `_leaving` for the element that goes: the checks of a
+  list in rows (`IRON_LIST_HANDOUT_CHECK`, `IRON_LENT_HANDOUT_CHECK`) for each
+  member.
+- `loop_hold_lists` takes such a list like any other.
+
+What is lent where it lies is not under this pin. A call that is given the
+address of a row (a `var` parameter, a receiver, an element that holds a
+`nocopy` object) gets the list and the index (`iron_row_lend`) of a header
+the caller copied, and a list that grew or shifted would leave both behind;
+such a call pins the list outright (`emit_pin_place_storage`). In rows an
+element with a `nocopy` object is given as a guarded copy (#2420), so there
+the list may grow: that is what is left of #2917. A list in columns that is
+given to C in rows still asks `IRON_LIST_COLUMNS_CHECK`.
+
+`tests/integration/columns_hold/matrix.py` builds each program with the list
+in columns and in rows and compares the two: what the rows own, where the
+list is kept, what holds the element, and the change, in one round of a loop
+or in all of them.
 
 A pin of another kind on the same buffer (a `for` loop, a pointer to an
 element, a list operand) stops what it stopped before; the operations
@@ -10857,8 +11213,8 @@ One relaxed load when nothing is held. It is called by
 
 The sorts need nothing: `sort` exists for numbers and `String` elements
 only (`typecheck.c`), neither is held by its place, and no place lies
-inside one. A sort of anything else has to tell the holds where each
-element went before it is added.
+inside one. `sort_by` takes any element and does tell them where each went
+(`iron_list_permuting`, #4113, below).
 
 **The assignment of an element of a list kept in columns.** The old
 element is put together out of the columns into `__old_elem` and released
@@ -11576,6 +11932,22 @@ of the thread and those a call has handed to a task it started (#3176). A
 bounded vector asks the same with the message of its own (#3160, "The
 element has to keep its slot").
 
+`sort_by` (#1819) asks for the same pins with the order it is about to make
+(`iron_list_row_leaves`), so the call that has an element which keeps its
+place goes on. It does not swap elements one pair at a time, so it owes
+for any order what `IRON_LIST_REVERSING` does for that of a reverse
+(#4113): `iron_list_permuting` stops for the receiver of a running method,
+ends the pointers into the payloads that move, and takes the holds and the
+guards of lent values along (`match_permuted`, which the reverse uses too).
+A list kept in columns has it asked, and is sorted, column by column.
+The sort is two calls, `iron_sort_by_order` and an `iron_sort_by_move` for
+the rows or for each column (`emit_sort_by`, `emit_c.c`). Between them the
+views of bytes that lie in an element are asked for by the type of the
+element, as before a reverse (`emit_view_rows_check`, #3081), but by the
+order: a view of an element that stays goes on. After them a view of more
+elements than the bounded vector that came has (`emit_view_left_rows`,
+#3167).
+
 Left open: #3177, the checked modes, which accept the change; and an
 element reached through a view (#3081).
 
@@ -11583,7 +11955,11 @@ Evidence: `tests/integration/list_reorder_lent/matrix.py`
 (`test_list_reorder_lent`; 1,701 runs: what has the element, by kind of
 list and where it is kept, as one program and against a library). The
 compiler before the change lets all 583 go on that must stop, and agrees on
-the others.
+the others. `sort_by` is one of the changes there since #4113;
+`tests/integration/sort_by_reorders.py` (`test_sort_by_reorders`) has what
+it owes to the holds, for every order of three elements in rows and in
+columns, and `tests/integration/view_reorder/matrix.py` what it owes to a
+view, in the place of each reverse of a growable list.
 
 **A pointer made from the view** (`emit_place_gen`) refers to what the
 view is at when the pointer is made, and its generation says how long
@@ -11845,11 +12221,12 @@ where it lies (`if (!_walk.soa) $_drop(&_walk.items[i])`), so clearing or
 assigning the list under a call that was lent an element stops like a
 list of any other type.
 
-The pin of a list in columns stops more than the release of the part:
-`pop`, `remove`, `insert` and growth of the list under the call stop the
-program where a list in rows runs, as they have for an element with a
-hold since #2310 (#2917: the guards would have to follow the values per
-member).
+The pin of a list in columns stopped more than the release of the part:
+`pop`, `remove`, `insert` and growth of the list under the call stopped the
+program where a list in rows runs. The guards follow the members since
+#2757 (below, "A list in columns under the pin of an element lent by
+value"), and the pin is the one under which the list may grow, except where
+the value is lent where it lies (`emit_lent_guard_grows`).
 
 Still open, each named in `held()` of the matrix: the receiver that is
 `get` of an element with a `nocopy` part or a lock (#1832: the method
@@ -12263,6 +12640,22 @@ after a field write, given a second object, swapped, assigned part by
 part and lent on by value; a lambda that reads, assigns and swaps the
 captured parameter, `self` captured on a row, a generic function; the
 three lends that stop in both layouts).
+
+**The row is lent by value (#3240).** A by-value parameter that borrows
+its argument (`param_is_lent`) is given the same address, and read the copy
+behind it: the number as it was when the call was made, where a list in rows
+gives the change. `emit_lent_object` names such a parameter. Its fields go
+through `Iron_List_<T>_ref_<field>`, the value as a whole through
+`Iron_List_<T>_seen_ref`, which gathers the row into a temporary of the
+reader and is the place itself for an object that is no row, and its
+address, given on, stays the one that names the row. A parameter `M?` goes
+the same way behind `IRON_LENT_PLACE`. So nothing reads a copy, and two
+things that were done because one was read are done no more: the operand is
+not kept as a copy (`operand_keep_kind`), and the record that stops a write
+of the element is not made (`emit_row_is_read_in_columns`), as neither is
+for a list in rows. A function written in C reads the bytes it was given,
+so a call of one keeps its record. `tests/integration/columns_lent` runs each shape
+with the list in columns and in rows and wants the same of both.
 
 **A write inside a list of a lent interface value (#2384, operator
 decision of 2026-12-22).** The same copy of the bytes has a second way to
@@ -12777,8 +13170,9 @@ places without one. They have one now, or are asked about another way:
   bytes when every member does; bytes of a recorded object are replaced
   when any member holds some. The columns stay where they are for the
   call: the list is pinned as it is for the guard of such an element
-  (#2580), so growing it or moving its elements stops (#2917 is that
-  stop, not this record). A list in rows of a type the program also
+  (#2580), so growing it or moving its elements stops (#2917), unless the
+  call is given bytes of its own: then the records follow the members
+  (#2757). A list in rows of a type the program also
   keeps in columns shares these functions and takes the row branch of
   each: before, the emitter dropped the record for every list of such a
   type, in rows as well, and a `nocopy` object with a `String` in a plain
@@ -13103,11 +13497,10 @@ elements are, and the note follows them:
   block is pinned as the lists of an operand are (`pin_grows`): it may grow,
   and is not cleared or freed.
 - A list kept in columns moves each member of a row on its own, and frees
-  its block when it grows. Its operations carry the note along
-  (`iron_lent_track_moved`, `iron_lent_track_home`, `_left` in
-  `emit_object_soa_impl`) and ask `IRON_LIST_COLUMNS_CHECK`, which leaves
-  the note where `IRON_LIST_PIN_CHECK` ends it. Under a call that is lent
-  something in a row such a list stops as before.
+  its block when it grows. Its operations carry the note along with
+  everything else that goes by an address in a column (#2757, "A list in
+  columns under the pin of an element lent by value"), and `_leaving` ends
+  the note of an element that leaves.
 - A stage over an array (`lower_list_stage_loop`) loops over bytes of its
   own, and had its record there. It notes the array itself and gives its
   loop the note (`stage_track`).
@@ -13490,7 +13883,8 @@ or copy per iteration. The rule, in `borrow_structural.c`:
   steps up to the last element of a growable list, and a change behind a
   second one (`for g in gs { gs[0].rows[1].name = n }`) is no hit, since
   `g` copied the header of `rows` and the loop reads nothing behind it
-  without an index of its own. Fixed arrays are stored in place and do
+  without an index of its own (`tests/integration/loop_row_cell` runs every
+  kind of cell under valgrind, #2331). Fixed arrays are stored in place and do
   count. A write of a number, a Bool or a plain enum is no hit.
 - **A fixed array or a bounded vector.** A loop over one whose elements
   own memory starts a hold too (`Hold.fixed`), hit by the same element
@@ -14156,6 +14550,7 @@ parameter. A loop over a view parameter has no pin, and its variable is
 the bytes of the element where the caller's list has it, copied at the
 start of the round without a retain:
 
+<!-- doctest-skip: Excerpt of the loop body. Holder and Change belong to the calling program. -->
 ```iron
 func walk(v: View[Holder], var c: Change) {
     for s in v {
@@ -14424,7 +14819,7 @@ elements are. `element_change` asks: a place behind a list stored in the
 element is not in the copy the loop variable is. So with the array inside
 an element,
 
-```
+```text
 for s in ys {
     setv(ys[1].inner.view_mut())     -- inner: [Holder; 2]; setv: m[0] = Holder(8)
     println(s.inner[0].shape.label())
@@ -15158,7 +15553,7 @@ element of what `r` is a view of. Their hold is a place (`view_hold`), and
 view of one list or another. So the walk gave up, the view of the part had
 no hold, and
 
-```
+```text
 var r = xs.view()
 r = xs.view()
 val b = r[0].bytes()
@@ -15721,7 +16116,7 @@ the loan rule asks `iron_borrow_call_releases` for a local root alone. But
 a view retains nothing, and the object lives only while that place keeps
 it:
 
-```
+```text
 var gx: shared Book = shared Book()
 func chg() { gx = shared Book() }
 func show(v: View[String], f: func() -> Void) { f()  println(v[1].upper()) }
@@ -15896,7 +16291,7 @@ closure captured what the function had, and a `val` is captured by value,
 so a `shared` handle parameter is the caller's object inside the closure
 too. `mk(gb)` with
 
-```
+```text
 func mk(x: shared Book) -> func() -> Void {
     return func() { holdh(x, chg) }     -- holdh holds a view of x.items, chg adds to gb.items
 }
@@ -18627,6 +19022,7 @@ The address of an element of a growable list lives for the call it is
 given to (manual 6.4). A callee that hands it back, by itself or inside
 the value it returns, leaves the caller with a stale pointer:
 
+<!-- doctest-skip: Excerpt of the two callees. The caller declares Holder, Keep and chg. -->
 ```iron
 func mk(p: *Holder) -> Keep { return Keep(p) }
 func use(p: *Holder) {
@@ -19108,6 +19504,7 @@ operands in use compares the place with what the callee changes. Through a
 view the function makes itself the place is named by the list the view is
 of (#2427). Through a view **parameter** it had no name:
 
+<!-- doctest-skip: Excerpt of the caller. The example omits Holder, xs and use. -->
 ```iron
 func walk(v: View[Holder]) { use(v[0].shape) }
 func main() { walk(xs.view()) }
@@ -19304,6 +19701,7 @@ The section above compares the views that `ap` gives with what `inner`
 holds where one call names both, `ap(inner)`. Between them may stand a
 third function that names neither:
 
+<!-- doctest-skip: Excerpt of the call chain. Holder, ap and inner are defined outside the excerpt. -->
 ```iron
 func call(a: func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void,
           g: func(View[Holder], ViewMut[Holder]) -> Void) { a(g) }
@@ -20823,7 +21221,7 @@ part of such a view, and one made for reading of a writable one), the
 element has what it has by the name of the array: the scope of the
 variable (`scope_of_place`, so a pointer kept past the round or the block
 the array belongs to stops), the generation of its slot in a bounded
-vector (#2848), the generation of the receiver (`mark_self_gen`). An
+vector (#2848), the generation of the receiver (`mark_self_and_var_gens`). An
 element that holds an interface value ends the pointers into that value
 when it is written through the view as well
 (`iron_lir_store_replaces_iface` did not know a view: a pointer to a
@@ -21027,6 +21425,19 @@ So an assignment of as many elements as the view reads, or more, is E0377
 where the function that makes it has a name and runs under a function value.
 The length is not known to the rule.
 
+An object that is assigned through a `var` parameter of an interface type
+lies where the caller keeps it, and `<I>_store_ref` writes over it there.
+Until #3823 that function asked for none of this: a view of the object read
+what was written over it, also the text of a short String, a pointer to an
+element of a bounded vector or into an optional in the object stayed good when
+there was none any more, and a method of an interface value in the object went
+on with the new value as its own type. It asks all of it now, by the type of
+the object, as an assignment of the place by its name does
+(`emit_replaced_before`, `emit_replaced_after`), and the assignment of a row
+of a list of interface values (`Iron_SplitList_<I>_set`) asks the last two as
+well. `test_iface_var_assign_matrix_*` has what is in use of the object by
+where it lies and how it is assigned.
+
 Each check is one relaxed load where nothing is pinned, and none is written in
 a program that takes no pin.
 
@@ -21176,7 +21587,7 @@ pub func fwalk(var o: Book) {
 | `loop(N..)PLACE` | a loop around a call of the function given for `params[N]` |
 | `does PLACE`, `may PLACE` | an effect (`effects_of`), one held to views alone (`routed_of`) |
 | `exact` | every effect is listed. Without it `//iron:changes` answers as well |
-| `unlisted` | a clash or a loop could not be written: it is behind a handle to a type the stub cannot name (a generic instance, a type of the standard library). A consumer does not see it; no program of the corpus has one |
+| `unlisted` | a clash or a loop could not be written: it is behind a handle to a type the stub cannot name (a generic instance, a type of the standard library). A consumer does not see it; two fixtures have one (`KNOWN` in `tests/integration/stub_clashes/split.py`) |
 | `fresh(NAME)` | above the function that lists the types, and nowhere else: the global is a `val` bound to a `shared T(..)`, so its handle is to an object of its own |
 
 The comment above the writer in `borrow_structural.c` has the grammar. The
@@ -21454,7 +21865,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | B3, operands in use | **accepted and wrong:** a callee that lends by value a place behind `self`, a `var` parameter, a pointer or a handle to a call that runs a function value the callee did not receive as a parameter (one kept in a field of the object, an element, a `var`, the result of a call) and then uses what it was lent, when the function value reaches that place (`total()` doing `after(self.items, self.hook)` with the hook a closure that replaces `items` of the same object). No fact about the callee helps there: either every call that lends such a place while an unseen function value runs is rejected, which rejects methods of the standard library (`MlDataLoader.next`, `MlDataset.get_batch`), or the gap stays; it waits for the owner's answer on #1522. The same holds for a closure kept in a field behind a handle or `self` that replaces the field while it runs (#1542), and for a function parameter that the callee runs after it went through a `var`, a list, a field, a function's result or the parameter of a lambda kept in a `val` (`parameter_*`). All are pinned in `tests/integration/borrow_operand_gaps/` (accepted; the keep-alive of the generated code makes them memory-safe in every mode). When the function value is the callee's own parameter the caller is told (`lends`, #1534) and the call that knows the function is rejected. A lent global and a lent local that a closure or a pointer shares are rejected. **Rejected and correct:** as a later operand, a call of a function value is taken to change everything it could reach (globals, locals a closure or a pointer shares, places behind `self`, a `var` parameter, a pointer or a handle), so a call that runs a harmless one while such a place is in use is rejected; a place reached through a pointer kept in a binding is compared by type, not by what the pointer was taken from, which rejects more than needed. Through a library stub (#1635): a function whose list the stub writes as `all` (a type the stub cannot name, more than 64 places), every function of a stub older than format 7, and a function that calls a method of a library interface which a type of the program implements with a change of its receiver or of a `var` parameter, count as changing everything, where the same program with the library's source is compared place by place. A program built with the checker off is not checked at all: the same calls read freed memory there (#1522) |
 | The always-on view check (E0370) | a global list or String changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments, lambdas at the call and the block of a task at its `spawn` (#2843) only. A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today. B3 holds the view until it is last read and reports the call as E0377 (#2228, "A view is held until it is last read"); for a view of a global, of a part of one or of a local that a closure shares that is an error of every build (#2840, "A view a callee reaches without being given it"), for any other view an error with the checker, and a default build accepts it with nothing to stop the program at run time. A change made through an interface method, a function value read out of storage or a function given beside the view is followed since #2376 ("A view against an interface, a stored function value and a function given beside it"). A function value whose function holds the view while it runs a function it is given is followed since #2570 ("A function given to a function value"). Not followed with the checker either: a callee without a body, a `shared` handle a callee reads out of a field of what it was given (`tests/integration/borrow_view_read_gaps/`) |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
-| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); a write through a handle read out of a global, by a function given it or through a copy of it (`touch(g)`, `val c = g; c.v = 1`): it is a write of nothing the rule follows, so a task and another thread that both do it are accepted (#1731; `1731_global_handle_argument` in `thread_fuzz.py`); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); a function value a task calls whose function the task cannot see: a parameter of the function around the task, an element of a list of functions or a `var` declared before it, the result of a call whose callee names no function (a function the task names, and a `val` around it bound to a named function or a lambda, are followed, #1763): the globals it touches are not the task's, so a race through it is accepted; stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
+| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); a write through a handle read out of a global, by a function given it or through a copy of it (`touch(g)`, `val c = g; c.v = 1`): it is a write of nothing the rule follows, so a task and another thread that both do it are accepted (#1731; `1731_global_handle_argument` in `thread_fuzz.py`); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
 | reach | what a `drop` block does at the end of a value or of the program: one that calls a function value whose captured variable is gone is fully verified and stops with "destructor panicked" (`ending_place/programs/stops_function_called_at_end`, `stops_captured_called_after_end`, `stops_captured_field_called_after_end`; manual 6.9.10); a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In formats 2 through 6 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 Of row B7, the write through a handle read out of a global (`touch(g)`,
