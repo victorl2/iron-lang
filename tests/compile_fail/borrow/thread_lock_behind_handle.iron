@@ -1,0 +1,36 @@
+-- B7: the lock is a field of an object behind a `shared` handle (#3700). The
+-- call takes it and writes the object it holds; the task reads that object by a
+-- name outside the lock, which the lock does not order.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+func rd(c: shared Cell) -> Int {
+    var a = 0
+    for i in range(200000) { a += c.v }
+    return a
+}
+
+object D {
+    val c: shared Cell
+    val n: Int
+}
+
+object Slot {
+    val m: Mutex[D]
+    init(v: D) { self.m = Mutex(v) }
+    readonly func put() {
+        val g = self.m.lock()
+        g.get().c.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val c = shared Cell(0)
+    val b = shared Slot(D(c, 1))
+    val t = spawn("t") { return rd(c) }
+    b.put()
+    println("{await t}")
+}
