@@ -1,0 +1,26 @@
+// A closure assigns a String field of an element of a captured array of
+// fixed size, and of a bounded vector (#1768).
+object P {
+    var name: String
+    var n: Int
+    init(n: Int) {
+        self.name = "p{n}"
+        self.n = n
+    }
+}
+
+func run(f: func() -> Void) {
+    f()
+}
+
+func main() {
+    var l: [P; 2] = [P(1), P(2)]
+    run(func() { l[1].name = "x" })
+    println("{l[0].name} {l[1].name}")
+    var m: [P; <=4] = [P(1), P(2)]
+    run(func() { m[0].name = "y" })
+    println("{m[0].name} {m[1].name}")
+    val set = func() { l[0].name = "z" }
+    set()
+    println("{l[0].name} {l[1].name}")
+}

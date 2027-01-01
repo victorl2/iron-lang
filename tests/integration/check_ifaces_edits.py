@@ -20,9 +20,14 @@ something that does not name what was edited, are cut into files too, each in
 several ways.
 
 The test fails when no program was answered from a slice.
+
+A file added to the corpus leaves the programs of a seed as they are, unless it
+is drawn itself (Corpus), so that a failure is seldom met first by a change that
+only adds a fixture (#4272).
 """
 import argparse
 import concurrent.futures
+import hashlib
 import os
 import random
 import re
@@ -74,6 +79,26 @@ def cut(rng, lines, most):
         if rng.random() < 0.3:
             text.insert(0, "import " + rng.choice(files)[0].split("/")[-1][:-5])
     return files
+
+
+class Corpus:
+    """The programs of the repository, by path. A draw takes the path with the
+    highest hash beside a number of the generator: with one file more, one draw
+    in as many as there are files takes another program, and the generator goes
+    on as it did. An index into the list moved every draw with every new file."""
+
+    def __init__(self, texts):
+        self.texts = texts
+
+    def draw(self, salt):
+        salt = salt.to_bytes(8, "little")
+        return self.texts[max(self.texts, key=lambda path: hashlib.blake2b(
+            path.encode(), digest_size=8, key=salt).digest())]
+
+
+class Draws(random.Random):
+    def choice(self, seq):
+        return seq.draw(self.getrandbits(64)) if isinstance(seq, Corpus) else super().choice(seq)
 
 
 class Result:
@@ -146,7 +171,7 @@ class Kept:
 
 
 def one_program(ironc, texts, seed, edits, most):
-    rng, res = random.Random(seed), Result()
+    rng, res = Draws(seed), Result()
     done, history = [], []
     with tempfile.TemporaryDirectory(prefix="iron-ifaces-") as cwd:
         flags = rng.choice(MODES)
@@ -238,12 +263,13 @@ def main():
                     "test should fail (check_ifaces_parts.py)")
     a = ap.parse_args()
     LEAVE_OUT.extend([a.leave_out] if a.leave_out else [])
-    ironc, texts = os.path.abspath(a.ironc), []
+    ironc, texts = os.path.abspath(a.ironc), {}
     for rel in corpus(a.src):
         with open(os.path.join(a.src, rel), encoding="utf-8", errors="replace") as f:
             text = f.read()
         if 3 <= text.count("func ") and len(text) < 60000:
-            texts.append(text.split("\n"))
+            texts[rel] = text.split("\n")
+    texts = Corpus(texts)
     total = Result()
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.j) as ex:
         work = [ex.submit(one_program, ironc, texts, a.seed + i, a.edits, a.files)
