@@ -13340,8 +13340,10 @@ loop and of a change that they were found this way (`u`).
 function and given there to a function value its caller chose
 (`func in(w: func(func() -> Void) -> Void) { w(func() { wipe() }) }`); a global
 `var`; a function a library returns; what a returned lambda changes through a
-parameter of its maker (`each_of(h, mk(h))`), or through a local of another
-call of the function that loops; a `shared` list in a field of the
+parameter of its maker (`each_of(h, mk(h))`); anything done by a lambda with
+captures that another call of the function that loops gave back, a change of a
+global as well; a function handed on through more than 64 others, each inside a
+lambda (`RUN_DEPTH_MAX`); a `shared` list in a field of the
 receiver; a change made through an interface method.
 
 **Tests.** `tests/integration/callee_loop_value_matrix.py`: what the loop is
