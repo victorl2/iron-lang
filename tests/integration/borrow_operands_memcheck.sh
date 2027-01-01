@@ -401,7 +401,7 @@ LENT_LIST_CHANGED='stopped_interface_inner_list_replaced stopped_interface_large
     stopped_interface_map_grows \
     stopped_interface_object_list stopped_interface_set_grows \
     stopped_interface_vector_of_lists'
-LENT_LIST_REJECTED='operand_interface_changed_in_place operand_ended_part_in_list operand_ended_part_moved'
+LENT_LIST_REJECTED='operand_interface_changed_in_place operand_ended_part_in_list'
 stopped_by_pin() {
     [ "${rc}" -eq 134 ] && no_memory_error "$1" || return 1
     # stopped_lent_written_*.iron (#2876): the change is a statement that
@@ -423,7 +423,7 @@ LENT_MESSAGE='^iron: list changed while one of its elements is lent by value'
 # lent value lies (#2320, #2390), and the rejected fixtures that end so
 # with the checker off.
 GUARD_MESSAGE='^iron: a part of a value that is in use was released'
-GUARDED='operand_callee_drop_block operand_ended_part_callee operand_ended_part_beside_string operand_ended_part_relay operand_ended_part_val operand_ended_part_after_push'
+GUARDED='operand_callee_drop_block operand_ended_part_callee operand_ended_part_beside_string operand_ended_part_relay operand_ended_part_val operand_ended_part_moved operand_ended_part_after_push'
 # The stop of a collection that holds elements again when an operation
 # that ended its elements is over (#2009): the `drop` block of an element
 # put them there. The rejected fixtures that end so with the checker off.
