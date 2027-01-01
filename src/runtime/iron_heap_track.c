@@ -56,7 +56,7 @@ _Atomic(iron_atomic_u64 *) iron_gen_chunks[IRON_GEN_CHUNKS];
 #ifdef IRON_TASKS_VIRTUAL
 /* What this file keeps for each task (iron_task_locals.h). */
 struct GuardShelf;
-typedef struct { uintptr_t at, from; size_t size; const void *slot; } LeftValue;
+typedef struct { uintptr_t at, from; size_t size; const void *slot; uint64_t handed; } LeftValue;
 typedef struct {
     struct GuardShelf *shelf;
     IronOptPin *opt_more;
@@ -1291,12 +1291,12 @@ static struct {
      * (`pop()`, `remove(i)`, `take()`) and may be stored here again: what
      * is stored here next does not end the entry. The number of the
      * handing out, which ends the entry when its result is thrown away
-     * (iron_lent_out_ends). 0 on every other entry. */
+     * (iron_lent_out_waits). 0 on every other entry. */
     uint64_t out;
     /* With `copy`: the value the bytes belong to has left them and waits in
-     * this slot to be released (IRON_REPLACED). The entry ends with the
+     * this slot to be released (IRON_REPLACED, iron_lent_out_waits). The entry ends with the
      * release (iron_lent_left_end), unless a `drop` block that the release
-     * runs hands the value on. 0 on every other entry. */
+     * runs hands something on. 0 on every other entry. */
     uintptr_t left;
 } *s_guards;
 static size_t s_nguards, s_guardcap;
@@ -1922,7 +1922,7 @@ static bool guard_round_holds(size_t g, uintptr_t lo, size_t size, bool parks) {
  * while a guard was in force: the `size` bytes at `at` lay at `from`. */
 #ifndef IRON_TASKS_VIRTUAL
 _Thread_local size_t iron_lent_left_count;
-static _Thread_local struct { uintptr_t at, from; size_t size; const void *slot; } *s_left;
+static _Thread_local struct { uintptr_t at, from; size_t size; const void *slot; uint64_t handed; } *s_left;
 static _Thread_local size_t s_leftcap;
 #endif
 
@@ -1933,22 +1933,13 @@ static ptrdiff_t left_at(uintptr_t lo) {
     return -1;
 }
 
-/* The value in the `size` bytes at `lo` is handed out by value instead: also
- * one that waits to be released, out of which a `drop` block takes a part.
- * Its record is where it lay. */
+/* The value in the `size` bytes at `lo` is handed out by value instead. (Out
+ * of one that waits to be released: iron_lent_left_end.) */
 static void guards_value_out(uintptr_t lo, size_t size) {
     s_guard_out = ++s_guard_outs;
     for (size_t g = 0; g < s_nguards; g++)
         if (!s_guards[g].out && !s_guards[g].left && guard_of_value_in(g, lo, size))
             s_guards[g].out = s_guard_out;
-    ptrdiff_t i = left_at(lo);
-    for (size_t n = iron_lent_left_count; i >= 0 && n-- > 0; i = left_at(lo)) {
-        lo = s_left[i].from + (lo - s_left[i].at);
-        for (size_t g = 0; g < s_nguards; g++)
-            if (!s_guards[g].out && s_guards[g].left == (uintptr_t)s_left[i].slot &&
-                guard_of_value_in(g, lo, size))
-                s_guards[g].out = s_guard_out;
-    }
 }
 
 /* Do the `size` bytes at `lo` share a byte with the guard at `g`, as
@@ -3321,6 +3312,8 @@ bool iron_lent_guarded_part(const void *place, size_t size) {
 
 /* The two above for a value that is handed out by value (`drops`: the
  * first): it goes on somewhere else. */
+static void lent_left(const void *from, const void *to, size_t size, const void *slot);
+
 bool iron_lent_guarded_out(const void *place, size_t size, bool drops) {
     if (!place || size == 0) return false;
     pin_lock();
@@ -3342,21 +3335,34 @@ void iron_lent_value_ends(const void *place, size_t size) {
 }
 
 void iron_lent_value_out(const void *place, size_t size) {
-    if (!place || size == 0) {          /* (one that is not recorded) */
-        s_guard_out = 0;
-        return;
-    }
     pin_lock();
-    guards_value_out((uintptr_t)place, size);
+    if (!place || size == 0) s_guard_out = ++s_guard_outs;      /* (one that is not recorded) */
+    else guards_value_out((uintptr_t)place, size);
+    pin_unlock();
+}
+
+/* What waits like a value that was replaced, but lies nowhere: the slot of
+ * the value handed out as number `n`. */
+#define OUT_SLOT(n) ((const void *)(uintptr_t)((n) * 2 + 1))
+
+void iron_lent_out_waits(void) {
+    const void *slot = OUT_SLOT(s_guard_out);
+    lent_left(NULL, NULL, 0, slot);
+    pin_lock();
+    for (size_t g = 0; g < s_nguards; g++)
+        if (s_guards[g].out && s_guards[g].out == s_guard_out) {
+            s_guards[g].out = 0;
+            s_guards[g].left = (uintptr_t)slot;
+        }
     pin_unlock();
 }
 
 void iron_lent_out_ends(void) {
-    pin_lock();
-    for (size_t g = s_nguards; s_guard_out && g-- > 0;)
-        if (s_guards[g].out == s_guard_out) guard_del(g);
-    s_guard_out = 0;
-    pin_unlock();
+    /* The innermost one: a `drop` block has statements of its own. */
+    const void *slot = NULL;
+    for (size_t i = 0; i < iron_lent_left_count; i++)
+        if (s_left[i].size == 0 && (uintptr_t)s_left[i].slot > (uintptr_t)slot) slot = s_left[i].slot;
+    if (slot) iron_lent_left_end(slot);
 }
 
 bool iron_lent_guarded_held(const void *place, size_t size) {
@@ -3401,22 +3407,31 @@ static void lent_left(const void *from, const void *to, size_t size, const void 
     s_left[iron_lent_left_count].from = (uintptr_t)from;
     s_left[iron_lent_left_count].size = size;
     s_left[iron_lent_left_count].slot = slot;
+    s_left[iron_lent_left_count].handed = s_guard_out;
     iron_lent_left_count++;
 }
 
-/* The value that waited in `slot` was released, or is parked. */
+/* The value that waited in `slot` was released, or is parked. What is
+ * recorded of an interface value in it ends, unless this thread has handed
+ * anything out since: a `drop` block may have moved the parts of the value
+ * about and taken one that is stored where it lay again, so the entries
+ * stay then, whatever it was. */
 void iron_lent_left_end(const void *slot) {
     for (size_t i = iron_lent_left_count; i-- > 0;) {
         if (s_left[i].slot != slot) continue;
         uintptr_t at = s_left[i].at;
         size_t    size = s_left[i].size;
+        bool      handed = s_left[i].handed != s_guard_out;
         s_left[i] = s_left[--iron_lent_left_count];
         pin_lock();
         for (size_t g = s_nguards; g-- > 0;)
             if ((s_guards[g].at >= at && s_guards[g].at - at < size) ||
-                (s_guards[g].left == (uintptr_t)slot && !s_guards[g].out))
+                (s_guards[g].left == (uintptr_t)slot && !handed))
                 guard_del(g);
-            else if (s_guards[g].left == (uintptr_t)slot) s_guards[g].left = 0;
+            else if (s_guards[g].left == (uintptr_t)slot) {
+                s_guards[g].left = 0;
+                s_guards[g].out = ++s_guard_outs;   /* it may come back */
+            }
         pin_unlock();
     }
     if (iron_lent_left_count == 0) {

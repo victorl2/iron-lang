@@ -11471,7 +11471,9 @@ cell. Main has the first of these for a large implementor (#2576). So:
   - with an assignment, when the old value has been released
     (`IRON_REPLACED_END`): a `drop` block may take a part out of the value
     and store it in the same place again, so until then the entry only says
-    in which slot its value waits (`left`);
+    in which slot its value waits (`left`), and it stays when the thread
+    handed anything out in between (the block may have moved the parts about
+    before it took one);
   - with the element an assignment of an element moves out
     (`IRON_MATCH_MOVED`), as it did;
   - with a list that is emptied or freed (`IRON_LENT_BYTES_GONE`), and by
@@ -11487,7 +11489,9 @@ cell. Main has the first of these for a large implementor (#2576). So:
   where it is, marked (`out`), and no later assignment of the place ends it.
   Only where the statement is the `pop()` or the `remove(i)` and nothing
   else does the object end (`note_handed_out_ends` in `hir_to_lir.c`,
-  `$lent_changed_out`, `IRON_LENT_OUT_ENDS`). That speaks for the last value
+  `$lent_changed_out`, `IRON_LENT_OUT_WAITS` before the element is released
+  and `IRON_LENT_OUT_ENDS` after it, which keeps the record when something
+  was handed out in between). That speaks for the last value
   the thread was handed, so every `pop()` and `remove(i)` such a statement
   can be says which one it hands out (`iron_lent_value_out`, NULL for one
   with no record). `val t = hs.pop()` and then a change of what is

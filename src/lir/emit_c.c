@@ -12313,13 +12313,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
-            if (gname && strcmp(gname, "$lent_changed_out") == 0 && instr->call.arg_count == 1) {
+            if (gname && (strcmp(gname, "$lent_changed_out") == 0 || strcmp(gname, "$lent_changed_outs") == 0) &&
+                instr->call.arg_count <= 1) {
                 /* The element `pop()` or `remove(i)` has just handed out is
                  * thrown away by the statement: what a call was lent a
-                 * copy of ends with it (#2577). */
+                 * copy of ends with it (#2577). Before and after it is
+                 * released: a `drop` block may hand a part of it on. */
                 if (emit_type_value_recorded(ctx, instr->type)) {
                     emit_indent(sb, ind);
-                    iron_strbuf_appendf(sb, "IRON_LENT_OUT_ENDS();\n");
+                    iron_strbuf_appendf(sb, "IRON_LENT_OUT_%s();\n", gname[17] ? "ENDS" : "WAITS");
                 }
                 break;
             }

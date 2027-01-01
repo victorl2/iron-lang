@@ -169,6 +169,7 @@ BH = 'var bv: [H; <=4] = [H(1), H(2)]'
 A = 'var a: [Link; 2] = [Tcp(1), Tcp(2)]'
 OO = 'var o = O(1)'
 RUN, STOP = ('run', 'run', 'run'), ('stop', 'stop', 'stop')
+ANY = ('any',) * 3
 # The element a call was lent may leave its list only when it owns nothing.
 LEAVES = ('run', 'stop', 'stop')
 # A part with a `drop` block of a value a call was lent may not be released.
@@ -261,7 +262,46 @@ func use_k(var k: K, f: func() -> Void) -> String {
     return "null"
 }
 var gk: K = K(0, false)
+var parks: [Link; <=4] = []
+object V {
+    var v: [Link; <=3]
+    var how: Int
+    init(how: Int) { self.v = []  self.how = how }
+    drop {
+        if self.how == 1 { self.v.remove(0) }
+        if self.how == 2 { self.v.insert(0, Tcp(6))  self.v.pop()  self.v.remove(0) }
+        if self.how == 3 { self.v.reverse() }
+        if self.how == 4 { self.v.pop()  self.v.remove(0)  parks.push(Tcp(6)) }
+        else { if self.how > 0 { parks.push(self.v.pop()) } }
+    }
+}
 '''
+VV = 'var v = V(@)  v.v.push(Tcp(1))  v.v.push(Tcp(2))'
+VS = ('var vs: [V@T@] = [V(0), V(5)]  vs[1].v.push(Tcp(2))')
+V_BACK = '  v.v.push(Tcp(7))  v.v.push(parks.pop())  v.v[1].close()'
+VS_BACK = '  vs.push(V(0))  vs[1].v.push(parks.pop())  vs[1].v[0].close()'
+
+
+def block_cells():
+    """The `drop` block of a value that ends hands a part of it on, which comes
+    back to the same place: also after the block moved the parts about."""
+    for how, name in ((5, 'pop'), (1, 'remove_pop')):
+        yield f'same_back_from_block_{name}', (VV.replace('@', str(how)), 'v.v[1]', 'use',
+                                               'v = V(0)' + V_BACK, STOP)
+    yield 'same_back_from_block_reverse', (VV.replace('@', '3'), 'v.v[0]', 'use',
+                                           'v = V(0)  v.v.push(parks.pop())  v.v[0].close()', STOP)
+    # (the part that ends up there is another one, which is not told apart)
+    for how in (2, 4):
+        yield f'other_back_from_block_{how}', (VV.replace('@', str(how)), 'v.v[1]', 'use',
+                                               'v = V(0)' + V_BACK, ANY)
+    for t, kind in (('', 'list'), ('; <=4', 'bounded')):
+        for way in ('pop()', 'remove(1)'):
+            yield f'same_back_from_{kind}_{way[:3]}', (VS.replace('@T@', t), 'vs[1].v[0]', 'use',
+                                                       f'vs.{way}' + VS_BACK, STOP)
+        yield f'same_back_from_{kind}_clear', (VS.replace('@T@', t), 'vs[1].v[0]', 'use',
+                                               'vs.clear()  vs.push(V(0))' + VS_BACK, STOP)
+
+
 KK = 'var k = K(1, true)'
 MORE_CELLS = {
     # `xs.pop()` as a statement speaks for the element it hands out alone.
@@ -307,8 +347,10 @@ def nested_cells():
 
 
 def cases():
-    for decls, cells in ((DECLS, CELLS.items()), (DECLS + MORE, MORE_CELLS.items()), (NESTED, nested_cells())):
+    for decls, cells in ((DECLS, CELLS.items()), (DECLS + MORE, MORE_CELLS.items()),
+                         (DECLS + MORE, block_cells()), (NESTED, nested_cells())):
         for name, (decl, lent, fn, text, wants) in cells:
+            decl = decl.replace('  ', '\n    ')
             for (kind, (field, init, drop)), want in zip(KINDS.items(), wants):
                 head = decls.replace('@FIELD@', field).replace('@SET@', init).replace('@DROP@', drop)
                 body = ''.join(f'        {s}\n' for s in text.split('  '))
