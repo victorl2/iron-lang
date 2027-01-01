@@ -592,6 +592,31 @@ void test_hold_follows_a_reversed_element(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
 }
 
+/* A sort_by tells the holds the order it makes: from[i] is where the value
+ * at i comes from. A rotation is no order of a reverse, and not its own
+ * inverse (#4113). */
+void test_hold_follows_a_rotated_element(void) {
+    Elem elems[4] = { { 1, { 1, 10 } }, { 2, { 1, 20 } }, { 3, { 1, 30 } }, { 4, { 1, 40 } } };
+    const Elem old[4] = { elems[0], elems[1], elems[2], elems[3] };
+    const size_t from[4] = { 1, 2, 0, 3 };
+    Val first = elems[0].v, last = elems[3].v;
+    released = 0;
+    iron_match_hold(&elems[0].v, &first);
+    iron_match_hold(&elems[3].v, &last);
+    iron_list_permuting(elems, 4, sizeof(Elem), from);
+    for (size_t i = 0; i < 4; i++) elems[i] = old[from[i]];
+    val_free(&elems[0].v);
+    val_free(&elems[1].v);
+    TEST_ASSERT_EQUAL_INT(2, released);     /* neither is held */
+    val_free(&elems[2].v);                  /* the matched value, where it went */
+    val_free(&elems[3].v);                  /* this one stayed */
+    TEST_ASSERT_EQUAL_INT(2, released);
+    end_arm(&first, 10);
+    end_arm(&last, 40);
+    TEST_ASSERT_EQUAL_INT(4, released);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
 void test_reverse_twice_brings_the_hold_back(void) {
     Elem elems[2] = { { 1, { 1, 10 } }, { 2, { 1, 20 } } };
     Val copy = elems[0].v;
@@ -1626,18 +1651,18 @@ void test_track_follows_the_columns_of_a_list(void) {
     iron_lent_track_next(&span, 0, &round);
     TEST_ASSERT_FALSE(iron_list_is_held(a));
     TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
-    IRON_LENT_TRACK_MOVED(a, b, 3 * sizeof(Val));
-    IRON_LENT_TRACK_HOME(a, b);
+    IRON_LIST_COLUMN_GROWN(a, b, 3 * sizeof(Val));
+    IRON_LIST_COLUMNS_GROWN(a, b);
     IRON_LENT_HOME_GONE(a);
     free(a);
-    IRON_LENT_TRACK_MOVED(&b[0], NULL, sizeof(Val));            /* remove(0) */
-    IRON_LENT_TRACK_MOVED(&b[1], &b[0], 2 * sizeof(Val));
+    IRON_LENT_TRACK_LEFT(&b[0], sizeof(Val));            /* remove(0) */
+    IRON_MATCH_SHIFTED(&b[1], &b[0], 2 * sizeof(Val));
     iron_lent_guard_object(&call, &var, sizeof var);
     iron_lent_guard_to_round(&call, &var, sizeof var, &round);
     TEST_ASSERT_TRUE(lent_at(&b[0]));
     TEST_ASSERT_TRUE(iron_list_is_held(b));
     IRON_LENT_UNGUARD(&call);
-    IRON_LENT_TRACK_MOVED(&b[0], NULL, sizeof(Val));
+    IRON_LENT_TRACK_LEFT(&b[0], sizeof(Val));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
     IRON_LENT_UNGUARD(&round);
@@ -2249,6 +2274,38 @@ void test_guards_stay_on_what_the_round_did_not_park(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
 }
 
+/* The value that took the place of a parked one is no concern of the round
+ * wherever the list moves it, and a value the round reads that comes to lie
+ * where it was is one (#4266). */
+void test_what_took_a_parked_place_is_followed(void) {
+    Val buf[4] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 } };
+    Val copy[3] = { buf[0], buf[1], buf[2] };
+    int span = 0;
+    for (int i = 0; i < 3; i++) iron_match_hold_round(&buf[i], &copy[i], sizeof(Val));
+    iron_lent_guard_span_held(&span, &buf[0], sizeof(Val), 3, &copy[0], sizeof(copy));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_match_park(&buf[2], sizeof(Val), _Alignof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    /* reversed: the first lies there now, and the new one where it was */
+    IRON_MATCH_REVERSED(&buf[0], 3, sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0].payload, sizeof(int64_t)));
+    /* one is put in front: each is one place on */
+    IRON_MATCH_SHIFTED(&buf[0], &buf[1], 3 * sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[3].payload, sizeof(int64_t)));
+    /* the new one is removed: the second lies where it was */
+    IRON_MATCH_SHIFTED(&buf[2], &buf[1], 2 * sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    IRON_LENT_UNGUARD(&span);
+    for (int i = 0; i < 3; i++) iron_match_parked_free(iron_match_unhold(&copy[i]), _Alignof(Val));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unheld_place_is_released_at_once);
@@ -2269,6 +2326,7 @@ int main(void) {
     RUN_TEST(test_value_given_for_a_place_is_what_is_parked);
     RUN_TEST(test_over_aligned_value_is_parked_aligned);
     RUN_TEST(test_hold_follows_a_reversed_element);
+    RUN_TEST(test_hold_follows_a_rotated_element);
     RUN_TEST(test_reverse_twice_brings_the_hold_back);
     RUN_TEST(test_parked_hold_is_not_moved_by_a_reverse);
     RUN_TEST(test_view_in_a_reversed_element_moves_with_it);
@@ -2332,5 +2390,6 @@ int main(void) {
     RUN_TEST(test_hold_of_an_operation_after_its_round_parked);
     RUN_TEST(test_hold_of_an_operation_whose_round_parked_nothing);
     RUN_TEST(test_guards_stay_on_what_the_round_did_not_park);
+    RUN_TEST(test_what_took_a_parked_place_is_followed);
     return UNITY_END();
 }
