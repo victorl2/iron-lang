@@ -535,7 +535,10 @@ def one(args):
         if change not in ('part', 'whole'):
             problems.append('ends %s' % end)
     elif end.startswith('stop: '):
-        if change in ('none', 'other', 'handle') or behind:
+        # (A list in columns grows under a value that is given as its bytes,
+        # and the guards follow its members, #2917.)
+        if change in ('none', 'other', 'handle') or behind or \
+                (change == 'grow' and plc.startswith('soa_') and kind in ('drop', 'drop_in_owner')):
             problems.append('%s, expected to run to its end' % end)
     else:
         problems.append('ends %s' % end)

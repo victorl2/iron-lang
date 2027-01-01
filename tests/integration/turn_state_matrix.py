@@ -129,6 +129,19 @@ FULL = "val FULL: Channel[Int] = Channel[Int](1000000)"
 STEP = "%sobject Step {\n    val c: shared Page\n    val k: Int\n    init(c: shared Page, k: Int) {\n        self.c = c\n        self.k = k\n    }\n    drop { self.c.id = self.c.id * 2 + self.k }\n}"
 SETS = "var MODE = 0\nobject Sets {\n    val k: Int\n    init(k: Int) { self.k = k }\n    %s { MODE = 1 }\n}"
 ENDS = "object Ends {\n    val k: Int\n    init(k: Int) { self.k = k }\n    readonly func n() -> Int { return self.k }\n    drop { put(pages[self.k]) }\n}\nfunc see(d: Ends) -> Int { return d.k }"
+# What a `put` into a map of the turn's own replaces (#3702).
+FILLS = ENDS + """
+func fill_one(var m: Map[Int, shared Ends], k: Int) { m.put(1, shared Ends(k)) }
+func made_one(k: Int) -> Map[Int, shared Ends] {
+    var m: Map[Int, shared Ends] = Map()
+    m.put(1, shared Ends(k))
+    return m
+}
+func fill_and(var m: Map[Int, shared Ends], k: Int, j: Int) -> shared Ends {
+    m.put(1, shared Ends(k))
+    return shared Ends(j)
+}"""
+MINE = "var m: Map[Int, shared Ends] = Map()\n"
 KINDS = "interface Kind { readonly func id() -> Int }\n" + "\n".join("object K%d impl Kind {\n    val k: Int\n    readonly func id() -> Int { return self.k }\n    drop { put(pages[self.k]) }\n}" % n for n in (1, 2))
 WHERE = "func where(v: View[Float], x: Float) -> Int {\n    val at = v.index_of(x)\n    if at == null { return 9 }\n    return at\n}"
 ACC = """object Acc {
@@ -275,6 +288,16 @@ MEET = {
     "drop of what a task returns": (ENDS, 'val h = spawn("t") { return Ends(%s) }\nval d = await h', 8),
     "drop of what a task returns to nobody": (ENDS, 'val h = spawn("t") { return Ends(%s) }', 8),
     "drop in a map entry": (ENDS, "var m: Map[Int, shared Ends] = Map()\nm.put(1, shared Ends(%s))", 8),
+    "drop of what a second put replaces": (FILLS, MINE + "m.put(1, shared Ends(%s))\nm.put(1, shared Ends(i))", 16),
+    "drop in a map entry beside one of another key": (FILLS, MINE + "m.put(2, shared Ends(%s))\nm.put(1, shared Ends(i))", 16),
+    "drop of what a put replaces after a var parameter": (FILLS, MINE + "fill_one(m, %s)\nm.put(1, shared Ends(i))", 16),
+    "drop of what a put replaces in the map of a call": (FILLS, "var m = made_one(%s)\nm.put(1, shared Ends(i))", 16),
+    "drop of what a put in a loop replaces": (FILLS, MINE + "for k in range(2) { m.put(1, shared Ends(%s)) }", 16),
+    "drop of what a put replaces after a closure": (FILLS, MINE + "val f = func() { m.put(1, shared Ends(%s)) }\nf()\nm.put(1, shared Ends(i))", 16),
+    "drop of what a put replaces after its argument put": (FILLS, MINE + "m.put(1, fill_and(m, %s, i))", 16),
+    "drop of what a put replaces after an assignment in an if": (FILLS, MINE + "if i >= 0 { m = made_one(%s) }\nm.put(1, shared Ends(i))", 16),
+    "drop of what a put replaces in a taken map": (FILLS, MINE + "m.put(1, shared Ends(%s))\nvar o = m.take()\no.put(1, shared Ends(i))", 16),
+    "drop in a map entry after a clear": (FILLS, MINE + "m.put(1, shared Ends(%s))\nm.clear()\nm.put(1, shared Ends(i))", 16),
     "put after a break over a map": ("", "var m: Map[Int, Int] = Map()\nfor k in range(4) { m.put(k + i * 8, k) }\nvar n = 0\nfor k in m.keys() {\n    n = k\n    break\n}\nif n < 99 { put(pages[%s]) }", 8),
     "put after a search in a map": ("", "var m: Map[Int, Int] = Map()\nfor k in range(5) { m.put(k, k) }\nvar n = 9\nfor k in m.keys() {\n    if k == 3 {\n        n = k\n        break\n    }\n}\nif n == 3 { put(pages[%s]) }", 8),
     "closure in a map": ("", "var m: Map[Int, func() -> Int] = Map()\nm.put(1, func() -> Int { return %s })\nval f = m.get(1)\nput(pages[f()])", 8),
@@ -311,6 +334,7 @@ SIX = "var m: Map[Int, Int] = Map()\nfor k in range(6) { m.put(k * 8 + 3, k) }\n
 LASTLY = "var h: Map[Int, Lasts] = Map()\nfor k in range(5) { h.put(k, Lasts(k)) }\n"
 OUTER = STEP % "" + "\nobject Outer {\n    val c: shared Page\n    val k: Int\n    drop { %s }\n}"
 RACES = {
+    "drop of what a closure that runs twice replaces": (FILLS, MINE + "val f = func() { m.put(1, shared Ends(0)) }\nf()\nf()"),
     # What a lock holds, and a turn changes.
     "lock equal": ("", "if M.lock().get() == 0 { bump() }\nM.lock().set(1)"),
     "lock modulo": ("", "if M.lock().get() % 2 == 0 { bump() }\nM.lock().set(i)"),

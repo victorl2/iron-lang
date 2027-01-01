@@ -535,6 +535,10 @@ typedef struct {
      * the first statement after them that is not marked. */
     StatementTemp *carried_temps;
     bool conditional_operand;
+    /* The type the call being lowered returns, NULL outside one. A checked
+     * pointer in it may be one into a temporary the call is given: such a
+     * temporary lives to the end of the statement (note_owned_temp, #2125). */
+    const Iron_Type *call_result;
 
     /* `try` (#2037). The expressions of the statement being lowered that
      * were evaluated ahead of it, innermost region last (see try_walk),
@@ -1715,18 +1719,28 @@ static IronLIR_ValueId note_owned_temp(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
     if (ae->kind == IRON_HIR_EXPR_STRING_LIT) return av;
     if (type_is_rc_like(at)) {
         if (rc_expr_transfers_ownership(ae)) {
-            TempOwned to = { av, at, false, false, false, false, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
+            /* (A pointer into the object: see statement_lifetime below.) */
+            bool lasts = iron_type_holds_pointer(ctx->call_result);
+            TempOwned to = { av, at, false, lasts, false, false, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
             arrput(*temps, to);
+            if (lasts) (void)register_statement_temp(ctx, at, av, span);
         }
     } else if (!iron_hir_expr_is_place(ae) && type_needs_drop(at, ctx->program)) {
         IronLIR_ValueId ts = emit_alloca_in_entry(ctx, at, "__arg_tmp", span);
         iron_lir_store(ctx->current_func, ctx->current_block, ts, av, span);
+        ctx->current_func->value_table[ts]->alloca.owned_temp = true;
         /* A loan of a temporary lasts through the caller's full expression. */
-        bool statement_lifetime = iron_type_lent_part(at) != NULL;
+        bool lends = iron_type_lent_part(at) != NULL;
+        /* So does one that a pointer the call returns may point into: dropped
+         * after the call, it was read where the statement used the pointer
+         * (`show(make().cell())`, #2125). */
+        bool statement_lifetime = lends || iron_type_holds_pointer(ctx->call_result);
         TempOwned to = { ts, at, true, statement_lifetime, false, false, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
         arrput(*temps, to);
-        if (statement_lifetime)
-            return register_statement_temp(ctx, at, ts, span);
+        if (statement_lifetime) {
+            (void)register_statement_temp(ctx, at, ts, span);
+            if (lends) return ts;
+        }
     }
     return av;
 }
@@ -3042,6 +3056,28 @@ static bool operand_read_as_copy(const IronHIR_Expr *e) {
     return false;
 }
 
+/* Whether operand `e` is an element of a list laid out in columns, or a
+ * part of one in its bytes (the walk of operand_read_as_copy). */
+static bool operand_in_columns(const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            const IronHIR_Expr *base = e->field_access.object;
+            if (!base || !base->type ||
+                (base->type->kind != IRON_TYPE_OBJECT && base->type->kind != IRON_TYPE_TUPLE))
+                return false;
+            e = base;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
+            if (!at || at->kind != IRON_TYPE_ARRAY) return false;
+            if (at->array.size < 0 && !at->array.is_bounded) return at->array.layout_hint == 1;
+            e = e->index.array;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
 /* Whether the place `e` lies in an element of a view: `v[0]`, `v[0].tag`,
  * `v[i].rows[1]`, `v[i].items[0]`. A view names a buffer and no list, so
  * the place cannot be found again once the list has left that buffer. */
@@ -3099,6 +3135,11 @@ static HoldKind operand_keep_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     HoldKind kind = operand_hold_kind(ctx, e);
     Iron_Type *t = e ? e->type : NULL;
     if (kind != HOLD_NONE || !t || !type_needs_drop(t, ctx->program)) return kind;
+    /* An element of a list in columns that its parameter borrows, or such a
+     * part of one, is lent where it lies: the callee reads the row in the
+     * columns (#3240). It is guarded as one in rows is, and a kept copy
+     * would show the callee no change of it. */
+    if (operand_in_columns(e) && iron_type_lent_part(t)) return kind;
     if (operand_read_as_copy(e)) return HOLD_LENT;
     if (hold_kind(ctx, t) == HOLD_PLACE && place_in_view(e)) return HOLD_PLACE;
     return kind;
@@ -4296,28 +4337,6 @@ static bool place_in_bounded_vector(const IronHIR_Expr *e) {
     return false;
 }
 
-/* Whether operand `e` is an element of a list laid out in columns, or a
- * part of one in its bytes (the walk of operand_read_as_copy). */
-static bool operand_in_columns(const IronHIR_Expr *e) {
-    for (int guard = 0; e && guard < 256; guard++) {
-        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
-            const IronHIR_Expr *base = e->field_access.object;
-            if (!base || !base->type ||
-                (base->type->kind != IRON_TYPE_OBJECT && base->type->kind != IRON_TYPE_TUPLE))
-                return false;
-            e = base;
-        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
-            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
-            if (!at || at->kind != IRON_TYPE_ARRAY) return false;
-            if (at->array.size < 0 && !at->array.is_bounded) return at->array.layout_hint == 1;
-            e = e->index.array;
-        } else {
-            return false;
-        }
-    }
-    return false;
-}
-
 static bool operand_converts(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *ae, const Iron_Type *pt) {
     if (!ae || !ae->type || ctx->no_lent_guard) return false;
     if (!param_converts_object(pt, ae->type)) return false;
@@ -5124,12 +5143,7 @@ static int loop_hold_lists(IronHIR_Expr *source, IronHIR_Expr **out, int max) {
             if (!at || at->kind != IRON_TYPE_ARRAY || !ix ||
                 (ix->kind != IRON_HIR_EXPR_INT_LIT && ix->kind != IRON_HIR_EXPR_IDENT))
                 return -1;
-            if (at->array.size < 0 && !at->array.is_bounded) {
-                /* The columns of a `layout: soa` list do not carry the grow
-                 * pin: a hold in one would stop the list's next push. */
-                if (at->array.layout_hint == 1) return -1;
-                growable++;
-            }
+            if (at->array.size < 0 && !at->array.is_bounded) growable++;
             e = e->index.array;
         } else if (e->kind == IRON_HIR_EXPR_IDENT) {
             break;
@@ -8388,6 +8402,7 @@ static PlaceHandle place_root_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bo
         return ph;
     IronLIR_ValueId slot = emit_alloca_in_entry(ctx, he->type, "__place_handle", span);
     iron_lir_store(ctx->current_func, ctx->current_block, slot, hv, span);
+    ctx->current_func->value_table[slot]->alloca.owned_temp = in_temp;
     IronHIR_VarId vid = iron_hir_alloc_var(ctx->hir, "__place_handle", he->type, false);
     hmput(ctx->var_alloca_map, vid, slot);
     if (scoped && ctx->drop_stacks && ctx->defer_depth > 0) {
@@ -13605,7 +13620,17 @@ static void view_handles_end(HIR_to_LIR_Ctx *ctx, ptrdiff_t first, Iron_Span spa
 }
 
 static IronLIR_ValueId lower_expr_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr);
+static IronLIR_ValueId lower_expr_asked(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr);
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
+    const Iron_Type *outer = ctx->call_result;
+    ctx->call_result = expr && (expr->kind == IRON_HIR_EXPR_CALL || expr->kind == IRON_HIR_EXPR_METHOD_CALL)
+                       ? expr->type : NULL;
+    IronLIR_ValueId v = lower_expr_asked(ctx, expr);
+    ctx->call_result = outer;
+    return v;
+}
+
+static IronLIR_ValueId lower_expr_asked(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     /* An index of the target of an assignment, kept for the second
      * reading of the target (asked_indexes). */
     for (int i = 0; i < ctx->asked_indexes.count; i++) {
@@ -16047,6 +16072,35 @@ static bool value_names_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
     return true;
 }
 
+/* Gives the owned temporaries of the statement being lowered to a scope
+ * around its body, so that they are dropped where the body is left, on every
+ * way out: the head of a `for` or a `match` may read them for as long as the
+ * body runs (#2125). `depth` is the depth of a scope the caller already
+ * pushed for the statement, 0 for none; the answer is the same, of the scope
+ * that was pushed here when one was needed. */
+static int temps_to_scope(HIR_to_LIR_Ctx *ctx, int depth) {
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return depth;
+    ptrdiff_t left = 0;
+    for (ptrdiff_t ti = 0; ti < arrlen(ctx->statement_temps); ti++) {
+        StatementTemp temp = ctx->statement_temps[ti];
+        if (!temp.type || temp.view_handle != 0 || temp.active != IRON_LIR_VALUE_INVALID) {
+            ctx->statement_temps[left++] = temp;
+            continue;
+        }
+        if (depth == 0) {
+            push_defer_scope(ctx);
+            depth = ctx->defer_depth;
+        }
+        IronLIR_DropEntry owner = {0};
+        owner.alloca_id = temp.slot;
+        owner.object_type = temp.type;
+        owner.is_direct_value = type_is_rc_like(temp.type);
+        arrput(ctx->drop_stacks[depth - 1], owner);
+    }
+    if (ctx->statement_temps) arrsetlen(ctx->statement_temps, left);
+    return depth;
+}
+
 static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     if (!stmt) return;
     if (!ctx->current_block) return; /* dead code after return */
@@ -17356,6 +17410,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             intr_call(ctx, "iron_view_check_range", NULL, rargs, 3, NULL, false, span);
             slice_checked = true;
         }
+        /* A list read in place through a pointer into a temporary
+         * (`for x in make().get().xs`) is the temporary's for the whole
+         * loop: it is dropped when the loop is left, on every way out
+         * (#2125). */
+        if (!of_stage && source && iron_hir_expr_is_place(source) && ctx->current_block &&
+            !block_is_terminated(ctx->current_block)) {
+            loan_scope_depth = temps_to_scope(ctx, loan_scope_depth);
+        }
         finish_statement_temps(ctx, span);
         pre_header = ctx->current_block;
         /* A temporary iterable (`for x in build()`) is owned by the loop
@@ -18019,6 +18081,12 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             }
         }
         IronLIR_ValueId subj = lower_expr(ctx, subject_expr);
+        /* A subject read in place through a pointer into a temporary, or one
+         * that holds such a pointer (`match make().find() { Ok(p) -> ... }`),
+         * is the temporary's while the arm runs. */
+        if (!subject_is_copy && (iron_hir_expr_is_place(stmt->match_stmt.scrutinee) ||
+                                 iron_type_holds_pointer(loan_t)))
+            match_loan_depth = temps_to_scope(ctx, match_loan_depth);
         finish_statement_temps(ctx, span);
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) {
             if (match_loan_depth > 0) pop_defer_scope(ctx);
@@ -18811,6 +18879,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         ctx->statement_temps = outer;
         return;
     }
+    if (stmt->kind == IRON_HIR_STMT_LET && stmt->let.match_subject && ctx->defer_depth > 0 &&
+        iron_type_holds_pointer(stmt->let.type))
+        (void)temps_to_scope(ctx, ctx->defer_depth);
     finish_statement_temps(ctx, span);
     arrfree(ctx->statement_temps);
     ctx->statement_temps = outer;

@@ -57,6 +57,7 @@
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_receiver.h"
+#include "analyzer/borrow_runs.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_turn_facts.h"
 #include "analyzer/borrow_turn_locks.h"
@@ -4606,9 +4607,10 @@ static Val part_of_temporary(Run *r, const Iron_Node *e, Val v, ptrdiff_t from, 
     ptrdiff_t to = arrlen(r->temps);
     Val own = v;
     if (v.kind == V_OBJ) {
-        /* A field is moved out of what has no name, but not from behind a
-         * handle. An element is copied out of its list. */
-        const bool out = copies_out(r, type_of(e)), copies = in || handle;
+        /* A field is moved out of what has no name when that owns nothing, but
+         * not from behind a handle. An element is copied out of its list. */
+        const bool kept = has_copy_block(r, type_of(e)) && iron_borrow_part_copied(e);
+        const bool out = copies_out(r, type_of(e)), copies = in || handle || kept;
         if (out && !copies && !element && by_number(e)) return stop(r);
         if (out && copies) copy_made(r, e, v, type_of(e));
         own = out && !copies ? lent_copy(r, v, false) : copied(r, v, false);

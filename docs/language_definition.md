@@ -850,7 +850,10 @@ changes is where the bytes are<!-- unreleased -->, and that such a list has no v
 - When a method, pointer parameter, or `var` parameter borrows a whole
   element, field access refers directly to the corresponding column.
   A whole-value read gathers the current fields and assignment updates all
-  columns immediately. Other references to the same row observe those writes.
+  columns immediately. Other references to the same row observe those writes.<!-- unreleased -->
+  A by-value parameter that borrows its argument (one of a `nocopy` type,
+  6.7) refers to the columns in the same way: `read(ps[1])` reads what the
+  row is, also after another name has changed it.<!-- /unreleased -->
   The lifetime rules are the same as for the default layout. The pointer lives for the
   call (a copy the callee keeps is stale afterwards), the list is pinned
   while the call runs, and the address cannot be kept (`E0330`).
@@ -2292,9 +2295,34 @@ set stored in one (`xs[i].items.push(v)`). Each is an error on every build
 vector, with `xs[i] = v`, `xs[i] += t` and `xs.set(i, v)` alike, whatever
 the index: nothing would stop the program at run time, since the list
 itself does not change. Elements that are numbers, Bools or enums of plain
-variants may be assigned, and so may a number stored in an element. To
-change elements in place, loop over indices and read the element where it
-is:
+variants may be assigned, and so may a number stored in an element.
+
+What lies behind a growable list stored in the element is not part of the
+element: the loop variable has the list, and reads the buffer that list has
+now. So in a loop over the rows of a `[[String]]` a cell may be replaced
+(`rows[i][k] = v`), and so may `xs[i].items[k]`; the loop variable reads the
+new value. Adding to the row, removing from it or replacing it as a whole is
+the error above, and so is replacing a cell in a loop over the row itself,
+or when the row is an array of fixed size or a bounded vector, which holds
+its cells in the element:
+
+```iron
+func main() {
+    var rows = [["a", "b"], ["c", "d"]]
+    for row in rows {
+        rows[0][1] = row[0] + "!"
+        println(row[1])
+    }
+}
+```
+
+```output
+a!
+d
+```
+
+To change elements in place, loop over indices and read the element where
+it is:
 
 ```iron
 func main() {
@@ -2400,6 +2428,10 @@ Patterns:
 - For an interface subject, `Type(name)` matches when the value holds a
   `Type` and binds it as `name`, giving access to the object's fields. The
   arm takes a single name; a nested pattern in its place is an error (`E0202`).
+<!-- unreleased -->
+  To match without binding, write `Type` or `Type(_)`. Empty parentheses
+  (`Type()`) are an error (`E0225`).
+<!-- /unreleased -->
 
 A binding of an arm is immutable. Whether it is a copy of the payload or a
 view of it inside the subject depends on the payload's type, and an arm
@@ -2559,6 +2591,30 @@ val name = match subject {
 An arm that ends in anything else (a declaration, an assignment, an `if`,
 a loop), an empty arm, and a match of which no arm gives a value are
 errors (`E0397`). A call that returns nothing is not a value (`E0388`).
+<!-- unreleased -->
+
+Even `OS.exit(1)` gives the arm no value. To leave the function when
+conversion fails, use `return` in that arm. If failure should stop the
+program, the whole match can be written `text.to_int().expect("an integer")`.
+
+```iron
+func show(text: String) {
+    val n = match text.to_int() {
+        Ok(v) -> v
+        Err(_) -> return
+    }
+    println("{n}")
+}
+
+func main() {
+    show("12")
+    show("bad")
+}
+```
+```output
+12
+```
+<!-- /unreleased -->
 
 **Type.** When the match initializes a binding with a declared type, is
 assigned to a place, or is returned, that type is the one every arm must
@@ -7306,9 +7362,9 @@ compiled code", below):
   may be replaced, and so may the element of the round under way once its
   variable is no longer read. A bounded vector may gain elements, at its
   end or in between. A list the array is an element of may grow, and may
-  gain and lose other elements, under the loop; clearing or sorting it,
-  or removing the element the array is in, stops the program, and a list
-  kept in columns (`layout: soa`) may not change at all.
+  gain and lose other elements, under the loop, in either layout (2.3);
+  clearing or sorting it, or removing the element the array is in, stops
+  the program.
 <!-- /unreleased -->
 
 The element is kept while the round can still read it: until the loop
@@ -7369,8 +7425,8 @@ from the vector or from a list the array lies in, and `take()` of an
 optional that holds the value. A list the array lies in may grow, and
 its other elements may be inserted and removed; clearing it or giving
 it another value stops the program. Where the array is a parameter
-taken by value, the result of a call, or lies in a `layout: soa` list,
-the loop keeps what its elements own and holds no place: replacing an
+taken by value or the result of a call, the loop keeps what its elements
+own and holds no place: replacing an
 element that owns a list, a `Box` or a large implementor of an
 interface while the loop has still to read it stops the program. Where
 borrow checking is on, each of these is `E0377`.
@@ -8519,12 +8575,13 @@ keeps an operand that is in use by value, in every mode:
   through a view (`v[0]`, `xs.view()[0]`) in the list or the array the
   view is of, and a field read through a pointer a call returns
   (`at().part`) behind that pointer. An element of a list that is laid
-  out in columns (`layout: soa`) is guarded in its columns, and such a
-  list is pinned for the operation: growing it past its capacity or
-  removing an element while the value is lent stops the program as under
-  the pin of a `for` loop, where a list in rows grows and the guard
-  follows the element. Not guarded: a part read through a `shared`
-  handle a call returns (`make().part`).
+  out in columns (`layout: soa`) is guarded in its columns, and the guard
+  follows the element when the list grows or other elements are inserted
+  and removed, as in a list in rows. Such an element that holds a `nocopy`
+  object, a lock or a channel is lent to a call where it lies, and there
+  the list may not grow, or gain or lose an element, until the call is
+  done. Not guarded: a part read
+  through a `shared` handle a call returns (`make().part`).
 - A value of these types whose only such part lies in an interface value
   it holds (it holds no object with a `drop` block, `nocopy` object, lock
   or channel in its own bytes) is given to the operation as its bytes, and
@@ -9418,7 +9475,9 @@ the program has ("Values that hide state" below).
   is given there: a value of a type parameter reaches what a value of
   that type reaches. A lock
   held in a field, an element or a part of the value is reached too, with
-  what it holds. A `readonly` or `pure`
+  what it holds<!-- unreleased -->, also when the value is a handle, or holds one, to an
+  object that threads may share as it is (`shared Slot`, where `Slot` has a
+  `val m: Mutex[T]`), and a guard reaches what its lock holds<!-- /unreleased -->. A `readonly` or `pure`
   method reads the object it is called on, and so does a function whose
   `shared T` parameter is only read through: fields that hold no handle,
   `readonly` and `pure` methods, and functions it hands the parameter to
@@ -9518,6 +9577,30 @@ the program has ("Values that hide state" below).
   twice does. And a task that reaches its object under a lock the function
   was given, or under a global one, is ordered with every access under
   that lock.
+  **What runs without its name being written.** A call of a function value
+  does what the functions it may hold do. For a global (`val F = body`, a
+  `var`, a list or an object of functions) these are every function the
+  program puts in it, anywhere; for a parameter, the functions given to it
+  at the call. Any other function value may be any function or lambda the
+  program uses as a value: it reaches the globals those reach, and is taken
+  to write an object it is given a handle to. The `drop` block of a value is
+  code of the function in which the value ends: at the end of its scope, at
+  the end of the statement for a value no name holds, where it is assigned
+  over, replaced through a guard (`g.set(v)`) or removed from a list or a
+  map, and in the task for a value the task
+  captures. The `copy` block runs where the value is copied, by a slice, a
+  `filter` or a `send` too. So a block that
+  starts a task has started it there, and one that reads or writes a shared
+  object or a global does so beside every task that may still run there:
+  `await` the task before the value ends. A value of an interface type may
+  run the block of any type that implements the interface, one that a library
+  keeps to itself included. Only a local that is declared with a new object
+  (`var a: Runs = Own(c)`), and of which nothing else is done than to call its
+  methods and read its fields, outside of closures and tasks, runs the blocks
+  of that object's type and no other.
+  **A handle to an interface value** (`shared Shape`) is a handle like any
+  other: two of them may be the same object unless both hold a new one. A
+  handle to an implementor is never the same object as one to the interface.
   <!-- /unreleased -->
   **The turns of a parallel `for`.** The iterations of a parallel `for`
   run the same body at the same time, so each is code around the others,
@@ -9645,7 +9728,10 @@ the program has ("Values that hide state" below).
   loop captures<!-- unreleased --> and slices at a place the turn works out (every other use of
   one is held to the turn's own element in every build, 7.4)<!-- /unreleased -->. In a function that is not borrow-checked a turn that
   races in one of these ways is accepted: mark the function
-  `//iron:borrow`.
+  `//iron:borrow`.<!-- unreleased --> Two turns that each reach an object under a lock behind
+  a `shared` handle, or through a guard they are given, are also left to the
+  checked modes; a turn that uses the object outside any lock beside one that
+  has the lock is an error in every build.<!-- /unreleased -->
   **Locks.** An access through what a guard's `get()` hands out, made
   while the guard is held, is ordered by the lock against every other
   access made under a guard of the same lock: `l.lock().get().v` used in
@@ -9654,7 +9740,38 @@ the program has ("Values that hide state" below).
   `l.write()` or `l.read()` and used only by `get()` and `set()`, and `x`
   is only reached through, never copied, stored, passed on to be kept or
   captured. The lock `l` must be named the same way at both accesses: by
-  a `val`, a parameter or a chain of `val` fields of one. A write through
+  a `val`, a parameter or a chain of `val` fields of one.<!-- unreleased --> The chain may go
+  through a `shared` handle (`app.slot.m`), and a copy of a handle names what
+  the handle names: `val same = slot`, `slot.weak()`, the field of an object
+  made by `App(slot)` when `App` has no `init` of its own. A method called on
+  a value, or a function given one, takes the lock the value holds when its
+  type has one `val` path to a lock of that type. An access under a lock is
+  not ordered against a use of the object by a name outside the lock, or
+  under another lock: beside a task that reads `cell`, `slot.put()` is
+  `E0379` when what `slot.m` holds may have a handle to `cell`. A lock inside what
+  another lock holds is another lock: `val m = pool.lock().get()[i]`, then
+  `m.lock()`, is ordered by the inner lock only, and an element has no name.
+  An interface value or a function value may have the lock inside
+  it, in the object or in what the closure captured: calling it uses what that lock
+  holds, under that lock. Two calls of one such value (`sink.put()` in four
+  tasks, `hook.f()` in two) are ordered when every type that implements the
+  interface, or every closure of the function type, has one lock for that
+  object.
+  **Many locks.** A lock needs no name when no object is in two of them: an
+  engine with a cache behind each of eight locks may be used by any number
+  of tasks, and so may the elements of a list of locks. Two accesses, each made
+  with the lock of its object held, are then ordered whichever lock that is, also
+  when a function left the task running that makes one of them. The
+  program shows it by what it puts in its locks (`Mutex(x)`, `RWLock(x)`,
+  `g.set(x)`): each value from which an object of that type is reached is new and has no
+  other name. It is made there (`Mutex(shared Cache())`, or by a function that
+  makes all it returns), or is a local `val` that is named nowhere else, only
+  before it is put there, or only while the guard it is put in with is held. A parameter that an `init` puts in
+  a lock is asked about where the `init` is called. One value of the type put in a
+  lock in any other way, anywhere in the program, and each lock needs its name again.
+  A function that only puts another value in a lock (`g.set([])`), takes no
+  handle out of one and does not go on using what it put there uses none of the
+  objects in it.<!-- /unreleased --> A write through
   what a read guard hands out is not ordered against the other readers.
   Between the tasks of one spawn in a loop the name must also stand for
   one lock on every turn: a lock declared in the loop, in a closure
@@ -9706,7 +9823,11 @@ the program has ("Values that hide state" below).
   comes from a parameter, a list element, a field of another object, a
   tuple part, a weak upgrade, a channel, a loop variable or a lock that
   holds another object, or calls a method on an object that holds a
-  handle to an unrelated `T`.
+  handle to an unrelated `T`<!-- unreleased -->; or both sides take one lock that is not
+  named the same way on both, because its handle, or the interface or
+  function value it is in, comes from a list, a channel, a `copy()` or a
+  field that an `init` sets, and an object of that type may be in two
+  locks<!-- /unreleased -->.
 - **Tasks a task leaves running.** `await t` orders what `t` did, and
   starting another task is one of those things, but what that task does
   is not. An `await` ends the window of a task only when the task's body,
@@ -10360,6 +10481,7 @@ given, and the caller is checked against that:
 | `task-field(O.f)`, `task-interface(I)` | a value read from this field or of this interface type reaches a task |
 | <!-- unreleased -->`task-reads(T)`, `task-writes(T)`, `task-locked(T)` | a task the function leaves running reads, writes, or uses under a lock of the caller or a global one, an object `T` that the caller may hold too (6.9.8)<!-- /unreleased --> |
 | <!-- unreleased -->`result-reads(T)`, `result-writes(T)`, `result-locked(T)` | the same of the task whose handle is the result: an `await` of the result ends it<!-- /unreleased --> |
+| <!-- unreleased -->`touches(r)`, `touches(w)` | of a `drop` or a `copy` block of a library: it reads, or writes, an object its value reaches through a handle (6.9.8)<!-- /unreleased --> |
 | `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
 <!-- unreleased -->
 | `writes-shared(a)`, `writes-within(a)` | it may write the object the `shared` or `weak` handle `a` shares, or one that is reached from `a` through a handle in it. Given the handle of a global, it writes the global (6.9.8) |
@@ -17316,6 +17438,11 @@ name of the output file (`target/<name>`, `target/lib<name>.a`), so it may
 not be empty, `.` or `..`, or contain `/ \ : " < > | ? *` or control
 characters; `iron init` without a name derives it from the directory, with
 such characters replaced by `_`. `type` is `"bin"` or `"lib"`.
+<!-- unreleased -->A library uses the standard library as a program does, imports included; its
+stub imports the modules it imports, so that a program that uses it has their
+types. `Channel`, `Mutex` and `RWLock` are the exception: the stub cannot say
+which objects a function hands to another thread, so naming one of them in a
+library is an error (`E0202`).<!-- /unreleased -->
 
 The `iron` constraint uses full `X.Y.Z` versions with the operators `>=`,
 `>`, `<=`, `<`, `=` (or no operator for an exact version), `^` (same

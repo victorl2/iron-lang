@@ -1,5 +1,339 @@
 # Iron against Blood's own benchmarks: results
 
+## Every row, 2027-01-01
+
+**Exploratory, not publishable.** An Apple M5 (macOS 26.5.1, 32 GB), a desktop
+in use: nothing else was built or measured, but the load before a workload was
+1.3 to 2.8 where a publishable receipt asks for 0.5, and the system and open
+programs took 0.3 to 1.1 processors during one. In `stream-canada` and two
+workloads of csv a run was partly on the efficiency cores. These are the baseline that
+later changes are compared with, on arm64. They say nothing about x86-64,
+where several rows are known to stand elsewhere.
+
+Iron is main at 6643a624 (9.0.0-alpha.dev.673), a Release build of the
+compiler. Blood is 0.0.25, the version of every table below, built from its
+sources at 427981f4 with its benchmarks at 0e90979c. All programs are built
+for apple-m1, Blood's default on a Mac; the kernels and the SQLite cells for
+the machine itself (`native`). 15 rounds after 3 of warm-up, 24 for the
+kernels and SQLite, in turn, every program with the same output. The receipts
+are in `results/9.0.0-alpha.dev.673+g6643a624/`.
+
+The bar is #3371's: a row counts as ahead when Iron is at least 20 % faster
+than Blood, outside the noise, and the code that does the work is safe Iron.
+
+| | Rows | Ahead 20 % | Ahead, thin | Level | Behind |
+|---|---:|---:|---:|---:|---:|
+| Suites with receipts, `iron-safe` | 44 | 5 | 17 | 9 | 13 |
+| Suites with receipts, `runtime-c` | 6 | 0 | 0 | 0 | 6 |
+| Kernels (the worse of the two pairs), `iron-safe` | 5 | 0 | 1 | 1 | 3 |
+| compile-scale (the compiler, which is C) | 18 | 3 | 0 | 1 | 14 |
+
+**The rows at the bar: `floats-canada`, `compress-9`, `lz4-block-compress`,
+`lz4-frame-compress`, `webp-ui-encode`.** Two come with larger files than
+Blood's: `compress-9` by 1.5 %, `webp-ui-encode` by 12 % (2,740 bytes against
+2,436). Where the bar is read as 0.8 of Blood's time, a ratio of 1.25,
+`floats-canada` (1.246) and `compress-9` (1.254) are on its edge. No row is ahead on C of the runtime. `csv-parse-unicode_utf8` and
+`lz4-frame-decompress` stop just short, at 1.19.
+
+The three rows of compile-scale that are ahead are the checks of the project
+of 35,653 lines after an edit, 1.5 to 2.2 times. Iron's compiler is written in
+C, so they are not `iron-safe` rows.
+
+### The rows
+
+Wall time, median in ms. The ratio is Blood / Iron: above 1, Iron is faster.
+"First session" is the ratio of a whole session run half an hour before with the
+same binaries, at a load of 2 to 6: the two differ by 0.6 % in the middle and
+by 4.4 % at most. "Noise" is the larger median absolute deviation of the two
+programs. "Ahead 20 %" needs the whole interval and both sessions at 1.20 or
+more. "Level" is an interval that holds 1, or a difference under 2 %. For the
+kernels Blood's time is that of the faster of its two builds.
+
+| Row | Blood ms | Iron ms | Reference ms | Blood / Iron | 95 % interval | First session | Noise | State | Written in |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `log-regex` | 11.50 | 11.08 | 27.68 | 1.04 | 1.03 to 1.05 | 1.04 | 0.7 % | ahead, thin | iron-safe |
+| `log-count` | 5.19 | 4.58 | 5.71 | 1.13 | 1.13 to 1.15 | 1.15 | 1.1 % | ahead, thin | iron-safe |
+| `json-filter` | 13.76 | 19.62 | 166.75 | 0.70 | 0.70 to 0.70 | 0.72 | 0.4 % | behind | runtime-c |
+| `stream-gsoc-2018` | 54.76 | 71.64 | 57.99 | 0.76 | 0.76 to 0.77 | 0.77 | 0.3 % | behind | runtime-c |
+| `stream-twitter` | 29.07 | 45.25 | 26.87 | 0.64 | 0.64 to 0.64 | 0.65 | 0.3 % | behind | runtime-c |
+| `stream-citm_catalog` | 21.20 | 28.87 | 14.85 | 0.73 | 0.73 to 0.74 | 0.75 | 0.6 % | behind | runtime-c |
+| `stream-canada` | 27.11 | 37.50 | 29.82 | 0.72 | 0.71 to 0.72 | 0.72 | 1.3 % | behind | iron-safe |
+| `typed-twitter` | 19.36 | 27.83 | 14.31 | 0.70 | 0.69 to 0.70 | 0.70 | 0.6 % | behind | runtime-c |
+| `typed-citm_catalog` | 14.99 | 19.68 | 12.45 | 0.76 | 0.75 to 0.76 | 0.76 | 0.7 % | behind | runtime-c |
+| `typed-canada` | 17.77 | 36.93 | 23.07 | 0.48 | 0.48 to 0.48 | 0.50 | 0.5 % | behind | iron-safe |
+| `floats-canada` | 18.01 | 14.45 | 23.94 | 1.25 | 1.22 to 1.29 | 1.28 | 1.9 % | ahead 20 % | iron-safe |
+| `decompress` | 532.42 | 524.01 | 612.80 | 1.02 | 1.01 to 1.02 | 1.02 | 0.5 % | level | iron-safe |
+| `compress-1` | 386.67 | 347.43 | 592.19 | 1.11 | 1.11 to 1.11 | 1.11 | 0.3 % | ahead, thin | iron-safe |
+| `compress-6` | 829.03 | 763.80 | 1050.61 | 1.09 | 1.08 to 1.09 | 1.09 | 0.2 % | ahead, thin | iron-safe |
+| `compress-9` | 1662.73 | 1326.05 | 2186.42 | 1.25 | 1.24 to 1.26 | 1.23 | 0.3 % | ahead 20 % | iron-safe |
+| `lz4-block-decompress` | 616.99 | 588.28 | 554.18 | 1.05 | 1.05 to 1.05 | 1.05 | 0.3 % | ahead, thin | iron-safe |
+| `lz4-block-compress` | 782.89 | 587.58 | 646.84 | 1.33 | 1.33 to 1.33 | 1.33 | 0.1 % | ahead 20 % | iron-safe |
+| `lz4-frame-decompress` | 584.89 | 491.39 | 556.34 | 1.19 | 1.18 to 1.19 | 1.20 | 0.5 % | ahead, thin | iron-safe |
+| `lz4-frame-compress` | 595.59 | 432.60 | 505.37 | 1.38 | 1.37 to 1.38 | 1.39 | 0.3 % | ahead 20 % | iron-safe |
+| `png-photo-decode` | 128.81 | 145.22 | 460.38 | 0.89 | 0.88 to 0.89 | 0.89 | 0.8 % | behind | iron-safe |
+| `png-ui-decode` | 56.92 | 57.65 | 128.09 | 0.99 | 0.98 to 1.00 | 0.98 | 0.6 % | level | iron-safe |
+| `png-photo-encode` | 117.63 | 119.14 | 1169.76 | 0.99 | 0.99 to 0.99 | 0.99 | 0.4 % | level | iron-safe |
+| `png-ui-encode` | 32.68 | 30.95 | 96.73 | 1.06 | 1.05 to 1.06 | 1.05 | 0.4 % | ahead, thin | iron-safe |
+| `jpeg-420-decode` | 115.11 | 122.50 | 135.86 | 0.94 | 0.94 to 0.95 | 0.94 | 0.3 % | behind | iron-safe |
+| `jpeg-444-decode` | 132.17 | 134.15 | 163.36 | 0.99 | 0.98 to 0.99 | 0.98 | 0.3 % | level | iron-safe |
+| `jpeg-420-encode` | 140.98 | 152.45 | 126.77 | 0.92 | 0.92 to 0.93 | 0.92 | 0.2 % | behind | iron-safe |
+| `jpeg-444-encode` | 202.23 | 207.13 | 188.88 | 0.98 | 0.97 to 0.98 | 0.98 | 0.2 % | behind | iron-safe |
+| `webp-photo-decode` | 211.15 | 187.44 | 185.33 | 1.13 | 1.13 to 1.13 | 1.08 | 0.1 % | ahead, thin | iron-safe |
+| `webp-ui-decode` | 51.79 | 52.43 | 83.58 | 0.99 | 0.98 to 1.00 | 0.99 | 0.8 % | level | iron-safe |
+| `webp-ui-encode` | 25.38 | 16.71 | 361.36 | 1.52 | 1.50 to 1.52 | 1.50 | 0.7 % | ahead 20 % | iron-safe |
+| `csv-parse-plain_ascii` | 253.83 | 243.87 | 488.47 | 1.04 | 1.04 to 1.05 | 1.04 | 0.3 % | ahead, thin | iron-safe |
+| `csv-parse-mixed_quotes` | 188.72 | 200.41 | 446.61 | 0.94 | 0.93 to 0.94 | 0.94 | 0.9 % | behind | iron-safe |
+| `csv-parse-heavy_escapes` | 215.71 | 202.47 | 468.99 | 1.07 | 1.06 to 1.07 | 1.07 | 1.4 % | ahead, thin | iron-safe |
+| `csv-parse-wide_50col` | 384.87 | 384.70 | 1229.99 | 1.00 | 1.00 to 1.00 | 1.00 | 0.2 % | level | iron-safe |
+| `csv-parse-unicode_utf8` | 210.61 | 176.87 | 451.98 | 1.19 | 1.19 to 1.19 | 1.20 | 0.2 % | ahead, thin | iron-safe |
+| `csv-fnv-plain_ascii` | 486.96 | 476.84 | 705.63 | 1.02 | 1.02 to 1.02 | 1.02 | 0.1 % | ahead, thin | iron-safe |
+| `csv-fnv-mixed_quotes` | 485.93 | 456.64 | 739.65 | 1.06 | 1.06 to 1.07 | 1.07 | 0.3 % | ahead, thin | iron-safe |
+| `csv-fnv-heavy_escapes` | 431.42 | 412.56 | 756.90 | 1.05 | 1.05 to 1.05 | 1.05 | 0.3 % | ahead, thin | iron-safe |
+| `csv-fnv-wide_50col` | 786.43 | 793.28 | 1557.20 | 0.99 | 0.98 to 1.00 | 0.99 | 1.2 % | level | iron-safe |
+| `csv-fnv-unicode_utf8` | 487.72 | 449.70 | 709.78 | 1.08 | 1.08 to 1.09 | 1.09 | 0.2 % | ahead, thin | iron-safe |
+| `csv-sum-plain_ascii` | 290.34 | 283.57 | 573.85 | 1.02 | 1.02 to 1.03 | 1.03 | 0.4 % | ahead, thin | iron-safe |
+| `csv-sum-mixed_quotes` | 312.60 | 359.79 | 557.20 | 0.87 | 0.86 to 0.88 | 0.88 | 0.9 % | behind | iron-safe |
+| `csv-sum-heavy_escapes` | 307.64 | 312.79 | 548.97 | 0.98 | 0.98 to 0.99 | 0.98 | 0.4 % | level | iron-safe |
+| `csv-sum-wide_50col` | 802.05 | 799.66 | 1546.57 | 1.00 | 0.99 to 1.02 | 0.99 | 1.6 % | level | iron-safe |
+| `csv-sum-unicode_utf8` | 339.85 | 355.77 | 594.78 | 0.96 | 0.95 to 0.96 | 0.96 | 0.7 % | behind | iron-safe |
+| `csv-count-plain_ascii` | 5.00 | 4.82 | 44.18 | 1.04 | 1.05 to 1.06 | 1.07 | 3.2 % | ahead, thin | iron-safe |
+| `csv-count-mixed_quotes` | 6.11 | 10.31 | 43.20 | 0.59 | 0.59 to 0.59 | 0.60 | 1.0 % | behind | iron-safe |
+| `csv-count-heavy_escapes` | 7.68 | 8.13 | 48.28 | 0.94 | 0.93 to 0.95 | 0.97 | 1.0 % | behind | iron-safe |
+| `csv-count-wide_50col` | 6.26 | 8.47 | 102.43 | 0.74 | 0.72 to 0.74 | 0.76 | 2.0 % | behind | iron-safe |
+| `csv-count-unicode_utf8` | 6.17 | 9.84 | 44.65 | 0.63 | 0.63 to 0.64 | 0.65 | 1.3 % | behind | iron-safe |
+| nbody, overflow stops | 95.17 | 98.95 | 106.74 | 0.96 | 0.96 to 0.96 | 0.97 | 0.4 % | behind | iron-safe |
+| nbody, overflow wraps | 94.67 | 99.11 | 106.74 | 0.96 | 0.96 to 0.96 | 0.96 | 0.4 % | behind | iron-safe |
+| spectral-norm, overflow stops | 146.92 | 147.18 | 183.78 | 1.00 | 0.99 to 1.00 | 1.00 | 0.3 % | level | iron-safe |
+| spectral-norm, overflow wraps | 147.09 | 150.53 | 183.78 | 0.98 | 0.97 to 0.98 | 0.98 | 0.5 % | behind | iron-safe |
+| mandelbrot, overflow stops | 432.31 | 432.44 | 432.90 | 1.00 | 1.00 to 1.00 | 1.00 | 0.4 % | level | iron-safe |
+| mandelbrot, overflow wraps | 431.93 | 432.01 | 432.90 | 1.00 | 1.00 to 1.00 | 1.00 | 0.3 % | level | iron-safe |
+| fannkuch-redux, overflow stops | 124.81 | 130.93 | 153.57 | 0.95 | 0.95 to 0.96 | 0.96 | 0.3 % | behind | iron-safe |
+| fannkuch-redux, overflow wraps | 124.12 | 123.42 | 153.57 | 1.01 | 1.00 to 1.01 | 1.00 | 0.3 % | level | iron-safe |
+| binary-trees, overflow stops | 192.76 | 170.76 | 156.68 | 1.13 | 1.11 to 1.15 | 1.14 | 1.7 % | ahead, thin | iron-safe |
+| binary-trees, overflow wraps | 195.80 | 176.14 | 156.68 | 1.11 | 1.09 to 1.12 | 1.11 | 1.6 % | ahead, thin | iron-safe |
+
+| Row | Load before | Blood M instr | Iron M instr | Blood M cycles | Iron M cycles | Blood peak MB | Iron peak MB | Iron against the reference |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `log-regex` | 1.31 | 185.6 | 174.3 | 48.4 | 46.2 | 5.6 | 52.7 | 2.50 times ripgrep |
+| `log-count` | 1.45 | 64.9 | 63.1 | 22.2 | 19.4 | 3.9 | 52.3 | 1.25 times ripgrep |
+| `json-filter` | 1.45 | 224.4 | 508.9 | 60.1 | 84.1 | 18.3 | 17.3 | 8.50 times jq |
+| `stream-gsoc-2018` | 1.38 | 492.3 | 852.0 | 249.4 | 324.9 | 5.2 | 5.8 | 0.81 times simdjson On-Demand |
+| `stream-twitter` | 1.41 | 486.5 | 966.6 | 128.9 | 197.6 | 2.5 | 3.0 | 0.59 times simdjson On-Demand |
+| `stream-citm_catalog` | 1.41 | 351.9 | 670.4 | 93.4 | 125.2 | 3.6 | 3.9 | 0.51 times simdjson On-Demand |
+| `stream-canada` | 1.38 | 658.6 | 1,164.0 | 116.7 | 161.3 | 4.1 | 4.2 | 0.80 times simdjson On-Demand |
+| `typed-twitter` | 1.98 | 360.8 | 702.1 | 82.0 | 118.6 | 3.6 | 4.8 | 0.51 times yyjson |
+| `typed-citm_catalog` | 2.06 | 241.0 | 524.1 | 63.6 | 83.6 | 4.3 | 5.5 | 0.63 times yyjson |
+| `typed-canada` | 2.06 | 518.4 | 1,005.6 | 75.2 | 157.9 | 5.2 | 5.3 | 0.62 times yyjson |
+| `floats-canada` | 1.41 | 402.7 | 361.3 | 78.5 | 61.4 | 3.8 | 9.8 | 1.66 times fast_float |
+| `decompress` | 2.06 | 6,330.8 | 6,856.0 | 2,318.2 | 2,283.3 | 349.1 | 349.3 | 1.17 times libdeflate |
+| `compress-1` | 2.25 | 4,577.9 | 5,492.4 | 1,656.9 | 1,487.0 | 281.8 | 282.8 | 1.70 times libdeflate |
+| `compress-6` | 1.94 | 16,429.1 | 18,769.5 | 3,567.7 | 3,286.3 | 282.2 | 282.8 | 1.38 times libdeflate |
+| `compress-9` | 1.8 | 31,609.9 | 27,806.7 | 7,166.0 | 5,709.2 | 282.7 | 282.8 | 1.65 times libdeflate |
+| `lz4-block-decompress` | 1.52 | 6,478.4 | 6,702.8 | 2,681.5 | 2,558.8 | 366.3 | 366.6 | 0.94 times liblz4 |
+| `lz4-block-compress` | 1.57 | 7,811.8 | 7,167.4 | 3,375.1 | 2,530.0 | 265.5 | 265.7 | 1.10 times liblz4 |
+| `lz4-frame-decompress` | 1.42 | 4,278.7 | 5,232.1 | 2,576.9 | 2,145.5 | 366.4 | 366.7 | 1.13 times liblz4 |
+| `lz4-frame-compress` | 1.51 | 5,449.8 | 5,323.2 | 2,572.2 | 1,861.3 | 269.7 | 265.5 | 1.17 times liblz4 |
+| `png-photo-decode` | 1.46 | 1,767.3 | 1,973.8 | 556.4 | 628.4 | 91.7 | 92.8 | 3.17 times libpng |
+| `png-ui-decode` | 1.58 | 507.9 | 500.7 | 248.8 | 252.1 | 69.4 | 70.4 | 2.22 times libpng |
+| `png-photo-encode` | 1.54 | 2,450.9 | 3,452.9 | 504.0 | 508.7 | 89.6 | 119.8 | 9.82 times libpng |
+| `png-ui-encode` | 1.67 | 661.2 | 761.8 | 137.4 | 129.1 | 69.5 | 119.8 | 3.13 times libpng |
+| `jpeg-420-decode` | 1.67 | 2,089.7 | 2,505.2 | 492.9 | 524.3 | 71.0 | 72.3 | 1.11 times libjpeg-turbo |
+| `jpeg-444-decode` | 1.72 | 2,485.5 | 2,961.2 | 567.0 | 575.1 | 71.0 | 72.6 | 1.22 times libjpeg-turbo |
+| `jpeg-420-encode` | 1.66 | 2,437.6 | 3,129.4 | 605.2 | 654.3 | 69.7 | 77.1 | 0.83 times libjpeg-turbo |
+| `jpeg-444-encode` | 1.96 | 3,890.7 | 4,335.6 | 868.0 | 889.1 | 69.7 | 77.2 | 0.91 times libjpeg-turbo |
+| `webp-photo-decode` | 2.29 | 2,550.2 | 2,433.9 | 908.9 | 809.0 | 70.2 | 70.1 | 0.99 times libwebp |
+| `webp-ui-decode` | 2.08 | 651.7 | 875.5 | 223.9 | 227.4 | 85.9 | 69.4 | 1.59 times libwebp |
+| `webp-ui-encode` | 2.08 | 510.1 | 217.0 | 104.9 | 68.7 | 101.8 | 75.0 | 21.62 times libwebp |
+| `csv-parse-plain_ascii` | 1.43 | 2,799.8 | 2,945.1 | 1,151.0 | 1,106.5 | 52.1 | 52.7 | 2.00 times csv-core |
+| `csv-parse-mixed_quotes` | 1.37 | 3,922.1 | 3,589.7 | 806.0 | 864.1 | 52.2 | 52.7 | 2.23 times csv-core |
+| `csv-parse-heavy_escapes` | 1.44 | 4,666.5 | 4,260.0 | 923.6 | 862.1 | 52.2 | 52.7 | 2.32 times csv-core |
+| `csv-parse-wide_50col` | 1.62 | 5,526.6 | 4,720.1 | 1,654.2 | 1,661.3 | 52.1 | 52.7 | 3.20 times csv-core |
+| `csv-parse-unicode_utf8` | 1.71 | 3,879.8 | 3,050.0 | 906.3 | 762.0 | 52.1 | 52.7 | 2.56 times csv-core |
+| `csv-fnv-plain_ascii` | 1.62 | 4,782.6 | 4,615.3 | 2,114.8 | 2,072.6 | 52.1 | 52.7 | 1.48 times csv-core |
+| `csv-fnv-mixed_quotes` | 1.81 | 5,728.8 | 5,567.1 | 2,096.3 | 1,971.1 | 52.2 | 52.7 | 1.62 times csv-core |
+| `csv-fnv-heavy_escapes` | 2.81 | 6,464.0 | 6,197.8 | 1,857.1 | 1,777.1 | 52.2 | 52.7 | 1.83 times csv-core |
+| `csv-fnv-wide_50col` | 2.5 | 6,743.9 | 6,130.9 | 3,358.7 | 3,423.7 | 52.1 | 52.7 | 1.96 times csv-core |
+| `csv-fnv-unicode_utf8` | 2.44 | 5,603.8 | 4,948.0 | 2,112.0 | 1,948.8 | 52.1 | 52.7 | 1.58 times csv-core |
+| `csv-sum-plain_ascii` | 2.77 | 4,915.6 | 4,789.5 | 1,252.7 | 1,225.9 | 52.1 | 52.7 | 2.02 times csv-core |
+| `csv-sum-mixed_quotes` | 2.43 | 5,447.5 | 5,590.1 | 1,349.4 | 1,552.3 | 52.2 | 52.7 | 1.55 times csv-core |
+| `csv-sum-heavy_escapes` | 2.09 | 5,916.7 | 5,889.4 | 1,323.8 | 1,348.0 | 52.2 | 52.7 | 1.76 times csv-core |
+| `csv-sum-wide_50col` | 1.97 | 7,268.1 | 6,758.1 | 3,448.9 | 3,492.9 | 52.1 | 52.7 | 1.93 times csv-core |
+| `csv-sum-unicode_utf8` | 2.29 | 5,509.0 | 4,885.7 | 1,469.9 | 1,543.2 | 52.1 | 52.7 | 1.67 times csv-core |
+| `csv-count-plain_ascii` | 2.07 | 58.4 | 82.3 | 20.6 | 19.5 | 2.4 | 52.7 | 9.16 times csv crate |
+| `csv-count-mixed_quotes` | 2.07 | 105.5 | 168.9 | 25.0 | 43.2 | 2.5 | 52.7 | 4.19 times csv crate |
+| `csv-count-heavy_escapes` | 2.07 | 136.2 | 159.6 | 31.8 | 33.8 | 2.6 | 52.7 | 5.94 times csv crate |
+| `csv-count-wide_50col` | 1.98 | 106.0 | 182.6 | 25.2 | 35.5 | 2.5 | 52.7 | 12.09 times csv crate |
+| `csv-count-unicode_utf8` | 1.98 | 117.0 | 171.3 | 25.1 | 41.1 | 2.5 | 52.7 | 4.54 times csv crate |
+
+Sizes in bytes of the twelve Silesia files, compressed:
+
+| Level | Iron | Blood | libdeflate |
+|---|---:|---:|---:|
+| 1 | 73,956,017 | 73,420,052 | 73,503,064 |
+| 6 | 66,779,716 | 66,789,619 | 67,510,056 |
+| 9 | 66,098,358 | 65,153,365 | 66,715,157 |
+
+### What the labels rest on
+
+Every Iron program of the suites with receipts was sampled on this commit, and
+the function on top of the stack looked up in the sources.
+
+- The regex engine, `to_float`, lz4, deflate and inflate, the picture codecs,
+  the csv reader and the kernels show Iron only, beside the system's memory
+  functions: `iron-safe`.
+- The steps of the JSON readers are Iron since #3588. What is left in C is the
+  call that makes a String of a key or a string (`iron_json.c`) and the pages
+  it comes from: 11 % of the samples of `stream-twitter`, 7 % of
+  `stream-citm_catalog`, 4 % of `stream-gsoc-2018`, 6 % of `json-filter`, 8 %
+  of `typed-twitter` and 2 % of `typed-citm_catalog`. These stay `runtime-c`.
+- `stream-canada` and `typed-canada` show no C: canada has next to no strings.
+  They are `iron-safe` now and were `runtime-c`.
+
+### The kernels
+
+| Kernel | Program | ms | M instr |
+|---|---|---:|---:|
+| nbody | Iron, wraps | 99.1 | 1,399 |
+| nbody | Iron `--check-overflow`, stops | 98.9 | 1,399 |
+| nbody | Blood, stops | 111.4 | 1,459 |
+| nbody | Blood thin LTO, stops | 95.2 | 1,214 |
+| nbody | Blood, changed source, wraps | 111.1 | 1,459 |
+| nbody | Blood thin LTO, changed source, wraps | 94.7 | 1,214 |
+| nbody | C, no checks | 106.7 | 1,231 |
+| spectral-norm | Iron, wraps | 150.5 | 2,896 |
+| spectral-norm | Iron `--check-overflow`, stops | 147.2 | 2,771 |
+| spectral-norm | Blood, stops | 147.1 | 2,765 |
+| spectral-norm | Blood thin LTO, stops | 146.9 | 2,765 |
+| spectral-norm | Blood, changed source, wraps | 147.1 | 2,765 |
+| spectral-norm | Blood thin LTO, changed source, wraps | 147.1 | 2,765 |
+| spectral-norm | C, no checks | 183.8 | 2,512 |
+| mandelbrot | Iron, wraps | 432.0 | 5,400 |
+| mandelbrot | Iron `--check-overflow`, stops | 432.4 | 5,416 |
+| mandelbrot | Blood, stops | 432.3 | 5,405 |
+| mandelbrot | Blood thin LTO, stops | 432.5 | 5,405 |
+| mandelbrot | Blood, changed source, wraps | 431.9 | 5,389 |
+| mandelbrot | Blood thin LTO, changed source, wraps | 432.5 | 5,389 |
+| mandelbrot | C, no checks | 432.9 | 5,379 |
+| fannkuch-redux | Iron, wraps | 123.4 | 1,316 |
+| fannkuch-redux | Iron `--check-overflow`, stops | 130.9 | 1,376 |
+| fannkuch-redux | Blood, stops | 124.8 | 1,333 |
+| fannkuch-redux | Blood thin LTO, stops | 126.0 | 1,330 |
+| fannkuch-redux | Blood, changed source, wraps | 126.3 | 1,321 |
+| fannkuch-redux | Blood thin LTO, changed source, wraps | 124.1 | 1,325 |
+| fannkuch-redux | C, no checks | 153.6 | 1,268 |
+| binary-trees | Iron, wraps | 176.1 | 5,393 |
+| binary-trees | Iron `--check-overflow`, stops | 170.8 | 5,425 |
+| binary-trees | Blood, stops | 209.6 | 6,139 |
+| binary-trees | Blood thin LTO, stops | 192.8 | 5,737 |
+| binary-trees | Blood, changed source, wraps | 209.0 | 6,094 |
+| binary-trees | Blood thin LTO, changed source, wraps | 195.8 | 5,684 |
+| binary-trees | C, no checks | 156.7 | 5,029 |
+
+A first run of the 24 rounds overlapped with a script of ours and was thrown
+away; this is the second. The ratios of the two agree but for binary-trees,
+1.09 and 1.06 there.
+
+### compile-scale
+
+Median wall time in seconds: two runs of a cold row, three of the others after
+one of warm-up. The languages are measured one after the other, not in turn,
+which is how `measure.py` does it. Load 1.4 to 7.2, most of it the builds
+themselves. Cargo 1.99.0, Go 1.27.3. Builds and tests of Iron are made with
+`--dev`. The state leaves out the slowest of three runs on both sides.
+
+| Lines | Row | Blood s | Iron s | Cargo s | Go s | Blood / Iron | State |
+|---|---|---:|---:|---:|---:|---:|---|
+| 35,653 | `cold_build_dev` | 1.161 | 1.271 | 1.150 | 1.625 | 0.91 | level |
+| 35,653 | `cold_build_release` | 1.053 | 2.588 | 1.029 | - | 0.41 | behind |
+| 35,653 | `body_leaf_check` | 0.030 | 0.014 | 0.075 | - | 2.17 | ahead 20 % |
+| 35,653 | `body_mid_check` | 0.031 | 0.014 | 0.215 | - | 2.20 | ahead 20 % |
+| 35,653 | `sig_mid_break_check` | 0.032 | 0.021 | 0.087 | - | 1.50 | ahead 20 % |
+| 35,653 | `body_leaf_build` | 0.237 | 0.589 | 0.130 | 0.136 | 0.40 | behind |
+| 35,653 | `body_mid_build` | 0.236 | 0.594 | 0.269 | 0.162 | 0.40 | behind |
+| 35,653 | `body_leaf_test_one` | 0.108 | 0.873 | 0.397 | 0.186 | 0.12 | behind |
+| 35,653 | `test_unchanged` | 0.005 | 0.799 | 0.311 | 0.083 | 0.00688 | behind |
+| 1,044,873 | `cold_build_dev` | 11.005 | 27.788 | 17.307 | 9.652 | 0.40 | behind |
+| 1,044,873 | `cold_build_release` | 14.115 | 68.335 | 18.771 | - | 0.21 | behind |
+| 1,044,873 | `body_leaf_check` | 0.048 | 0.145 | 0.220 | - | 0.33 | behind |
+| 1,044,873 | `body_mid_check` | 0.049 | 0.130 | 2.426 | - | 0.38 | behind |
+| 1,044,873 | `sig_mid_break_check` | 0.176 | 0.198 | 0.203 | - | 0.89 | behind |
+| 1,044,873 | `body_leaf_build` | 1.977 | 21.599 | 0.323 | 0.605 | 0.0915 | behind |
+| 1,044,873 | `body_mid_build` | 1.927 | 21.574 | 3.323 | 0.773 | 0.0893 | behind |
+| 1,044,873 | `body_leaf_test_one` | 0.208 | 22.286 | 0.575 | 0.455 | 0.00932 | behind |
+| 1,044,873 | `test_unchanged` | 0.010 | 22.472 | 4.206 | 0.372 | 0.000463 | behind |
+
+### The other ways to read JSON
+
+Not rows of a suite: median ms, 15 rounds, as in the section of 2026-12-28
+below.
+
+| Row | Blood ms | parse | parse, lent | stream | stream, lent | Blood / stream, lent |
+|---|---:|---:|---:|---:|---:|---:|
+| `json-filter` | 13.67 | 19.59 | 17.95 | 19.12 | 15.72 | 0.87 |
+| `stream-twitter` | 29.24 | 45.48 | 37.55 | 51.24 | 37.67 | 0.78 |
+| `stream-citm_catalog` | 21.44 | 29.15 | 27.17 | 30.05 | 24.04 | 0.89 |
+| `stream-canada` | 27.00 | 37.71 | 37.30 | 38.57 | 38.46 | 0.70 |
+| `stream-gsoc-2018` | 54.90 | 72.34 | 68.57 | 68.69 | 61.00 | 0.90 |
+
+`JsonReader.stream` is slower than it was on 2026-12-29, when it was level with
+Blood on the four documents: it needs 33 to 46 % more instructions since two
+later changes (#4286).
+
+### SQLite, the reading cells
+
+Against SQLite 3.45.1 only: Blood's engine is not public, and its published
+figures are instructions on x86-64, which cannot be laid beside these. Median
+ms of 24 rounds, above 1 Iron is faster:
+
+| Cell | SQLite ms | Iron ms | SQLite / Iron | 95 % interval |
+|---|---:|---:|---:|---:|
+| `img_pk_scatter_1` | 37.2 | 60.9 | 0.61 | 0.61 to 0.61 |
+| `del_ro_count` | 57.7 | 31.0 | 1.86 | 1.84 to 1.88 |
+| `del_ro_sum` | 56.1 | 28.6 | 1.96 | 1.96 to 1.98 |
+| `del_ro_filt_agg` | 44.8 | 46.5 | 0.96 | 0.96 to 0.97 |
+| `del_ro_group_by` | 74.0 | 20.8 | 3.55 | 3.51 to 3.61 |
+| `top10` | 35.1 | 39.8 | 0.88 | 0.88 to 0.89 |
+| `order_by_10k` | 26.4 | 52.8 | 0.50 | 0.50 to 0.50 |
+| `in_subq_100k` | 49.3 | 25.8 | 1.91 | 1.89 to 1.98 |
+| `join_10k_1k` | 13.5 | 91.3 | 0.15 | 0.15 to 0.15 |
+| `indexed_eq_100` | 42.5 | 90.6 | 0.47 | 0.47 to 0.47 |
+
+The engine is Iron. In `img_pk_scatter_1`, `del_ro_group_by`,
+`order_by_10k`, `join_10k_1k` and `indexed_eq_100` 25 to 39 % of the samples are
+C of the runtime, in calls that the compiler adds: pins, counted references and
+lent ranges (#3756).
+
+### Where the rest is lost
+
+| Rows behind | Largest known cause | Issue |
+|---|---|---|
+| `json-filter`, `stream-*` | the document is checked before the first read (6 to 29 % of the samples), and every key and string is copied into a String of its own | #4287; the other reader, #4286 |
+| `typed-*` | objects, `Result` values and optionals are built in a temporary and copied | #3666 |
+| `csv-count-*` | the loop over 64 bytes takes 1.2 to 1.7 times the instructions of Blood's | #3377 |
+| `csv-parse-mixed_quotes`, `csv-sum-mixed_quotes`, `csv-sum-unicode_utf8` | the branches at the ends of quoted fields; for the sums the loop of the program over short fields as well | #3377 |
+| `png-photo-decode` | not looked for on arm64. Half of the samples are in inflate, 37 % in undoing the average filter | #3374 |
+| `jpeg-420-decode`, `jpeg-420-encode`, `jpeg-444-encode` | not looked for on arm64. Iron needs 20, 28 and 11 % more instructions than Blood; writing 4:2:0, 46 % of the samples are in the conversion of the colours | #3374 |
+| nbody | which pairs of coordinates clang's vectorizer groups | #3375 |
+| spectral-norm, overflow wraps | not known: with the check on, the same program needs 4 % fewer instructions | #3375 |
+| fannkuch-redux, overflow stops | the overflow checks of the inner loops, 5 % more instructions than without them | #3640, #3375 |
+| compile-scale, builds and one test after an edit | the whole program is lowered and written as C again after each edit | #3376, #3515 |
+| compile-scale, `test_unchanged` and the large builds on macOS | no result of a build or a test is kept on macOS | #3568 |
+| compile-scale, checks of the large project | not split up on macOS; on Linux half of it is system time, for reading and packing 4,501 files | #3376 |
+| compile-scale, cold builds | the time of the C compiler, and `ironc` on one thread: an edit build of the large project, where the C compiler has little to do, takes 22 s on one processor | #3376 |
+
+### Not measured here
+
+| Suite | Why |
+|---|---|
+| scheduler, 11 rows (#3380) | Linux only: `threads.py` counts with `perf_event_open` and chooses the processors, and macOS has neither |
+| one billion rows, 3 rows (#3615) | Linux only for the same reason, and the fastest C program beside it is written for x86-64 |
+| connections, 8 rows (#3379) | Linux only: every measurement has the C program with epoll at the other end |
+
+`build.sh` did not get through on a Mac with the current clang: zlib 1.3, which
+libpng needs, takes macOS for the system before it. It has a flag for that now.
+
+## The first measurement, 2026-12-27
+
 Measured 2026-12-27 on an Apple M5 (macOS 26.5, 32 GB), a desktop in use with
 a load of 3 to 12, not a quiet machine. Blood 0.0.25 (sources at 427981f4,
 benchmarks at 0e90979c). "Released" is Iron 9.0.0-alpha.dev.195 (8ac5b547).

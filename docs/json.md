@@ -932,6 +932,26 @@ The parsing and quoting kernels take bounded byte views. Their callers in
   targets a large object or array of containers can use 32 KiB pages. While
   any page of that batch survives, later documents on that thread use the
   ordinary 8 KiB pages.
+<!-- unreleased -->
+- The eager record reader uses `iron_rc_reserve_payload` to reserve space
+  on the builder's page. `iron_rc_init_page_cell` initializes a cell there.
+  `iron_rc_inline_items` locates the keys and values stored with it.
+  `iron_rc_commit_payload` records the bytes used and the page references
+  for the new cells and strings. `iron_rc_page_alloc_with_list` allocates
+  a cell and its list together when the list size is known.
+- For repeated rows of the same layout, `iron_rc_open_cell_window` returns
+  room for a run of rows. `iron_rc_finish_cell_window` counts only the
+  rows initialized before the reader stopped. The reader finishes the
+  window before allocating again on that page.
+- `iron_string_alloc_paged` allocates string data on a page and
+  `iron_string_init_on_page` initializes a string in reserved space.
+  The reader uses `iron_string_retain` and `iron_rc_retain` when it shares
+  text or a child with another record. `iron_rc_release` drops a cell at
+  its last reference. For a pair of scalar fields with inline keys,
+  `json_drop_record_pair` finishes the two lists with
+  `iron_rc_finish_inline_lists`. Other pairs use `json_drop_packed_object`
+  to release the contents too.
+<!-- /unreleased -->
 - `json_compact_walk` visits each live node and controls a stack of up to 32
   frames. The native entry point owns that scratch space and output buffer.
   Deeper trees use the general iterative serializer.

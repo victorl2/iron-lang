@@ -704,10 +704,7 @@ SHAPES = {
 ''', '''    var t = T(3)
     val got = use(t, t, func() { t.change() })
 ''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
-    # (an object that owns a list may not be given twice with `var`: E0328;
-    # a holder in a list in columns is pinned there since #2420, and the pin
-    # stops the list where others come and go: #2917; the same since #2580
-    # for an object declared `nocopy` there, whose guard pins the list)
+    # (an object that owns a list may not be given twice with `var`: E0328)
     'var_beside_first': ('''func use(var a: T, l: Link) -> Int {
     a.change()
     return l.state()
@@ -774,7 +771,7 @@ SHAPES = {
         ts.push(T(9))
         ts.insert(0, T(9))
     })
-''', {'single': 'stop', 'holder': None, 'listed': 'run', 'copied': 'run'}),
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
     'columns_changed': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
     ts.push(T(3))
     ts.push(T(4))
