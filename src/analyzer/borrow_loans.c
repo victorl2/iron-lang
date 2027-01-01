@@ -2090,10 +2090,10 @@ static void report_deferred_return(Loans *c, void *state) {
                      sure && !callee && !d->other ? "was" : "may have been",
                      drop ? "the function's locals are dropped"
                           : "the function's `defer` blocks run");
-            if (d->other)
-                snprintf(label, sizeof(label), "what is assigned here may be `%s` under another name", o);
-            else if (callee)
+            if (callee)
                 snprintf(label, sizeof(label), "`%s` may replace the value of `%s` here", callee, o);
+            else if (d->other)
+                snprintf(label, sizeof(label), "what is assigned here may be `%s` under another name", o);
             else
                 snprintf(label, sizeof(label), "the value of `%s` is replaced here", o);
             break;

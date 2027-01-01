@@ -6428,6 +6428,15 @@ returns.
 <!-- /unreleased -->
 
 <!-- unreleased -->
+A `return` computes its value first; then the `defer` blocks of the blocks
+it leaves run, and the locals are dropped. A returned pointer into storage
+that one of them ends, or into an interface value that one of them replaces,
+is `E0376` at the `return`. The initializer of a global is held to the rules
+of this section as the body of a function is, and a pointer to an element of
+a growable list may not be left in the global (`E0376`).
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A condition that is tested twice selects the same paths both times when
 nothing can change its value in between: a comparison or a `Bool` made of
 literals, local `val`s, parameters that are not `var` and loop variables. A
