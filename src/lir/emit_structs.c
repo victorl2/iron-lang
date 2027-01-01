@@ -2533,6 +2533,35 @@ static void record_indirect_variants(EmitCtx *ctx, Iron_IfaceEntry *entry) {
     }
 }
 
+/* What is asked before the value of type `t` that `p` points at is written
+ * over by a function of the interface (`<I>_store_ref`), as emit_instr asks
+ * it where an assignment is written out: whether a view reads bytes that lie
+ * in the value (#3081) and, where it holds an interface value, whether a
+ * call uses that (#2849). The pointers into that one end (#2105). */
+static void emit_replaced_before(Iron_StrBuf *sb, EmitCtx *ctx, const Iron_Type *t,
+                                 const char *p, bool holds_iface) {
+    char lv[64];
+    snprintf(lv, sizeof(lv), "(*%s)", p);
+    if (emit_may_run_under_view_pin(ctx)) emit_view_rows_check(sb, 1, ctx, p, "1", t, lv, 0, 0);
+    if (holds_iface)
+        iron_strbuf_appendf(sb, "  IRON_RECV_PIN_CHECK_IN(%s, sizeof(*%s)); IRON_PAYLOAD_REPLACED(%s);\n", p, p, p);
+}
+
+/* And once it is written: the pointers to elements a bounded vector in it
+ * no longer has, or to the value of an optional that is null now, end
+ * (#2848, #2995), and no view may read more elements than such a vector
+ * has (#3167). */
+static void emit_replaced_after(Iron_StrBuf *sb, EmitCtx *ctx, const Iron_Type *t,
+                                const char *p, bool emptied) {
+    char lv[64];
+    snprintf(lv, sizeof(lv), "(*%s)", p);
+    if (emptied) iron_strbuf_appendf(sb, "  IRON_PLACE_WRITTEN(%s, sizeof(*%s));\n", p, p);
+    if (!emit_may_run_under_view_pin(ctx) || !emit_view_left_check(NULL, 0, ctx, t, lv, 0)) return;
+    iron_strbuf_appendf(sb, "  if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {\n");
+    emit_view_left_check(sb, 2, ctx, t, lv, 0);
+    iron_strbuf_appendf(sb, "  }\n");
+}
+
 /* An interface's tagged union with its constructors and reference
  * helpers, its split collection and its reduced-storage constructors.
  * Each live implementor's struct is complete by now: the dependency walk
@@ -2659,7 +2688,7 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         const char *cols = emit_object_in_columns(ctx, im->type_name);
         if (cols)
             iron_strbuf_appendf(sb, "static inline %s Iron_List_%s_read_ref(%s *p);\n"
-                "static inline void Iron_List_%s_store_ref(%s *p, %s value);\n"
+                "static inline void Iron_List_%s_replace_ref(%s *p, %s value, int what);\n"
                 "static inline %s *Iron_List_%s_fresh_ref(%s *p);\n"
                 "static inline bool Iron_List_%s_lent_replaced(const %s *p);\n",
                 cols, cols, cols, cols, cols, cols, cols, cols, cols, cols, cols);
@@ -2730,12 +2759,26 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
                 iron_strbuf_appendf(sb, "IRON_LENT_REPLACE_CHECK(%s_ref_%s(p), sizeof(*%s_ref_%s(p))); ",
                                     iface_mangled, member, iface_mangled, member);
         }
-        if (cols)
-            iron_strbuf_appendf(sb, "Iron_List_%s_store_ref(%s_ref_%s(p), *%s_ref_%s(&value)); ",
-                                cols, iface_mangled, member, iface_mangled, member);
-        else
-            iron_strbuf_appendf(sb, "*%s_ref_%s(p) = *%s_ref_%s(&value); ",
-                                iface_mangled, member, iface_mangled, member);
+        /* It is written over as an assignment of the place by its name
+         * writes over it, and the same is asked: of a call that uses an
+         * interface value in it, of the pointers into it and of the views
+         * of it, before the write and after it (#3823). */
+        Iron_Type own = { .kind = IRON_TYPE_OBJECT };
+        own.object.decl = im->decl;
+        const Iron_Type *obj = im->decl ? &own : NULL;
+        bool holds_iface = iron_type_stores_interface(obj), emptied = iron_type_stores_emptied(obj);
+        if (cols) {
+            iron_strbuf_appendf(sb, "Iron_List_%s_replace_ref(%s_ref_%s(p), *%s_ref_%s(&value), %d); ",
+                                cols, iface_mangled, member, iface_mangled, member,
+                                (holds_iface ? 1 : 0) | (emptied ? 2 : 0));
+        } else {
+            iron_strbuf_appendf(sb, "{ %s *_o = %s_ref_%s(p);\n",
+                                emit_mangle_name(im->type_name, ctx->arena), iface_mangled, member);
+            emit_replaced_before(sb, ctx, obj, "_o", holds_iface);
+            iron_strbuf_appendf(sb, "  *_o = *%s_ref_%s(&value);\n", iface_mangled, member);
+            emit_replaced_after(sb, ctx, obj, "_o", emptied);
+            iron_strbuf_appendf(sb, "} ");
+        }
         /* The object moved out of the cell of the new value, which the
          * place has no use for (#2478). */
         char key[512];
@@ -2748,7 +2791,13 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
      * end (#2105). A value that refers to a concrete object keeps its
      * implementor, and an element lent by position is replaced by its
      * list's set. */
-    iron_strbuf_appendf(sb, "default: IRON_PAYLOAD_REPLACED(p); *p = value; } }\n");
+    Iron_Type whole = { .kind = IRON_TYPE_INTERFACE };
+    whole.interface.decl = entry->iface_decl;
+    iron_strbuf_appendf(sb, "default:\n");
+    emit_replaced_before(sb, ctx, &whole, "p", false);
+    iron_strbuf_appendf(sb, "  IRON_PAYLOAD_REPLACED(p); *p = value;\n");
+    emit_replaced_after(sb, ctx, &whole, "p", true);
+    iron_strbuf_appendf(sb, "} }\n");
 
     /* Phase 52-03: Split collection emission (delegated to emit_split) */
     emit_split_collection_for_iface(ctx, iface_mangled, entry, false);
