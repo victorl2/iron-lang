@@ -1,0 +1,16 @@
+-- An allocation that fails inside raylib stops the program and says where:
+-- it was written through a null pointer (#4061). The picture has 1 GB.
+-- memory: 800000
+-- exit: 134
+-- stderr: iron: out of memory at raylib's GenImageColor
+
+import raylib
+
+func main() {
+    val small = Image.color(Int32(16), Int32(16), RED)
+    println("{small.width}x{small.height}")
+    small.unload()
+    val large = Image.color(Int32(16000), Int32(16000), RED)
+    println("{large.width}x{large.height}")
+    large.unload()
+}

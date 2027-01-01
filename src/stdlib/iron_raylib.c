@@ -718,13 +718,42 @@ static bool read_whole_file(const char *path, Iron_String *bytes) {
     return false;
 }
 
+/* ── Memory of raylib ─────────────────────────────────────────────── */
+
+/* raylib and the decoders in it write what they asked for without a look at
+ * the pointer, so an allocation that fails ends the program with a message,
+ * as every other one of Iron does (docs/failure-convention.md, #4061). The
+ * macros of raylib.h call these; `where` is the function that asks. */
+static IRON_NORETURN void raylib_out_of_memory(const char *where) {
+    char text[160];
+    snprintf(text, sizeof(text), "raylib's %s", where);
+    iron_oom_abort(text);
+}
+
+void *iron_raylib_malloc(size_t size, const char *where) {
+    void *block = malloc(size);
+    if (!block && size > 0) raylib_out_of_memory(where);
+    return block;
+}
+
+void *iron_raylib_calloc(size_t count, size_t size, const char *where) {
+    void *block = calloc(count, size);
+    if (!block && count > 0 && size > 0) raylib_out_of_memory(where);
+    return block;
+}
+
+void *iron_raylib_realloc(void *block, size_t size, const char *where) {
+    void *grown = realloc(block, size);
+    if (!grown && size > 0) raylib_out_of_memory(where);
+    return grown;
+}
+
 static unsigned char *load_file_data(const char *path, int *size) {
     *size = 0;
     Iron_String bytes;
     if (!read_whole_file(path, &bytes)) return NULL;
     size_t length = iron_string_byte_len(&bytes);
     unsigned char *data = RL_MALLOC(length);
-    if (!data) iron_oom_abort("reading a file for raylib");
     memcpy(data, iron_string_cstr(&bytes), length);
     *size = (int)length;
     iron_string_release(&bytes);
@@ -737,7 +766,6 @@ static char *load_file_text(const char *path) {
     size_t length = iron_string_byte_len(&bytes), kept = 0;
     const char *from = iron_string_cstr(&bytes);
     char *text = RL_MALLOC(length + 1);
-    if (!text) iron_oom_abort("reading a file for raylib");
     for (size_t i = 0; i < length; i++) {
 #ifdef _WIN32  /* as a file opened as text */
         if (from[i] == '\r' && i + 1 < length && from[i + 1] == '\n') continue;
