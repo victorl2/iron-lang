@@ -6660,6 +6660,16 @@ keep a pointer past the call, bind the narrowed value to a stable `val`
 first. Passing the local to a direct setter to replace the pointer field
 only writes the field.
 
+<!-- unreleased -->
+The same holds for what any other call leaves behind. The value of a
+narrowed `var` of the function that is assigned anywhere in it, or given to
+a `var` parameter, is lent to one call, like a list element. The result of
+`first(o)`, where `first` returns the pointer it is given, is stale when
+`first` returns: `show(first(o))` is `E0376`, and so is `val q = first(o)`
+where `q` is next used. Write `val h = o` and lend `h`, which nothing
+changes.
+<!-- /unreleased -->
+
 **List elements.** The address of an element of a growable list is lent to
 one call (section 6.4). What that call leaves behind is stale as soon as it
 returns, so it is reported where it is next used: a value the callee kept
@@ -11051,8 +11061,8 @@ body. It is not a proof about the program, for these reasons:
     call, or held by a `val` or by a `var` that is never assigned again
     and only called, is followed, and of what it does only arena
     resets and restores, and the assignment of an interface variable.
-  - A call-scoped pointer into a narrowed variable stored through an unknown
-    setter or a destination alias.
+  - A pointer into a narrowed variable that a direct setter left in an
+    object, where the object is given whole to a function that reads it.
   - A pointer to a captured `val` taken inside a lambda and kept in a local
     of the function around it, and a pointer to a captured `var` used
     after its cell is gone when a closure that shares the cell is kept

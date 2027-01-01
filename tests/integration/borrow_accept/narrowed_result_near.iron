@@ -1,0 +1,66 @@
+-- Correct programs next to those of #2768: what outlives the call is not the
+-- value the variable holds, or the variable never holds another one.
+object P {
+    var x: Int
+    init(x: Int) { self.x = x }
+}
+object Link { val p: *P }
+func first(p: *P) -> *P { return p }
+func second(p: *P, q: *P) -> *P { return q }
+func number(p: *P) -> Int { return p.x }
+func inside(l: *Link) -> *P { return l.p }
+val G: P? = P(6)
+
+func never_assigned() -> Int {
+    var o: P? = P(1)
+    if o != null { return first(o).x }
+    return 0
+}
+func not_the_value() -> Int {
+    val b = P(2)
+    var o: P? = P(1)
+    var l: Link? = Link(b)
+    var n = 0
+    if o != null {
+        n += second(o, b).x + number(o)
+        first(o)
+    }
+    if l != null {
+        val q = inside(l)
+        l = null
+        n += q.x
+    }
+    o = null
+    return n
+}
+func of_a_val() -> Int {
+    var o: P? = P(3)
+    var n = 0
+    if o != null {
+        val h = o
+        val q = first(h)
+        o = null
+        n = q.x
+    }
+    return n
+}
+func of_the_caller(var o: P?) -> Int {
+    var n = 0
+    if o != null {
+        val q = first(o)
+        n = q.x
+    }
+    o = null
+    return n
+}
+func of_the_module() -> Int {
+    if G != null {
+        val q = first(G)
+        return q.x
+    }
+    return 0
+}
+func main() {
+    var o: P? = P(4)
+    println("{never_assigned()} {not_the_value()} {of_a_val()} {of_the_caller(o)} {of_the_module()}")
+}

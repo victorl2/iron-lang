@@ -1,0 +1,28 @@
+-- B1 (#2768): the value of `o` was lent to `first`, which has returned by
+-- the time `show` reads the pointer it gave back.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func me() -> *P {
+        return self
+    }
+}
+
+func first(p: *P) -> *P {
+    return p
+}
+
+func show(p: *P) {
+    println("{p.x}")
+}
+
+//iron:borrow
+func main() {
+    var o: P? = P(1)
+    if o != null {
+        show(first(o))
+    }
+    o = null
+}

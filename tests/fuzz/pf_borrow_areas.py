@@ -2404,8 +2404,6 @@ KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds',
 #   rc_aggregate  a pointer into a `shared` object kept in a row that stands
 #                 for several pointers: a list, a map, an object whose field
 #                 is a list, an interface value (B1, `forget_aggregate_rc`)
-#   narrow_setter a call-scoped pointer into a narrowed variable stored by a
-#                 call, read after the variable is given another value (B1)
 #   rc_list_field a `shared` list in a field changed while it is iterated: the
 #                 field may be given another list (B3, `start_for`)
 #   iface_effects a list changed by the implementation of an interface method
@@ -2440,8 +2438,6 @@ def area_gap(tags):
         return 'method_writes'
     if t & {'shared'} and t & {'bag', 'map', 'ilist', 'iface'}:
         return 'rc_aggregate'
-    if {'narrow', 'narrow_other'} <= t:
-        return 'narrow_setter'
     if {'iter2', 'shared', 'field'} <= t:
         return 'rc_list_field'
     return None

@@ -750,6 +750,8 @@ typedef struct {
      * the element while it is lent. NULL for any other function value. */
     const char *stage_callee;
     VarValEntry     *val_binding_map; /* HIR VarId -> LIR ValueId (immutable, no alloca) */
+    struct { IronHIR_VarId key; bool value; } *val_copies; /* those of val_binding_map that are a
+                                         * copy of a place, and have no storage of their own */
     PayloadAliasEntry *payload_aliases; /* FileHandle bindings of match arms */
     ParamEntry      *param_map;       /* HIR VarId -> LIR param ValueId */
 
@@ -983,6 +985,7 @@ static IronLIR_ValueId get_global_slot(HIR_to_LIR_Ctx *ctx,
         ? ctx->current_func->value_table[slot] : NULL;
     if (instr && instr->kind == IRON_LIR_ALLOCA) {
         instr->alloca.global_name = g->name;
+        instr->alloca.global_val = !g->is_mutable;
     }
     shput(ctx->global_slot_map, (char *)g->name, slot);
     return slot;
@@ -1360,6 +1363,57 @@ static void read_is_a_copy(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
 }
 
 static bool value_names_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v);
+
+/* The `val` whose own storage the place `e` is in, when that `val` is a copy
+ * bound to the read of the place it was copied from (`val h = o`, `h.t`, and
+ * `h` itself where `o` is an optional or an interface value known to hold an
+ * object): IRON_HIR_VAR_INVALID otherwise. A step through a pointer or a
+ * handle leaves the `val`. */
+static IronHIR_VarId copied_val_of_place(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    while (e) {
+        const IronHIR_Expr *from;
+        if (e->kind == IRON_HIR_EXPR_IDENT) break;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) from = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) from = e->index.array;
+        else if (e->kind == IRON_HIR_EXPR_CAST) from = e->cast.value;
+        else return IRON_HIR_VAR_INVALID;
+        const Iron_Type *t = from ? from->type : NULL;
+        if (!t) return IRON_HIR_VAR_INVALID;
+        if (e->kind == IRON_HIR_EXPR_INDEX
+                ? t->kind != IRON_TYPE_ARRAY || (t->array.size < 0 && !t->array.is_bounded)
+                : t->kind != IRON_TYPE_OBJECT && t->kind != IRON_TYPE_TUPLE &&
+                  t->kind != IRON_TYPE_NULLABLE && t->kind != IRON_TYPE_INTERFACE)
+            return IRON_HIR_VAR_INVALID;
+        e = from;
+    }
+    if (!e || hmgeti(ctx->val_copies, e->ident.var_id) < 0) return IRON_HIR_VAR_INVALID;
+    ptrdiff_t at = hmgeti(ctx->val_binding_map, e->ident.var_id);
+    IronLIR_GenSource source = IRON_LIR_GEN_HEAP;
+    if (at < 0 || !e->type || e->type->kind == IRON_TYPE_RC || e->type->kind == IRON_TYPE_WEAK_RC ||
+        e->type->kind == IRON_TYPE_PTR ||
+        fat_handle_value_source(ctx, ctx->val_binding_map[at].value, &source))
+        return IRON_HIR_VAR_INVALID;
+    return e->ident.var_id;
+}
+
+/* The place `e` in the `val` `vid` (copied_val_of_place), lowered as a place
+ * in storage that is the `val`'s own: the address of the read it is bound to
+ * is the address of the place it was copied from, and a pointer made of that
+ * saw every later write there (#4298). */
+static IronLIR_ValueId lower_place_in_own_copy(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, IronHIR_VarId vid,
+                                               Iron_Span span) {
+    IronLIR_ValueId bound = hmget(ctx->val_binding_map, vid);
+    Iron_Type *t = ctx->current_func->value_table[bound]->type;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, t, "__val_view", span);
+    /* The storage lives as long as the `val`: its declaring scope. */
+    ptrdiff_t si = hmgeti(ctx->var_scope_map, vid);
+    ctx->current_func->value_table[slot]->alloca.scope_id = si >= 0 ? ctx->var_scope_map[si].value : 0;
+    iron_lir_store(ctx->current_func, ctx->current_block, slot, bound, span);
+    hmput(ctx->val_binding_map, vid, iron_lir_load(ctx->current_func, ctx->current_block, slot, t, span)->id);
+    IronLIR_ValueId place = lower_expr(ctx, e);
+    hmput(ctx->val_binding_map, vid, bound);
+    return place;
+}
 
 /* The value `v` that `take()` moves out of a variable, stored where nothing
  * else writes, and read from there (#3830). The read of a variable stands for
@@ -12392,13 +12446,16 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
      * Both kinds propagate gen_source unchanged from HIR to LIR via the
      * isomorphic enum mapping (IRON_HIR_GEN_HEAP <-> IRON_LIR_GEN_HEAP). */
     case IRON_HIR_EXPR_ADDR_OF: {
-        IronLIR_ValueId target = lower_expr(ctx, expr->addr_of.target);
+        IronHIR_VarId copy = copied_val_of_place(ctx, expr->addr_of.target);
+        IronLIR_ValueId target = copy != IRON_HIR_VAR_INVALID && expr->addr_of.gen_source != IRON_HIR_GEN_HEAP
+            ? lower_place_in_own_copy(ctx, expr->addr_of.target, copy, span)
+            : lower_expr(ctx, expr->addr_of.target);
         if (!ctx->current_block) return IRON_LIR_VALUE_INVALID;
         /* `&b` of a `val b = a`: the val has no slot of its own, its value
          * is the load of a's, so the emitter took the address of `a` and
          * the pointer saw every later write to a. Give the pointer the
          * val's own copy. */
-        if (expr->addr_of.target &&
+        if (copy == IRON_HIR_VAR_INVALID && expr->addr_of.target &&
             expr->addr_of.target->kind == IRON_HIR_EXPR_IDENT &&
             hmgeti(ctx->val_binding_map, expr->addr_of.target->ident.var_id) >= 0 &&
             target != IRON_LIR_VALUE_INVALID &&
@@ -16452,7 +16509,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                         hmput(ctx->var_alloca_map, vid, own);
                         iron_lir_store(ctx->current_func, ctx->current_block, own, init_val, span);
                     } else {
-                        if (!stmt->let.borrows) read_is_a_copy(ctx, init_val);
+                        if (!stmt->let.borrows) {
+                            read_is_a_copy(ctx, init_val);
+                            if (!init_is_heap_or_rc && value_names_place(ctx, init_val))
+                                hmput(ctx->val_copies, vid, true);
+                        }
                         hmput(ctx->val_binding_map, vid, init_val);
                         hmput(ctx->var_scope_map, vid, cur_scope_id(ctx));
                         /* The value belongs to the scope that first bound it: a
@@ -19095,12 +19156,14 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     ctx->try_carried = NULL;
     hmfree(ctx->take_flags);
     hmfree(ctx->val_binding_map);
+    hmfree(ctx->val_copies);
     hmfree(ctx->payload_aliases);
     ctx->payload_aliases = NULL;
     hmfree(ctx->param_map);
     shfree(ctx->global_slot_map);
     ctx->var_alloca_map  = NULL;
     ctx->val_binding_map = NULL;
+    ctx->val_copies = NULL;
     ctx->param_map       = NULL;
     ctx->global_slot_map = NULL;
 
@@ -20112,6 +20175,7 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
     hmfree(ctx->var_alloca_map);   ctx->var_alloca_map  = NULL;
     hmfree(ctx->take_flags);       ctx->take_flags      = NULL;
     hmfree(ctx->val_binding_map);  ctx->val_binding_map = NULL;
+    hmfree(ctx->val_copies);  ctx->val_copies = NULL;
     hmfree(ctx->payload_aliases);  ctx->payload_aliases = NULL;
     hmfree(ctx->param_map);        ctx->param_map       = NULL;
 
@@ -20377,6 +20441,7 @@ cleanup:
     hmfree(ctx.init_stores);
     shfree(ctx.init_unset_flags);
     hmfree(ctx.val_binding_map);
+    hmfree(ctx.val_copies);
     hmfree(ctx.payload_aliases);
     hmfree(ctx.param_map);
     shfree(ctx.global_slot_map);

@@ -1,0 +1,25 @@
+-- B1 (#2768): the same, with a name for the result. The variable has another
+-- value when it is read, and no null was ever assigned.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func me() -> *P {
+        return self
+    }
+}
+
+func first(p: *P) -> *P {
+    return p
+}
+
+//iron:borrow
+func main() {
+    var o: P? = P(1)
+    if o != null {
+        val q = first(o)
+        o = P(9)
+        println("{q.x}")
+    }
+}

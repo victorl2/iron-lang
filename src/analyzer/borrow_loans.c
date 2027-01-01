@@ -116,6 +116,7 @@ typedef struct {
     int          payload;   /* PAYLOAD: how the place came by another value (Iron_PayloadEndKind) */
     bool         other;     /* PAYLOAD: through another name of the place */
     bool         around;    /* PAYLOAD: a place it is a part of was written */
+    bool         narrowed;  /* CALL: what was lent is the value of a narrowed `var` */
     int          col1;      /* the column that ended, plus one; 0 when not known */
 } Dangle;
 
@@ -153,6 +154,12 @@ typedef struct {
     int                *col_owner;   /* stb_ds: column -> binding */
     int                *payload_col; /* per binding: the column of a nullable's payload, or -1 (B3) */
     int                 elem_col;    /* the column of a list element lent to a call, or -1 */
+    int                *lent_col;    /* per binding: the column of the value of a narrowed `var` lent
+                                        to a call, or -1 (B1) */
+    bool                has_lent_col;
+    int                 lent_first, lent_end;   /* those columns */
+    bool                lending;     /* the place looked at is an operand of a call (arg_sets) */
+    uint64_t           *handed;      /* per binding: given whole to a `var` parameter */
     int                *rc_col;      /* per binding: the column of the `rc` object it alone holds, or -1 */
     uint8_t            *rc_state;    /* per binding: RC_* */
     const char        **rc_field;    /* per binding: the field that holds the handle */
@@ -1122,11 +1129,20 @@ static bool follows(const Loans *c, int col) {
     return owner < c->n && c->kind[owner] == KIND_STACK;
 }
 
+/* The column of the value of a narrowed `var` lent to a call. They follow
+ * one another (loans_run). */
+static bool is_lent_col(const Loans *c, int col) {
+    return c->has_lent_col && col >= c->lent_first && col < c->lent_end;
+}
+
 /* What is read through pointers that borrow from `from`: what the rows
- * they point to carry. A column that is not followed stands for itself. */
+ * they point to carry. A column that is not followed stands for itself,
+ * but not the value of a narrowed `var` lent to a call: what it carries is
+ * in the row of the variable, whose own column is beside it, and outlives
+ * the call (`gt(o)` where `gt` returns the pointer `x.p`). */
 static void deref(Loans *c, void *state, const uint64_t *from, uint64_t *out) {
     for (int col = 0; col < c->cols; col++) {
-        if (!test(from, col)) continue;
+        if (!test(from, col) || is_lent_col(c, col)) continue;
         if (follows(c, col)) or_into(c, out, row_loans(c, state, c->col_owner[col]));
         else set(out, col);
     }
@@ -1202,6 +1218,8 @@ static int plain_root(const Loans *c, const Iron_Node *place);
 /* The storage `place` names, as a set of origins: the address of it, or a
  * view of it, borrows from these. */
 static void place_loans(Loans *c, void *state, const Iron_Node *place, uint64_t *out) {
+    bool lending = c->lending;
+    c->lending = false;     /* not for what is read on the way to the place */
     const Iron_Node *through = NULL; /* the pointer or view supplying the storage */
     const Iron_Node *e = place;
     while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX)) {
@@ -1253,6 +1271,10 @@ static void place_loans(Loans *c, void *state, const Iron_Node *place, uint64_t 
     }
     /* A place inside a nullable binding also borrows its payload (B3). */
     if (!through && c->payload_col[idx] >= 0 && (e != place || narrowed_var(c, e) >= 0)) set(out, c->payload_col[idx]);
+    /* And the value of a narrowed `var` is lent to the call it is given to.
+     * (`val p: *Int = o.n` is not a call: the pointer is good until `o` is
+     * left null.) */
+    if (!through && lending && c->lent_col[idx] >= 0 && narrowed_var(c, e) >= 0) set(out, c->lent_col[idx]);
     if (!through && c->kind[idx] == KIND_STACK && c->copy_use) {
         ptrdiff_t copy = hmgeti(c->copy_use, e);
         if (copy >= 0) set(out, c->copy_use[copy].value);
@@ -1335,6 +1357,15 @@ typedef struct {
 
 static int store_rows(Loans *c, void *state, const Iron_Node *place, int *rows, int max);
 
+/* The loans of `e`, an operand of a call: a place given by its address is
+ * lent to that call. */
+static void operand_loans(Loans *c, void *state, const Iron_Node *e, uint64_t *out, int depth) {
+    c->lending = e->kind == IRON_NODE_UNARY &&
+                 ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS;
+    loans_of(c, state, e, out, depth);
+    c->lending = false;
+}
+
 static bool arg_sets(Loans *c, void *state, const Iron_Node *e, bool by_ref, ArgSets *o,
                      int depth) {
     o->own = scratch(c);
@@ -1343,12 +1374,13 @@ static bool arg_sets(Loans *c, void *state, const Iron_Node *e, bool by_ref, Arg
     if (!o->own || !o->carried) return false;
     const Iron_Type *t = strip(expr_type(e));
     if (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_VIEW)) {
-        loans_of(c, state, e, o->own, depth + 1);
+        operand_loans(c, state, e, o->own, depth + 1);
         deref(c, state, o->own, o->carried);
         for (int col = 0; col < c->cols && o->row_count < 8; col++)
             if (test(o->own, col) && follows(c, col)) o->rows[o->row_count++] = c->col_owner[col];
     } else if (by_ref && !(t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC))) {
         c->elems = true;
+        c->lending = true;
         place_loans(c, state, e, o->own);
         c->elems = false;
         int narrowed = narrowed_var(c, e);
@@ -1377,7 +1409,11 @@ static void result_loans(Loans *c, void *state, const Iron_Node *call, int arg,
     Iron_LoanCallEffect e = call_effect(c, call, arg);
     if (!e.to_result) return;
     if (e.plain) {
-        loans_of(c, state, expr, out, depth + 1);
+        /* (What is built from its parts is no call they are lent to.) */
+        if (call->kind == IRON_NODE_CALL && !is_positional_construction(c, call))
+            operand_loans(c, state, expr, out, depth + 1);
+        else
+            loans_of(c, state, expr, out, depth + 1);
         return;
     }
     const Iron_Type *rt = expr_type(call);
@@ -1764,6 +1800,13 @@ static void note_path(Loans *c, int row, const Dangle *d) {
     }
 }
 
+/* What is said where a pointer into the value of a narrowed `var` is used
+ * after the call it was lent to. */
+#define NARROWED_LABEL "the value is borrowed for this call only"
+#define NARROWED_HINT                                                                            \
+    "a pointer into the value of a narrowed `var` is valid during the call it is passed to and " \
+    "stale afterwards: bind the value to a `val` before the call and lend that, or use `%s` itself"
+
 static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_drop) {
     const Dangle *d = &c->dangle[row];
     /* A view that outlives the block of its source is E0369 / E0370. */
@@ -1905,6 +1948,14 @@ static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_dro
                      "value", o);
             break;
         case IRON_LOAN_END_CALL:
+            if (d->narrowed) {
+                snprintf(msg, sizeof(msg),
+                         "`%s` %s after the call that lent it a pointer into the value of `%s` "
+                         "returned", name, verb, o);
+                snprintf(label, sizeof(label), NARROWED_LABEL);
+                snprintf(hint, sizeof(hint), NARROWED_HINT, o);
+                break;
+            }
             snprintf(msg, sizeof(msg),
                      "`%s` %s after the call that lent it a pointer to an element of %s returned",
                      name, verb, o);
@@ -2009,19 +2060,12 @@ static void end_origin(Loans *c, void *state, int col, Iron_Span where, Iron_Loa
 static void fact(Loans *c, int slot, Iron_BorrowFact what, int to_slot, bool direct,
                  Iron_Span cause);
 
-/* A pointer to a list element is good for the call it was passed to. A
- * row that holds one once that call is over (the callee kept it there, or
+/* A pointer to a place that was lent to one call is good for that call. A
+ * row that holds one once the call is over (the callee kept it there, or
  * it was the call's result) is dangling from then on. `where` is the call,
  * or the expression it is part of. */
-static void settle_elements(Loans *c, void *state, Iron_Span where) {
-    int col = c->elem_col;
-    if (col < 0) return;
-    const char *origin = "a list";
-    if (c->elem_list) {
-        char buf[160];
-        snprintf(buf, sizeof(buf), "`%s`", c->elem_list);
-        origin = iron_arena_strdup(c->arena, buf, strlen(buf));
-    }
+static void settle_lent(Loans *c, void *state, int col, const char *origin, bool narrowed,
+                        Iron_Span where) {
     for (int row = 0; row < c->rows; row++) {
         if (!test(row_loans(c, state, row), col)) continue;
         row_loans_drop(c, state, row, col);
@@ -2038,7 +2082,32 @@ static void settle_elements(Loans *c, void *state, Iron_Span where) {
         c->dangle[row].origin = origin;
         c->dangle[row].why = IRON_LOAN_END_CALL;
         c->dangle[row].by.callee = NULL;
+        c->dangle[row].narrowed = narrowed;
+        c->dangle[row].col1 = 0;
     }
+}
+
+/* After a call: the elements of growable lists it was lent, and the values
+ * of narrowed `var`s. */
+static void settle_elements(Loans *c, void *state, Iron_Span where) {
+    if (c->elem_col >= 0) {
+        const char *origin = "a list";
+        if (c->elem_list) {
+            char buf[160];
+            snprintf(buf, sizeof(buf), "`%s`", c->elem_list);
+            origin = iron_arena_strdup(c->arena, buf, strlen(buf));
+        }
+        settle_lent(c, state, c->elem_col, origin, false, where);
+    }
+    for (int i = 0; c->has_lent_col && i < c->n; i++)
+        if (c->lent_col[i] >= 0) settle_lent(c, state, c->lent_col[i], row_name(c, i), true, where);
+}
+
+/* The narrowed `var` whose value `held` has as lent to a call, or -1. */
+static int lent_narrowed(const Loans *c, const uint64_t *held) {
+    for (int i = 0; c->has_lent_col && i < c->n; i++)
+        if (c->lent_col[i] >= 0 && test(held, c->lent_col[i])) return i;
+    return -1;
 }
 
 /* ── What the function does with its parameters ──────────────────────────── */
@@ -3022,6 +3091,13 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
                 bool same_object = owner && target && owner->kind == IRON_TYPE_OBJECT &&
                     target->kind == IRON_TYPE_OBJECT && owner->object.decl == target->object.decl;
                 int fr = direct || same_object ? frow_of(c, row, field) : -1;
+                /* A direct setter: which field holds the pointer is known, and
+                 * it is reported where it is read through (expired_pointer). */
+                bool setter = c->track_call_pointers && field && direct && same_object &&
+                              c->kind[row] == KIND_STACK && !test(c->pinned, row) &&
+                              (fr >= 0 || !ambiguous_fields(owner));
+                int src = setter ? narrowed_address(c, x) : -1;
+                if (src >= 0 && c->lent_col[src] >= 0) clear(kept, c->lent_col[src]);
                 if (fr >= 0) {
                     if (direct) rebind(c, state, fr, kept);
                     else or_into(c, row_loans_mut(c, state, fr), kept);
@@ -3033,13 +3109,8 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
                 } else {
                     or_into(c, row_loans_mut(c, state, row), kept);
                 }
-                if (c->track_call_pointers && field && direct && same_object &&
-                    c->kind[row] == KIND_STACK && !test(c->pinned, row) &&
-                    (fr >= 0 || !ambiguous_fields(owner))) {
-                    int src = narrowed_address(c, x);
-                    if (src >= 0 && (test(c->assigned, src) || test(c->pinned, src)))
-                        set(expired_rows(c, state), fr >= 0 ? fr : row);
-                }
+                if (src >= 0 && c->lent_col[src] >= 0)
+                    set(expired_rows(c, state), fr >= 0 ? fr : row);
                 note_store(c, f, row, kept, e->span);
                 c->via[row] = (Via){ k.decl, p->cause[IRON_BORROW_FACT_TO_PARAM],
                                      IRON_BORROW_FACT_TO_PARAM, p->name,
@@ -3177,6 +3248,15 @@ static void foreign_restore(Loans *c, Iron_Flow *f, void *state, int arena, int 
          "point from this one");
 }
 
+/* `ptr` is read through, or given to a call, after the direct setter that
+ * stored it returned. */
+static void report_expired(Loans *c, void *state, const Iron_Node *ptr) {
+    int row = expired_pointer(c, state, ptr);
+    if (row >= 0 && claim(c, row))
+        emit(c, ptr->span, "this pointer into a narrowed variable expired when the storing call returned",
+             NULL, (Iron_Span){0}, NULL, "bind the narrowed value to a val and pass that binding");
+}
+
 static void ls_expr_inner(Iron_Flow *f, void *state, Iron_Node *e);
 static void end_payloads(Loans *c, void *state, Iron_Node *n);
 static void stale_operands(Loans *c, Iron_Flow *f, void *state, Iron_Node *e);
@@ -3230,13 +3310,14 @@ static void classify_result(Loans *c, const Iron_Node *n) {
     hmput(c->used_results, n, 1);
 }
 
-/* The result of a call that an element of a growable list was lent to,
+/* The result of a call that an element of a growable list, or the value of a
+ * narrowed `var` that is assigned somewhere (`f(g(o))`), was lent to,
  * used with no name: `f(g(xs[i]))` where `g` returns the pointer it was
  * given, `f(mk(xs[i]).p)` and `mk(xs[i]).show()` where `mk` returns a value
- * with the pointer in it, `return g(xs[i])`. The element was lent to that
- * call only (manual 6.4), so what is used is stale already. */
+ * with the pointer in it, `return g(xs[i])`. It was lent to that
+ * call only (manual 6.4 and 6.9), so what is used is stale already. */
 static void stale_result(Loans *c, Iron_Flow *f, void *state, Iron_Node *x) {
-    if (c->elem_col < 0 || c->infer || !iron_flow_final(f)) return;
+    if ((c->elem_col < 0 && !c->has_lent_col) || c->infer || !iron_flow_final(f)) return;
     if (hmgeti(c->used_results, (const Iron_Node *)x) < 0) return;
     if (x->kind == IRON_NODE_CALL && ((Iron_CallExpr *)x)->desugared) return;
     const Iron_Type *t = strip(expr_type(x));
@@ -3245,7 +3326,9 @@ static void stale_result(Loans *c, Iron_Flow *f, void *state, Iron_Node *x) {
     uint64_t *held = scratch(c);
     if (!held) return;
     loans_of(c, state, x, held, 0);
-    if (!test(held, c->elem_col)) return;
+    bool element = c->elem_col >= 0 && test(held, c->elem_col);
+    int var = element ? -1 : lent_narrowed(c, held);
+    if (!element && var < 0) return;
     hmput(c->queued, x, 1);
     /* Reported where it was made: `f(Keep(g(xs[i])))` says it at `g`. */
     for (int k = 0; k < (int)arrlen(c->stale_results); k++)
@@ -3254,6 +3337,14 @@ static void stale_result(Loans *c, Iron_Flow *f, void *state, Iron_Node *x) {
     const char *what = t->kind == IRON_TYPE_PTR ? "the pointer this call returns points to"
                                                 : "the value this call returns holds a pointer to";
     char msg[320];
+    if (var >= 0) {
+        char hint[320];
+        snprintf(msg, sizeof(msg), "%s the value of `%s`, which was lent to that call only", what,
+                 row_name(c, var));
+        snprintf(hint, sizeof(hint), NARROWED_HINT, row_name(c, var));
+        emit(c, x->span, msg, NARROWED_LABEL, (Iron_Span){0}, NULL, hint);
+        return;
+    }
     if (c->elem_list)
         snprintf(msg, sizeof(msg), "%s an element of `%s`, which was lent to that call only",
                  what, c->elem_list);
@@ -3681,10 +3772,13 @@ static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
             ptr = ((Iron_FieldAccess *)e)->object;
         if (e->kind == IRON_NODE_METHOD_CALL && ((Iron_MethodCallExpr *)e)->is_auto_deref)
             ptr = ((Iron_MethodCallExpr *)e)->object;
-        int row = expired_pointer(c, state, ptr);
-        if (row >= 0 && claim(c, row))
-            emit(c, ptr->span, "this pointer into a narrowed variable expired when the storing call returned",
-                 NULL, (Iron_Span){0}, NULL, "bind the narrowed value to a val and pass that binding");
+        report_expired(c, state, ptr);
+        /* Given to a call, it is used as well. */
+        Iron_Node *const *args = e->kind == IRON_NODE_CALL ? ((Iron_CallExpr *)e)->args
+                               : e->kind == IRON_NODE_METHOD_CALL ? ((Iron_MethodCallExpr *)e)->args : NULL;
+        int argc = !args ? 0 : e->kind == IRON_NODE_CALL ? ((Iron_CallExpr *)e)->arg_count
+                                                         : ((Iron_MethodCallExpr *)e)->arg_count;
+        for (int i = 0; i < argc; i++) report_expired(c, state, args[i]);
     }
     if (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL) {
         /* A call may overwrite a field through another alias. A simple
@@ -3757,7 +3851,7 @@ static void ls_expr_inner(Iron_Flow *f, void *state, Iron_Node *e) {
         if (!eff.to_receiver || !eff.plain) continue;
         uint64_t *kept = scratch(c);
         if (!kept) return;
-        loans_of(c, state, mc->args[i], kept, 0);
+        operand_loans(c, state, mc->args[i], kept, 0);
         int rows[8];
         int count = store_rows(c, state, mc->object, rows, 8);
         for (int r = 0; r < count; r++) {
@@ -4823,6 +4917,8 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (param && param->is_var) {
             int root = plain_root(c, x);
             if (root >= 0 && root < c->n) add_column(c, root);
+            if (x->kind == IRON_NODE_IDENT && root >= 0 && root < c->n && narrowed_var(c, x) < 0)
+                set(c->handed, root);
         }
         if (!c->infer && iron_borrow_direct_store_field(k.decl)) {
             if (p->to_param && narrowed_address(c, x) >= 0) c->track_call_pointers = true;
@@ -4869,7 +4965,9 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (flows && !pointer && (a < 0 || param_by_ref(param))) {
             int root = plain_root(c, x);
             if (root >= 0 && root < c->n) add_column(c, root);
-            int narrowed = narrowed_var(c, x);
+            /* (`o.h.me()` is lent a part of the value.) */
+            const Iron_Node *var = root >= 0 ? lent_root_of(x) : x;
+            int narrowed = narrowed_var(c, var);
             if (narrowed >= 0 && c->payload_col[narrowed] < 0) {
                 c->payload_col[narrowed] = (int)arrlen(c->col_owner);
                 arrput(c->col_owner, narrowed);
@@ -6344,6 +6442,8 @@ static void loans_run(Loans *c) {
     c->col_of = minus_ones(arena, c->rows);
     c->pointee = minus_ones(arena, c->rows);
     c->payload_col = minus_ones(arena, c->rows);
+    c->lent_col = minus_ones(arena, c->rows);
+    c->handed = BORROW_ARRAY(arena, uint64_t, (size_t)c->row_words);
     c->rc_col = minus_ones(arena, c->rows);
     c->rc_state = BORROW_ARRAY(arena, uint8_t, rows);
     c->rc_field = BORROW_ARRAY(arena, const char *, rows);
@@ -6393,6 +6493,23 @@ static void loans_run(Loans *c) {
         param_columns(c);
         if (!flow_needed(c)) return;
     }
+    /* A local `var` whose value may be lent where it is narrowed: the code
+     * generator lends it for the call alone when the variable can be given
+     * another value (emit_place_in_changeable_narrowed). One that is never
+     * assigned is as good as a `val`, and a `var` parameter is a place of
+     * the caller. */
+    c->lent_first = (int)arrlen(c->col_owner);
+    for (int i = 0; !c->infer && i < c->n; i++) {
+        if (c->payload_col[i] < 0 || (!test(c->assigned, i) && !test(c->handed, i) && !test(c->pinned, i)) ||
+            iron_flow_binding_at(c->table, i).decl->kind != IRON_NODE_VAR_DECL)
+            continue;
+        c->lent_col[i] = (int)arrlen(c->col_owner);
+        c->has_lent_col = true;
+        arrput(c->col_owner, -1);
+        arrput(c->col_slot, -1);
+        arrput(c->col_addr, 0);
+    }
+    c->lent_end = (int)arrlen(c->col_owner);
     /* An `rc` object one local alone holds, and that something borrows from. */
     for (int i = 0; !c->infer && i < c->n; i++) {
         if (c->rc_state[i] != RC_SOLE_BORROWED) continue;
