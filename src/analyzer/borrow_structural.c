@@ -312,6 +312,7 @@ typedef struct {
      * lambda changes under a parameter is compared with the loops that are
      * running when the callee fills it (PendingRun.loops, #2130). */
     bool             behind;
+    bool             shown;   /* HOLD_FOR: Effect.shown */
     /* HOLD_FOR: the loop, when it is over a list or an array written as a
      * place: see element_apart() (#3283). */
     const Iron_ForStmt *loop;
@@ -1147,6 +1148,9 @@ static const Iron_Node *fn_pick(const Iron_Node *at) {
         if (g_fn_picks[i].at == at) return g_fn_picks[i].as;
     return NULL;
 }
+
+/* Is a site being read with an expression standing for a function? */
+static bool fn_reading(void) { return (int)arrlen(g_fn_picks) > g_fn_pick_base; }
 
 static PickScope picks_off(void) {
     PickScope s = { g_pick_base, g_probe, g_lambda_given, g_fn_pick_base };
@@ -3144,6 +3148,14 @@ typedef struct {
      * which is longer than the vector from there on (#3167). Read by
      * view_hit() alone. */
     bool               counted;
+    /* What makes the change is a function that no name shows, only what the
+     * code gives a value (g_fn_picks), or, of a hold, a loop that runs what
+     * it is given in such a way (#2582). A list that changes under a loop
+     * stops the program, and is an error by this route too. An element that
+     * is given another value does not: the round keeps what it still reads,
+     * and the rule of the loop variable asks about it
+     * (borrow_operands.c). */
+    bool               shown;
     /* ROOT_GLOBAL, a global `var` that holds a handle: the function may have
      * given it another object before it gets here, so the change is not known
      * to be of the object the global named when the function was called
@@ -4233,13 +4245,17 @@ static void impls_merge(Effect *had, const Effect *e) {
     had->only = had->only && e->only && had->only_root == e->only_root ? had->only | e->only : 0;
 }
 
-static void add_effect(EffectSet *set, const Effect *e) {
+static void add_effect(EffectSet *set, const Effect *effect) {
+    Effect mine = *effect;
+    mine.shown = mine.shown || fn_reading();
+    const Effect *e = &mine;
     uint64_t key = effect_key(e);
     ptrdiff_t at = hmgeti(set->heads, key);
     int head = at >= 0 ? set->heads[at].value : -1;
     for (int i = head; i >= 0; i = set->next[i]) {
         if (!same_effect(&set->list[i], e)) continue;
         set->list[i].kept = set->list[i].kept && e->kept;
+        set->list[i].shown = set->list[i].shown && e->shown;
         when_merge(&set->list[i], e);
         impls_merge(&set->list[i], e);
         return;
@@ -6442,7 +6458,7 @@ static uint64_t effect_list_hash(uint64_t h, const Effect *list) {
                      (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0) |
                      (e->whole ? 1ull << 42 : 0) | (e->handle ? 1ull << 43 : 0) |
                      (e->kept ? 1ull << 44 : 0) | (e->late ? 1ull << 45 : 0) |
-                     (e->maybe ? 1ull << 46 : 0);
+                     (e->maybe ? 1ull << 46 : 0) | (e->shown ? 1ull << 47 : 0);
         h = (h ^ x) * 0x100000001b3ull;
         h = global_place_hash(h, e->global);
         if (e->elem) {
@@ -6571,6 +6587,7 @@ typedef struct {
      * the callee runs none of them before it is in the loop, so a function
      * that assigns the global has not done so when it first runs there. */
     bool             copy, first;
+    bool             shown;     /* Effect.shown */
     bool             maybe;     /* a call of the callee may not get to it (Effect.maybe) */
     const Iron_Type *elem;
 } GlobalLoop;
@@ -6589,6 +6606,7 @@ typedef struct {
     bool             is_table;
     bool             fixed;     /* Hold.fixed */
     bool             view;      /* GlobalLoop.view */
+    bool             shown;     /* Effect.shown */
     const Iron_Type *elem;
 } UnderLoop;
 
@@ -6861,17 +6879,19 @@ static bool loops_add_under(Loops *l, const UnderLoop *s) {
         /* (One entry for a place: a loop over a view of it is news once.) */
         UnderLoop *first = &l->under[l->seen[at].value];
         if (under_same(first, s)) {
-            bool news = s->view && !first->view;
+            bool news = (s->view && !first->view) || (!s->shown && first->shown);
             if (news) l->told++;
             first->view = first->view || s->view;
+            first->shown = first->shown && s->shown;
             return news;
         }
         /* Two entries with one hash: look at them all. */
         for (int i = 0; i < (int)arrlen(l->under); i++)
             if (under_same(&l->under[i], s)) {
-                bool news = s->view && !l->under[i].view;
+                bool news = (s->view && !l->under[i].view) || (!s->shown && l->under[i].shown);
                 if (news) l->told++;
                 l->under[i].view = l->under[i].view || s->view;
+                l->under[i].shown = l->under[i].shown && s->shown;
                 return news;
             }
     } else {
@@ -6890,7 +6910,9 @@ static bool loops_add_global(Loops *l, const GlobalLoop *g) {
             bool news = (g->view && !l->globals[i].view) || (!g->given && l->globals[i].given) ||
                         (l->globals[i].copy && !g->copy) ||
                         (l->globals[i].copy && g->first && !l->globals[i].first) ||
-                        (l->globals[i].maybe && !g->maybe);
+                        (l->globals[i].maybe && !g->maybe) ||
+                        (l->globals[i].shown && !g->shown);
+            l->globals[i].shown = l->globals[i].shown && g->shown;
             l->globals[i].view = l->globals[i].view || g->view;
             l->globals[i].given = l->globals[i].given && g->given;
             l->globals[i].copy = l->globals[i].copy && g->copy;
@@ -6902,8 +6924,11 @@ static bool loops_add_global(Loops *l, const GlobalLoop *g) {
     return true;
 }
 
-static bool loops_add_site(Loops *l, const LoopSite *s) {
+static bool loops_add_site(Loops *l, const LoopSite *site) {
     bool grew = false;
+    LoopSite shown = *site, *s = &shown;
+    s->under.shown = s->under.shown || fn_reading();
+    s->global.shown = s->global.shown || fn_reading();
     if (s->has_under && loops_add_under(l, &s->under)) grew = true;
     if (s->global.place.root && loops_add_global(l, &s->global)) grew = true;
     return grew;
@@ -6940,6 +6965,7 @@ typedef struct {
     /* The places under a parameter that were handed on (each says the same
      * every time), while Loops.told is this. */
     int              done, told;
+    bool             shown;    /* Effect.shown */
 } LoopRelay;
 
 /* A lambda the walk is inside that the callee of `call` runs before it
@@ -6980,8 +7006,8 @@ static void loop_relays_add(LoopWalk *x, const Iron_Node *call, const Iron_Node 
         for (int k = 0; !known && k < (int)arrlen(*x->relays); k++)
             known = (*x->relays)[k].call == call && (*x->relays)[k].into == x->found &&
                     (*x->relays)[k].fparam == bp[brecv + i];
-        if (known) continue;
-        LoopRelay r = { call, x->decl, x->found, bodies[b], bp[brecv + i], 0, 0 };
+        if (known) continue;   /* (the plain reading comes first) */
+        LoopRelay r = { call, x->decl, x->found, bodies[b], bp[brecv + i], 0, 0, fn_reading() };
         arrput(*x->relays, r);
         LoopWork w = { bodies[b], bp[brecv + i] };
         arrput(*x->todo, w);
@@ -7222,6 +7248,7 @@ static bool loop_relay(LoopRelay *r) {
             /* (The callee loops over a view of what it is given.) */
             if (own->view && s.has_under) s.under.view = true;
             if (own->view && s.global.place.root) s.global.view = true;
+            s.under.shown = s.global.shown = own->shown || r->shown;
             if (loops_add_site(r->into, &s)) grew = true;
             continue;
         }
@@ -7232,6 +7259,7 @@ static bool loop_relay(LoopRelay *r) {
         if (!under_place(base, own, is_own_self(r->decl, base), &p, &behind)) continue;
         cut_again_place(&again, own->root, own->path, own->depth, &p);
         UnderLoop mine = *own;
+        mine.shown = own->shown || r->shown;
         if (under_of_place(r->decl, &p, &mine)) {
             if (loops_add_under(r->into, &mine)) grew = true;
         } else if (place_is_global(&p)) {
@@ -7244,6 +7272,7 @@ static bool loop_relay(LoopRelay *r) {
             g.fixed = own->fixed;
             g.view = own->view;
             g.given = behind;
+            g.shown = own->shown || r->shown;
             g.maybe = handle_globals() && !runs_surely(r->decl, r->call);
             if (loops_add_global(r->into, &g)) grew = true;
         }
@@ -7252,6 +7281,7 @@ static bool loop_relay(LoopRelay *r) {
         /* (`theirs` may be `r->into`, and the list may move.) */
         GlobalLoop g = theirs->globals[k];
         if (g.copy && !loop_copy_holds(&g, r->decl, r->call)) continue;
+        g.shown = g.shown || r->shown;
         g.maybe = g.maybe || (handle_globals() && !runs_surely(r->decl, r->call));
         if (loops_add_global(r->into, &g)) grew = true;
     }
@@ -7361,6 +7391,7 @@ uint64_t iron_borrow_param_loops_hash(const Iron_BorrowSummaries *table, const I
             h = (h ^ (uint64_t)(s->root + 2)) * 0x100000001b3ull;
             h = (h ^ (s->is_table ? 0x7461u : s->fixed ? 0x6669u : 0x6c69u)) * 0x100000001b3ull;
             h = (h ^ (uint64_t)s->stored) * 0x100000001b3ull;
+            if (s->shown) h = (h ^ 0x7368u) * 0x100000001b3ull;
             for (int k = 0; k < s->depth; k++) {
                 for (const char *c = s->path[k]; *c; c++) h = (h ^ (unsigned char)*c) * 0x100000001b3ull;
                 h = (h ^ 0x2e) * 0x100000001b3ull;
@@ -7371,6 +7402,7 @@ uint64_t iron_borrow_param_loops_hash(const Iron_BorrowSummaries *table, const I
             const GlobalLoop *g = &l->globals[i];
             h = (h ^ (g->is_table ? 0x7461u : g->fixed ? 0x6669u : 0x6c69u)) * 0x100000001b3ull;
             if (g->given) h = (h ^ 0x6769u) * 0x100000001b3ull;
+            if (g->shown) h = (h ^ 0x7368u) * 0x100000001b3ull;
             if (g->copy) h = (h ^ (g->first ? 0x6371u : 0x6370u)) * 0x100000001b3ull;
             for (const char *c = g->place.root_name; c && *c; c++) h = (h ^ (unsigned char)*c) * 0x100000001b3ull;
             for (int k = 0; k < g->place.depth; k++) {
@@ -8154,6 +8186,8 @@ static void clash_put(ClashSet *set, const Clash *k) {
     for (int i = head; i >= 0; i = set->next[i])
         if (same_clash(&set->list[i], k)) {
             Clash *had = &set->list[i];
+            had->hold.shown = had->hold.shown && k->hold.shown;
+            had->change.shown = had->change.shown && k->change.shown;
             when_merge(&had->hold, &k->hold);
             when_merge(&had->change, &k->change);
             impls_merge(&had->hold, &k->hold);
@@ -8345,6 +8379,7 @@ static bool held_effect(const Hold *h, const Iron_Node *decl, Effect *e) {
         path_counts(e->path, e->depth, &e->stored, &e->lent);
     }
     e->kept = h->kept;
+    e->shown = h->shown;
     return true;
 }
 
@@ -8476,6 +8511,7 @@ static void note_clashes(Structural *c, const Place *place, const Effect *how, b
     change.reorders = how->reorders;
     change.plain = how->plain;
     change.counted = how->counted;
+    change.shown = how->shown;
     change.maybe = how->maybe;
     change.is_table = table;
     change.cause = cause;
@@ -8548,6 +8584,7 @@ static bool report_ends(Structural *c, const Iron_Node *at, bool told, bool *met
 static void clash_hold_as(const Clash *k, Hold *h) {
     h->kind = k->kind;
     h->kept = k->hold.kept;
+    h->shown = k->hold.shown;
     h->elem = k->hold.elem;
     h->fixed = k->fixed;
     h->span = k->span;
@@ -9027,6 +9064,9 @@ static ViolationDoor view_door(Structural *c, const Hold *h, const Iron_Node *at
  * which becomes an error of every build when `h` is such a view. */
 static bool view_reported(Structural *c, const Iron_Node *at, const Hold *h) {
     if (c->collect) return true;
+    /* (A function value nobody names may change whatever a view that is read
+     * after it is of: that is reported for the value as it is written.) */
+    if (h->kind == HOLD_VIEW && fn_reading()) return true;
     if (hmgeti(c->reported, at) >= 0) {
         /* (The view of a clash that its function takes of the variable of a
          * loop and reads in that round is left to the keep of the round, as
@@ -9463,6 +9503,7 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
         change.reorders = kf->change.reorders;
         change.plain = kf->change.plain;
         change.counted = kf->change.counted;
+        change.shown = kf->change.shown;
         change.maybe = kf->change.maybe;
         change.is_table = table;
         change.cause = kf->change.cause;
@@ -9555,6 +9596,7 @@ static bool function_changes_held(Structural *c, const Iron_Node *call, const Ir
         change.reorders = e->reorders;
         change.plain = e->plain;
         change.counted = e->counted;
+        change.shown = e->shown;
         change.maybe = e->maybe;
         change.is_table = table;
         change.cause = e->cause;
@@ -10066,6 +10108,7 @@ static bool clash_placed(Structural *c, const Iron_Node *call, const Iron_Node *
     change.reorders = k->change.reorders;
     change.plain = k->change.plain;
     change.counted = k->change.counted;
+    change.shown = k->change.shown;
     change.maybe = k->change.maybe;
     change.is_table = table;
     change.cause = k->change.cause;
@@ -11422,6 +11465,7 @@ static bool given_meets_hold(Structural *c, const Iron_Node *call, const Iron_No
                         change.reorders = es[e].reorders;
                         change.plain = es[e].plain;
                         change.counted = es[e].counted;
+                        change.shown = es[e].shown;
                         change.maybe = es[e].maybe;
                         change.is_table = table;
                         change.cause = es[e].cause;
@@ -12033,6 +12077,7 @@ static bool given_placed(Structural *c, const Iron_Node *call, const Iron_Node *
                 mine.reorders = k->change.reorders;
                 mine.plain = k->change.plain;
                 mine.counted = k->change.counted;
+                mine.shown = k->change.shown;
                 mine.is_table = g.table;
                 mine.cause = k->change.cause;
                 g.change = mine;
@@ -13775,6 +13820,7 @@ static void report_view_change(Structural *c, const Iron_Node *at, const Hold *h
  * `place` is what is changed; `replaced` and `owned` as in an Effect. */
 static bool element_change(const Place *place, bool replaced, bool owned, const Hold *h) {
     if (h->kind != HOLD_FOR || h->is_table) return false;
+    if (h->shown || fn_reading()) return false;   /* (Effect.shown) */
     if (!may_hold_element_to(&h->place, place)) return false;
     int d = h->place.depth;
     /* Behind a list stored in the element: not in the loop's copy. (Not
@@ -15801,6 +15847,7 @@ static bool value_change_met(Structural *c, const Iron_Node *call, const Iron_No
         k.change.reorders = e->reorders;
         k.change.plain = e->plain;
         k.change.counted = e->counted;
+        k.change.shown = e->shown;
         k.change.handle = e->handle;
         k.change.is_table = table;
         k.change.cause = e->cause;
@@ -15938,7 +15985,10 @@ static void runs_clash_put(Structural *c, const Hold *h, Iron_Span span, const I
     n.span = span;
     n.holder = holder;
     n.runs = runs;
+    bool places = false;
+    for (int i = 0; !places && with && i < with->count; i++) places = with->args[i].kind == CARG_PLACE;
     if (held_effect(h, c->decl, &n.hold)) {
+        n.hold.shown = h->shown || fn_reading() || (h->kind == HOLD_FOR && !places);
         n.hold.is_table = h->is_table;
         n.hold.elem = h->elem;
         n.fixed = h->fixed;
@@ -16025,6 +16075,12 @@ static bool clash_runs_lambda(Structural *c, const Iron_Node *call, const Iron_N
     Av given;
     av_of_arg(c->decl, arg, &given);
     if (given.kind != CARG_LAMBDA) return false;
+    /* (Run with places alone: callee_loop_holds() has the loop, and the
+     * lambda is read with them, run_pending.) */
+    bool only = k->run_with && k->run_with->count > 0;
+    for (int i = 0; only && i < k->run_with->count; i++)
+        only = k->run_with->args[i].kind != CARG_FN && k->run_with->args[i].kind != CARG_PARAM;
+    if (only) return true;
     Av *next = run_with_args(c, call, callee, k);
     lambda_run_held(c, call, &given, next, (int)arrlen(next), h);
     arrfree(next);
@@ -16093,6 +16149,7 @@ static bool run_changes(Structural *c, const Iron_Node *call, const Iron_Node *h
         change.reorders = e->reorders;
         change.plain = e->plain;
         change.counted = e->counted;
+        change.shown = e->shown;
         change.maybe = e->maybe;
         change.is_table = table;
         change.cause = e->cause;
@@ -16259,6 +16316,7 @@ static bool value_fn_loops(Structural *c, const Iron_Node *call, const Iron_Node
                 h.view_run = u->view || h.fixed;
             }
             h.kind = HOLD_FOR;
+            h.shown = true;
             h.iterator = fn;
             h.lambda_depth = c->lambda_depth;
             if (av[i].kind == CARG_LAMBDA)
@@ -16358,6 +16416,7 @@ static bool value_fn_placed(Structural *c, const Iron_Node *call, const Iron_Nod
         change.reorders = kf->change.reorders;
         change.plain = kf->change.plain;
         change.counted = kf->change.counted;
+        change.shown = kf->change.shown;
         change.maybe = kf->change.maybe;
         change.is_table = table;
         change.cause = kf->change.cause;
@@ -16783,6 +16842,7 @@ static void lambda_value_changes(Structural *c, const Iron_Node *lambda, const P
         e.reorders = sunk[i].how.reorders;
         e.plain = sunk[i].how.plain;
         e.counted = sunk[i].how.counted;
+        e.shown = sunk[i].how.shown;
         e.handle = sunk[i].how.handle;
         e.is_table = sunk[i].table;
         e.cause = sunk[i].how.cause;
@@ -17051,6 +17111,7 @@ static bool givens_with(Structural *c, const Iron_Node *call, const Iron_Node *c
                 named.reorders = sunk[i].how.reorders;
                 named.plain = sunk[i].how.plain;
                 named.counted = sunk[i].how.counted;
+                named.shown = sunk[i].how.shown;
                 named.handle = sunk[i].how.handle;
                 named.is_table = g.table;
                 named.cause = sunk[i].how.cause;
@@ -17212,7 +17273,7 @@ static bool effect_hits_at(const Effect *e, const Place *place, bool table, cons
     if (h->elements_only || e->counted) return false;
     /* A loop over a list of a value the function was given pins it. */
     if (h->place.lent != 0) return false;
-    if (element_change(place, e->replaced, e->owned, h)) return true;
+    if (!e->shown && element_change(place, e->replaced, e->owned, h)) return true;
     if (e->handle || e->inside) return false;    /* no list changes */
     if (e->replaced) return may_be_prefix(place, &h->place);
     if (h->fixed)
@@ -17665,6 +17726,7 @@ static void callee_loop_holds(Structural *c, const Iron_Node *call, const Iron_N
                         it.view_run = own->view || own->fixed;
                         it.lambda_depth = c->lambda_depth;
                     }
+                    it.shown = own->shown;
                     if (body && !root_is_stable(&it.place, body)) continue;
                     if (it.place.pointee && stale_reported(c, base->span)) continue;
                     arrput(*held, it);
@@ -17699,6 +17761,7 @@ static void callee_loop_holds(Structural *c, const Iron_Node *call, const Iron_N
                 it.is_table = l->globals[k].is_table;
                 it.fixed = l->globals[k].fixed;
                 it.view_run = l->globals[k].view || l->globals[k].fixed;
+                it.shown = l->globals[k].shown;
                 it.elem = l->globals[k].elem;
                 it.lambda_depth = c->lambda_depth;
                 if (l->globals[k].given && handle_may_move(c, call, &it.place)) continue;
@@ -19839,7 +19902,7 @@ static const struct { char mark; size_t at; } k_marks[] = {
     { 'x', offsetof(Effect, text) },     { 'b', offsetof(Effect, builder) },
     { 'v', offsetof(Effect, viewed) },   { 'm', offsetof(Effect, reorders) },
     { 'n', offsetof(Effect, plain) },
-    { 'c', offsetof(Effect, counted) },
+    { 'c', offsetof(Effect, counted) },  { 'u', offsetof(Effect, shown) },
 };
 #define MARK_COUNT ((int)(sizeof(k_marks) / sizeof(k_marks[0])))
 
@@ -19990,6 +20053,7 @@ static void st_loop(StubText *t, int param, const UnderLoop *u, const GlobalLoop
         e.elem = g->elem;
         e.is_table = g->is_table;
     }
+    e.shown = u ? u->shown : g->shown;
     iron_strbuf_appendf(&t->sb, "loop(%d%s%s%s)", param, fixed ? ",fixed" : "",
                         view ? ",view" : "", !u && g->given ? ",given" : "");
     st_effect(t, &e);
@@ -20623,6 +20687,7 @@ static bool sr_loop(StubRead *r, int param, Loops *l) {
         g.fixed = fixed;
         g.view = view;
         g.given = given;
+        g.shown = e.shown;
         g.elem = e.elem;
         loops_add_global(l, &g);
     } else if (e.root == ROOT_SELF || e.root >= 0) {
@@ -20635,6 +20700,7 @@ static bool sr_loop(StubRead *r, int param, Loops *l) {
         u.is_table = e.is_table;
         u.fixed = fixed;
         u.view = view;
+        u.shown = e.shown;
         u.elem = e.elem;
         loops_add_under(l, &u);
     } else {

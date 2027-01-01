@@ -551,26 +551,36 @@ const Iron_Node *const *iron_borrow_function_readings(const Iron_BorrowSummaries
 /* -- Does a function run what it is given? -- */
 
 
-typedef struct { const Iron_Node *decl, *param; } RunNode;
+/* `shown`: a reading was needed on the way, which the summaries do not
+ * know. Without one they answer: they follow the flow, and a loop that has
+ * no turn runs nothing. */
+typedef struct { const Iron_Node *decl, *param; bool shown; } RunNode;
+typedef struct { const Iron_Node *lambda; bool shown; } RunLambda;
+
 typedef struct {
     const Iron_BorrowSummaries *table;
     const Iron_Node            *decl;      /* whose body is read */
     const Iron_Node            *param;
-    const Iron_Node           **lambdas;   /* read already, for this parameter */
+    RunLambda                  *lambdas;   /* read already, for this parameter */
     RunNode                   **todo;      /* what the parameter is handed to */
     int                         depth;
+    bool                        shown;
     bool                        found;
 } RunScan;
 
 static bool run_scan_visit(Iron_Visitor *v, Iron_Node *n);
 
-static void run_scan_lambda(RunScan *s, const Iron_Node *lambda) {
+static void run_scan_lambda(RunScan *s, const Iron_Node *lambda, bool shown) {
     const Iron_Node *body = ((const Iron_LambdaExpr *)lambda)->body;
+    RunLambda one = { lambda, s->shown || shown };
     for (int i = 0; i < (int)arrlen(s->lambdas); i++)
-        if (s->lambdas[i] == lambda) return;
-    arrput(s->lambdas, lambda);
+        if (s->lambdas[i].lambda == lambda && (s->lambdas[i].shown || !one.shown)) return;
+    arrput(s->lambdas, one);
+    bool was = s->shown;
+    s->shown = one.shown;
     Iron_Visitor v = { s, run_scan_visit, NULL };
     if (body) iron_ast_walk((Iron_Node *)body, &v);
+    s->shown = was;
 }
 
 /* What `e` may be: what its name shows, or each of its readings. */
@@ -584,7 +594,8 @@ static const Iron_Node *const *values_of(const RunScan *s, const Iron_Node *e,
 static bool param_runs(const Iron_BorrowSummaries *table, const Iron_Node *decl, int index, int depth);
 
 /* `to`, a function, a method or a lambda that runs here, is given `args`. */
-static void run_scan_given(RunScan *s, const Iron_Node *to, Iron_Node *const *args, int argc) {
+static void run_scan_given(RunScan *s, const Iron_Node *to, bool to_shown, Iron_Node *const *args,
+                           int argc) {
     Iron_Node **params;
     int count, recv;
     own_params(to, &params, &count, &recv);
@@ -595,16 +606,17 @@ static void run_scan_given(RunScan *s, const Iron_Node *to, Iron_Node *const *ar
         const Iron_Node *one;
         int known;
         const Iron_Node *const *may = values_of(s, args[i], &one, &known);
+        bool shown = s->shown || to_shown || may != &one;
         for (int k = 0; k < known && !s->found; k++) {
             bool runs = theirs && iron_borrow_summary_param(
                                       theirs, iron_borrow_summary_slot(theirs, to, recv + i))->calls;
             if (may[k] == s->param) {
-                if (runs) { s->found = true; break; }
-                RunNode next = { to, params[recv + i] };
+                if (runs && shown) { s->found = true; break; }
+                RunNode next = { to, params[recv + i], shown };
                 arrput(*s->todo, next);
-            } else if (may[k]->kind == IRON_NODE_LAMBDA &&
-                       (runs || param_runs(s->table, to, recv + i, s->depth + 1))) {
-                run_scan_lambda(s, may[k]);
+            } else if (may[k]->kind == IRON_NODE_LAMBDA) {
+                if (runs) run_scan_lambda(s, may[k], shown);
+                else if (param_runs(s->table, to, recv + i, s->depth + 1)) run_scan_lambda(s, may[k], true);
             }
         }
     }
@@ -635,19 +647,20 @@ static bool run_scan_visit(Iron_Visitor *v, Iron_Node *n) {
     const Iron_Node *to = iron_borrow_call_target(s->table, n);
     if (to) {
         if (to->kind == IRON_NODE_FUNC_DECL || to->kind == IRON_NODE_METHOD_DECL)
-            run_scan_given(s, to, args, argc);
+            run_scan_given(s, to, false, args, argc);
         return true;
     }
     const Iron_Node *one;
     int known = 0;
     const Iron_Node *const *may = by ? values_of(s, by, &one, &known) : NULL;
     for (int k = 0; k < known && !s->found; k++) {
-        if (may[k] == s->param) s->found = true;
+        bool shown = may != &one;
+        if (may[k] == s->param) s->found = s->shown || shown;
         else if (may[k]->kind == IRON_NODE_LAMBDA) {
-            run_scan_lambda(s, may[k]);
-            run_scan_given(s, may[k], args, argc);
+            run_scan_lambda(s, may[k], shown);
+            run_scan_given(s, may[k], shown, args, argc);
         } else if (may[k]->kind == IRON_NODE_FUNC_DECL) {
-            run_scan_given(s, may[k], args, argc);
+            run_scan_given(s, may[k], shown, args, argc);
         }
     }
     return true;
@@ -666,21 +679,25 @@ static bool param_runs(const Iron_BorrowSummaries *table, const Iron_Node *decl,
     ptrdiff_t at = hmgeti(g_param_runs, param);
     if (at >= 0) return g_param_runs[at].value == 2;
     RunNode *todo = NULL;
-    RunNode first = { decl, param };
+    RunNode first = { decl, param, false };
     arrput(todo, first);
     bool found = false;
     for (int i = 0; i < (int)arrlen(todo) && !found; i++) {
         RunNode w = todo[i];
         bool read = false;
-        for (int k = 0; !read && k < i; k++) read = todo[k].param == w.param;
+        for (int k = 0; !read && k < i; k++)
+            read = todo[k].param == w.param && (todo[k].shown || !w.shown);
         if (read) continue;
         const Iron_Node *body = w.decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)w.decl)->body
                               : w.decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)w.decl)->body
                               : ((const Iron_LambdaExpr *)w.decl)->body;
         at = hmgeti(g_param_runs, w.param);
-        if (at >= 0) { found = g_param_runs[at].value == 2; continue; }
+        if (at >= 0 && (g_param_runs[at].value == 2 || !w.shown)) {
+            found = g_param_runs[at].value == 2;
+            continue;
+        }
         if (!body) continue;
-        RunScan s = { table, w.decl, w.param, NULL, &todo, depth, false };
+        RunScan s = { table, w.decl, w.param, NULL, &todo, depth, w.shown, false };
         Iron_Visitor v = { &s, run_scan_visit, NULL };
         iron_ast_walk((Iron_Node *)body, &v);
         arrfree(s.lambdas);
