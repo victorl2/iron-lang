@@ -2028,6 +2028,34 @@ static const Iron_Node *part_in(Iron_Tensors *t, const Iron_FieldAccess *fa, boo
 
 static const Iron_Node *part_of(Iron_Tensors *t, const Iron_FieldAccess *fa, bool graph) { return part_in(t, fa, graph, false); }
 
+static Lock lock_id(Iron_Tensors *t, const Iron_Node *e);
+
+/* `p.a` of `val p = Two(shared Mutex(x), shared Mutex(y))` when something was put
+ * behind a lock of `p` later: what this lock had, and what was put in it. */
+static bool one_lock_origins(Origins *o, const Iron_FieldAccess *fa) {
+    const Iron_Node *part = part_in(o->t, fa, o->graph, true), *d = decl_of(fa->object);
+    if (!part || !first_time(o, (const Iron_Node *)fa, NULL)) return part != NULL;
+    const Lock own = lock_id(o->t, (const Iron_Node *)fa);
+    const Given *all = hmget(o->t->given, d);
+    for (ptrdiff_t i = 0; i < arrlen(all); i++)
+        if (all[i].locked && all[i].how != GIVEN_ITSELF) return false;
+    const Way way = o->way;
+    origins(o, part);
+    o->way = way;
+    for (ptrdiff_t i = 0; i < arrlen(hmget(o->t->given, d)); i++) {
+        const Given g = hmget(o->t->given, d)[i];
+        if (!g.locked || o->itself || way.side == SIDE_OPEN) continue;
+        const Lock into = g.lock ? lock_id(o->t, g.lock) : (Lock){ NULL, 0, false };
+        if (own.root && into.root && !same_lock(&own, &into)) continue;
+        const Iron_Node *loop = loop_around(o->t, g.expr);
+        if (loop && d != loop && !is_within(o->t, d, loop)) o->way.kept = true;
+        o->way.side = SIDE_ANY;
+        origins(o, g.expr);
+        o->way = way;
+    }
+    return true;
+}
+
 static void origins(Origins *o, const Iron_Node *e) {
     if (!e) return;
     if (e->kind == IRON_NODE_SPAWN) {
@@ -2057,6 +2085,7 @@ static void origins(Origins *o, const Iron_Node *e) {
             if (o->way.side == SIDE_ANY && !may_hide(t) && !is_sync(t, NULL) &&
                 hides(type_of(((const Iron_FieldAccess *)e)->object)))
                 o->way.side = SIDE_OPEN;
+            if (!part && is_sync(t, NULL) && !is_sync(t, "Channel") && one_lock_origins(o, (const Iron_FieldAccess *)e)) break;
             origins(o, part ? part : ((const Iron_FieldAccess *)e)->object);
             break;
         }
