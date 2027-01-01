@@ -10786,6 +10786,29 @@ forms, by whether the element has an address:
   library put there as the matched type and ended with a segmentation
   fault).
 
+  An operation that is lent the variable, or a part of it, takes its hold
+  and its guards on the element as well, and made the same assumption
+  (#2517): after the round had replaced its element they stood on the new
+  value. Changing a `nocopy` part of that one under the call stopped the
+  program, and replacing it parked it until the call was done, so its
+  `drop` block ran late. The hold or the guard now names the slot the
+  holds of the round have their keys in (`call.round_slot`), and the
+  emitter writes `iron_lent_of_round(key, slot, size)` after them. Where
+  the round has parked the value of the place, the hold of the operation
+  shares what is parked, and its guards count no longer; an operation
+  that has only guards (an object lent as a whole) loses them on the bytes
+  the parked part lay in. A part behind a `shared` handle, a pointer or a
+  list is no part of the parked value: other code reaches it where it is,
+  and its guard stays. Where the round has parked nothing, the guards
+  stay: the change is of what the operation reads. The keep takes the
+  bytes of the variable then, and not those of the element
+  (`iron_lent_left_round`). The record a loop over an array of fixed size
+  or a bounded vector hands to the round of an element stays tied to the
+  hold it was taken with (`held` in `s_guards`). Tests:
+  `lent_after_replace_matrix.py`, with what is left in its `KNOWN`: an
+  element that owns nothing, whose round has no hold (#4259). A list that
+  is reversed under the round is #4250.
+
 The read of the element that names the place is not emitted
 (`emit_note_view_places`): it would copy the element, and for an array of
 fixed size the whole array, on every round.

@@ -1199,6 +1199,9 @@ typedef struct IronMatchParked {
     void    *bytes;
 } IronMatchParked;
 _Atomic uint64_t iron_match_hold_count;
+/* The entries below that have a parked value: while there are none, no
+ * round reads a value that left its element (iron_lent_of_round). */
+static _Atomic uint64_t s_parked_holds;
 static struct {
     const void *place; const void *key; IronMatchParked *parked;
     /* A view of a type match arm (iron_match_hold_view), else NULL and 0. */
@@ -1258,6 +1261,12 @@ static struct {
      * until the round of its element takes the guard over. 0 on every
      * other entry. */
     uintptr_t owner;
+    /* The record of a part of an element of such a loop, taken under the
+     * key of the hold of that part and handed to the round of the element
+     * (iron_lent_guard_cells_next): that key. Once the hold has parked its
+     * value the bytes are those of another one, and the record counts no
+     * longer (#2517). NULL on every other entry. */
+    const void *held;
     /* Where an element of a loop over such an array is now
      * (iron_lent_track_span, #3042). Such an entry guards and records
      * nothing: it follows the bytes while they move, and is cut where
@@ -1884,7 +1893,9 @@ static bool key_armed(const void *key) {
         if (s_holds[i].key == key) return !s_holds[i].parked;
     return true;
 }
-static bool guard_armed(size_t g) { return key_armed(s_guards[g].key); }
+static bool guard_armed(size_t g) {
+    return key_armed(s_guards[g].key) && (!s_guards[g].held || key_armed(s_guards[g].held));
+}
 
 /* Are the `size` bytes at `lo` a part of the bytes of a guard in force?
  * For the guard of a place (an interface value where it lies): they share
@@ -2229,6 +2240,7 @@ static void guard_cells_next(uintptr_t lo, size_t size, const void *key, int dep
         uintptr_t copy = (uintptr_t)s_guards[g].key;
         size_t    copy_size = s_guards[g].size;
         if (key) {
+            if (keyed && !s_guards[g].held) s_guards[g].held = s_guards[g].key;
             s_guards[g].key = key;
             s_guards[g].owner = 0;
         } else {
@@ -3620,6 +3632,7 @@ void *iron_match_unhold(const void *key) {
     for (size_t i = s_nholds; i-- > 0;) {
         if (s_holds[i].key != key) continue;
         IronMatchParked *p = s_holds[i].parked;
+        if (p) atomic_fetch_sub_explicit(&s_parked_holds, 1, memory_order_relaxed);
         if (p && --p->refs == 0) last = p;
         if (i + 1 < s_nholds)
             memmove(&s_holds[i], &s_holds[i + 1], (s_nholds - i - 1) * sizeof(*s_holds));
@@ -3632,6 +3645,72 @@ void *iron_match_unhold(const void *key) {
     void *bytes = last->bytes;
     free(last);
     return bytes;
+}
+
+/* The guards and records of `key` on the `size` bytes at `lo` go; one that
+ * reaches beyond them stays on what is left of it. Called with the pin
+ * lock held. */
+static void guards_cut(const void *key, uintptr_t lo, size_t size) {
+    uintptr_t hi = lo + size;
+    for (size_t g = 0; g < s_nguards;) {
+        uintptr_t at = s_guards[g].at, end = at + s_guards[g].size;
+        if (s_guards[g].track || s_guards[g].key != key || at >= hi || end <= lo) { g++; continue; }
+        __typeof__(*s_guards) before = s_guards[g], after = before;
+        guard_del(g);                   /* (another entry is at `g` now) */
+        before.size = lo - at;
+        after.at = hi;
+        after.size = end - hi;
+        /* (what is put here lies outside the bytes and is passed over) */
+        if (at < lo) guard_put(&before);
+        if (end > hi) guard_put(&after);
+    }
+}
+
+/* An operation is given the variable of a `for` loop, or a part of it, and
+ * has taken its hold or its guards, named `key`, on the element (#2517).
+ * The holds of the round have their keys in the `size` bytes at `slot`.
+ * What the round has parked left the element before the operation began:
+ * the variable names the parked value, and the element holds another one,
+ * which the operation does not read. So a hold of the operation on the
+ * place of a value the round parked shares the parked value from the
+ * start: its guards do not count (key_armed), and a later release at the
+ * place waits for nothing. Without a hold the guards go from the bytes
+ * the parked value lay in: from all of them where the round holds the
+ * element as a whole (a hold that was told no size). */
+void iron_lent_of_round(const void *key, const void *slot, size_t size) {
+    if (atomic_load_explicit(&s_parked_holds, memory_order_relaxed) == 0) return;
+    pin_lock();
+    size_t own = s_nholds;
+    for (size_t i = s_nholds; i-- > 0 && own == s_nholds;)
+        if (s_holds[i].key == key) own = i;
+    for (size_t i = 0; i < s_nholds; i++) {
+        IronMatchParked *p = s_holds[i].parked;
+        if (!p || i == own || (uintptr_t)s_holds[i].key - (uintptr_t)slot >= size) continue;
+        if (own < s_nholds) {
+            if (s_holds[own].parked || s_holds[own].place != s_holds[i].home) continue;
+            s_holds[own].parked = p;
+            p->refs++;
+            atomic_fetch_add_explicit(&s_parked_holds, 1, memory_order_relaxed);
+        } else if (s_holds[i].psize) {
+            guards_cut(key, (uintptr_t)s_holds[i].home, s_holds[i].psize);
+        } else if (s_holds[i].key == slot) {
+            guards_end(key);
+        }
+    }
+    pin_unlock();
+}
+
+/* Has the round whose holds have their keys in the `size` bytes at `slot`
+ * parked the value it read at `place`? The element then holds another one. */
+bool iron_lent_left_round(const void *place, const void *slot, size_t size) {
+    if (atomic_load_explicit(&s_parked_holds, memory_order_relaxed) == 0) return false;
+    bool left = false;
+    pin_lock_no_guards();
+    for (size_t i = 0; i < s_nholds && !left; i++)
+        left = s_holds[i].parked && s_holds[i].home == place &&
+               (uintptr_t)s_holds[i].key - (uintptr_t)slot < size;
+    pin_unlock();
+    return left;
 }
 
 void iron_match_parked_free(void *parked, size_t align) {
@@ -3902,6 +3981,7 @@ static bool match_park(void *place, const void *value, size_t size, size_t align
     for (size_t i = first; i < s_nholds; i++) {
         if (!hold_waits_for(i, place, value, released)) continue;
         s_holds[i].parked = p;
+        atomic_fetch_add_explicit(&s_parked_holds, 1, memory_order_relaxed);
         if (s_holds[i].view) *s_holds[i].view = bytes;
         if (s_holds[i].gen && *s_holds[i].gen) {
             if (nended == endcap) {

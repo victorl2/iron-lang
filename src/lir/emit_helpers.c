@@ -7173,6 +7173,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     shfree(ctx->iface_elem_round);
     hmfree(ctx->view_place_only);
     hmfree(ctx->round_var_elements);
+    hmfree(ctx->round_slots);
     hmfree(ctx->held_split_keys);
     hmfree(ctx->held_ref_keys);
     shfree(ctx->soa_types);

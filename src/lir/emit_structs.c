@@ -3000,6 +3000,8 @@ void emit_settle_lent_holds(EmitCtx *ctx) {
                         emit_place_may_be_iface_ref(fn, in->call.args[0]))
                         continue;
                 }
+                /* (what the operation is given: the key may take it, #2517) */
+                if (in->call.arg_count == 3) in->call.round_given = in->call.args[2];
                 iron_lir_hold_yield_place(fn, in);
             }
         }
