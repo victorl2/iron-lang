@@ -258,8 +258,8 @@ typedef struct {
 
 /* Its bindings; for a lambda, a task and a turn: the frame around it, else -1.
  * `kept`: a lambda names them, and may be there after the function is done.
- * `temps`: the values with no name that its callers have. */
-typedef struct { int first, id, below; bool kept; int temps; } Frame;
+ * `temps`: the values with no name that its callers have. `depth`: of what calls it. */
+typedef struct { int first, id, below; bool kept; int temps, depth; } Frame;
 
 /* The bindings of a function that is done, which a lambda still has. */
 typedef struct { int id, below; Binding *bindings; } Env;
@@ -2872,7 +2872,7 @@ static TurnState turn_aside(Run *r, int below) {
     r->gave = r->closures = r->left = r->tried = false;
     r->call = r->callee = NULL;
     r->turns = (Turns){ 0 };
-    arrput(r->frames, ((Frame){ .first = 0, .id = ++r->frame_ids, .below = below, .temps = (int)arrlen(r->temps) }));
+    arrput(r->frames, ((Frame){ .first = 0, .depth = r->depth, .id = ++r->frame_ids, .below = below, .temps = (int)arrlen(r->temps) }));
     return t;
 }
 
@@ -3437,7 +3437,7 @@ static Val run_with(Run *r, const Iron_Node *call, Val f, const Val *recv, Iron_
     if (!r->left) {
         bool top = r->call == NULL;
         if (top) r->call = call, r->callee = fn;
-        arrput(r->frames, ((Frame){ .first = (int)arrlen(r->bindings), .temps = (int)arrlen(r->temps), .id = ++r->frame_ids,
+        arrput(r->frames, ((Frame){ .first = (int)arrlen(r->bindings), .temps = (int)arrlen(r->temps), .depth = r->depth, .id = ++r->frame_ids,
                                     .below = fn->kind == IRON_NODE_LAMBDA ? f.frame : -1 }));
         for (ptrdiff_t i = 0; i < arrlen(bound); i++) arrput(r->bindings, bound[i]);
         if (fn->kind == IRON_NODE_LAMBDA) bind_own(r, ((const Iron_LambdaExpr *)fn)->captures, ((const Iron_LambdaExpr *)fn)->capture_count, f.own);
@@ -5144,7 +5144,7 @@ static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
     Val before = r->result;
     const Iron_Type *gave = r->gives;
     int task_objs = r->task_objs;
-    arrput(r->frames, ((Frame){ .first = (int)arrlen(r->bindings), .temps = (int)arrlen(r->temps), .id = ++r->frame_ids, .below = around }));
+    arrput(r->frames, ((Frame){ .first = (int)arrlen(r->bindings), .temps = (int)arrlen(r->temps), .depth = r->depth, .id = ++r->frame_ids, .below = around }));
     bind_own(r, t->captures, t->capture_count, own);
     r->task_objs = (int)arrlen(r->objs);
     r->result = (Val){ .kind = V_NULL };
@@ -5174,6 +5174,7 @@ static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
  * another one in the next round by then. So it does not wait that long. (It has the number
  * of a `val` as it was: starts_later.) */
 static bool handle_outlives(const Run *r, const Iron_SpawnStmt *t, int depth) {
+    if (depth < 0) depth = arrlast(r->frames).depth + 1;   /* (one with no handle may run until after the function) */
     for (int i = 0; i < t->capture_count; i++) {
         const Iron_Symbol *of = t->captures[i].sym;
         const int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
@@ -8738,7 +8739,7 @@ static void forget(Run *r) {
     arrsetlen(r->bindings, 0);
     arrsetlen(r->frames, 0);
     arrsetlen(r->assumed, 0);
-    arrput(r->frames, ((Frame){ .first = 0, .id = ++r->frame_ids, .below = -1 }));
+    arrput(r->frames, ((Frame){ .first = 0, .depth = r->depth, .id = ++r->frame_ids, .below = -1 }));
     arrsetlen(r->held, 0);
     arrsetlen(r->taken, 0);
     arrsetlen(r->others, 0);

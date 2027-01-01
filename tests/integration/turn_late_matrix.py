@@ -1066,6 +1066,36 @@ func main() {
     work(AtomicInt.new(0), W(shared Page()), n)
 }
 '''),
+    ('h_round_bare', True): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    val on = AtomicInt.new(0)
+    var n = 0
+    for j in range(3) {
+        val q = AtomicInt.new(j)
+        spawn("t") {
+            f.add(q.get())
+            on.add(1)
+        } }
+    while on.get() < 3 { }
+    if f.get() == 3 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_round_bare', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    val on = AtomicInt.new(0)
+    var n = 0
+    for j in range(3) {
+        val q = AtomicInt.new(j)
+        spawn("t") {
+            f.add(q.get())
+            on.add(1)
+        } }
+    while on.get() < 3 { }
+    if f.get() == 6 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
     ('s_field', False): (WRITES, False, True, '''object Cfg {
     var n: Int
     init(n: Int) { self.n = n }
