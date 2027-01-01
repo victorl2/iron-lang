@@ -834,6 +834,16 @@ void  *iron_match_unhold(const void *key);
  * bytes of the loop variable itself (#2327): the variable is the copy,
  * and IRON_ROUND_REFRESH leaves it as the method left the element. */
 void   iron_round_hold(const void *place, const void *key, void *copy, size_t size);
+/* The operation `key`, which is given the variable of a `for` loop or a
+ * part of it, has taken its hold or its guards on the element. The holds
+ * of the round have their keys in the `size` bytes at `slot`: where one of
+ * them has parked what the round reads, the element holds another value by
+ * now, and nothing of the operation stays on it (#2517). */
+void   iron_lent_of_round(const void *key, const void *slot, size_t size);
+/* Asked before that, where the key takes the bytes of the value: is what
+ * the round read at `place` parked? The key then takes what the operation
+ * is given, and not the value that lies at `place` now. */
+bool   iron_lent_left_round(const void *place, const void *slot, size_t size);
 void   iron_round_refresh_slow(const void *place, const void *element);
 #define IRON_ROUND_REFRESH(place, element)                                          \
     do {                                                                            \

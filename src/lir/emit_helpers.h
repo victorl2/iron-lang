@@ -268,6 +268,11 @@ typedef struct {
     /* The slot of the variable of a round that may read its element in
      * place -> the read of that element (#2473; emit_note_round_keys). */
     struct { IronLIR_ValueId key; IronLIR_Instr *value; } *round_var_elements;
+    /* The slots the keys of the holds of a round lie in
+     * (IronLIR_Instr.call.round_slot, #2517; emit_note_round_keys): true
+     * where the round holds the parts of its element one by one, false
+     * where it holds the element as a whole. */
+    struct { IronLIR_ValueId key; bool value; } *round_slots;
     bool round_var_raw;      /* the address being written is the slot itself, for the hold (#2327) */
     /* the keys of the holds on an element of a list of interface values
      * (`$match_hold`, #2033), each with the read of its element

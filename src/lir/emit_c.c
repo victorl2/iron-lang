@@ -3877,6 +3877,38 @@ static IronLIR_ValueId emit_held_ref_place(EmitCtx *ctx, IronLIR_Func *fn, IronL
     return emit_place_may_be_iface_ref(fn, place) ? place : IRON_LIR_VALUE_INVALID;
 }
 
+static bool emit_round_slot_held(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId slot) {
+    IronLIR_Instr *at = slot != IRON_LIR_VALUE_INVALID && hmgeti(ctx->round_slots, slot) >= 0
+                        ? emit_def_instr(fn, slot) : NULL;
+    return at && at->kind == IRON_LIR_ALLOCA;
+}
+
+/* For a hold on the place of the variable of a `for` loop or a part of it
+ * (#2517): `<the round has parked what it read there> ? <what the operation
+ * is given> : `, to be followed by the bytes of the place. What the key
+ * keeps is then what the operation reads. Nothing for any other hold. */
+static void emit_hold_left_round(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *hold,
+                                 Iron_Type *kt, Iron_Type *kit) {
+    IronLIR_ValueId slot = hold->call.round_slot;
+    IronLIR_ValueId given = hold->call.arg_count == 3 ? hold->call.args[2] : hold->call.round_given;
+    if (given == IRON_LIR_VALUE_INVALID || !emit_round_slot_held(ctx, fn, slot)) return;
+    Iron_Type *vt = emit_get_value_type(fn, given);
+    bool whole = vt && iron_type_equals(vt, kt);
+    if (!whole && (kt == kit || !vt || !iron_type_equals(vt, kit))) return;
+    const char *kc = emit_type_to_c(kt, ctx);
+    iron_strbuf_appendf(sb, "iron_lent_left_round((const void *)");
+    if (kt != kit) iron_strbuf_appendf(sb, "&(*");
+    emit_receiver_addr(sb, fn, ctx, hold->call.args[0], ctx->current_block_id);
+    if (kt != kit) iron_strbuf_appendf(sb, ").value");
+    iron_strbuf_appendf(sb, ", (const void *)");
+    emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+    iron_strbuf_appendf(sb, ", sizeof(%s)) ? ", emit_type_to_c(emit_def_instr(fn, slot)->alloca.alloc_type, ctx));
+    if (!whole) iron_strbuf_appendf(sb, "(%s){ .has_value = true, .value = ", kc);
+    emit_expr_to_buf(sb, given, fn, ctx, ctx->current_block_id, 0);
+    if (!whole) iron_strbuf_appendf(sb, " }");
+    iron_strbuf_appendf(sb, " : ");
+}
+
 /* The key of the hold `hold` takes the value of its place: what the `for`
  * variable reads for a part of it kept for the round (#2326), the value
  * behind the descriptor where the place may be one (#2585), the bytes of
@@ -3900,6 +3932,7 @@ static void emit_hold_store_key(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn,
             emit_receiver_addr(sb, fn, ctx, place, ctx->current_block_id);
             iron_strbuf_appendf(sb, ") : ");
         }
+        emit_hold_left_round(sb, ctx, fn, hold, kt, kit);
         iron_strbuf_appendf(sb, "*(const %s *)", kc);
         emit_receiver_addr(sb, fn, ctx, place, ctx->current_block_id);
     }
@@ -5002,18 +5035,27 @@ static void emit_track_home(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, Iro
 static void emit_note_round_keys(EmitCtx *ctx, IronLIR_Func *fn) {
     hmfree(ctx->round_var_elements);
     ctx->round_var_elements = NULL;
+    hmfree(ctx->round_slots);
+    ctx->round_slots = NULL;
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->kind != IRON_LIR_CALL || in->call.func_decl || (in->call.arg_count != 3 && in->call.arg_count != 2)) continue;
             IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
-            if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
-                strcmp(ref->func_ref.func_name, "$round_hold") != 0)
-                continue;
+            if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name) continue;
+            /* The holds an operation may ask about (emit_lent_of_round). */
+            if (strcmp(ref->func_ref.func_name, "$match_hold") == 0)
+                hmput(ctx->round_slots, in->call.args[1], false);
+            else if (strcmp(ref->func_ref.func_name, "$parts_hold") == 0)
+                hmput(ctx->round_slots, in->call.args[0], true);
+            if (strcmp(ref->func_ref.func_name, "$round_hold") != 0) continue;
             IronLIR_Instr *key = emit_def_instr(fn, in->call.args[1]);
             Iron_Type *kt = key && key->kind == IRON_LIR_ALLOCA ? key->alloca.alloc_type : NULL;
             if (!kt || kt->kind != IRON_TYPE_INTERFACE || !kt->interface.decl) continue;
+            /* (written out only where the program assigns an element) */
+            if (emit_iface_elements_assigned(ctx, emit_type_to_c(kt, ctx)))
+                hmput(ctx->round_slots, key->id, false);
             /* The variable of a round that may read its element in place
              * (#2473), by its slot. */
             IronLIR_Instr *el = emit_def_instr(fn, in->call.args[0]);
@@ -8596,6 +8638,35 @@ static void emit_reverse_checked(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_
     iron_strbuf_free(&tmp);
 }
 
+/* The hold or the guards of an operation that is given the variable of a
+ * `for` loop or a part of it (call.round_slot, #2517), written to `sb` from
+ * `from` on: they were taken on the element, which may have been replaced
+ * since the round began. What the round parked then is what the operation
+ * reads, and nothing of it stays on the value that is in the element now.
+ * Nothing is written where nothing was taken, or where the round has no
+ * hold: then nothing it runs replaces the element. */
+static void emit_lent_of_round(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *instr,
+                               size_t from) {
+    IronLIR_ValueId slot = instr->call.round_slot;
+    if (instr->call.arg_count < 2 || sb->len <= from || !emit_round_slot_held(ctx, fn, slot)) return;
+    /* (Guards without a hold: only the ones on a part the round holds by its
+     * own place are known to be on that part.) */
+    IronLIR_Instr *what = emit_def_instr(fn, instr->call.func_ptr);
+    if (!hmget(ctx->round_slots, slot) &&
+        !(what && what->kind == IRON_LIR_FUNC_REF && what->func_ref.func_name &&
+          strcmp(what->func_ref.func_name, "$match_hold") == 0))
+        return;
+    IronLIR_Instr *at = emit_def_instr(fn, slot);
+    const char *text = iron_strbuf_get(sb) + from;
+    if (!strstr(text, "iron_match_hold(") && !strstr(text, "guard")) return;
+    emit_indent(sb, ctx->indent);
+    iron_strbuf_appendf(sb, "iron_lent_of_round((const void *)");
+    emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+    iron_strbuf_appendf(sb, ", (const void *)");
+    emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+    iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(at->alloca.alloc_type, ctx));
+}
+
 void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx) {
     /* The value of a narrowed optional that lies where the caller keeps it
@@ -8735,7 +8806,9 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, "Iron_AssertSite _as%u = iron_assert_site(IRON_SITE);\n",
                                 (unsigned)instr->id);
         }
+        size_t from = sb->len;
         emit_instr_inner(sb, instr, fn, ctx);  /* records the site after IRON_SITE */
+        if (instr->kind == IRON_LIR_CALL) emit_lent_of_round(sb, ctx, fn, instr, from);
         if (site) {
             emit_indent(sb, ctx->indent);
             iron_strbuf_appendf(sb, "iron_assert_site(_as%u.file, _as%u.line);\n",
@@ -13596,7 +13669,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             iron_strbuf_appendf(sb, " = ");
                             emit_expr_to_buf(sb, instr->call.args[2], fn, ctx, ctx->current_block_id, 0);
                         } else {
-                            iron_strbuf_appendf(sb, " = *(const %s *)", ktc);
+                            iron_strbuf_appendf(sb, " = ");
+                            if (iface) emit_hold_left_round(sb, ctx, fn, instr, kt, kit);
+                            iron_strbuf_appendf(sb, "*(const %s *)", ktc);
                             emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                         }
                         iron_strbuf_appendf(sb, ";\n");

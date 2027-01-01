@@ -502,6 +502,21 @@ struct IronLIR_Instr {
              * it takes out, and the key takes the bytes of the place
              * again. */
             int             hold_key_round;
+            /* On a `$match_hold` or a `$lent_guard` whose operand is the
+             * variable of a `for` loop or a part of it (#2517): the slot
+             * the keys of the holds of the round lie in (`$round_hold`,
+             * `$parts_hold`, or the `$match_hold` of the round), whose
+             * value may have left the element when the operation begins
+             * (iron_lent_of_round). It is no operand: where the holds of
+             * the round were taken out, the emitter finds no hold of this
+             * slot and writes nothing (emit_lent_of_round). Invalid on
+             * every other call. */
+            IronLIR_ValueId round_slot;
+            /* Of a `$match_hold` that no longer yields (its third operand
+             * was taken back, emit_settle_lent_holds): the value the
+             * operation is given all the same, for the key of a hold with
+             * a `round_slot`. Written by the emitter; invalid elsewhere. */
+            IronLIR_ValueId round_given;
             /* A `$match_hold` taken for a type match that is lent its
              * subject (lower_lent_subject, #2397), not for a call. The
              * arms read the value the hold yields, and an arm that changes

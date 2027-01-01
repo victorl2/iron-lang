@@ -2065,6 +2065,78 @@ void test_many_threads_guard_and_ask(void) {
     nothing_counted();
 }
 
+/* ── An operation given what a round has parked (#2517) ─────────────────── */
+
+/* The round parked its element before the operation began: the hold of the
+ * operation shares the parked value, and its guards do not count. */
+void test_hold_of_an_operation_after_its_round_parked(void) {
+    Val buf[1] = { { 1, 1 } };
+    Val round = buf[0], call = { 0, 0 };
+    iron_match_hold(&buf[0], &round);
+    TEST_ASSERT_FALSE(iron_lent_left_round(&buf[0], &round, sizeof round));
+    TEST_ASSERT_TRUE(iron_match_park(&buf[0], sizeof(Val), _Alignof(Val)));
+    buf[0] = (Val){ 2, 2 };
+    TEST_ASSERT_TRUE(iron_lent_left_round(&buf[0], &round, sizeof round));
+    TEST_ASSERT_FALSE(iron_lent_left_round(&buf[0], &call, sizeof call));
+    iron_match_hold(&buf[0], &call);
+    iron_lent_guard_object(&call, &buf[0], sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    iron_lent_of_round(&call, &round, sizeof round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    /* the value in the element now waits for nobody */
+    TEST_ASSERT_FALSE(iron_match_park(&buf[0], sizeof(Val), _Alignof(Val)));
+    TEST_ASSERT_NULL(iron_match_unhold(&round));            /* the operation reads it */
+    Val *p = iron_match_unhold(&call);
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_INT64(1, p->payload);
+    iron_match_parked_free(p, _Alignof(Val));
+    TEST_ASSERT_FALSE(iron_lent_left_round(&buf[0], &round, sizeof round));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+/* Another round has parked its element: nothing of this one is taken back. */
+void test_hold_of_an_operation_whose_round_parked_nothing(void) {
+    Val buf[1] = { { 1, 1 } };
+    Val outer = buf[0], inner, call = { 0, 0 };
+    iron_match_hold(&buf[0], &outer);
+    TEST_ASSERT_TRUE(iron_match_park(&buf[0], sizeof(Val), _Alignof(Val)));
+    buf[0] = (Val){ 2, 2 };
+    inner = buf[0];
+    iron_match_hold(&buf[0], &inner);
+    iron_match_hold(&buf[0], &call);
+    iron_lent_guard_object(&call, &buf[0], sizeof(Val));
+    iron_lent_of_round(&call, &inner, sizeof inner);
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_NULL(iron_match_unhold(&call));
+    TEST_ASSERT_NULL(iron_match_unhold(&inner));
+    iron_match_parked_free(iron_match_unhold(&outer), _Alignof(Val));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+/* An operation without a hold of its own guards the whole element, of which
+ * the round has parked one part: the guards stay on the rest. */
+void test_guards_stay_on_what_the_round_did_not_park(void) {
+    typedef struct { int64_t a; int64_t part; int64_t b; } Row;
+    Row buf[1] = { { 1, 2, 3 } }, slot = buf[0];
+    int call = 0;
+    iron_match_hold_round(&buf[0].part, &slot.part, sizeof(int64_t));
+    TEST_ASSERT_TRUE(iron_match_park(&buf[0].part, sizeof(int64_t), _Alignof(int64_t)));
+    buf[0].part = 20;
+    iron_lent_guard_object(&call, &buf[0], sizeof(Row));
+    iron_lent_copy_guard(&call, &buf[0].part, sizeof(int64_t));
+    iron_lent_of_round(&call, &slot, sizeof slot);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0].part, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&buf[0].part, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].a, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].b, sizeof(int64_t)));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Row)));
+    iron_match_parked_free(iron_match_unhold(&slot.part), _Alignof(int64_t));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unheld_place_is_released_at_once);
@@ -2141,5 +2213,8 @@ int main(void) {
     RUN_TEST(test_guard_on_a_shelf_follows_a_move);
     RUN_TEST(test_guard_of_a_thread_that_ended_still_answers);
     RUN_TEST(test_many_threads_guard_and_ask);
+    RUN_TEST(test_hold_of_an_operation_after_its_round_parked);
+    RUN_TEST(test_hold_of_an_operation_whose_round_parked_nothing);
+    RUN_TEST(test_guards_stay_on_what_the_round_did_not_park);
     return UNITY_END();
 }

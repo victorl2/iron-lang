@@ -488,6 +488,10 @@ struct ForTrack { IronLIR_ValueId key; IronLIR_Func *func;
                                  * variable alone (note_view_of_round, #3105) */
                   bool whole;   /* the round has said what the variable stands for
                                  * (loop_track_captured, #3107) */ };
+/* The slot the holds of the round of a `for` variable have their keys in
+ * (`$round_hold`, `$parts_hold`, or the `$match_hold` of the round), in the
+ * function that has the loop (for_variable_round_slot, #2517). */
+struct ForRoundSlot { IronLIR_ValueId slot; IronLIR_Func *func; };
 /* Where the loop of a `for` variable reads the element the variable is a
  * copy of (#2192): the list value the loop took and its counter, in the
  * function that has the loop. `source` is the loop's list as written, for
@@ -553,6 +557,7 @@ typedef struct {
     /* for-loop variables: they borrow list elements (LOOP_VAR_PINNED_COPY:
      * an element of the copy the loop made of an array) */
     VarValEntry     *loop_vars;
+    struct { IronHIR_VarId key; struct ForRoundSlot value; } *for_round_slots;
     /* for-loop variable -> where its loop reads the element (ForVarElement) */
     struct { IronHIR_VarId key; struct ForVarElement value; } *for_var_elements;
     /* The `for` variables of the loops being lowered that nothing keeps for
@@ -3738,6 +3743,43 @@ static IronHIR_Expr *narrowed_element_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e
            : iron_hir_expr_cast(ctx->hir, place, e->cast.target_type, e->span);
 }
 
+static void note_round_slot(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_ValueId slot) {
+    struct ForRoundSlot rs = { slot, ctx->current_func };
+    hmput(ctx->for_round_slots, vid, rs);
+}
+
+/* The slot the holds of the round of `e` have their keys in, when `e` is a
+ * `for` variable of this function or a part that lies in its own bytes
+ * (IronLIR_Instr.call.round_slot, #2517): reached through fields of objects
+ * and elements of arrays of fixed size, and through what a null check or a
+ * type test narrowed. What lies behind a `shared` handle, a pointer or a
+ * list is not in those bytes: other code can reach it where it is, however
+ * the element that named it was replaced, so its guard stays. The slot
+ * only names the holds: whether one of them speaks for the place `e` is
+ * read from is seen where the operation begins. */
+static IronLIR_ValueId for_variable_round_slot(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 64; guard++) {
+        const IronHIR_Expr *base = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
+                                   : e->kind == IRON_HIR_EXPR_INDEX ? e->index.array
+                                   : e->kind == IRON_HIR_EXPR_CAST ? e->cast.value : NULL;
+        if (!base) break;
+        const Iron_Type *bt = base->type;
+        if (!bt) return IRON_LIR_VALUE_INVALID;
+        bool inside = e->kind == IRON_HIR_EXPR_FIELD_ACCESS
+                          ? bt->kind == IRON_TYPE_OBJECT || bt->kind == IRON_TYPE_TUPLE
+                      : e->kind == IRON_HIR_EXPR_INDEX
+                          ? bt->kind == IRON_TYPE_ARRAY && (bt->array.size >= 0 || bt->array.is_bounded)
+                          : bt->kind == IRON_TYPE_NULLABLE || bt->kind == IRON_TYPE_INTERFACE;
+        if (!inside) return IRON_LIR_VALUE_INVALID;
+        e = base;
+    }
+    if (!e || e->kind != IRON_HIR_EXPR_IDENT || e->ident.var_id == IRON_HIR_VAR_INVALID)
+        return IRON_LIR_VALUE_INVALID;
+    ptrdiff_t ri = hmgeti(ctx->for_round_slots, e->ident.var_id);
+    return ri >= 0 && ctx->for_round_slots[ri].value.func == ctx->current_func
+           ? ctx->for_round_slots[ri].value.slot : IRON_LIR_VALUE_INVALID;
+}
+
 /* The guard on the bytes operand `ae` (the place that is kept, `given` the
  * operand as written, `av` its value) is read from, for the operation
  * (#2390). `key` names the guard: the slot of the keep of the value when
@@ -3792,6 +3834,7 @@ static bool note_lent_guard(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr
      * which is lent where it lies elsewhere: a change of it in the element
      * is recorded, as it is for an object that holds one (#3106). */
     guard->call.of_loop_copy = operand_is_loop_copy(ctx, given);
+    guard->call.round_slot = for_variable_round_slot(ctx, given);
     guard->call.of_view = !guard->call.of_loop_copy && !ctx->operand_converted &&
                           operand_may_be_loop_copy(ctx, given);
     guard->call.records_only = (guard->call.of_loop_copy || guard->call.of_view) && ctx->guard_records_only;
@@ -4006,6 +4049,7 @@ static IronLIR_ValueId note_operand_kept(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
             IronLIR_Instr *eheld = iron_lir_call(ctx->current_func, ctx->current_block, NULL,
                                                  href->id, eargs, 3, NULL, span);
             if (eheld) eheld->call.subject_hold = ctx->hold_for_subject;
+            if (eheld && of_element) eheld->call.round_slot = for_variable_round_slot(ctx, given);
             TempOwned to = { key, at, false, false, false, true, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
             arrput(*temps, to);
             IronLIR_Instr *lent = iron_lir_load(ctx->current_func, ctx->current_block, key, at, span);
@@ -4035,6 +4079,7 @@ static IronLIR_ValueId note_operand_kept(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
         if (yields && held && of_element)
             held->call.hold_key_round = for_variable_kept(ctx, given);
         if (held) held->call.subject_hold = ctx->hold_for_subject;
+        if (held) held->call.round_slot = for_variable_round_slot(ctx, given);
         TempOwned to = { key, at, false, false, false, true, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
         arrput(*temps, to);
         return yields && held ? held->id : av;
@@ -5181,6 +5226,7 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
             for (ptrdiff_t i = arrlen(temps) - 1; i >= 0; i--) {
                 ends[end_count].glue = temps[i].place ? "$match_unhold"
                                      : temps[i].grows ? ROUND_GLUE_UNPIN_GROWS : "$hold_unpin";
+                if (temps[i].place) note_round_slot(ctx, vid, temps[i].value);
                 ends[end_count++].on = temps[i].value;
             }
             arrfree(temps);
@@ -5241,6 +5287,7 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
             iron_lir_call(fn, ctx->current_block, NULL, href->id, hargs, 3, NULL, span);
             ends[end_count].glue = "$parts_unhold";
             ends[end_count++].on = slot;
+            note_round_slot(ctx, vid, slot);
             /* The guard of a round over a view is not told of the holds:
              * one of them may park nothing (see above), and an object with
              * a `drop` block released under the round stops the program as
@@ -17596,6 +17643,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 re.alloca_id = key;
                 re.scope_leave = DROP_ENTRY_ROUND_UNHOLD;
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], re);
+                note_round_slot(ctx, stmt->for_loop.var_id, key);
             }
         }
         /* The loop variable is a local of the iteration: a pointer to it
@@ -20138,6 +20186,7 @@ cleanup:
     hmfree(ctx.unordered_loops);
     /* ── Cleanup context ── */
     hmfree(ctx.loop_vars);
+    hmfree(ctx.for_round_slots);
     hmfree(ctx.for_elements);
     hmfree(ctx.for_tracks);
     hmfree(ctx.for_lists);
