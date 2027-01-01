@@ -4257,8 +4257,8 @@ static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
             iron_strbuf_appendf(sb, "        iron_match_hold_round_view((const void *)&%s, (const void *)&%s, "
                                     "sizeof(%s), %s);\n", at, key, tc, emit_round_same_fn(ctx, t));
         else if (hold)
-            iron_strbuf_appendf(sb, "        iron_match_hold_round((const void *)&%s, (const void *)&%s, "
-                                    "sizeof(%s));\n", at, key, tc);
+            iron_strbuf_appendf(sb, "        iron_match_hold_%s((const void *)&%s, (const void *)&%s, "
+                                    "sizeof(%s));\n", ctx->parts_hold_stage ? "stage" : "round", at, key, tc);
         /* An interface value that can be or hold an object declared
          * `nocopy` (#2891): the variable reads the bytes of the element
          * (an implementor that lies in them) or a copy of the cell where

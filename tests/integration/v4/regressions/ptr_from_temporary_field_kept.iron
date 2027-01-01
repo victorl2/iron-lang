@@ -1,0 +1,21 @@
+-- @expect-panic: stale pointer dereference
+-- A pointer into a field of a value made in the expression ends with that
+-- value too, where the statement ends (#2125): the read of it in a later
+-- statement took what the storage held by then.
+object Leaf {
+    var xs: [Int]
+    init(n: Int) { self.xs = [n, n, n] }
+    func me() -> *Leaf { return self }
+}
+object Node {
+    var leaf: Leaf
+    init(n: Int) { self.leaf = Leaf(n) }
+}
+func make(n: Int) -> Node { return Node(n) }
+func total(p: *Leaf) -> Int { return p.xs.sum() }
+
+func main() {
+    println("{total(make(2).leaf.me())}")
+    val p = make(3).leaf.me()
+    println("{total(p)}")
+}
