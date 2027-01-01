@@ -27,7 +27,7 @@ import subprocess
 import sys
 
 STRICT = 6      # correct programs of a hundred that may be refused with --more: a field that rounds change, which is not calculated
-MISSED = 8      # races of a hundred that may be accepted: a task that is interrupted between two of its steps (#4223)
+MISSED = 8      # races of a hundred that may be accepted: a task that is interrupted between two of its steps (#4233)
 
 HEAD = '''import time
 import atomic

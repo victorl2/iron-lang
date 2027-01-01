@@ -4271,7 +4271,7 @@ not run (`all_blocks_run`); and what a round of a long loop reads that is calcul
 followed, unless each round reads the same places (`reads_told`).
 
 *Two readings of one clock (#4215).* A clock never says less than before. `in_their_order` says
-so of `Time.now_ms()` read twice by `main` itself, and of `now_ns`. (`unix_ms` may be set back.) So `if u > t` may be so for
+so of `Time.now_ms()` read twice by `main` itself, and of `now_ns`. So `if u > t` may be so for
 a `u` that was read after `t`, and `if t > u` never is. Of two different clocks nothing is told.
 
 *Late turns by what they ask (#4215).* No number of the program is near the first turn of `if i
@@ -4288,15 +4288,49 @@ its own ways say that no turns race (`asked_again`).
 *Initializers that copy (#4215).* `val Z = Y` runs the `copy` block of what `Y` has. When that
 may change a global, the initializers are run as for `val Z = bump()`.
 
-What is not told (#4223): a race for which more steps are needed than the limits above allow, or for which
-the turns of an earlier loop have to be interrupted or to run in an order that is not among
-those; what is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
+*Late rounds of a long loop (#4223).* `for k in range(200000) { if k == 199999 { val c = b } }`:
+the rounds are not followed one by one. `look_for_apart` collects the conditions of the body that
+the number of the round decides, with what stays as it is while the loop runs. Rounds for which
+all of them come out alike are of one kind (`kind_of_round`). `rounds_apart` passes over rounds up
+to the next one of another kind, in two cases:
+
+- One of the kind was followed and left everything as it was, and the number is named nowhere
+  but in these conditions (`idle`). That holds until something changes: a round that does
+  something, another turn that comes between (`Run.came_between`), or numbers that were
+  calculated.
+- Rounds of the kind only read and set numbers of their own function (`only_counts`). Then
+  `counts_all` calculates what these come to, for at most `COUNT_ALL` steps of the whole analysis.
+  What it finds is kept for the next call, by everything that the body names or reads
+  (`leaves_visit`). Without that the numbers are not known after the loop (`lose_counts`).
+
+What is read in rounds that are passed over, or under a lock there, is not held against what
+another turn does in between: the way is then cut short, and nothing is taken back for it. An
+object that each round makes is another one in each (`made_in_round`), so its fields tell no kind.
+A `while k < n` that adds 1 at its end, where nothing else sets `k`, is a loop over the same
+numbers (`counts_up`).
+
+*Tasks that start late (#4223).* A task before the loop may also wait when it uses a lock that is
+held, or when its handle moves: with `take()`, into a list, or back to the caller. `Waiting` has the
+block with which the handle ends. The task starts at the latest there, where it is awaited, or
+where its handle may end before: the list is cleared, assigned or popped from, or the handle is
+given to a call (`waiting_end`). To start it earlier than it has to is an order it may have. It has
+the numbers of each `val` as they were where it was started.
+
+*The clock of the day (#4223).* `unix_ms` may be set back, so two readings of it may be in any
+order, also beside one of `now_ms`.
+
+What is not told (#4233): a race for which more steps are needed than the limits above allow, or for which
+the turns of an earlier loop, or a task before the loop, have to be interrupted or to run in an
+order that is not among those (two tasks of which each waits for another number of uses); what
+is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
 neither a number of the program nor a condition on the number of the turn leads to (`if
-far(i)`); a list that may be longer than that. A task that still runs beside the loop is held
-against its turns by nothing here. A correct loop is refused where a turn asks an atomic or a
+far(i)`); a list that may be longer than that; a late round that only a field, a `var` parameter or
+an element leads to which the rounds change; what follows where a name that has a handle is given another one
+(`k = h.take()`). A task that still runs beside the loop is held
+against its turns by nothing here (#4232). A correct loop is refused where a turn asks an atomic or a
 lock for a value that it never has and the search does not come to its end (a turn that waits in
-a loop, two calls of which the first changes what is under a lock), and where a number is told
-by more ways than are followed.
+a loop, two calls of which the first changes what is under a lock), where a number is told
+by more ways than are followed, and where it is a field that the rounds of a long loop change.
 A race that only another caller of the function would have is no error where
 `main` is told: the program is what is compiled.
 
@@ -4312,6 +4346,9 @@ to the copy and with values for which one does.
 `turn_shared_matrix.py` has turns that depend on what others change, late turns and
 initializers, and `turn_shared_fuzz.py` follows every order of the steps of such turns to
 know which race.
+`turn_late_matrix.py` has late rounds of long loops, tasks that start late and the clock of the
+day. `turn_late_fuzz.py` runs every round of such loops, and every order of the steps of such
+tasks, to know which race; `--more` has functions that are called twice and lists of handles.
 
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
 followed to its end, or that asked more than whether a value holds anything
