@@ -4425,7 +4425,7 @@ locks that are held then, and one that a call is lent is read then and each time
 `.copy()` for a read, and a lambda that is written in the turn is taken for what its body does, where
 it is written (`body_in_turn`). As above, this counts only where `all_is_told` says yes.
 
-What is not told (#4263): a race for which more steps are needed than the limits above allow, or for which
+What is not told (#4284): a race for which more steps are needed than the limits above allow, or for which
 the turns of an earlier loop have to be interrupted; what
 is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
 neither a number of the program nor a condition on the number of the turn leads to (`if
