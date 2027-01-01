@@ -817,6 +817,10 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     /* Project a place lent as a whole row back into the physical columns. */
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
+        /* (The same as a place, for a parameter that is lent by value: of
+         * a row the value is gathered into `room`, #3240.) */
+        "static inline $ *@_seen_ref($ *p, $ *room) { IronRowRef r; "
+        "if (!iron_row_find(p, &r)) return p; *room = @_read(*(const @ *)r.list, r.index); return room; }\n"
         "static inline void @_store_ref($ *p, $ value) { IronRowRef r; "
         "if (iron_row_find(p, &r)) { @_store((@ *)r.list, r.index, value); return; } "
         "@_viewed_at(p, 1); *p = value; @_shortened_at(p); }\n"

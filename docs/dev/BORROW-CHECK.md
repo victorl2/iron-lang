@@ -11952,6 +11952,22 @@ part and lent on by value; a lambda that reads, assigns and swaps the
 captured parameter, `self` captured on a row, a generic function; the
 three lends that stop in both layouts).
 
+**The row is lent by value (#3240).** A by-value parameter that borrows
+its argument (`param_is_lent`) is given the same address, and read the copy
+behind it: the number as it was when the call was made, where a list in rows
+gives the change. `emit_lent_object` names such a parameter. Its fields go
+through `Iron_List_<T>_ref_<field>`, the value as a whole through
+`Iron_List_<T>_seen_ref`, which gathers the row into a temporary of the
+reader and is the place itself for an object that is no row, and its
+address, given on, stays the one that names the row. A parameter `M?` goes
+the same way behind `IRON_LENT_PLACE`. So nothing reads a copy, and two
+things that were done because one was read are done no more: the operand is
+not kept as a copy (`operand_keep_kind`), and the record that stops a write
+of the element is not made (`emit_row_is_read_in_columns`), as neither is
+for a list in rows. A function written in C reads the bytes it was given,
+so a call of one keeps its record. `tests/integration/columns_lent` runs each shape
+with the list in columns and in rows and wants the same of both.
+
 **A write inside a list of a lent interface value (#2384, operator
 decision of 2026-12-22).** The same copy of the bytes has a second way to
 go wrong. A list, a map, a set and a `Box` the value owns are not copied
