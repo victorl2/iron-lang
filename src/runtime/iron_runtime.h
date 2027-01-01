@@ -110,6 +110,12 @@ void  *iron_mem_alloc(size_t size);
 void  *iron_mem_calloc(size_t count, size_t size);
 void  *iron_mem_realloc(void *ptr, size_t size);
 void   iron_mem_free(void *ptr);
+/* A cell: a small block whose size is known where it is made and where it
+ * is freed (iron_cells_impl.h). The cell a payload of an enum's own type is
+ * kept in is one. Aligned to 16 bytes at most; freed only by
+ * iron_small_free, with the size it was made with, by any thread. */
+void  *iron_small_alloc(size_t size);
+void   iron_small_free(void *cell, size_t size);
 /* The counters of `iron test --allocations` (#3270): nothing in any other
  * build. */
 #include "runtime/iron_alloc_count.h"

@@ -32,6 +32,7 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include "iron_tasks_switch.h"
+#include "iron_valgrind.h"
 
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer)
@@ -391,26 +392,8 @@ static void vt_main(void *task) {
 #endif
 
 /* valgrind takes a jump of the stack pointer for a large frame unless it
- * knows the stacks. The request does nothing outside valgrind. */
-static uint64_t vt_valgrind(uint64_t request, uint64_t a, uint64_t b) {
-    volatile uint64_t args[6] = { request, a, b, 0, 0, 0 };
-    uint64_t result = 0;
-#if defined(__x86_64__)
-    __asm__ volatile("rolq $3, %%rdi; rolq $13, %%rdi\n\t"
-                     "rolq $61, %%rdi; rolq $51, %%rdi\n\t"
-                     "xchgq %%rbx, %%rbx"
-                     : "=d"(result) : "a"(&args[0]), "0"(result) : "cc", "memory");
-#else
-    register uint64_t x3 __asm__("x3") = 0;
-    register volatile uint64_t *x4 __asm__("x4") = args;
-    __asm__ volatile("ror x12, x12, #3\n\tror x12, x12, #13\n\t"
-                     "ror x12, x12, #51\n\tror x12, x12, #61\n\t"
-                     "orr x10, x10, x10"
-                     : "+r"(x3) : "r"(x4) : "cc", "memory");
-    result = x3;
-#endif
-    return result;
-}
+ * knows the stacks. */
+#define vt_valgrind iron_valgrind_request
 
 static size_t vt_page(void) {
     static _Atomic size_t page;
