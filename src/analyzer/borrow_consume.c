@@ -135,7 +135,8 @@ typedef struct {
     uint64_t          *escapes;     /* per binding: used other than by calling it */
     const Iron_Node  **parents;     /* stb_ds stack, while scanning */
     Iron_Node         *root;
-    Iron_FlowLiveness *live;        /* computed when first needed */
+    struct BodyLive { const Iron_Node *root; Iron_FlowLiveness *live; } *lives;  /* stb_ds: the
+                                       function, and the lambdas of it that were asked about */
     bool               live_failed; /* it could not be computed: nothing is proved */
     const _Atomic bool *cancel;
     const Iron_BorrowSummaries *summaries;
@@ -776,6 +777,35 @@ static int kept_by_callee(Consume *c, const Iron_Node *lambda, const Iron_Node *
     return kept;
 }
 
+typedef struct { const Iron_Node *point, *decl; Iron_Node *best; } BodyOf;
+
+/* The innermost lambda or task body that holds both the point and the
+ * declaration. */
+static bool body_of_visit(Iron_Visitor *v, Iron_Node *n) {
+    BodyOf *b = v->ctx;
+    if (n->kind != IRON_NODE_LAMBDA && n->kind != IRON_NODE_SPAWN) return true;
+    const Iron_Node *body = n->kind == IRON_NODE_LAMBDA ? ((const Iron_LambdaExpr *)n)->body
+                                                        : ((const Iron_SpawnStmt *)n)->body;
+    if (body && inside(b->point, body) && inside(b->decl, body)) b->best = n;
+    return true;
+}
+
+/* Is `b` used after `point`? A local of a lambda is read in the body of
+ * that lambda, where nothing outside names it: read from the function
+ * around it, whatever a lambda mentions may be used at any time. */
+static bool live_after(Consume *c, const Iron_Node *point, Iron_FlowBinding b) {
+    BodyOf body = { point, b.decl, NULL };
+    Iron_Visitor v = { &body, body_of_visit, NULL };
+    if (point && b.decl) iron_ast_walk(c->root, &v);
+    Iron_Node *root = body.best ? body.best : c->root;
+    for (int i = 0; i < (int)arrlen(c->lives); i++)
+        if (c->lives[i].root == root) return iron_flow_live_after(c->lives[i].live, point, b);
+    struct BodyLive one = { root, iron_flow_liveness(root, NULL, 0, c->arena, c->cancel) };
+    if (!one.live) { c->live_failed = true; return true; }
+    arrput(c->lives, one);
+    return iron_flow_live_after(one.live, point, b);
+}
+
 /* Is what a callee kept a lambda in still used after `point`? A keeper
  * that is not a local of this function outlives it. */
 static bool keeper_alive(Consume *c, const Iron_Node *keeper, const Iron_Node *point) {
@@ -790,11 +820,7 @@ static bool keeper_alive(Consume *c, const Iron_Node *keeper, const Iron_Node *p
     Iron_FlowBinding b = iron_flow_ident_binding(e);
     if (iron_flow_binding_index(c->table, b) < 0 || !b.decl || b.decl->kind == IRON_NODE_PARAM)
         return true;
-    if (!c->live) {
-        c->live = iron_flow_liveness(c->root, NULL, 0, c->arena, c->cancel);
-        if (!c->live) c->live_failed = true;
-    }
-    return iron_flow_live_after(c->live, point, b);
+    return live_after(c, point, b);
 }
 
 /* Can `closure` still run after the consuming node `at`? */
@@ -825,11 +851,7 @@ static bool may_run_later(Iron_Flow *f, void *state, const Iron_Node *closure,
     /* A lambda's own binding that is used other than to call it has passed
      * the lambda on. A value that holds one is alive while it is used. */
     if (!in_result && test(c->escapes, holder)) return true;
-    if (!c->live) {
-        c->live = iron_flow_liveness(c->root, NULL, 0, c->arena, c->cancel);
-        if (!c->live) c->live_failed = true;
-    }
-    return iron_flow_live_after(c->live, point, iron_flow_binding_at(c->table, holder));
+    return live_after(c, point, iron_flow_binding_at(c->table, holder));
 }
 
 static void consume(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
@@ -1386,7 +1408,8 @@ static void consume_free(Consume *c) {
     arrfree(c->slots);
     arrfree(c->sites);
     arrfree(c->parents);
-    iron_flow_liveness_free(c->live);
+    for (int i = 0; i < (int)arrlen(c->lives); i++) iron_flow_liveness_free(c->lives[i].live);
+    arrfree(c->lives);
 }
 
 /* Bindings a closure mentions from outside, or whose address is taken:
