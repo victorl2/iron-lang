@@ -5681,6 +5681,47 @@ value by every way a second name reaches it, the pinned kinds rejected in
 the same cells) and `exact.py` (the other facts, each with a wrong twin).
 The fuzz area `parts` counts the first fact's programs as correct.
 
+**A part with a `drop` block that owns no memory (#2581).** `owns_memory()`
+says no for an object of numbers with a `drop` block, so a value that holds
+one was no operand in use and its replacement was no change, while the
+guard of the lent value (#2390) stops the program. `hold_of` now holds such
+a value for that part alone (`Hold.ends_only`, the field #2392 added for a
+loop), and the changes marked `drops` (see #2392 below) are shown to the
+readers of operands as well (`lent_reader`: `later_sink`, `held_meet`).
+`lent_hit` is the one question both ask. It differs from the question for
+memory because the program stops at a change that hits and runs correctly
+after any other, so nothing that is only possible is reported
+(`other_kind_lent`):
+
+- the change must be one of a place, by an assignment, a `take()` or a
+  built-in that ends elements. Not "anything", not a function value nothing
+  is known of, not a place that is cut, opaque or only given;
+- both places start at one variable (`one_root`). Two references are not
+  compared by type;
+- a list that is added to ends nothing: the guard follows the element. So an
+  entry covered by such an addition is read (`hs.push(h)`, then
+  `hs[0].r = Res(6)` in one callee);
+- the steps past the held value cross no handle, map or `Box` (`ends_part`).
+  An element of a list the value owns does count: the program stops there
+  (#2384);
+- two literal indices that differ, both written in the function that is
+  checked, are two elements (`lent_another_element`).
+
+A value that owns memory and has such a part is held both ways. A place a
+callee lends, or holds under a view, for that part alone has the mark
+`drops` on its entry (`lends`, `held`, with `~` after the place in a stub);
+these entries are counted apart (`DROPS_MAX`), so no list becomes "any
+place" for them, and one that cannot be named is left out.
+
+`tests/integration/operand_ended_part_matrix.py` holds the verdict to the
+run: 14 values by eight places, seven changes and eight routes. Its
+`known()` has the cells that differ. Fixtures:
+`compile_fail/borrow/operand_ended_part_*`,
+`borrow_accept/operand_ended_part.iron`. Not followed, accepted and stopped
+at run time: two names of one object, a function value read out of storage,
+the element a list stage hands to its function (#4240), and an element that
+is a number in a list the lent value owns (#4261).
+
 **A place lent while a given function runs (#1534).** The callee check
 above compares what a call's own callee changes with the operands the call
 lends. It did not see `s.run(func() { s.items = [..] })` where `run(f)`
@@ -7392,9 +7433,10 @@ such a value (`drops_alone`: no memory, no builder, and a `drop` block of its
 own, of a part, or stated by the stub of its library) is now a change with
 the mark `drops` (`Path.drops`, `Iron_OperandWrite.drops`, `~` after the
 place in a stub). `emit_place` and `emit_through` show such a change to the
-lists of the functions and to the rule for the variable of a loop and to no
-other reader: no operand, no `match` and no view has anything to lose by it,
-and the lists of the structural rule skip it. They are counted apart in a
+lists of the functions, to the rule for the variable of a loop and, since
+#2581, to the rule for operands ("A part with a `drop` block that owns no
+memory (#2581)" above), and to no other reader: no `match` and no view has
+anything to lose by it, and the lists of the structural rule skip it. They are counted apart in a
 list (`DROPS_MAX`), so that no list becomes "anything" for them.
 
 `note_loop` holds a loop whose element has such a part, and `view_sink`

@@ -12,7 +12,9 @@ One program for each combination that makes sense of
   value   what is lent: an object that holds the part, the part itself, one
           two levels down, an optional one, a tuple, an array of fixed size of
           them, one beside a String, one beside a list, a `nocopy` part, one
-          that also has a `copy` block; `number`, without any `drop` block
+          that also has a `copy` block; `number`, without any `drop` block;
+          one with a list of parts, a list of parts itself, and one with a
+          list of numbers
   place   where it lies: a local, a global, a field, behind a `shared` handle,
           an element of a list, of an array, of a bounded vector
   change  what is done there: the part replaced, the whole value replaced, a
@@ -25,13 +27,13 @@ One program for each combination that makes sense of
           `after`)
 
 The cells of one value and place are functions of one program, which is
-checked, and built with the checker off and run once for each of them. The oracle is the
-run: a program that stops, or reads a part after its `drop` block ran, is
-E0377 in `on` and in `strict`, and one that runs to its end is accepted in
-both. known() names the cells that differ, each with its reason; one that no
+checked, and built with the checker off and run once for each of them. The
+oracle is the run: a program that stops, or reads a part after its `drop`
+block ran, is E0377 in `on` and in `strict`, and one that runs to its end is
+accepted in both. known() names the cells that differ, each with its reason; one that no
 longer does fails as well.
 
-  operand_ended_part_matrix.py IRONC WORKDIR [-j N] [--only SUBSTRING] [-v]
+  operand_ended_part_matrix.py IRONC WORKDIR [-j N] [--part K/N] [--only SUBSTRING] [-v]
 """
 import os
 import re
@@ -275,7 +277,7 @@ def known(value, place, change, route):
         if owns or (value == 'nocopy' and place != 'bounded' and route != 'later'):
             return 'a list that grows under an element that owns memory, or is `nocopy`, refused before'
     if value == 'ints' and change == 'number' and route not in ('before', 'after'):
-        return 'KNOWN_INTS'
+        return 'a number written into a list of the value is no change for the checker (#4261)'
     return None
 
 
@@ -356,6 +358,10 @@ def main():
             if cells:
                 units.append((v, p, cells, ironc, work))
                 total += len(cells)
+    if '--part' in args:
+        k, n = (int(x) for x in args[args.index('--part') + 1].split('/'))
+        units = units[k::n]
+        total = sum(len(u[2]) for u in units)
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     bad, left, tally = [], 0, {}

@@ -661,10 +661,11 @@ static bool ends_with_block(const Iron_Type *t) {
 /* Is a value of type `t` one that owns no memory and runs a `drop` block
  * when another takes its place: an object of numbers with such a block, and
  * an object, an optional, a tuple or an array of fixed size that holds one?
- * Nothing is freed, so owns_memory() says no, and no operand minds. The
- * round of a `for` loop keeps a copy of the element's bytes, and the value
- * in them is ended: the program stops there (iron_lent_guard_round, #2382),
- * and the rule for that variable asks this as well (#2392). */
+ * Nothing is freed, so owns_memory() says no. The value in them is ended
+ * all the same: the program stops where the round of a `for` loop keeps a
+ * copy of the element's bytes (iron_lent_guard_round, #2382) and where a
+ * call was lent the value (iron_lent_guard_object, #2390), and the rules
+ * for that variable (#2392) and for operands (#2581) ask this as well. */
 static bool drops_alone(const Iron_Type *t) {
     /* (A type that did not resolve has its own error.) */
     return t && !owns_memory(t, 0) && !builder_part(t, 0) && ends_with_block(t);

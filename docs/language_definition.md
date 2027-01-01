@@ -8140,7 +8140,20 @@ The rule in full:
   a subscript, the receiver and the arguments of a built-in accessor
   (`get`, `get_or`, `contains`, `len` and the like). A number, a Boolean or
   a pointer is not in use: reading it again later is the plain read of a
-  value.
+  value.<!-- unreleased -->
+- *A part with a `drop` block* is in use by value as well, where the value
+  owns no memory: an object of numbers with a `drop` block, and an object,
+  an optional, a tuple, an array of fixed size or a bounded vector that
+  holds one. Replacing such a part where the value was read from, or the
+  value, emptying the list it is an element of, or taking it out of there,
+  ends the part under the operation: `E0377`. Without the check the program
+  stops where the block would run. Only a change that is known to be of this
+  value counts: the two places start at one variable. What an unknown
+  function value may do, a change of a value of the same type behind another
+  handle or `var` parameter, and a list that only grows do not. Elements of
+  one list are told apart where both are written with whole numbers in the
+  function itself (`show(hs[0], func() { hs[1].r = Res(2) })`), not where a
+  function that is called makes the change.<!-- /unreleased -->
 - *An operand is in use by address* when the operation receives where it
   is (a `var` argument, the receiver of a method that changes it, the left
   side of a compound assignment) and where it is can move: an element of a

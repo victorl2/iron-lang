@@ -1,0 +1,67 @@
+-- Near misses of compile_fail/borrow/operand_ended_part_* (#2581): the part
+-- with a `drop` block that is replaced is not one of the value that is
+-- lent, or is replaced before or after the call.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func twice(a: Holder, b: Int) -> Int { return a.r.n + b }
+object Pair {
+    var a: Holder
+    var b: Holder
+    init() {
+        self.a = Holder(1)
+        self.b = Holder(2)
+    }
+    func renew_b() { self.b.r = Res(self.b.r.n + 10) }
+    func own() -> Int {
+        val got = read(self.a, func() { })
+        self.a.r = Res(got + 20)
+        return got
+    }
+}
+var hook: func() -> Void = func() { }
+func next(h: Holder) -> Holder { return Holder(h.r.n + 1) }
+var shelf: Pair = Pair()
+func bump() -> Int {
+    shelf.b.r = Res(40)
+    return 1
+}
+func number(h: Holder) -> Int {
+    shelf.a.k = 9
+    return h.r.n + h.k
+}
+func others(x: shared Pair, y: shared Pair) -> Int {
+    return read(x.a, func() { y.a.r = Res(50) })
+}
+
+//iron:borrow
+func main() {
+    var p = Pair()
+    println("the other field {read(p.a, func() { p.b.r = Res(12) })}")
+    p.renew_b()
+    println("in turn {p.own()} {p.own()}")
+    println("another operand {twice(shelf.a, bump())}")
+    println("a number beside it {number(shelf.a)}")
+    println("what a function value does is not known {read(shelf.a, hook)}")
+    var h = Holder(3)
+    h = next(h)
+    println("assigned from its own call {h.r.n}")
+    var hs = [Holder(5), Holder(6)]
+    println("another element {read(hs[0], func() { hs[1].r = Res(7) })}")
+    println("the list grows {read(hs[0], func() { hs.push(Holder(8)) })}")
+    println("another object {others(shared Pair(), shared Pair())}")
+}

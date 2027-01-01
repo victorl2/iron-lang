@@ -1,0 +1,25 @@
+-- B3 (#2581): a part with a `drop` block and no memory of its own is
+-- replaced by the callee that was lent the value it lies in.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+var gh: Holder = Holder(5)
+func show(h: Holder) -> Int {
+    gh.r = Res(6)
+    return h.r.n
+}
+
+//iron:borrow
+func main() {
+    println("callee read {show(gh)}")
+}
