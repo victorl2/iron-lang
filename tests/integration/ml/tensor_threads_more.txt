@@ -4819,7 +4819,7 @@ val t = spawn("w") { return o.f() }
 val s = o.g()
 val r = await t
 
-== over two closures of an object, methods @bek
+== ok two closures of an object, methods @bek
 --
 val o = shared Two(writer(zeros()), writer(zeros()))
 val t = spawn("w") { return o.one() }
@@ -6202,7 +6202,7 @@ val t = spawn("w") { return take2(c) }
 val u = spawn("w") { return take2(c) }
 val r = await t + await u
 
-== over two closures by methods, not shared @bjs
+== ok two closures by methods, not shared @bjs
 --
 val o = Two(writer(zeros()), writer(zeros()))
 val t = spawn("w") { return o.one() }

@@ -126,7 +126,8 @@ void test_tensor_items_are_read_and_printed(void) {
         "gradient-locked(a), writes-now(a), uses-now(a), reads-given-each(a), hands-locked(a>result), hands-locked(a>b), "
         "hands-run(a>b), hands-run-locked(a>result), hands-caught(a>b), hands-caught-locked(a>b), beside(a>b), "
         "hands-graph(a>result), keeps-made(a), sends-twice(a), uses-sent(a), writes-sent(a), locks-apart(a), relocks(a), "
-        "locks-tangled(a), hands-gives(a>result), hands-gives-graph(a>b), hands-adds(a>b), hands-takes(a>b), "
+        "locks-tangled(a), sends-each(a), gives-run(a), uses-run(a), writes-run(a), put-apart(a), runs-field(a.v), "
+        "hands-gives(a>result), hands-gives-graph(a>b), hands-adds(a>b), hands-takes(a>b), "
         "tensors(g: locked-writes runs adds-gradients-locked keeps-made hands-locked>result beside>0 hands-graph>result hands-takes>1 gets>1 "
         "gets-run>0 gets-caught>1), result-gains, result-tangled, result-locks-tangled, result-writes-given, "
         "tensors-move(g>h)";

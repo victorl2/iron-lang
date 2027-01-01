@@ -118,8 +118,10 @@
  * and with what a function value of another function does (#4205). Of a
  * parameter: `keeps-made(a)`, `sends-twice(a)`, `uses-sent(a)`,
  * `writes-sent(a)`, `relocks(a)`, `locks-tangled(a)`, `hands-gives(a>b)`,
- * `hands-gives-graph(a>b)`, `hands-adds(a>b)` and `hands-takes(a>b)`; what the
- * caller must see to: `locks-apart(a)`; of the result:
+ * `hands-gives-graph(a>b)`, `hands-adds(a>b)`, `hands-takes(a>b)`,
+ * `sends-each(a)`, `gives-run(a)`, `uses-run(a)`, `writes-run(a)` and
+ * `runs-field(a.f)`; what the caller must see to: `locks-apart(a)` and
+ * `put-apart(a)`; of the result:
  * `result-locks-tangled`; of a global, the same words in `tensors(g: ..)`, and
  * of two globals `tensors-move(g>h)`. In a stub of an older format nothing is
  * said: the call is accepted, as it was. */

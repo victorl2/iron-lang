@@ -2573,28 +2573,48 @@ with the tensors behind it; `iron_tensors_infer` finds it.
   `relocks(a)`): two uses under that name are not ordered.
 - *A tensor made in a callee.* The caller sees no place where it was made, so the
   callee says what it did with it: `keeps-made(a)` beside `hands-locked` when it
-  put it in a lock or a channel and handed it on, `sends-twice(a)`, and
-  `uses-sent(a)`, `writes-sent(a)` when it went on using it.
+  put it in a lock or a channel and handed it on, `sends-twice(a)` (and
+  `sends-each(a)`, when only a list that it is given may have one twice), and
+  `uses-sent(a)`, `writes-sent(a)` when it went on using it. A `var` that was
+  given a tensor made there after the send names another one (`is_renewed`).
+- *Two locks that change what they hold.* `val x = a.get()`, `a.set(b.get())`,
+  `b.set(x)`, one after the other, leaves one tensor in each (`in_swap`). Any
+  other way to put what one lock holds in another counts as one tensor in two.
 - *Function values.* `hands-gives(a>b)`, `hands-gives-graph(a>b)`,
   `hands-adds(a>b)` and `hands-takes(a>b)` say what running a value found in `b`
   does with the tensors of `a`: gives one back, gives one computed from it, runs
   `backward` of it, puts what it is run with in a lock or a channel there. A call
   of a function value reads them from where the value was made
-  (`given_by_run`), and what a function demands of its caller is asked of the
-  code that runs it as a value too (`call_as`).
+  (`given_by_run`), for what the value gives and not for all that it holds
+  (`Origins.giving`): `func() -> Tensor { return f().clone() }` holds `f`, and
+  what `f` returns is not what it returns. Of a function value that is given
+  itself, `gives-run(f)`, `uses-run(f)` and `writes-run(f)` say what becomes of
+  what it returns, and `runs-field(a.f)` which field of an object is run. And
+  what a function demands of its caller is asked of the code that runs it as a
+  value too (`call_as`).
 - *Relays.* A tensor received from one channel and sent on another is one that the
   first sender sent (`sent_from` walks the sends of the function), so a use after
   a relay clashes with the last receiver. A loss that is sent takes its graph
   with it (`Send.graph`).
 - *Hooks.* `register_hook` puts the function in the tensor; `backward` of
-  a graph with that tensor in it runs it.
+  a graph with that tensor in it runs it. A hook that a callee left there is
+  told as `hands-run(a>w)`, `w` the tensor, and is found under every name of it
+  (`graph_from`), in a result (`tell_result`) and with a loss that is sent.
 - *Graphs that grow.* A write that computes from another tensor adds that one to
   the graph of every name of the one written (`graph_from`).
 
 A function value that is not in view counts as one that reads the tensors it is
 given.
 
-NOTFOLLOWED
+Not followed, each a `gap` or an `over` of the matrix: a hook that a method
+leaves on a field of its own object; what a lambda does with two locks when a
+callee runs it; a closure that runs two closures that store; a channel behind a
+value of an interface; two locks of a global that one callee fills and another
+uses in two threads; one tensor given for two parameters that end up in two
+locks of an object the function makes. Refused and correct: two locks made from
+two elements of `m.parameters()` or from two fields of what a callee made, and
+an element of a list of locks that a callee replaces.
+
 `tests/integration/ml/tensor_threads.py` and the five `tensor_threads_*.txt`
 beside it have the cells (`gap`: accepted and
 wrong, `over`: refused and correct), and `native_facts.py` checks the

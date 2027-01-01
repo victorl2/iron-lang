@@ -3107,7 +3107,7 @@ val t = spawn("w") { return gnext() }
 val s = gnext()
 val r = await t
 
-== over gsendr one tensor, two receivers @g8t
+== ok gsendr one tensor, two receivers @g8t
 --
 val w = zeros()
 gsendr(w)
