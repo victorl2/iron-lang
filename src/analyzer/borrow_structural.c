@@ -19509,8 +19509,9 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
             read_site_views(c->decl, walk_site, c, n, &c->again);
             /* (What a function value that nobody names changes under a view
              * is reported for the value as it is written: the second walk
-             * has nothing to add.) */
-            if (!c->view_pass) {
+             * has nothing to add, and neither has a call that is an
+             * error as it is written.) */
+            if (!c->view_pass && (c->collect || hmgeti(c->reported, (const Iron_Node *)n) < 0)) {
                 int told = c->fn ? c->fn->violations : 0;
                 bool was = c->by_reading;
                 c->by_reading = true;
@@ -21614,6 +21615,8 @@ static bool kept_visit(Iron_Visitor *v, Iron_Node *n) {
                      ((const Iron_ValDecl *)parent)->binding_count == 0 &&
                      ((const Iron_ValDecl *)parent)->init == n)
                 allowed = true;   /* a second name, whose uses are read the same way */
+            else if (parent && parent->kind == IRON_NODE_CALL && hmgeti(w->c->reported, parent) >= 0)
+                allowed = true;   /* the call says what goes wrong */
             if (!allowed) report_kept(w->c, n, fn, NULL);
         } else if (d && d != n) {
             const Iron_Node *held = global_keeps(d);

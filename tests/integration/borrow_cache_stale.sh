@@ -17,6 +17,48 @@ mkdir -p "${WORK}/pkg/src"
 cd "${WORK}/pkg"
 printf '[package]\nname = "stale"\nversion = "0.1.0"\nborrow_check = "on"\n' > iron.toml
 
+# ── A function value shows another function (#2582) ────────────────────────
+# `walk` loops over a list while it runs what it is given. `main` gives it a
+# global `val`, what `pick` returns, or what a function value returns: what
+# changes the list is named in another unit, which alone is edited.
+valued_with() {   # $1: the initializer of `hook`; $2: what `pick` returns; $3: the argument in main
+    cat > src/main.iron <<IRON
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { xs.push(name(3)) }
+func nop() {}
+val hook: func() -> Void = $1
+func pick() -> func() -> Void { return $2 }
+func walk(f: func() -> Void) -> Int {
+    var n = 0
+    for x in xs {
+        f()
+        n += x.len()
+    }
+    return n
+}
+func main() { println("{walk($3)}") }
+IRON
+}
+valued() {   # $1: the harmless function; $2: the one that changes the list; $3: global or returned
+    local arg=hook
+    [ "$3" = returned ] && arg='pick()'
+    put() { if [ "$3" = returned ]; then valued_with nop "$1" "$2"; else valued_with "$1" nop "$2"; fi; }
+    put "$1" "${arg}" "$3"
+    "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "valued ($3, $2): the first program was rejected"; }
+    put "$2" "${arg}" "$3"
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "valued ($3, $2): uncached, accepted"
+    grep -q 'E0377' plain.txt || { cat plain.txt; fail "valued ($3, $2): uncached, no E0377"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "valued ($3, $2): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "valued ($3, $2): warm and uncached differ"; }
+    put "$1" "${arg}" "$3"
+    "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "valued ($3, $2): a warm cache rejected the first program"; }
+}
+for where in global returned; do
+    valued nop grow "${where}"
+    valued 'func() { nop() }' 'func() { xs.push(name(4)) }' "${where}"
+done
+
 # ── A type starts implementing an interface ───────────────────────────────
 # `use` calls `get` through the interface. `Keep.get` hands its argument
 # back; while `Keep` is not a `Src`, the call cannot reach it.

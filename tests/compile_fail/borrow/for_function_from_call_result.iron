@@ -1,0 +1,22 @@
+-- B3 (#2582): the function given to a callee that loops over a global is the
+-- result of a call. What the `return`s of the function called show is a
+-- lambda, and it empties the list (the pinned gap of #1763).
+var items: [Int] = [1, 2]
+func wipe() {
+    items = []
+}
+func make() -> func(Int) -> Void {
+    return func(x: Int) {
+        wipe()
+    }
+}
+func each(f: func(Int) -> Void) {
+    for it in items {
+        f(it)
+    }
+}
+//iron:borrow
+func main() {
+    each(make())
+    println("{items.len()}")
+}

@@ -39,8 +39,6 @@ tests/integration/v4/regressions/cell_outer_holder_ends.iron | stale | E0376
 tests/integration/v4/regressions/closure_copy_ends_at_return.iron | dangling | E0376
 tests/integration/v4/regressions/closure_field_runs_reset.iron | stale | E0376
 tests/integration/v4/regressions/closure_list_element_runs_reset.iron | stale | E0376
-tests/integration/v4/regressions/for_function_from_call_result.iron | list-changed | missed: checker-gap
-tests/integration/v4/regressions/for_function_from_list_element.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_function_list_cleared_by_callee.iron | list-changed | E0377
 tests/integration/v4/regressions/for_handle_from_global_field.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_iface_list_element_grows_array.iron | list-changed | E0377

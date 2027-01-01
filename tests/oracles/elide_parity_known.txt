@@ -1,8 +1,6 @@
 tests/integration/v4/regressions/ptr_cell_kept_in_list_pushed_in_if.iron | B1: a captured cell whose closure a local list keeps, grown under a condition (the list has no places; gap table, "A captured cell whose closure is kept in aggregate storage")
 tests/integration/v4/regressions/interface_replaced_by_own_method.iron | B3: an interface variable replaced by its own method (gap table; the must-fact was measured and not carried)
 tests/integration/v4/regressions/interface_replaced_by_own_method_callee.iron | B3: an interface variable replaced by its own method through a callee (gap table)
-tests/integration/v4/regressions/for_function_from_list_element.iron | B3: a callee that loops over a global runs the function it is given out of a list (#1763, #1740; what an element holds is not known where it is called)
-tests/integration/v4/regressions/for_function_from_call_result.iron | B3: the function given to a callee that loops over a global is the result of a call (#1763, #1740; what a call returns is not known where it is given)
 tests/integration/v4/regressions/for_handle_from_global_field.iron | B3: a handle read out of a field of a global (#1769, #1731; a second holder of a handle read out of storage)
 tests/integration/v4/regressions/ptr_iface_list_set_by_known_function.iron | B1: a pointer into a shared object whose last handle a callee releases by assigning the element of a global list that holds it (#2082; what a callee releases through a global is not followed: traps.txt, needs-call-effects)
 tests/integration/v4/regressions/ptr_iface_list_set_by_known_function_field.iron | B1: as ptr_iface_list_set_by_known_function, where the list is a field of a global object (#2082; traps.txt, needs-call-effects)

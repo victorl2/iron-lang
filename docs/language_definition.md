@@ -6902,8 +6902,16 @@ call `wipe()` is, and a callee that runs `val g = f`, then `g(it)`, runs
 its parameter `f`. A function given by name to a callee that calls it
 counts for the function that gives it as a call of it.<!-- unreleased --> A lambda that is
 called where it is written (`func() { wipe() }()`) runs there, as a `val`
-bound to it and called by name does.<!-- /unreleased --> Any other function
-value is not followed here (6.9.12).
+bound to it and called by name does. Under a `for` loop, a function value
+that has no one function is held to each function the code shows it may be:
+what a `var` of the function was given, what a field or an element of a
+local `val` was built with, what the initializer of a global `val` holds,
+and what the `return`s of the function that made it give. `each(hook)` is
+`E0377` when `hook` is a global `val` bound to `wipe`, and so is
+`each(pick())` when `pick` returns it. Only a change of the list itself
+counts there, which stops the program when it runs; an element that is given
+another value does not.<!-- /unreleased --> Any other function value is not
+followed here (6.9.12).
 
 A `val` that copies a handle is a second name of the object the handle
 names: after `val k = h`, a loop over `k.items` whose body changes
