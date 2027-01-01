@@ -100,16 +100,6 @@ static int64_t http_build_request(char **out, size_t *out_len,
     return 0;
 }
 
-static void http_set_nodelay(int64_t fd) {
-#ifdef _WIN32
-    BOOL one = TRUE;
-    setsockopt((SOCKET)fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
-#else
-    int one = 1;
-    setsockopt((int)fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-#endif
-}
-
 /* ── What the last failed operation of this thread knew (#1881) ─────────────
  *
  * Inside this file a failure travels as a code of iron_errors.h, as it
@@ -1928,6 +1918,7 @@ Iron_HttpConnection Iron_httpserver__accept(Iron_HttpServer server,
         return out;
     }
     iron_net_release(hold);
+    iron_net_set_nodelay(ar.v0.fd);
     out.fd = ar.v0.fd;
     out.stamp = ar.v0.stamp;
     return out;
@@ -2095,6 +2086,7 @@ static int64_t https_accept_tcp(Iron_HttpsServer server, int64_t timeout,
         return code;
     }
     http_handle_unpin(server.context);
+    iron_net_set_nodelay(accepted.v0.fd);
     HttpTlsPending *pending = (HttpTlsPending *)calloc(1, sizeof(*pending));
     int64_t handle = 0;
     if (pending) {
@@ -2963,7 +2955,7 @@ static int64_t http_dial(const char *host_text, int64_t port,
         int64_t last = iron_net_last_dial_code();
         return http_net_failed(last != 0 ? last : dial.v1.code);
     }
-    http_set_nodelay(dial.v0.fd);
+    iron_net_set_nodelay(dial.v0.fd);
     *socket = dial.v0;
     return 0;
 }
@@ -3977,10 +3969,6 @@ static void http_poller_wake(HttpPollerState *st) {
 #endif
 }
 
-static void http_poller_set_socket_options(int64_t fd) {
-    http_set_nodelay(fd);
-}
-
 /* The next connection of the listen queue, or -1: *sys is 0 when the
  * queue is empty (or the connection went away before it was taken) and
  * the system's error number when accept failed (no descriptor left, no
@@ -4049,7 +4037,7 @@ static int http_poller_accept_burst(HttpPollerState *st, uint64_t now) {
             if (sys != 0 && !iron_net_hold_closing(listener)) st->fail_sys = sys;
             break;
         }
-        http_poller_set_socket_options(fd);
+        iron_net_set_nodelay(fd);
         int64_t stamp = iron_net_adopt(fd, true);
         if (stamp == 0) {
             /* No memory for the registration: the descriptor was never
@@ -4520,7 +4508,7 @@ int64_t Iron_httppollernative_park(int64_t h, Iron_HttpConnection connection) {
     } else {
         /* A connection the poller did not hand out (HttpServer.accept),
          * or one whose number an earlier connection left a slot for. */
-        http_poller_set_socket_options(fd);
+        iron_net_set_nodelay(fd);
         slot = http_poller_add(st, fd, stamp, HTTP_POLL_PARKED, now);
     }
     if (!slot) {

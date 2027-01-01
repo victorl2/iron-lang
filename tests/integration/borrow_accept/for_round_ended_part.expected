@@ -1,0 +1,26 @@
+read 1
+drop 1
+read 2
+drop 2
+drop 10
+drop 30
+read 20
+drop 20
+read 11
+drop 11
+read 40
+drop 40
+read 41
+drop 41
+drop 50
+drop 51
+read 20
+read 11
+drop 70
+71
+drop 7
+read 80 81
+drop 80
+end
+drop 20
+drop 11
