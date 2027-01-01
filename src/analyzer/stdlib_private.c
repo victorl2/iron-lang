@@ -1003,6 +1003,8 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "MlScheduler", "owner" },
     { "MlGradScalerOwner", "raw" },
     { "MlGradScaler", "owner" },
+    { "MlNodeOwner", "raw" },
+    { "MlNode", "owner" },
     { "MlIValueOwner", "raw" },
     { "MlScriptModuleOwner", "raw" },
     { "MlIValue", "owner" },

@@ -67,7 +67,10 @@
  * 28 refuses a second group of an LBFGS (#3245): a program built for it
  * must not get a bridge that takes the group and then fails every step.
  * 29 adds TorchScript modules and their values (#2815). 30 adds files
- * torch.save wrote (#2815). */
+ * torch.save wrote (#2815). 30 adds files
+ * torch.save wrote (#2815). 31 adds hooks on autograd nodes, hooks after a
+ * gradient is accumulated and callbacks queued for the end of a backward
+ * (#2815). */
 
 #include <stdint.h>
 
@@ -75,7 +78,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 30
+#define IRON_ML_ABI_VERSION 31
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -459,6 +462,44 @@ IRON_ML_API IronMlStatus iron_ml_tensor_register_hook(IronMlTensor *t, IronMlCal
                                                       char **message);
 IRON_ML_API IronMlStatus iron_ml_tensor_remove_hook(IronMlTensor *t, int64_t id, char **message);
 
+/* An autograd node (upstream torch::autograd::Node), a counted reference to
+ * it: iron_ml_node_release drops it. */
+typedef struct IronMlNode IronMlNode;
+/* The node that made t (upstream grad_fn), or *out NULL for a leaf or a
+ * tensor made without gradient tracking. */
+IRON_ML_API IronMlStatus iron_ml_tensor_grad_fn(const IronMlTensor *t, IronMlNode **out, char **message);
+IRON_ML_API void         iron_ml_node_release(IronMlNode *n);
+IRON_ML_API char        *iron_ml_node_name(const IronMlNode *n);
+/* The nodes its gradients go to, one per input (upstream next_edges), NULL
+ * for an input that needs none. The handles and the array (free it with
+ * iron_ml_nodes_free) are the caller's. */
+IRON_ML_API IronMlStatus iron_ml_node_next_functions(const IronMlNode *n, IronMlNode ***out,
+                                                     int64_t *count, char **message);
+IRON_ML_API void         iron_ml_nodes_free(IronMlNode **items);
+/* A hook that runs before the node (post 0) or after it (post 1) in a
+ * backward. fn's arg is an IronMlFunctionCall: iron_ml_call_inputs are the
+ * gradients the node gets, iron_ml_call_outputs (post) the ones it
+ * computed, and iron_ml_call_set_results replaces the inputs (post 0) or
+ * the outputs (post 1); without it they stay. fn returns 0. The bridge
+ * owns ctx from the call on, as for a tensor's hook. An id counts from 0
+ * for each node and post; removing one that is gone does nothing. */
+IRON_ML_API IronMlStatus iron_ml_node_register_hook(IronMlNode *n, int32_t post, IronMlCallbackFn fn,
+                                                    void *ctx, IronMlReleaseFn release, int64_t *id,
+                                                    char **message);
+IRON_ML_API IronMlStatus iron_ml_node_remove_hook(IronMlNode *n, int32_t post, int64_t id, char **message);
+/* A hook that runs after a backward has accumulated into the leaf's grad
+ * (upstream Tensor.register_post_accumulate_grad_hook). fn's arg is the
+ * leaf, a handle it borrows; it returns 0. */
+IRON_ML_API IronMlStatus iron_ml_tensor_register_post_accumulate_grad_hook(
+    IronMlTensor *t, IronMlCallbackFn fn, void *ctx, IronMlReleaseFn release, int64_t *id, char **message);
+IRON_ML_API IronMlStatus iron_ml_tensor_remove_post_accumulate_grad_hook(IronMlTensor *t, int64_t id,
+                                                                         char **message);
+/* Upstream Engine::queue_callback: fn(ctx, 0) runs once the backward that
+ * is running on this thread has computed every gradient. An error outside
+ * a backward. */
+IRON_ML_API IronMlStatus iron_ml_queue_callback(IronMlCallbackFn fn, void *ctx, IronMlReleaseFn release,
+                                                char **message);
+
 /* One call of a custom function's forward or backward, upstream's
  * AutogradContext with the call's inputs and results. It is valid only
  * while that callback runs, on its thread; any other use is
@@ -477,6 +518,9 @@ IRON_ML_API IronMlStatus iron_ml_function_apply(IronMlCallbackFn forward, void *
  * an undefined gradient). Handles and array are the caller's. */
 IRON_ML_API IronMlStatus iron_ml_call_inputs(IronMlFunctionCall *c, IronMlTensor ***out,
                                              int64_t *count, char **message);
+/* The gradients a node computed, for a hook that runs after it. */
+IRON_ML_API IronMlStatus iron_ml_call_outputs(IronMlFunctionCall *c, IronMlTensor ***out,
+                                              int64_t *count, char **message);
 /* The call's results: forward's outputs, or one gradient per input
  * (NULL for none). The handles stay the caller's. */
 IRON_ML_API IronMlStatus iron_ml_call_set_results(IronMlFunctionCall *c, IronMlTensor *const *items,

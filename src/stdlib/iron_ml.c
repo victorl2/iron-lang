@@ -613,6 +613,93 @@ Iron_MlStatusResult Iron_mlnative_remove_hook(int64_t t, int64_t id) {
     return status_result(st, message);
 }
 
+#define AS_NODE(h) ((IronMlNode *)(intptr_t)(h))
+
+static Iron_MlHandleResult hook_result(IronMlStatus st, int64_t id, char *message) {
+    Iron_MlHandleResult r;
+    r.v0 = st == IRON_ML_OK ? id : -1;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_grad_fn(int64_t t) {
+    char *message = NULL;
+    IronMlNode *n = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_grad_fn(AS_TENSOR(t), &n, &message));
+    Iron_MlHandleResult r;
+    r.v0 = (int64_t)(intptr_t)n;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+void Iron_mlnative_node_release(int64_t n) { iron_ml_node_release(AS_NODE(n)); }
+
+Iron_String Iron_mlnative_node_name(int64_t n) { return take_message(iron_ml_node_name(AS_NODE(n))); }
+
+Iron_MlHandlesResult Iron_mlnative_node_next_functions(int64_t n) {
+    char *message = NULL;
+    IronMlNode **items = NULL;
+    int64_t count = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_node_next_functions(AS_NODE(n), &items, &count, &message));
+    Iron_MlHandlesResult r;
+    r.v0 = Iron_List_int64_t_create_with_capacity(count > 0 ? count : 1);
+    if (st == IRON_ML_OK) {
+        for (int64_t i = 0; i < count; i++) r.v0.items[i] = HANDLE(items[i]);
+        r.v0.count = count;
+    }
+    r.v1 = st;
+    r.v2 = take_message(message);
+    if (items) iron_ml_nodes_free(items);
+    return r;
+}
+
+/* As register_hook: the bridge owns k from its call on, and a refused call
+ * is not made. */
+Iron_MlHandleResult Iron_mlnative_node_register_hook(int64_t n, bool post, Iron_Closure hook) {
+    char *message = NULL;
+    int64_t id = -1;
+    Iron_Closure *k = callback_keep(hook);
+    if (!k) return hook_result(IRON_ML_ERR_OUT_OF_MEMORY, -1, NULL);
+    if (abi_refused(&message)) callback_release(k);
+    IronMlStatus st = ABI_GATED(iron_ml_node_register_hook(AS_NODE(n), post ? 1 : 0, callback_call, k,
+                                                           callback_release, &id, &message));
+    return hook_result(st, id, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_node_remove_hook(int64_t n, bool post, int64_t id) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_node_remove_hook(AS_NODE(n), post ? 1 : 0, id, &message));
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_register_post_accumulate_grad_hook(int64_t t, Iron_Closure hook) {
+    char *message = NULL;
+    int64_t id = -1;
+    Iron_Closure *k = callback_keep(hook);
+    if (!k) return hook_result(IRON_ML_ERR_OUT_OF_MEMORY, -1, NULL);
+    if (abi_refused(&message)) callback_release(k);
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_register_post_accumulate_grad_hook(
+        AS_TENSOR(t), callback_call, k, callback_release, &id, &message));
+    return hook_result(st, id, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_remove_post_accumulate_grad_hook(int64_t t, int64_t id) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_remove_post_accumulate_grad_hook(AS_TENSOR(t), id, &message));
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_queue_callback(Iron_Closure callback) {
+    char *message = NULL;
+    Iron_Closure *k = callback_keep(callback);
+    if (!k) return status_result(IRON_ML_ERR_OUT_OF_MEMORY, NULL);
+    if (abi_refused(&message)) callback_release(k);
+    IronMlStatus st = ABI_GATED(iron_ml_queue_callback(callback_call, k, callback_release, &message));
+    return status_result(st, message);
+}
+
 /* forward runs during the call: it is borrowed, not kept. */
 Iron_MlHandlesResult Iron_mlnative_function_apply(Iron_Closure forward, Iron_Closure backward,
                                                   Iron_List_int64_t inputs) {
@@ -642,6 +729,16 @@ Iron_MlHandlesResult Iron_mlnative_call_inputs(int64_t c) {
     IronMlTensor **items = NULL;
     int64_t n = 0;
     IronMlStatus st = ABI_GATED(iron_ml_call_inputs(AS_CALL(c), &items, &n, &message));
+    Iron_MlHandlesResult r = handles_result(st, items, n, message);
+    if (items) iron_ml_handles_free(items);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_call_outputs(int64_t c) {
+    char *message = NULL;
+    IronMlTensor **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_call_outputs(AS_CALL(c), &items, &n, &message));
     Iron_MlHandlesResult r = handles_result(st, items, n, message);
     if (items) iron_ml_handles_free(items);
     return r;
