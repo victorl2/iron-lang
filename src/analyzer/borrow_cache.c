@@ -2,11 +2,11 @@
  * cache (#959). See borrow_cache.h for what a key covers and why. */
 #include "analyzer/borrow_turn_run.h"
 #include "analyzer/borrow_cache.h"
-#include "analyzer/borrow_origins.h"
 #include "analyzer/channel_methods.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
+#include "analyzer/borrow_origins.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/thread_safety.h"
