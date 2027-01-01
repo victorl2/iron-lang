@@ -1,0 +1,8 @@
+-- A list captured by a task nobody awaits, in the initializer of a global:
+-- E0328 as in a function (#2685).
+val detached: func() -> Int = func() -> Int {
+    val ys = [1, 2, 3]
+    val t = spawn("t") { println("{ys.len()}") }
+    return 1
+}
+func main() { println("{detached()}") }

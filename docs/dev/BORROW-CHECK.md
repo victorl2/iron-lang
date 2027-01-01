@@ -17136,10 +17136,8 @@ rejects a loop over a list behind a global handle against such a
 lambda, so it is not taken away without a rule for that loop (#2582).
 
 **Not done here.** The pointer rules (B1, B2: `borrow_loans.c`,
-`borrow_consume.c`) read an initializer since #2340. A view captured by a lambda that a lambda
-in the initializer returns is not E0369 there, because the capture
-analysis does not walk an initializer (#2685; its C does not compile
-today). A loop over a global list, or an element lent, against a global
+`borrow_consume.c`) read an initializer since #2340, and the capture analysis
+since #2685. A loop over a global list, or an element lent, against a global
 `val` function value that changes the list is accepted and stopped at
 run time, as for the named form on main (#2582).
 
@@ -17483,15 +17481,19 @@ counts everything a lambda mentions as used. (Asking the body of the lambda
 instead accepts a closure that has a second name, or is one of two: #4244,
 #3132.)
 
-**Not followed.** What a lambda or a task inside a lambda of an initializer
-captures: the capture analysis does not walk an initializer (#2685), and most
-such programs do not build. The last handle of a `shared` object in a list of a
-lambda, in an initializer or not.
+What a lambda, a task or a parallel loop inside a lambda of an initializer
+captures is known as in a function (#2685): `iron_capture_analyze` walks the
+globals too. A global the initializer names is no capture that borrows or copies
+there, as the lambda reads it in place (in a function it is refused: #2595).
 
-`global_initializer_pointers.py` moves the body of `main` of every E0375, E0376
-and E0378 program of `compile_fail/borrow` into a lambda, once in an initializer
-and once in a function, and compares; 20 programs more have an expression as the
-initializer.
+**Not followed.** The last handle of a `shared` object in a list of a lambda, in
+an initializer or not. A global that a lambda in an initializer writes does not
+count as written (#4279).
+
+`global_initializer_pointers.py` moves the body of `main` of every E0375, E0376,
+E0378 and E0379 program of `compile_fail/borrow` into a lambda, once in an
+initializer and once in a function, and compares; 20 programs more have an
+expression as the initializer.
 
 ### A StringBuilder is changed under a copy of its bytes or a view of its buffer (#2344)
 

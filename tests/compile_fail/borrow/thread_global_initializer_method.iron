@@ -1,0 +1,19 @@
+-- B7: a task in the initializer of a global changes a shared object that the
+-- lambda around it reads meanwhile (#2685). Accepted, it was a race.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+    func bump() { self.v += 1 }
+    readonly func peek() -> Int { return self.v }
+}
+val f: func() -> Void = func() {
+    val cell = shared Cell(0)
+    val mine = cell
+    val task = spawn("method") {
+        cell.bump()
+        return 0
+    }
+    println("{mine.peek()}")
+    await task
+}
+func main() { f() }

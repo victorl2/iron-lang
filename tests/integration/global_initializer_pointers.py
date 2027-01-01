@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""The pointer rules read the initializer of a global (#2340).
+"""The pointer and thread rules read the initializer of a global (#2340, #2685).
 
 usage: global_initializer_pointers.py <ironc> <tests directory>
 
-1. Every program of tests/compile_fail/borrow that is E0375, E0376 or E0378,
-   with the body of its `main` moved into a lambda: once into the lambda a
+1. Every program of tests/compile_fail/borrow that is E0375, E0376, E0378 or
+   E0379, with the body of its `main` moved into a lambda: once into the lambda a
    global is declared with, once into one that `main` gives to a function
    which hands it back. The first must be rejected where the second is, in
-   the mode `on`. Programs whose body holds a lambda or a task of its own are
-   left out: what such a one captures in an initializer is not known (#2685).
+   the mode `on`. What a lambda or a task of that body captures is known there
+   as in a function (#2685).
 2. The programs below, where the initializer is an expression: a stale one
    stops when it is built with the checker off and is rejected with the code
    beside it in `on` and `strict`, a good one is accepted and runs.
@@ -23,7 +23,7 @@ import tempfile
 
 MAIN = re.compile(r"^func main\(\)\s*(?:->\s*Void\s*)?\{", re.M)
 END = re.compile(r"^\}", re.M)
-NESTED = re.compile(r"\bfunc\s*\(|\bspawn\b|\bparallel\b")
+CODES = {"E0375", "E0376", "E0378", "E0379"}
 
 SHAPES = """object Cell {
     val v: Int
@@ -103,7 +103,7 @@ def moved(source, given):
     """The program with the body of `main` in a lambda, or None."""
     at = MAIN.search(source)
     end = END.search(source, at.end()) if at else None
-    if not end or NESTED.search(source, at.end(), end.start()):
+    if not end:
         return None
     before = re.sub(r"//iron:borrow\s*\Z", "", source[:at.start()])
     body, after = source[at.end():end.end()], source[end.end():]
@@ -127,7 +127,9 @@ def fixture(ironc, tmp, k, path):
         code, out = call([ironc, "check", "--borrow-check=on", name], tmp)
         verdicts.append(set(re.findall(r"^error\[(E\d+)\]", out, re.M)) if code else set())
     local, here = verdicts
-    lost = (local & {"E0375", "E0376", "E0378"}) - here
+    lost = (local & CODES) - here
+    if "E0380" in here:   # the same race, told of a global
+        lost -= {"E0379"}
     if lost:
         return f"{', '.join(sorted(lost))} in a local lambda, {', '.join(sorted(here)) or 'accepted'} in the initializer"
     return "rejected" if local else "accepted"
@@ -157,7 +159,7 @@ def main():
         beside = path[:-5] + ".expected"
         if os.path.exists(beside):
             with open(beside, encoding="utf-8", errors="replace") as f:
-                if re.search(r"E037[568]", f.read()):
+                if re.search(r"E037[5689]", f.read()):
                     paths.append(path)
     bad = 0
     count = {"rejected": 0, "accepted": 0, "skipped": 0, "right": 0}

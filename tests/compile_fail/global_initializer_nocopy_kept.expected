@@ -1,0 +1,1 @@
+error[E0286]: 't' is a nocopy Token; capture by the closure would copy it
