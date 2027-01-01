@@ -15,22 +15,25 @@ struct Iron_Type;
 
 typedef enum {
     IRON_TERM_NONE,      /* two things have this name, or it is not told what it is */
-    IRON_TERM_CONSTANT,  /* `n` */
+    IRON_TERM_CONSTANT,  /* `n`; of a `Float` its place among them (iron_turn_number_of), and `op` 1 where its last digits are not known, of a string its name, and `path` the text */
     IRON_TERM_NUMBER,    /* found at a place, as are the next three */
     IRON_TERM_LENGTH,    /* never less than none */
     IRON_TERM_FLAG,
     IRON_TERM_WORD,      /* a string, or which variant an enum is: it is only held against another one */
-    IRON_TERM_SUM        /* `a op b`, or a comparison of the two */
+    IRON_TERM_REAL,      /* a `Float` that is found at a place */
+    IRON_TERM_SUM,       /* `a op b`, or a comparison of the two */
+    IRON_TERM_CALL       /* what the function `path` of the library gives for `a`, `b` and `c` (0: it has no more) */
 } Iron_TermKind;
 
 /* ANY: it is no place, but what a clock says or how many rounds a loop has, which
- * may be any number. */
-typedef enum { IRON_PART_VALUE, IRON_PART_LENGTH, IRON_PART_THERE, IRON_PART_VARIANT, IRON_PART_ANY } Iron_TermPart;
+ * may be any number. OUTSIDE: what a file, the environment or a random number is, which may be
+ * any value from `a` to `b` (constants; 0: no bound), whatever the others are. */
+typedef enum { IRON_PART_VALUE, IRON_PART_LENGTH, IRON_PART_THERE, IRON_PART_VARIANT, IRON_PART_ANY, IRON_PART_OUTSIDE } Iron_TermPart;
 
 typedef struct {
     Iron_TermKind           kind;
     int                     op;      /* a token */
-    uint64_t                a, b;
+    uint64_t                a, b, c;
     long long               n;
     const struct Iron_Type *type;    /* of the number, or of the sum; NULL: an `Int` */
     const Iron_Node        *decl;    /* the name from outside the loop that leads to the place; NULL: a global */
@@ -44,8 +47,18 @@ typedef struct { uint64_t key; Iron_TurnTerm value; } Iron_TurnTermOf;   /* stb_
  * says how many turns there are. */
 typedef struct { uint64_t of; int op; long long n; bool value, turns; } Iron_TurnClaim;
 
-/* A place whose value is known: `n`, or what has the name `as` when that is not 0. */
-typedef struct { uint64_t key; long long n; uint64_t as; } Iron_TurnPinned;
+/* A place whose value is known: `n`, or what has the name `as` when that is not 0. `text`: of a string. */
+typedef struct { uint64_t key; long long n; uint64_t as; const char *text; } Iron_TurnPinned;
+
+/* Which one of all numbers that a `Float` can be: the lesser one has the lesser place. */
+long long iron_turn_number_of(double is);
+double iron_turn_real_at(long long n);
+
+/* The functions of a CALL that are not in the library: a cast to the type of the term, `-x`, and a
+ * string with what is put after it. */
+#define IRON_CALL_CAST  "cast"
+#define IRON_CALL_MINUS "-"
+#define IRON_CALL_TEXT  "text"
 
 typedef enum { IRON_CLAIMS_NEVER, IRON_CLAIMS_MEET, IRON_CLAIMS_NOT_TOLD } Iron_ClaimsMeet;
 

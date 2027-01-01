@@ -61,6 +61,7 @@
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_turn_answers.h"
 #include "analyzer/borrow_turn_facts.h"
+#include "analyzer/borrow_turn_library.h"
 #include "analyzer/borrow_turn_locks.h"
 #include "analyzer/borrow_turn_numbers.h"
 #include "analyzer/channel_methods.h"
@@ -178,7 +179,8 @@ typedef struct {
     uint64_t         key;       /* V_UNKNOWN: its name, 0 for none; `may_be_null`: of that question */
     bool             capped;    /* V_UNKNOWN: a number, `n` at the most */
     bool             literal;   /* V_UNKNOWN: a string as it is written; another one is another string */
-    bool             real;      /* V_UNKNOWN: a `Float` as it is written, whose bits are `n` (real_of) */
+    bool             real;      /* V_UNKNOWN: a `Float` that is known, whose bits are `n` (real_of) */
+    bool             rough;     /* ... but for its last digits: another C library may give others (Math.sin) */
     bool             raw;       /* V_UNKNOWN: what a place held before the loop, and not computed */
     bool             drawn;     /* V_UNKNOWN: computed from what a clock or a random number was, which each turn asks for itself (read_out_of) */
     uint64_t         mask;      /* V_UNKNOWN: the places it was computed from, a bit for each; 0: any */
@@ -589,6 +591,7 @@ typedef struct {
     const Iron_Node            *doing;      /* the statement */
     const Iron_ForStmt         *round_of;   /* the loop whose body was come to last */
     Val                         result, bound;   /* `bound`: what was bound last */
+    Val                         parsed;     /* what `String._parse_status()` says now */
 } Run;
 
 static uint64_t hash_u64(uint64_t h, uint64_t x) {
@@ -739,6 +742,15 @@ static double real_of(Val v) {
     return d;
 }
 
+static Val rough_real(double d, bool rough) {
+    Val v = real(d);
+    if (!rough) return v;
+    v.rough = true;
+    v.literal = false;
+    v.key = name_of(26, v.key, 1);
+    return v;
+}
+
 /* Are the two one item of a list, or is `a` the lesser one? 1: yes, 0: no,
  * -1: that is not known. */
 static int compared(Val a, Val b, bool less) {
@@ -747,6 +759,7 @@ static int compared(Val a, Val b, bool less) {
     if (a.kind != V_UNKNOWN || b.kind != V_UNKNOWN || a.real != b.real) return -1;
     if (a.real) {
         double x = real_of(a), y = real_of(b);
+        if ((a.rough || b.rough) && fabs(x - y) <= 1e-9 * fmax(fabs(x), fabs(y)) + 1e-12) return -1;
         if (x == y) return !less;
         return (float)x == (float)y ? -1 : less && x < y;
     }
@@ -1082,7 +1095,7 @@ static void term_put(Run *r, uint64_t key, Iron_TurnTerm t) {
     const ptrdiff_t at = hmgeti(r->terms, key);
     if (at >= 0) {
         const Iron_TurnTerm was = r->terms[at].value;
-        if (was.kind == t.kind && was.op == t.op && was.a == t.a && was.b == t.b && was.n == t.n && was.decl == t.decl) {
+        if (was.kind == t.kind && was.op == t.op && was.a == t.a && was.b == t.b && was.c == t.c && was.n == t.n && was.decl == t.decl) {
             /* (another clock on another way: which one says more is not told) */
             if (t.part == IRON_PART_ANY && was.path != t.path) r->terms[at].value.path = NULL;
             return;
@@ -1107,9 +1120,28 @@ static uint64_t term_number(Run *r, long long n) {
 /* `a op b`, a whole number with a sign, or what a comparison says. */
 static void term_sum(Run *r, uint64_t key, int op, uint64_t a, uint64_t b, const Iron_Type *type) {
     const bool asks = op == IRON_TOK_EQUALS || op == IRON_TOK_LESS;
+    if (type && a && b && !asks && (type->kind == IRON_TYPE_FLOAT || type->kind == IRON_TYPE_FLOAT32)) {
+        term_put(r, key, (Iron_TurnTerm){ .kind = IRON_TERM_SUM, .op = op, .a = a, .b = b, .type = type });
+        return;
+    }
     if (!asks && op != IRON_TOK_PLUS && op != IRON_TOK_MINUS && op != IRON_TOK_STAR && op != IRON_TOK_SLASH && op != IRON_TOK_PERCENT) return;
     if (!a || !b || (!asks && !iron_turn_fits(type, -1))) return;
     term_put(r, key, (Iron_TurnTerm){ .kind = IRON_TERM_SUM, .op = op, .a = a, .b = b, .type = asks ? NULL : type });
+}
+
+static const Iron_Type TEXT_TYPE = { .kind = IRON_TYPE_STRING }, REAL_TYPE = { .kind = IRON_TYPE_FLOAT };
+
+/* What a value that is known is, by its name. */
+static void term_known(Run *r, Val v) {
+    if (v.kind == V_INT) (void)term_number(r, v.n);
+    else if (v.kind == V_BOOL) term_put(r, name_of(5, 1, (uint64_t)v.n + 1), (Iron_TurnTerm){ .kind = IRON_TERM_CONSTANT, .n = v.n });
+    else if (v.kind == V_UNKNOWN && v.real) term_put(r, v.key, (Iron_TurnTerm){ .kind = IRON_TERM_CONSTANT, .op = v.rough, .n = iron_turn_number_of(real_of(v)), .type = &REAL_TYPE });
+    else if (v.kind == V_UNKNOWN && v.literal && !v.real) term_put(r, v.key, (Iron_TurnTerm){ .kind = IRON_TERM_CONSTANT, .n = (long long)(v.key >> 2), .type = &TEXT_TYPE, .path = ascii_of(r, v) });
+}
+
+/* `function` of the library is called with these; `key`: the name of what it gives. */
+static void term_call(Run *r, uint64_t key, const char *function, uint64_t a, uint64_t b, uint64_t c, const Iron_Type *type) {
+    if (key && a) term_put(r, key, (Iron_TurnTerm){ .kind = IRON_TERM_CALL, .path = function, .a = a, .b = b, .c = c, .type = type });
 }
 
 static uint64_t key_of_place(const char *path) {
@@ -1121,7 +1153,7 @@ static uint64_t key_of_length(const char *path) { return name_of(10, hash_str(11
 /* What a scalar at a place is. */
 static void term_scalar(Run *r, uint64_t key, const Obj *o, const char *path, const Iron_Type *type) {
     const Iron_Type *t = bare(type);
-    const Iron_TermKind kind = t->kind == IRON_TYPE_BOOL ? IRON_TERM_FLAG : t->kind == IRON_TYPE_STRING ? IRON_TERM_WORD : iron_turn_fits(t, -1) ? IRON_TERM_NUMBER : IRON_TERM_NONE;
+    const Iron_TermKind kind = t->kind == IRON_TYPE_BOOL ? IRON_TERM_FLAG : t->kind == IRON_TYPE_STRING ? IRON_TERM_WORD : iron_type_is_float(t) ? IRON_TERM_REAL : iron_turn_fits(t, -1) ? IRON_TERM_NUMBER : IRON_TERM_NONE;
     if (kind == IRON_TERM_NONE) return;
     term_place(r, key, kind, IRON_PART_VALUE, o, path, t);
     if (type->kind == IRON_TYPE_NULLABLE) term_place(r, name_of(3, key, 1), IRON_TERM_FLAG, IRON_PART_THERE, o, path, NULL);
@@ -2540,6 +2572,17 @@ static void draw_value(Run *r, uint64_t place, int again) {
         if (o.n < t.n && r->values[i].n > least) least = r->values[i].n;
         if (o.n > t.n && r->values[i].n < most) most = r->values[i].n;
     }
+    for (int end = 0; end < 2 && t.part == IRON_PART_OUTSIDE && t.kind == IRON_TERM_NUMBER; end++) {
+        const ptrdiff_t is = hmgeti(r->terms, end ? t.b : t.a);
+        if (is >= 0) *(end ? &most : &least) = r->terms[is].value.n;
+        else if (!end) least = LLONG_MIN;
+    }
+    if (t.kind == IRON_TERM_REAL) {
+        const ptrdiff_t from = hmgeti(r->terms, t.a), to = hmgeti(r->terms, t.b);
+        const double low = from >= 0 ? iron_turn_real_at(r->terms[from].value.n) : -4, high = to >= 0 ? iron_turn_real_at(r->terms[to].value.n) : 19;
+        n = iron_turn_number_of(low + (high - low) * (double)(h % 23) / 23);
+        least = LLONG_MIN;
+    }
     if (n < least) n = least + (long long)(h % 11);
     if (n > most) n = most - (long long)(h % 11) > least ? most - (long long)(h % 11) : least;
     for (ptrdiff_t i = 0; i < arrlen(r->values); i++)
@@ -3425,12 +3468,9 @@ static Val negated(Val v) {
 static uint64_t key_of_sum(Run *r, int op, Val a, Val b, const Iron_Type *type) {
     const uint64_t x = asked_key(r, a), y = asked_key(r, b), key = name_of(100 + (uint64_t)op, x, y);
     const Val both[2] = { a, b };
-    for (int i = 0; key && i < 2; i++) {
-        if (both[i].kind == V_INT) (void)term_number(r, both[i].n);
-        if (both[i].kind == V_UNKNOWN && both[i].literal && !both[i].real)
-            term_put(r, both[i].key, (Iron_TurnTerm){ .kind = IRON_TERM_CONSTANT, .n = (long long)(both[i].key >> 2) });
-    }
-    if (key) term_sum(r, key, op, x, y, type);
+    for (int i = 0; key && i < 2; i++) term_known(r, both[i]);
+    if (key && is_string(type) && op == IRON_TOK_PLUS) term_call(r, key, IRON_CALL_TEXT, x, y, 0, &TEXT_TYPE);
+    else if (key) term_sum(r, key, op, x, y, type);
     return key;
 }
 
@@ -3462,11 +3502,13 @@ static Val compute(Run *r, int op, Val a, Val b, const Iron_Type *type) {
     }
     /* (`literal`: it is the same number as a Float32, so nothing was rounded until here) */
     const bool small = type && type->kind == IRON_TYPE_FLOAT32;   /* (each step is rounded then) */
-    if (type && a.real && b.real && (small || (type->kind == IRON_TYPE_FLOAT && a.literal && b.literal))) {
+    if (type && a.real && b.real && (small || type->kind == IRON_TYPE_FLOAT)) {
         const double x = small ? (double)(float)real_of(a) : real_of(a), y = small ? (double)(float)real_of(b) : real_of(b);
         double is = op == IRON_TOK_PLUS ? x + y : op == IRON_TOK_MINUS ? x - y : op == IRON_TOK_STAR ? x * y : op == IRON_TOK_SLASH && y != 0 ? x / y : HUGE_VAL;
         if (small && is > -(double)FLT_MAX && is < (double)FLT_MAX) is = (double)(float)is;
-        if (small ? is > -(double)FLT_MAX && is < (double)FLT_MAX : is > -DBL_MAX && is < DBL_MAX) return real(is);
+        /* (what two that are nearly the same leave is no better known than their last digits) */
+        const bool rough = a.rough || b.rough, lost = rough && (op == IRON_TOK_PLUS || op == IRON_TOK_MINUS) && fabs(is) < fmax(fabs(x), fabs(y)) / 16;
+        if (!lost && (small ? is > -(double)FLT_MAX && is < (double)FLT_MAX : is > -DBL_MAX && is < DBL_MAX)) return rough_real(is, rough);
     }
     Val sum;
     if (type && type->kind == IRON_TYPE_INT && ((op == IRON_TOK_PLUS && b.kind == V_INT && added(a, b.n, &sum)) || (op == IRON_TOK_PLUS && a.kind == V_INT && added(b, a.n, &sum)) ||
@@ -4820,9 +4862,11 @@ static void copy_span(Run *r, const Iron_Node *call, int obj, const Iron_Type *e
  * time. The turns ask alike, so the k-th that each asks for is one question:
  * `if Time.now_ms() % 2 == 0` may be so in every turn. */
 static Val read_out_of(Run *r) {
-    Val v = unknown(name_of(61, (uint64_t)++r->readings, r->in_main ? 2 : 1));
+    /* (Where the answers of two turns are weighed, each has its own.) */
+    const bool own = r->weighs && !r->in_main;
+    Val v = unknown(name_of(61, (uint64_t)++r->readings, r->in_main ? 2 : own ? 3 + (uint64_t)r->turn : 1));
     v.mask = bit_of(v.key);
-    v.drawn = true;
+    v.drawn = !own;
     return v;
 }
 
@@ -4836,6 +4880,94 @@ static const char *clock_of(const Iron_Node *call) {
     return NULL;
 }
 
+static bool from_library(const Iron_Node *decl) { return decl && iron_stdlib_origin_classify(decl->span.filename) == 1; }
+
+static Iron_LibraryValue for_library(Run *r, Val v) {
+    Iron_LibraryValue is = { .is = IRON_LIBRARY_NOTHING };
+    if (v.kind == V_INT || v.kind == V_BOOL) is.is = IRON_LIBRARY_NUMBER, is.n = v.n;
+    else if (v.kind == V_UNKNOWN && v.real) is.is = IRON_LIBRARY_REAL, is.real = real_of(v), is.rough = v.rough;
+    else if ((is.text = ascii_of(r, v)) != NULL) is.is = IRON_LIBRARY_TEXT;
+    return is;
+}
+
+/* What a function of the library gave, which is of the type `t`; false: that is not known. */
+static bool from_calculated(Run *r, const Iron_LibraryValue *is, const Iron_Type *t, Val *v) {
+    if (is->is == IRON_LIBRARY_NUMBER) *v = bare(t) && bare(t)->kind == IRON_TYPE_BOOL ? truth_of(is->n != 0) : number(is->n);
+    else if (is->is == IRON_LIBRARY_REAL) *v = rough_real(is->real, is->rough);
+    else if (is->is == IRON_LIBRARY_TEXT) *v = written(r, is->text, strlen(is->text));
+    else if (is->is == IRON_LIBRARY_LIST) {
+        const int obj = new_obj(r, true);
+        for (int i = 0; i < is->count; i++) slot_put(r, obj, element_name(r, i), written(r, is->parts[i], strlen(is->parts[i])));
+        r->objs[obj].len = is->count;
+        *v = (Val){ .kind = V_OBJ, .obj = obj };
+    }
+    return is->is != IRON_LIBRARY_NOTHING;
+}
+
+/* `Math.sqrt(x)`. */
+static bool is_math(const Iron_Node *call, const Iron_Node *decl) {
+    const Iron_MethodCallExpr *mc = call->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)call : NULL;
+    const Iron_Node *of = mc ? without_address(mc->object) : NULL;
+    return of && of->kind == IRON_NODE_IDENT && strcmp(((const Iron_Ident *)of)->name, "Math") == 0 && from_library(decl);
+}
+
+/* What came from outside the program: it may be any value of its type from `low` to `high`
+ * (names; 0: no bound), whatever others are. */
+static void term_outside(Run *r, uint64_t key, const Iron_Type *type, uint64_t low, uint64_t high) {
+    const Iron_Type *t = bare(type);
+    const Iron_TermKind kind = !t ? IRON_TERM_NONE : t->kind == IRON_TYPE_BOOL ? IRON_TERM_FLAG : t->kind == IRON_TYPE_STRING ? IRON_TERM_WORD
+                             : iron_type_is_float(t) ? IRON_TERM_REAL : iron_turn_fits(t, -1) ? IRON_TERM_NUMBER : IRON_TERM_NONE;
+    if (kind != IRON_TERM_NONE && type->kind != IRON_TYPE_NULLABLE) term_put(r, key, (Iron_TurnTerm){ .kind = kind, .part = IRON_PART_OUTSIDE, .a = low, .b = high, .type = t });
+}
+
+static uint64_t term_real(Run *r, double is) {
+    const Val v = real(is);
+    term_known(r, v);
+    return v.key;
+}
+
+/* What the turn itself reads of a clock, or draws. */
+static void term_drawn(Run *r, uint64_t key, const Iron_Node *call, const Iron_LibraryValue *args, int argc) {
+    const char *name = call->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)call)->method : NULL;
+    const bool math = name && is_math(call, iron_borrow_call_target(r->table, call));
+    if (clock_of(call)) term_outside(r, key, type_of(call), term_number(r, 0), 0);
+    else if (math && argc == 0 && strcmp(name, "random") == 0) term_outside(r, key, type_of(call), term_real(r, 0), term_real(r, nextafter(1, 0)));
+    else if (math && argc == 2 && strcmp(name, "random_int") == 0 && args[0].is == IRON_LIBRARY_NUMBER && args[1].is == IRON_LIBRARY_NUMBER)
+        term_outside(r, key, type_of(call), term_number(r, args[0].n), term_number(r, args[1].n));
+    else if (math && argc == 2 && strcmp(name, "random_float") == 0 && args[0].is == IRON_LIBRARY_REAL && args[1].is == IRON_LIBRARY_REAL)
+        term_outside(r, key, type_of(call), term_real(r, args[0].real), term_real(r, args[1].real));
+}
+
+/* `IO.file_exists(path)`: a function of the library that only looks at what is outside the
+ * program. `same`: it gives the same when it is given the same. What changes something there is
+ * none of these: of turns that make one directory or take one file away, one alone succeeds. */
+static bool looks_outside(const Iron_Node *call, const Iron_Node *decl, bool *same) {
+    static const struct { const char *of, *name; bool same; } some[] = {
+        { "IO", "file_exists", true },   { "IO", "is_dir", true },         { "IO", "_read", true },
+        { "IO", "_read_range", true },   { "IO", "_read_line", false },    { "IO", "_input_ended", false },
+        { "OS", "has_env", true },       { "OS", "env_or", true },         { "OS", "pid", true },
+        { "OS", "cpu_count", true },     { "FileHandle", "_error_code", false }, { "FileHandle", "_error_count", false },
+    };
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    const Iron_Node *of = without_address(mc->object);
+    if (!of || of->kind != IRON_NODE_IDENT || !from_library(decl)) return false;
+    for (size_t i = 0; i < sizeof(some) / sizeof(*some); i++) {
+        if (strcmp(mc->method, some[i].name) != 0 || strcmp(((const Iron_Ident *)of)->name, some[i].of) != 0) continue;
+        *same = some[i].same;
+        return true;
+    }
+    return false;
+}
+
+static Val from_outside(Run *r, const Iron_Node *call, const Iron_Node *decl, Iron_Node *const *args, int argc, bool same) {
+    uint64_t key = name_of(63, (uint64_t)(uintptr_t)decl | 1, 1);
+    for (int i = 0; i < argc; i++) key = name_of(64, key, key_of(r, eval_as(r, args[i], USE_UNSURE)));
+    if (r->left) return unknown(0);
+    const Val v = same && key ? unknown(key) : read_out_of(r);
+    if (same || r->weighs || r->in_main) term_outside(r, v.key, type_of(call), 0, 0);
+    return v;
+}
+
 /* What a function that is not followed gives: nothing happens in it when it
  * is `steady` and changes nothing of what it is given. One that `passes` gives
  * something else each time. */
@@ -4845,12 +4977,28 @@ static Val unseen(Run *r, const Iron_Node *call, const Iron_BorrowSummary *s, Ir
         quiet = !s->params[i].writes && !s->params[i].changes && !s->params[i].shared_writes && !s->params[i].moves;
     if (!quiet) return stop(r);
     uint64_t key = name_of(14, (uint64_t)(uintptr_t)s | 1, 1);
+    Iron_LibraryValue has[2] = { { .is = IRON_LIBRARY_NOTHING }, { .is = IRON_LIBRARY_NOTHING } };
+    uint64_t in[2] = { 0, 0 };
     for (int i = 0; i < argc; i++) {
         if (!is_scalar(type_of(args[i]))) return stop(r);
-        key = name_of(15, key, key_of(r, eval_as(r, args[i], USE_UNSURE)));
+        const Val v = eval_as(r, args[i], USE_UNSURE);
+        if (i < 2) has[i] = for_library(r, v), in[i] = key_of(r, v);
+        term_known(r, v);
+        key = name_of(15, key, key_of(r, v));
     }
     if (r->left || !is_scalar(type_of(call))) return unknown(0);
+    if (s->steady && argc && argc <= 2 && is_math(call, iron_borrow_call_target(r->table, call))) {
+        Val v;
+        const Iron_LibraryValue is = iron_turn_math(((const Iron_MethodCallExpr *)call)->method, has, argc);
+        if (from_calculated(r, &is, type_of(call), &v)) return v;
+        term_call(r, key, joined(r, "Math.", ((const Iron_MethodCallExpr *)call)->method), in[0], in[1], 0, type_of(call));
+        return unknown(key);
+    }
     const Val v = s->steady ? unknown(key) : read_out_of(r);
+    if (!s->steady && (r->in_main ? !clock_of(call) && argc + !is_int(type_of(call)) > 0 : r->weighs)) {
+        term_drawn(r, v.key, call, has, argc);
+        return v;
+    }
     /* (one number for all turns: what a turn reads of a clock is its own) */
     /* A clock is never less than none, and may say any other number. What a function
      * gives that was told a range, `Random.int_range(0, 1)`, may not. */
@@ -4979,6 +5127,10 @@ static Val eval_method(Run *r, const Iron_Node *e) {
         }
         /* `Time.now_ms()`, `Math.sqrt(x)`: nothing of it is in view, and it
          * orders no turns. */
+        /* (why what this turn read last is no number) */
+        if (!seen && r->parsed.kind == V_INT && argc == 0 && strcmp(mc->method, "_parse_status") == 0 && from_library(decl)) return r->parsed;
+        bool same;
+        if (!seen && decl && looks_outside(e, decl, &same)) return from_outside(r, e, decl, args, argc, same);
         if (!seen && s && s->passes) return unseen(r, e, s, args, argc);
         if (!seen || decl->kind != IRON_NODE_METHOD_DECL) return stop(r);
         if (((const Iron_MethodDecl *)decl)->is_static)
@@ -5095,12 +5247,26 @@ static Val eval_method(Run *r, const Iron_Node *e) {
         char digits[32];
         const char *text = argc ? NULL : text_of(r, recv, digits, sizeof(digits));
         if (text && strcmp(mc->method, "to_string") == 0) return written(r, text, strlen(text));
-        text = ascii_of(r, recv);
-        if (text && argc == 0 && strcmp(mc->method, "len") == 0) return number((long long)strlen(text));
-        uint64_t key = name_of(40, (uint64_t)(uintptr_t)s | 1, key_of(r, recv));
+        text = is_string(type_of(object)) && from_library(decl) ? ascii_of(r, recv) : NULL;
+        Iron_LibraryValue has[2] = { { .is = IRON_LIBRARY_NOTHING }, { .is = IRON_LIBRARY_NOTHING } };
+        uint64_t key = name_of(40, (uint64_t)(uintptr_t)s | 1, key_of(r, recv)), in[3] = { key_of(r, recv), 0, 0 };
         for (int i = 0; i < argc; i++) {
             Val v = eval_as(r, args[i], USE_UNSURE);
-            key = name_of(41, key, is_scalar(type_of(args[i])) ? key_of(r, v) : 0);
+            if (i < 2) has[i] = for_library(r, v);
+            const uint64_t is = is_scalar(type_of(args[i])) ? key_of(r, v) : 0;
+            key = name_of(41, key, is);
+            if (i < 2) in[i + 1] = is;
+            term_known(r, v);
+        }
+        if (is_string(type_of(object)) && from_library(decl) && argc <= 2 && is_scalar(type_of(e))) {
+            term_known(r, recv);
+            term_call(r, key, mc->method, in[0], in[1], in[2], bare(type_of(e))->kind == IRON_TYPE_BOOL ? NULL : bare(type_of(e)));
+        }
+        if (strcmp(mc->method, "_parse_int") == 0) r->parsed = text ? number(iron_turn_parse_status(text)) : unknown(0);
+        if (text && argc <= 2 && !r->left) {
+            Val v;
+            const Iron_LibraryValue is = iron_turn_text(mc->method, text, has, argc, TEXT_MAX, r->arena);
+            if (from_calculated(r, &is, type_of(e), &v)) return v;
         }
         return is_scalar(type_of(e)) ? unknown(key) : unknown(0);
     }
@@ -5165,9 +5331,15 @@ static Val eval_call(Run *r, const Iron_Node *e, Use use) {
         if (t && iron_type_is_float(t)) {   /* (it is rounded as the program does) */
             const bool small = t->kind == IRON_TYPE_FLOAT32;
             if (v.kind == V_INT) return real(small ? (double)(float)v.n : (double)v.n);
-            if (v.kind == V_UNKNOWN && v.real && (small || v.literal)) return real(small ? (double)(float)real_of(v) : real_of(v));
+            if (v.kind == V_UNKNOWN && v.real) return rough_real(small ? (double)(float)real_of(v) : real_of(v), v.rough);
         }
-        return computed(name_of(20 + (t ? (uint64_t)t->kind : 0), asked_key(r, v), 1), v, v);
+        if (t && v.kind == V_UNKNOWN && v.real && !iron_type_is_float(t)) {   /* (towards zero) */
+            const double d = real_of(v), near = round(d);
+            if (fabs(d) < 9e18 && !(v.rough && fabs(d - near) <= 1e-9 * fabs(d) + 1e-12) && iron_turn_fits(t, (long long)d)) return number((long long)d);
+        }
+        const Val to = computed(name_of(20 + (t ? (uint64_t)t->kind : 0), asked_key(r, v), 1), v, v);
+        if (t && t->kind != IRON_TYPE_STRING && t->kind != IRON_TYPE_BOOL) term_call(r, to.key, IRON_CALL_CAST, asked_key(r, v), 0, 0, t);
+        return to;
     }
     if (named_type(ce->callee)) return construct(r, e, ce->args, ce->arg_count);
     const Iron_Node *decl = iron_borrow_call_target(r->table, e);
@@ -6119,7 +6291,17 @@ static Val captured(Run *r, const Iron_LambdaExpr *e) {
     return f;
 }
 
+static Val eval_node(Run *r, const Iron_Node *e);
+
 static Val eval(Run *r, const Iron_Node *e) {
+    const Val v = eval_node(r, e);
+    if (v.kind != V_UNKNOWN || !v.real || v.literal) return v;
+    /* (`0.1` may have been put where a `Float32` is, which has fewer digits) */
+    const Iron_Type *t = type_of(e);
+    return t && t->kind == IRON_TYPE_FLOAT32 ? rough_real((double)(float)real_of(v), v.rough) : v;
+}
+
+static Val eval_node(Run *r, const Iron_Node *e) {
     Use use = (Use)r->how;
     r->how = USE_VALUE;
     if (!e || r->left) return stop(r);
@@ -6156,7 +6338,11 @@ static Val eval(Run *r, const Iron_Node *e) {
                 if (!is_scalar(type_of(s->parts[i]))) return stop(r);
                 Val v = eval(r, s->parts[i]);
                 const char *part = r->left ? NULL : text_of(r, v, digits, sizeof(digits));
-                key = name_of(28, key, key_of(r, v));
+                const uint64_t before = key, in = key_of(r, v);
+                key = name_of(28, key, in);
+                term_known(r, v);
+                term_put(r, 27, (Iron_TurnTerm){ .kind = IRON_TERM_CONSTANT, .n = (long long)(iron_turn_text_key("", 0) >> 2), .type = &TEXT_TYPE, .path = "" });
+                if (type_of(s->parts[i])->kind != IRON_TYPE_BOOL) term_call(r, key, IRON_CALL_TEXT, before, in, 0, &TEXT_TYPE);
                 if (!part || n + strlen(part) > TEXT_MAX) n = SIZE_MAX / 2;
                 else memcpy(text + n, part, strlen(part)), n += strlen(part);
             }
@@ -6187,9 +6373,12 @@ static Val eval(Run *r, const Iron_Node *e) {
             if (u->op == (Iron_OpKind)IRON_TOK_NOT) return v.kind == V_BOOL || v.kind == V_UNKNOWN ? negated(v) : stop(r);
             long long n;
             if (u->op == (Iron_OpKind)IRON_TOK_MINUS && v.kind == V_INT && iron_turn_changed_sign(v.n, type_of(e), &n)) return number(n);
-            if (u->op == (Iron_OpKind)IRON_TOK_MINUS && v.kind == V_UNKNOWN && v.real && real_of(v) != 0) return real(-real_of(v));
+            if (u->op == (Iron_OpKind)IRON_TOK_MINUS && v.kind == V_UNKNOWN && v.real && real_of(v) != 0) return rough_real(-real_of(v), v.rough);
             if (u->op == (Iron_OpKind)IRON_TOK_TILDE && v.kind == V_INT && iron_turn_complement(v.n, type_of(e), &n)) return number(n);
-            return is_scalar(type_of(e)) ? computed(name_of(200 + (uint64_t)u->op, asked_key(r, v), 1), v, v) : stop(r);
+            if (!is_scalar(type_of(e))) return stop(r);
+            const Val of = computed(name_of(200 + (uint64_t)u->op, asked_key(r, v), 1), v, v);
+            if (u->op == (Iron_OpKind)IRON_TOK_MINUS) term_call(r, of.key, IRON_CALL_MINUS, asked_key(r, v), 0, 0, type_of(e));
+            return of;
         }
         case IRON_NODE_BINARY: {
             const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
@@ -9572,7 +9761,7 @@ static void forget(Run *r) {
     r->events_before = r->events;
     r->gives = NULL;
     r->doing = NULL;
-    r->result = (Val){ .kind = V_NULL };
+    r->result = r->parsed = (Val){ .kind = V_NULL };
     r->left = r->tried = r->closures = r->gave = r->tired = false;
     r->call = r->callee = NULL;
     r->turns = (Turns){ 0 };
@@ -10268,7 +10457,8 @@ static bool value_at(const Start *s, Val v, const char *path, int depth, Val *ou
 }
 
 /* What `main` left at the place: is it known? */
-static bool left_by_main(const Run *r, const Iron_TurnTerm *t, long long *n) {
+static bool left_by_main(Run *r, const Iron_TurnTerm *t, Iron_TurnPinned *is) {
+    long long *n = &is->n;
     const Start *s = &r->was;
     if (!s->known || !t->decl || !t->path || strncmp(t->path, "outer ", 6) != 0) return false;
     for (int env = s->env, k = 0; env >= 0 && k < 16; k++) {
@@ -10290,7 +10480,8 @@ static bool left_by_main(const Run *r, const Iron_TurnTerm *t, long long *n) {
                 if (t->part == IRON_PART_LENGTH ? !o->list || o->len < 0 : !o->variant) return false;
                 *n = t->part == IRON_PART_LENGTH ? o->len : (long long)((hash_str(34, o->variant) | 1) >> 2);
             } else if (v.kind == V_INT || v.kind == V_BOOL) *n = v.n;
-            else if (v.kind == V_UNKNOWN && v.literal && !v.real) *n = (long long)(v.key >> 2);
+            else if (v.kind == V_UNKNOWN && v.literal && !v.real) *n = (long long)(v.key >> 2), is->text = ascii_of(r, v);
+            else if (v.kind == V_UNKNOWN && v.real && !v.rough) *n = iron_turn_number_of(real_of(v));
             else return false;
             return !(t->part == IRON_PART_THERE && (v.kind == V_UNKNOWN || v.may_be_null));
         }
@@ -10663,7 +10854,8 @@ static LeftThere value_left(Run *r, const Start *s, Val v, const Iron_TurnTerm *
         if (!as && (t->part == IRON_PART_LENGTH ? !o->list || o->len < 0 : !o->variant)) return LEFT_UNKNOWN;
         is->n = as ? 0 : t->part == IRON_PART_LENGTH ? o->len : (long long)((hash_str(34, o->variant) | 1) >> 2);
     } else if (v.kind == V_INT || v.kind == V_BOOL) is->n = v.n;
-    else if (v.kind == V_UNKNOWN && v.literal && !v.real) is->n = (long long)(v.key >> 2);
+    else if (v.kind == V_UNKNOWN && v.literal && !v.real) is->n = (long long)(v.key >> 2), is->text = ascii_of(r, v);
+    else if (v.kind == V_UNKNOWN && v.real && !v.rough) is->n = iron_turn_number_of(real_of(v)), as = 0;
     else if (!as) return LEFT_UNKNOWN;
     if (as && v.kind == V_UNKNOWN && v.negated) {
         const uint64_t key = name_of(100 + IRON_TOK_EQUALS, as, key_of_number(0));
@@ -10700,7 +10892,7 @@ static LeftThere look_at_global(Run *r, const Start *s, const Iron_TurnTerm *t, 
 static LeftThere look_at(Run *r, const Path *p, const Iron_TurnTerm *t, Iron_TurnPinned *is) {
     const Start *s = &p->start;
     if (!t->decl && t->path && t->part != IRON_PART_ANY && strncmp(t->path, "outer ", 6) != 0) return look_at_global(r, s, t, is);
-    if (!t->decl || !t->path || strncmp(t->path, "outer ", 6) != 0) return t->part == IRON_PART_ANY ? LEFT_AS_IT_WAS : LEFT_UNKNOWN;
+    if (!t->decl || !t->path || strncmp(t->path, "outer ", 6) != 0) return t->part == IRON_PART_ANY || t->part == IRON_PART_OUTSIDE ? LEFT_AS_IT_WAS : LEFT_UNKNOWN;
     for (int env = s->env, k = 0; env >= 0 && k < 16; k++) {
         const Env *e = NULL;
         for (ptrdiff_t i = 0; i < arrlen(s->envs) && !e; i++)
@@ -10779,7 +10971,7 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by,
         const Iron_TurnTerm t = hmget(r->terms, claims->places[i]);
         const AtPlace *at = left_on(r, p, claims->places[i]);
         const LeftThere left = (LeftThere)at->left;
-        if (left == LEFT_UNKNOWN || (left == LEFT_AS_IT_WAS && !home && t.part != IRON_PART_ANY)) {
+        if (left == LEFT_UNKNOWN || (left == LEFT_AS_IT_WAS && !home && t.part != IRON_PART_ANY && t.part != IRON_PART_OUTSIDE)) {
             told = false;
             arrput(lost, claims->places[i]);
             continue;
@@ -10847,10 +11039,11 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by,
             for (int k = 0; k < c.count; k++) rests &= iron_turn_term_only_rest(r->terms, c.claims[k].of, base[i].key);
             continue;
         }
+        if (t.part == IRON_PART_OUTSIDE) continue;
         open = home && t.decl && t.decl->kind == IRON_NODE_PARAM && !((const Iron_Param *)t.decl)->is_var;
         for (ptrdiff_t k = 0; k < i && open; k++) {
             const Iron_TurnTerm o = hmget(r->terms, base[k].key);
-            if (base[k].key == base[i].key || o.part == IRON_PART_ANY) continue;
+            if (base[k].key == base[i].key || o.part == IRON_PART_ANY || o.part == IRON_PART_OUTSIDE) continue;
             open = o.decl != t.decl ? are_apart(r, home_of(r, (const Iron_Node *)r->loop), o.decl, t.decl, 0) : (base[k].by & base[i].by) != 0 || lie_apart(&o, &t);
         }
     }
@@ -11005,12 +11198,13 @@ static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
         for (ptrdiff_t i = 0; i < arrlen(c.places) && open; i++) {
             const Iron_TurnTerm t = hmget(r->terms, c.places[i]);
             Iron_TurnPinned p = { .key = c.places[i] };
-            if (known && left_by_main(r, &t, &p.n)) {
+            if (t.part == IRON_PART_OUTSIDE) continue;
+            if (known && left_by_main(r, &t, &p)) {
                 arrput(pinned, p);
                 continue;
             }
             /* (what a function filled it with is the same the next time) */
-            open = any_may_be_given(r, t.decl) && (known || !is_filled(r, t.decl) || !left_by_main(r, &t, &p.n));
+            open = any_may_be_given(r, t.decl) && (known || !is_filled(r, t.decl) || !left_by_main(r, &t, &p));
             const unsigned by = asked_by(r, a, b, c.places[i]);
             for (ptrdiff_t k = 0; k < arrlen(given) && open; k++)
                 open = given[k].decl != t.decl ? are_apart(r, home_of(r, (const Iron_Node *)r->loop), given[k].decl, t.decl, 0)
@@ -12485,7 +12679,7 @@ static bool same_there(Val a, Val b) {
     switch ((int)a.kind) {
         case V_INT: case V_BOOL: return a.n == b.n;
         case V_NULL: return true;
-        case V_UNKNOWN: return a.key == b.key && a.negated == b.negated && a.literal == b.literal && a.real == b.real && a.n == b.n && a.drawn == b.drawn;
+        case V_UNKNOWN: return a.key == b.key && a.negated == b.negated && a.literal == b.literal && a.real == b.real && a.rough == b.rough && a.n == b.n && a.drawn == b.drawn;
         case V_FUNC: return a.func == b.func && a.frame == b.frame && a.count == b.count && a.own == b.own;
         case V_VIEW: return a.obj == b.obj && a.n == b.n && a.count == b.count;
         default: return a.obj == b.obj && a.weak == b.weak;
