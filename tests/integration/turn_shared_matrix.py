@@ -2006,6 +2006,126 @@ func main() {
     work(on, m, b)
 }
 '''),
+    'gi_no_copy': (False, '''var G = 0
+object K {
+    val p: Int
+    init(p: Int) { self.p = p }
+    copy { G += 5 }
+}
+val Y = K(1)
+func work(b: W) {
+    for i in range(4) parallel { if G > i { val c = b } }
+}
+func main() { work(W(shared Page())) }
+'''),
+    'gi_val_copies': (True, '''var G = 0
+object K {
+    val p: Int
+    init(p: Int) { self.p = p }
+    copy { G += 5 }
+}
+val Y = K(1)
+val Z = Y
+func work(b: W) {
+    for i in range(4) parallel { if G > i { val c = b } }
+}
+func main() { work(W(shared Page())) }
+'''),
+    'gi_list_copies': (True, '''var G = 0
+object K {
+    val p: Int
+    init(p: Int) { self.p = p }
+    copy { G += 5 }
+}
+val Y = K(1)
+val Z = [Y, Y]
+func work(b: W) {
+    for i in range(4) parallel { if G > i { val c = b } }
+}
+func main() { work(W(shared Page())) }
+'''),
+    'gi_copy_call': (True, '''var G = 0
+object K {
+    val p: Int
+    init(p: Int) { self.p = p }
+    copy { G += 5 }
+}
+val Y = K(1)
+val Z = Y.copy()
+func work(b: W) {
+    for i in range(4) parallel { if G > i { val c = b } }
+}
+func main() { work(W(shared Page())) }
+'''),
+    'gi_element_copies': (True, '''var G = 0
+object K {
+    val p: Int
+    init(p: Int) { self.p = p }
+    copy { G += 5 }
+}
+val Y = [K(1)]
+val Z = Y[0]
+func work(b: W) {
+    for i in range(4) parallel { if G > i { val c = b } }
+}
+func main() { work(W(shared Page())) }
+'''),
+    'ts_between_two_reads': (True, '''func work(f: AtomicBool, b: W) {
+    if f.get() { return }
+    val now = f.get()
+    for i in range(4) parallel { if now { val c = b } }
+}
+func main() {
+    val f = AtomicBool.new(false)
+    val h = spawn("t") {
+        f.set(true)
+        return 1
+    }
+    work(f, W(shared Page()))
+    val z = await h
+}
+'''),
+    'ts_between_two_numbers': (True, '''func work(f: AtomicInt, b: W) {
+    if f.get() == 1 { return }
+    val now = f.get() == 1
+    for i in range(4) parallel { if now { val c = b } }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    val h = spawn("t") {
+        f.set(1)
+        return 1
+    }
+    work(f, W(shared Page()))
+    val z = await h
+}
+'''),
+    'ts_between_not': (False, '''func work(f: AtomicBool, b: W) {
+    if not f.get() { return }
+    val now = f.get()
+    for i in range(4) parallel { if not now { val c = b } }
+}
+func main() {
+    val f = AtomicBool.new(false)
+    val h = spawn("t") {
+        f.set(true)
+        return 1
+    }
+    work(f, W(shared Page()))
+    val z = await h
+}
+'''),
+    'ts_no_task': (False, '''func work(f: AtomicBool, b: W) {
+    if f.get() { return }
+    val now = f.get()
+    for i in range(4) parallel { if now { val c = b } }
+}
+func main() {
+    val f = AtomicBool.new(false)
+    val h = 0
+    work(f, W(shared Page()))
+}
+'''),
 }
 # Whole programs, of which the block asks something (HEAD and BLOCKS are not used): a turn that
 # is not followed to its end, and a copy that does nothing on one way or for one call.
