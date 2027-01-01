@@ -7257,10 +7257,11 @@ two ways at once (`over_view` in `keep_for_round`):
   buffers, compared by type, never as raw bytes: the tail of a union is
   not written) and that the value owns something. So a part that is
   replaced is released at the end of the round and the program goes on,
-  as under a loop over the list. Any other release at the address (the
-  bytes hold another value by then, or the value was changed in place
-  before it was replaced) is not parked: it frees what the first way
-  pinned, and the program stops at the pin. This hold never stops
+  as under a loop over the list. A value that was changed where it is
+  before it was replaced (a String field assigned) no longer names all of
+  that, and is parked when it still owns something the first way pinned
+  (#2774, below). Any other release at the address is not parked: the
+  bytes hold another value by then. This hold never stops
   `take`, `pop` or `remove` (`iron_match_held_in` skips it): a view
   cannot say that its element is the one removed.
 
@@ -7276,9 +7277,28 @@ with a later read of the variable that the run does not reach, or that
 reads another part): a list inside the element that grows in place, a
 part taken or popped and dropped by the callee, an element that also
 owns a list replaced whole. The loop over the array or the list itself
-stops for the same programs. One more stops only under the view: a part
-changed in place and then replaced in the same round, which the typed
-comparison does not know for the value the round started with.
+stops for the same programs.
+
+**A part changed in place and then replaced (#2774).** The typed
+comparison asks whether the value released is, in all it owns, the one the
+round read. After a change in place it is not, and until #2774 its list
+was freed under the pin of the round and the program stopped; the loop
+over the array ran on. So did an implementor kept behind a pointer that
+owns a list, without any change: the round reads a copy of the cell
+(#2359), and the two cells never have the same address. What has to wait
+is a release that would free what the round has pinned, and that is asked
+now (`round_shares_pin` in `iron_heap_track.c`): `<T>_round_pins` walks the
+parts of a value the keep pins and does not count (the buffer of a list, a
+table, a `Box`, the cell of an enum; through the cell of a large
+implementor), and a value that has one in common with the round's copy is
+parked. A part that is counted needs no question. The walk reads what is
+behind a cell, so it is made only when the bytes are released as the type
+of the hold: the release glue of an interface or an enum gives its type
+(`iron_match_park_as`), and nothing is read of a value of another one.
+A value the round did not read owns none of these parts and is released at
+once. `tests/integration/for_view_changed/matrix.py` has what the value
+owns by where the element has it, the change and the replacement, each
+against the loop over the array.
 
 **A round over a slot its element has left (#2772).** A view does not
 follow what it is a view of. After a `pop()`, a `remove()` or a `clear()`
