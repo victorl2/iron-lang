@@ -586,6 +586,14 @@ bool emit_impl_lent_code(EmitCtx *ctx, const Iron_IfaceImpl *im);
  * where it is kept (#2391). emit_impl_lent_single: the same for one
  * implementor of an interface. */
 bool emit_type_lent_single(EmitCtx *ctx, const Iron_Type *t);
+/* Whether the bytes of a value of type `t` can be recorded for a call that
+ * was lent a copy of them (iron_lent_copy_guard, #2391, #2384). */
+bool emit_type_value_recorded(EmitCtx *ctx, const Iron_Type *t);
+/* The function that says whether a value of type `t`, for which
+ * emit_type_lent_single is true, holds an object declared `nocopy` in its own
+ * bytes as it is now (an optional may be null, and the implementor of an
+ * interface value another one, or in a cell). NULL where it always does. */
+const char *emit_ensure_holds_single(EmitCtx *ctx, const Iron_Type *t);
 /* The statements that record, under the guard `key` (a C expression), the
  * implementor each interface value in the place `lv` keeps inline when it
  * can be or hold an object declared `nocopy`: the bytes an operation that
@@ -597,6 +605,12 @@ void emit_copy_guard_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, co
  * bytes of a value of type `t`, for the note of where the elements of a loop
  * over an array are (iron_lent_track_span, #3104). Written on first use. */
 const char *emit_lent_objects_fn(EmitCtx *ctx, const Iron_Type *t);
+/* The walk `iron_lent_copy_guard_in` is given for a record in a value of type
+ * `t`, or in the implementor `im` where a list or a reference has it: every
+ * object in it whose methods ask before they change it (#4254). Written to
+ * lifted_funcs; "NULL" for a type that can hold none. */
+const char *emit_lent_parts_fn(EmitCtx *ctx, const Iron_Type *t);
+const char *emit_lent_impl_parts_fn(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* `<T>_lent_ends`, the walk over the objects declared `nocopy` that end with
  * a value of type `t`: in its bytes, and in everything it owns (#3234).
  * Written on first use; NULL when no such object can. The declaration goes

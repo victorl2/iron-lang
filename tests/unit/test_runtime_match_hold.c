@@ -1397,6 +1397,90 @@ void test_track_finds_a_replaced_object_that_was_handed_out(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 }
 
+/* A call was lent an interface value and reads a copy of its bytes. The
+ * object in them is handed out: it is known by its type and its value
+ * wherever it is stored, and the record does not stay where it lay (#4254). */
+typedef struct { int64_t tag; Val data; } Face;
+static void parts_face(const void *v, IronLentPart part, void *to) {
+    if (((const Face *)v)->tag == 1) part(to, offsetof(Face, data), sizeof(Val), _Alignof(Val), s_same, "Any");
+}
+static void lend_face(const void *key, const Face *f) {
+    iron_lent_copy_guard_in(key, &f->data, sizeof f->data, f, parts_face);
+}
+
+void test_record_of_a_value_that_is_handed_out(void) {
+    s_same = same_loose;
+    Face list[2] = { { 1, { 0, 1 } }, { 1, { 0, 2 } } };
+    int call = 0;
+    lend_face(&call, &list[1]);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds_of(&list[1].data, sizeof(Val), "Any"));
+    TEST_ASSERT_FALSE(iron_lent_guarded_out(&list[1], sizeof(Face), true));     /* pop() */
+    Face there = list[1];
+    list[1].data.payload = 7;                                                   /* another one is pushed */
+    TEST_ASSERT_TRUE(iron_lent_copy_holds_of(&there.data, sizeof(Val), "Any"));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&there.data, sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds_of(&there.data, sizeof(Val), "Other"));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds_of(&list[0].data, sizeof(Val), "Any"));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds_of(&list[1].data, sizeof(Val), "Any"));
+    /* replacing it stops nothing */
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&there.data, ends_any, false));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds_of(&there.data, sizeof(Val), "Any"));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds_of(&there.data, sizeof(Val), "Any"));
+    /* a value with no such object: nothing is left of its record */
+    Face none = { 2, { 0, 1 } };
+    lend_face(&call, &none);
+    iron_lent_value_out(&none, sizeof none);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&none.data, sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* What is handed out by a statement that throws it away ends with it, unless
+ * something was handed out while it was released. */
+void test_record_of_a_value_that_is_thrown_away(void) {
+    s_same = same_loose;
+    Face f = { 1, { 0, 1 } }, other = { 1, { 0, 5 } };
+    int call = 0;
+    for (int hands_on = 0; hands_on < 2; hands_on++) {
+        lend_face(&call, &f);
+        iron_lent_value_out(&f, sizeof f);
+        iron_lent_out_waits();
+        TEST_ASSERT_TRUE(iron_lent_copy_holds(&f.data, sizeof(Val)));       /* its `drop` block */
+        if (hands_on) iron_lent_value_out(&other, sizeof other);
+        iron_lent_out_ends();
+        TEST_ASSERT_EQUAL(hands_on, iron_lent_copy_holds(&f.data, sizeof(Val)));
+        IRON_LENT_UNGUARD(&call);
+    }
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* The value an assignment replaces waits somewhere else until it is released:
+ * its record goes with it, and out of there too. */
+void test_record_of_a_replaced_value_goes_with_it(void) {
+    s_same = same_loose;
+    Face place = { 1, { 0, 1 } }, old = { 0 };
+    int call = 0, slot = 0;
+    lend_face(&call, &place);
+    IRON_REPLACED(&place, &old, &slot);
+    place.data.payload = 8;
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&place.data, sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&old.data, sizeof(Val)));
+    iron_lent_value_out(&old, sizeof old);          /* the `drop` block hands it on */
+    Face kept = old;
+    IRON_REPLACED_END(&slot);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&kept.data, sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    /* and with nothing handed on the record ends */
+    lend_face(&call, &place);
+    IRON_REPLACED(&place, &old, &slot);
+    IRON_REPLACED_END(&slot);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&place.data, sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&old.data, sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
 /* A list, a handle and a chain of handles: what a replaced value owns ends
  * with it, a counted block only with its last share (#3234). */
 typedef struct { Val *items; int64_t count; } Vals;
@@ -2192,6 +2276,9 @@ int main(void) {
     RUN_TEST(test_track_hands_what_left_to_its_round);
     RUN_TEST(test_track_tells_a_changed_object_from_its_neighbour);
     RUN_TEST(test_track_finds_a_replaced_object_that_was_handed_out);
+    RUN_TEST(test_record_of_a_value_that_is_handed_out);
+    RUN_TEST(test_record_of_a_value_that_is_thrown_away);
+    RUN_TEST(test_record_of_a_replaced_value_goes_with_it);
     RUN_TEST(test_track_finds_an_object_behind_a_replaced_owner);
     RUN_TEST(test_track_ends_a_replaced_owner);
     RUN_TEST(test_track_of_a_row_in_columns);
