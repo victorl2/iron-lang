@@ -1,0 +1,16 @@
+held_for_callee.iron:10: copy of `o` in again: can hand it over
+held_for_callee.iron:11: copy of `o` in parts_again: can hand it over
+held_for_callee.iron:13: copy of `o` in pick: can hand it over
+held_for_callee.iron:16: copy of `o` in keep: can hand it over
+held_for_callee.iron:17: pass_on passes `o` on to keep: can hand it over
+held_for_callee.iron:17: pass_on lends `o` to keep: the argument is not a temporary or a local of the caller
+held_for_callee.iron:30: main lends `o` to again: the argument is read where it is kept, which the callee does not change
+held_for_callee.iron:31: main lends `o` to parts_again: the argument is read where it is kept, which the callee does not change
+held_for_callee.iron:32: main lends `o` to pick: the argument is read where it is kept, which the callee does not change
+held_for_callee.iron:33: main lends `o` to pick: the argument is read where it is kept, which the callee does not change
+owning form keep__own1
+held_for_callee.iron:34: main hands `o` to keep
+owning form pass_on__own1
+held_for_callee.iron:35: main hands `o` to pass_on
+held_for_callee.iron:17: pass_on__own1 hands `o` to keep
+5 parameters, 2 owning forms, 3 arguments handed over
