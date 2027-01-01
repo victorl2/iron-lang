@@ -8,10 +8,10 @@ The verdict must be the one the two give in one file, with nothing set and
 with `--borrow-check=on`: a stub states what its functions hold, call and
 change, and a consumer has no other way to know.
 
-A fixture that is no library (it needs the prelude, has nothing but `main`,
-or is not accepted once everything in it is `pub`) is skipped. KNOWN lists the
-differences there are, each with its reason; one that is gone fails the test
-too, so the list stays true.
+A fixture that is no library (it has nothing but `main`, or is not accepted
+once everything in it is `pub`) is skipped. KNOWN lists the differences there
+are, each with its reason; one that is gone fails the test too, so the list
+stays true.
 
 Usage: split.py BUILD_DIR [-j N] [--stride N] [FIXTURE...]
 """
@@ -71,12 +71,49 @@ KNOWN = {
     # A view a callee left in a `var` view parameter, and the caller replaced
     # or no longer reads, is held through the stub (#3078).
     'view_left_in_variable_near_misses': 'off,on',
+    # A library has the prelude since #2540, which these fixtures use. Each is
+    # accepted with the source; against the stub a value is taken to be lent
+    # to a call that changes it (#3078).
+    'for_round_builder': 'on',
+    'for_round_ends_early': 'on',
+    'for_round_nocopy_parts': 'on',
+    'for_round_parked_interface_part': 'on',
+    'for_round_parked_parts': 'on',
+    'for_route_near_misses': 'on',
+    'for_unpinned_near_misses': 'on',
+    'for_view_holds': 'on',
+    'operand_near_misses': 'on',
+    'review_structural_near_misses': 'on',
+    'structural_call_near_misses': 'on',
+    'thread_var_param_function': 'on',
+    'view_part_near_misses': 'on',
+    'view_param_lent_calls_apart': 'on',
+    # A function value the program knows only from the stub (#3078). (Another
+    # fixture of the first name, in compile_fail/borrow, has no difference.)
+    'borrow_accept/view_param_lent_giver_many_levels': 'on',
+    'view_param_lent_giver_near_misses': 'on',
+    # A pointer returned through the variable a lambda captured (#4122).
+    'view_read_by_call_element_result_lambda': 'off,on',
+    # A view of a list behind a handle that has no name: seen through the stub
+    # with the checker on alone. `unlisted`: a clash the stub does not write,
+    # behind a handle to a type of the standard library (#3078).
+    'view_read_by_handle_shared_list_lambda': 'off',
+    'view_read_by_handle_kept_by_implementation': 'off,unlisted',
+    'view_handle_near_misses': 'unlisted',
 }
 
 
 def run(cmd, **kw):
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                           errors='replace', timeout=120, **kw)
+
+
+def key(path):
+    """The name of a fixture in KNOWN: with its directory where another
+    directory has a fixture of the same name that does not differ."""
+    name = os.path.basename(path)[:-5]
+    full = os.path.basename(os.path.dirname(path)) + '/' + name
+    return full if full in KNOWN else name
 
 
 def codes(p):
@@ -126,7 +163,6 @@ def split(text):
 
 def compare(build, path, work):
     """None when skipped; the difference ('' for none) otherwise."""
-    name = os.path.basename(path)[:-5]
     with open(path, encoding='utf-8') as f:
         parts = split(f.read())
     if not parts:
@@ -169,7 +205,7 @@ def compare(build, path, work):
         if source != through:
             differs.append(mode)
     if ' unlisted;' in stub:
-        return f'{name}: a clash the stub does not write'
+        differs.append('unlisted')
     return ','.join(differs)
 
 
@@ -194,10 +230,10 @@ def main():
         paths.sort()
         # (The known differences always: the list is checked whole.)
         paths = [p for i, p in enumerate(paths)
-                 if i % stride == 0 or os.path.basename(p)[:-5] in KNOWN]
+                 if i % stride == 0 or key(p) in KNOWN]
     bad, compared, known = [], 0, 0
     if not args:
-        there = {os.path.basename(p)[:-5] for p in paths}
+        there = {key(p) for p in paths}
         bad += [f'{name}: in the known list, and no fixture' for name in KNOWN if name not in there]
     with tempfile.TemporaryDirectory(prefix='iron-stub-split-') as top:
         def one(i):
@@ -208,7 +244,7 @@ def main():
                 shutil.rmtree(work, ignore_errors=True)
         with ThreadPoolExecutor(jobs) as pool:
             for path, got in zip(paths, pool.map(one, range(len(paths)))):
-                name = os.path.basename(path)[:-5]
+                name = key(path)
                 if got is None:
                     if name in KNOWN:
                         bad.append(f'{name}: in the known list and not compared')

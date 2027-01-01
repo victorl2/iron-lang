@@ -1,0 +1,41 @@
+-- An element of a `nocopy` type given by value is lent where it lies: the
+-- callee reads what the row is now (#3240).
+nocopy object M {
+    var n: Int
+    var s: String
+    init(k: Int) {
+        self.n = k
+        self.s = "row number {k}, long enough for the heap"
+    }
+    readonly func look() -> Int { return self.n }
+}
+var ms: [M, layout: soa] = [M(4), M(5)]
+func run(f: func() -> Void) { f() }
+func show(v: M) { println("{v.n} {v.look()} {v.s}") }
+func read(v: M) {
+    show(v)
+    ms[1].n += 1
+    println("{v.n}")
+    show(v)
+    run(func() {
+        ms[1].n += 1
+        show(v)
+    })
+}
+func read_optional(v: M?) {
+    if v != null {
+        ms[1].n += 1
+        println("{v.n}")
+        show(v)
+    }
+}
+func through(var v: M) {
+    v.n += 10
+    read(v)
+}
+func main() {
+    read(ms[1])
+    read_optional(ms[1])
+    through(ms[1])
+    show(ms[0])
+}
