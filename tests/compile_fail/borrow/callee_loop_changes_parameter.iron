@@ -1,0 +1,18 @@
+-- The callee gives the list it is looping over to the function it runs, and
+-- the function empties its parameter (#1774).
+object Cell {
+    val v: Int
+}
+func clear_it(xs: shared [Cell]) {
+    xs.clear()
+}
+func each_h(xs: shared [Cell], f: func(shared [Cell]) -> Void) {
+    for x in xs {
+        f(xs)
+    }
+}
+//iron:borrow
+func main() {
+    val xs: shared [Cell] = shared [Cell(1), Cell(2), Cell(3)]
+    each_h(xs, clear_it)
+}

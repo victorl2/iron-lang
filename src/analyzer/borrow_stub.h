@@ -52,6 +52,12 @@
  * own while a function it is given runs (`lends(N)PLACE`, #1534). A stub
  * of format 7 does not say: its functions lend any place.
  *
+ * A place of that line may be followed by `~`: what is replaced there
+ * frees nothing and runs a `drop` block, which the variable of a `for` loop
+ * and a value that is lent mind (#2392, #2581). After the place of `lends`
+ * and `held`: the value there is held for such a part alone. A compiler that does not know the mark cannot read
+ * the line, and the function may change anything.
+ *
  * Format 10 adds what a function holds of a list it is given a view of
  * while it makes a change (`while=CHANGE held(o)PLACE`), and the views it
  * gives to a function it is given (`gives(N:S)PLACE`), which the call
@@ -94,6 +100,12 @@
  * Format 17 marks the getter of a public function field with
  * `//iron:callback_getter` so a client can call the stored function (#1835).
  *
+ * Format 19 says which `for` loops of a function are running while it calls
+ * the function it is given with places it names: a clash `for(..)` with
+ * `runs(N) run_with[..]`, or with `calls[..] held[..]` for a list of its own
+ * (`table,` when that is a map or a set), and `loop(N,given)` for a loop over
+ * what lies behind a global handle that a callee was given (#2130).
+ *
  * Format 23 adds what the thread rule asks of tensors (#4184): `updates(a)`, a
  * layer in it may update the statistics it keeps; `locked(a)`,
  * `locked-writes(a)`, `unlocked(a)`, `unlocked-writes(a)`, `open(a)`,
@@ -101,6 +113,11 @@
  * behind a lock or a channel of `a`; and the task fact name
  * `MlTensorOwner.result`. In a stub of an older format nothing is said: the
  * call is accepted, as it was.
+ *
+ * Format 24 adds the summary items `into(self.a>result)`, `reads(self.p)`,
+ * `reads-late(self.p)`, `sets(self.p)` and `reads(none)` (#2278). In a stub of an older
+ * format nothing is said: a pointer into the value of an interface place
+ * that a function of the library hands out is not followed, as it was.
  *
  * Format 25 adds the tensors that a function reaches without being given them
  * (#4196). Of a parameter: `runs(a)`, `adds-gradients(a)` and `gradient(a)`,

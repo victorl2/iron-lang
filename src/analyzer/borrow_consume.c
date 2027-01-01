@@ -1514,7 +1514,8 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *s
                               const _Atomic bool *cancel_flag) {
     if (!fn || !fn->decl || fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
     Iron_Node *root = (Iron_Node *)fn->decl;
-    if (root->kind != IRON_NODE_FUNC_DECL && root->kind != IRON_NODE_METHOD_DECL) return;
+    if (root->kind != IRON_NODE_FUNC_DECL && root->kind != IRON_NODE_METHOD_DECL &&
+        root->kind != IRON_NODE_VAL_DECL && root->kind != IRON_NODE_VAR_DECL) return;
 
     Consume c;
     memset(&c, 0, sizeof(c));
