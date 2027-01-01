@@ -2221,6 +2221,38 @@ void test_guards_stay_on_what_the_round_did_not_park(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
 }
 
+/* The value that took the place of a parked one is no concern of the round
+ * wherever the list moves it, and a value the round reads that comes to lie
+ * where it was is one (#4266). */
+void test_what_took_a_parked_place_is_followed(void) {
+    Val buf[4] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 } };
+    Val copy[3] = { buf[0], buf[1], buf[2] };
+    int span = 0;
+    for (int i = 0; i < 3; i++) iron_match_hold_round(&buf[i], &copy[i], sizeof(Val));
+    iron_lent_guard_span_held(&span, &buf[0], sizeof(Val), 3, &copy[0], sizeof(copy));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_match_park(&buf[2], sizeof(Val), _Alignof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    /* reversed: the first lies there now, and the new one where it was */
+    IRON_MATCH_REVERSED(&buf[0], 3, sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0].payload, sizeof(int64_t)));
+    /* one is put in front: each is one place on */
+    IRON_MATCH_SHIFTED(&buf[0], &buf[1], 3 * sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[3].payload, sizeof(int64_t)));
+    /* the new one is removed: the second lies where it was */
+    IRON_MATCH_SHIFTED(&buf[2], &buf[1], 2 * sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    IRON_LENT_UNGUARD(&span);
+    for (int i = 0; i < 3; i++) iron_match_parked_free(iron_match_unhold(&copy[i]), _Alignof(Val));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unheld_place_is_released_at_once);
@@ -2303,5 +2335,6 @@ int main(void) {
     RUN_TEST(test_hold_of_an_operation_after_its_round_parked);
     RUN_TEST(test_hold_of_an_operation_whose_round_parked_nothing);
     RUN_TEST(test_guards_stay_on_what_the_round_did_not_park);
+    RUN_TEST(test_what_took_a_parked_place_is_followed);
     return UNITY_END();
 }

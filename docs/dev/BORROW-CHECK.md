@@ -6916,6 +6916,16 @@ end (`iron_heap_track.c`), which is the round's: a call or an arm inside
 the round frees nothing, and the value is dropped, with its `drop`
 blocks, when the round ends and nothing of it is pinned any more.
 
+Once a hold has parked its value, the place has another one, which the
+round does not read, and the guard of the round (#2382) lets a release
+there go. The hold keeps the address of that other value (`next`), and
+`reverse`, `remove` and `insert` move it as they move the holds and the
+guards (#4266). Kept at the place instead, it spoke for whatever the list
+moved there: with the checker off an object the loop still had to read was
+ended without a stop, and a change of the new value at its new place
+stopped a correct program. `moved_after_replace_matrix.py` runs scripts of
+such operations inside a round and follows each in a model.
+
 `emit_parts_holds` (`emit_helpers.c`) walks the type of the element and
 writes one `iron_match_hold` for each part, from the bytes in the round's
 slot: the slot says which parts there are (an optional that has a value,
