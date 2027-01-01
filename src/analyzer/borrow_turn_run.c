@@ -252,6 +252,8 @@ typedef struct {
     int              many_count;
     const Iron_TableEntry *entries;   /* arena, by their key: all `entry_count` of a map or a set of many numbers, which is `lost` else (#4012) */
     int              entry_count;
+    int              crew;      /* a Pool or a TaskGroup: how many of its tasks may run at a time; 0: it is none */
+    int              busy;      /* ... and how many of them run now */
     int              keys;      /* of a map or a set of the turn whose keys are objects: the object that has these, each under the name of its entry, plus one (0: none) */
     Slot            *slots;     /* stb_ds: fields, elements ("[0]"), entries, payloads */
 } Obj;
@@ -265,6 +267,7 @@ typedef struct {
     bool             is_place;   /* a `var` parameter: the place it was given */
     Place            place;
     int              depth;      /* the block that it is a name of (0: not told) */
+    bool             over;       /* that block is done (names_end) */
     int              born;       /* Run.born when it was declared the last time; 0: not told */
 } Binding;
 
@@ -303,8 +306,11 @@ typedef struct { int obj; const char *name; } SlotName;
  * `has`: the locks it holds where it waits. `names`: each `var` that it uses, which the log has
  * as well. */
 typedef struct { int at; const Iron_Node *decl; } OwnName;
-typedef struct { const Iron_SpawnStmt *task; int around, depth, obj, uses; Obj **log; uint64_t found; struct Lock *has; OwnName *names; } Waiting;   /* `depth`: of the block its handle ends with; -1: it has none */
-enum { WITH_CALLER = -2 };   /* `around`: the handle is given back by the function that has the task */
+typedef struct { const Iron_SpawnStmt *task; int around, depth, obj, uses; Obj **log; uint64_t found; struct Lock *has; OwnName *names; int crew; } Waiting;   /* `depth`: of the block its handle ends with; -1: it has none */
+/* `crew`: the Pool or the TaskGroup it was started in; -1. */
+/* `around`: the handle is given back by the function that has the task; or the statement moves it,
+ * and who has it then is looked for when that is done (settles). */
+enum { WITH_CALLER = -2, AT_STATEMENT = -3 };
 typedef struct { const char *path, *name; } PathName;
 
 /* What `main` left when it came to the loop. */
@@ -2092,7 +2098,14 @@ static int object_of(Val v);
 static void takes_step(Run *r, ptrdiff_t at);
 static void tasks_go_on(Run *r, const Lock *want, int until);
 static void used_by_task(Run *r, const Lock *want);
-static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle);
+static bool starts_later(Run *r, const Iron_SpawnStmt *t, int crew, Val *handle);
+static bool is_dynamic_list(const Iron_Type *t);
+static bool leaves(Run *r, const Iron_Node *of);
+static void parts_move(Run *r, Val v);
+static bool is_crew(const Iron_Type *t);
+static Val new_crew(Run *r, const Iron_Type *t, Iron_Node *const *args, int argc);
+static void no_such_order(Run *r);
+static ptrdiff_t first_job(const Run *r, int crew, int before, int *count);
 static int leads(Val v);
 static void leads_to(Run *r, Val v, unsigned char *seen);
 static int keeps_handle(Run *r, const Iron_Node *e);
@@ -2885,6 +2898,7 @@ static void bind(Run *r, const Iron_Node *decl, const char *name, Val v) {
         if (r->bindings[i].decl == decl && strcmp(r->bindings[i].name, name) == 0) {
             if (is_captured(r, decl, name)) (void)stop(r);
             r->bindings[i].v = r->bound = v;
+            r->bindings[i].over = false;
             r->bindings[i].born = ++r->born;
             r->bound_at = (int)i;
             return;
@@ -5013,6 +5027,7 @@ static Val unseen(Run *r, const Iron_Node *call, const Iron_BorrowSummary *s, Ir
 static Val construct(Run *r, const Iron_Node *call, Iron_Node *const *args, int argc) {
     const Iron_Type *t = behind(type_of(call));
     if (is_lock(t)) return new_lock(r, args, argc);
+    if (is_crew(t)) return new_crew(r, t, args, argc);
     if (orders_by_hand(t)) return new_sync(r, t, args, argc);
     if (!t || t->kind != IRON_TYPE_OBJECT || orders(t)) return stop(r);
     int obj = new_obj(r, false);
@@ -5145,6 +5160,7 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     if (is_task(type_of(object))) {
         if (strcmp(mc->method, "take") != 0 || argc) return stop(r);
         const Val v = eval(r, without_address(object));
+        if (!r->left && arrlen(r->waiting) && !leaves(r, object)) waiting_end(r, v);
         if (!r->left) handle_moves(r, e, v);
         return v;
     }
@@ -5155,8 +5171,11 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     Val recv = eval_as(r, without_address(object), read || mc->moves_binding || mc->moves_payload || mc->moves_match_result ? USE_UNSURE : USE_LENT);
     if (r->left) return unknown(0);
     /* `hs.pop()`, `hs.clear()`: what is taken out ends somewhere else, or here. */
-    if (arrlen(r->waiting) && has_tasks(type_of(object)) && strcmp(mc->method, "push") != 0 && strcmp(mc->method, "len") != 0) {
-        if (!takes_handle(r, mc, recv)) waiting_end(r, recv);
+    if (arrlen(r->waiting) && has_tasks(type_of(object)) && strcmp(mc->method, "push") != 0 && strcmp(mc->method, "insert") != 0 && strcmp(mc->method, "len") != 0) {
+        /* (`b = a.take()`: they wait on with the new owner) */
+        if (mc->moves_binding && behind(type_of(object))->kind == IRON_TYPE_OBJECT && recv.kind == V_OBJ && leaves(r, object)) parts_move(r, recv);
+        else if (is_dynamic_list(type_of(object)) && is_method(mc, "take", 0)) parts_move(r, recv);   /* (the list is empty then) */
+        else if (!takes_handle(r, mc, recv)) waiting_end(r, recv);
         if (r->left) return unknown(0);
     }
     /* A view of all of a list is the list, for as long as it is used. */
@@ -5557,16 +5576,16 @@ static bool captured_names(Run *r, const Iron_SpawnStmt *t, OwnName **names) {
 /* `if f.get() { return }` and then `val now = f.get()`, where a task sets `f`: it may do
  * so between the two (#4215). On some ways (Run.turned) a task waits until a lock or an
  * atomic was used once, twice, or for as long as nobody asks for it. */
-static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle) {
-    if (!r->ahead || (!r->turned && !r->scheduled) || r->task_objs || r->declaring || r->apart.on || r->left || !t->body || !arrlen(r->frames)) return false;
+static bool starts_later(Run *r, const Iron_SpawnStmt *t, int crew, Val *handle) {
+    if (!r->ahead || (!r->turned && !r->scheduled) || (r->task_objs && r->scheduled) || r->declaring || r->apart.on || r->left || !t->body || !arrlen(r->frames)) return false;
+    if (t->pool_expr && crew < 0) return false;
     for (int i = 0; i < t->capture_count; i++)
         if (iron_borrow_copy_block_in(t->captures[i].type) || ends_out(r, t->captures[i].type)) return false;
     /* (A handle that ends waits for its task, also one that `h = spawn(..)` lets go of.) */
     const Iron_Node *by = r->doing;
     const bool alone = by == (const Iron_Node *)t && !t->handle_name;
-    const int depth = alone ? -1 : keeps_handle(r, (const Iron_Node *)t);
-    if (depth == 0) return false;
-    if (handle_outlives(r, t, depth)) return false;
+    const int depth = alone ? -1 : keeps_handle(r, (const Iron_Node *)t);   /* (0: who has it is looked for after the statement) */
+    if (depth != 0 && handle_outlives(r, t, depth)) return false;
     r->may_wait = true;
     OwnName *names = NULL;
     if (r->scheduled && !captured_names(r, t, &names)) {
@@ -5583,7 +5602,7 @@ static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle) {
         arrput(r->objs[obj].slots, has);
     }
     *handle = (Val){ .kind = V_OBJ, .obj = obj };
-    arrput(r->waiting, ((Waiting){ .task = t, .around = arrlast(r->frames).id, .depth = depth, .obj = obj, .uses = r->turned < TURNED_MAX ? r->turned : INT_MAX, .names = names }));
+    arrput(r->waiting, ((Waiting){ .task = t, .around = depth ? arrlast(r->frames).id : AT_STATEMENT, .depth = depth, .obj = obj, .uses = r->turned < TURNED_MAX ? r->turned : INT_MAX, .names = names, .crew = crew }));
     r->one_order = true;
     return true;
 }
@@ -5644,8 +5663,8 @@ static void handle_moves(Run *r, const Iron_Node *e, Val v) {
     const ptrdiff_t at = waiting_of(r, v);
     if (at < 0) return;
     const int depth = r->doing == e ? 0 : keeps_handle(r, e);   /* (`h.take()` alone: it ends there) */
-    if (depth == 0 || handle_outlives(r, r->waiting[at].task, depth)) starts_for(r, at, v.obj);
-    else r->waiting[at].depth = depth, r->waiting[at].around = arrlast(r->frames).id;
+    if (r->doing == e || (depth && handle_outlives(r, r->waiting[at].task, depth))) starts_for(r, at, v.obj);
+    else r->waiting[at].depth = depth, r->waiting[at].around = depth ? arrlast(r->frames).id : AT_STATEMENT;
 }
 
 /* `hs.pop()` and `hs.remove(0)` of a list of handles take one of them out (#4251). */
@@ -5664,6 +5683,33 @@ static void handle_out(Run *r, const Iron_Node *e, Val v) {
     else while (arrlen(r->waiting) && !r->left) starts_now(r, 0);
 }
 
+/* Marks what `v` leads to, also what a copy has of the object it is one of (Obj.base). */
+static void parts_of(Run *r, Val v, unsigned char *seen) {
+    int *next = NULL, at = leads(v);
+    if (at >= 0) seen[at] = 1, arrput(next, at);
+    while (arrlen(next)) {
+        const int obj = arrpop(next);
+        r->steps++;
+        for (int of = obj, k = 0; of >= 0 && k < 8; of = r->objs[of].base, k++) {
+            for (ptrdiff_t i = 0; i < arrlen(r->objs[of].slots); i++) {
+                const Slot s = r->objs[of].slots[i];
+                at = leads(s.v);
+                for (int by = obj; at >= 0 && by != of; by = r->objs[by].base)   /* (it has another one there) */
+                    for (ptrdiff_t n = 0; n < arrlen(r->objs[by].slots); n++)
+                        if (strcmp(r->objs[by].slots[n].name, s.name) == 0) at = -1;
+                if (at < 0 || seen[at]) continue;
+                seen[at] = 1;
+                arrput(next, at);
+            }
+        }
+        at = r->objs[obj].keys - 1;
+        if (at < 0 || seen[at]) continue;
+        seen[at] = 1;
+        arrput(next, at);
+    }
+    arrfree(next);
+}
+
 /* One that waits and whose handle is in the value: the first one, or is it `which`? -1: none. */
 static ptrdiff_t waiting_in(Run *r, Val v, ptrdiff_t which) {
     if (!arrlen(r->waiting) || leads(v) < 0) return -1;
@@ -5673,7 +5719,7 @@ static ptrdiff_t waiting_in(Run *r, Val v, ptrdiff_t which) {
         (void)stop(r);
         return -1;
     }
-    leads_to(r, v, seen);
+    parts_of(r, v, seen);
     ptrdiff_t found = -1;
     for (size_t k = 0; k < n && found < 0; k++) {
         const ptrdiff_t i = seen[k] ? waiting_of(r, (Val){ .kind = V_OBJ, .obj = (int)k }) : -1;
@@ -5687,6 +5733,143 @@ static ptrdiff_t waiting_in(Run *r, Val v, ptrdiff_t which) {
  * in it. So these start before that. */
 static void waiting_end(Run *r, Val v) {
     for (ptrdiff_t i; !r->left && (i = waiting_in(r, v, -1)) >= 0;) starts_now(r, i);
+}
+
+/* Is it written with names, fields and plain indexes alone, so that it may be looked up twice? */
+static bool looked_up(const Iron_Node *e) {
+    for (int k = 0; e && k < 8; k++) {
+        e = without_address(e);
+        if (e && e->kind == IRON_NODE_IDENT) return true;
+        if (e && e->kind == IRON_NODE_INDEX) {
+            const Iron_Node *at = ((const Iron_IndexExpr *)e)->index;
+            if (!at || (at->kind != IRON_NODE_INT_LIT && at->kind != IRON_NODE_IDENT)) return false;
+            e = ((const Iron_IndexExpr *)e)->object;
+        } else if (e && e->kind == IRON_NODE_FIELD_ACCESS) {
+            e = ((const Iron_FieldAccess *)e)->object;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
+/* `x.take()`: nothing is in `x` any more. False when it is not told where that is. */
+static bool leaves(Run *r, const Iron_Node *of) {
+    Place p;
+    of = without_address(of);
+    if (!looked_up(of) || !place_of(r, of, &p) || r->left) return false;
+    if (p.local) {
+        binding_at(r, p.at)->v = (Val){ .kind = V_NULL };
+        return true;
+    }
+    Slot *s = slot_in(r, p.at, p.name);
+    if (s) s->v = (Val){ .kind = V_NULL };
+    return s != NULL;
+}
+
+/* The statement moves what has the handles. */
+static void parts_move(Run *r, Val v) {
+    for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++)
+        if (waiting_in(r, v, i) >= 0) r->waiting[i].around = AT_STATEMENT;
+}
+
+/* The name that leads to the handle and ends last, and the function it is in: that is when
+ * the task is waited for. A parameter has only what its caller has. `depth`: the block
+ * whose names end now. False: none does, or the task needs something that ends before. */
+static bool has_owner(Run *r, ptrdiff_t at, int depth) {
+    for (ptrdiff_t f = 0; f < arrlen(r->frames) && !r->left; f++) {
+        const ptrdiff_t end = f + 1 < arrlen(r->frames) ? r->frames[f + 1].first : arrlen(r->bindings);
+        int first = INT_MAX;
+        for (ptrdiff_t i = r->frames[f].first; i < end; i++) {
+            const Binding *b = &r->bindings[i];
+            if (b->is_place || b->over || b->depth <= 0 || b->depth >= first || !b->decl || (f + 1 == arrlen(r->frames) && b->depth >= depth)) continue;
+            if (b->decl->kind != IRON_NODE_VAL_DECL && b->decl->kind != IRON_NODE_VAR_DECL && b->decl->kind != IRON_NODE_SPAWN) continue;
+            if (waiting_in(r, b->v, at) >= 0) first = b->depth;
+        }
+        if (first == INT_MAX) continue;
+        if (handle_outlives(r, r->waiting[at].task, first)) return false;
+        r->waiting[at].depth = first;
+        r->waiting[at].around = r->frames[f].id;
+        return true;
+    }
+    return false;
+}
+
+/* The names of the block are gone; those from `first` on were declared since it began. */
+static void names_end(Run *r, ptrdiff_t first, int depth) {
+    for (ptrdiff_t i = arrlen(r->bindings) - 1; i >= first && i >= arrlast(r->frames).first; i--)
+        if (r->bindings[i].depth >= depth) r->bindings[i].over = true;
+}
+
+/* ── Pools and groups of tasks ───────────────────────────────────────────── */
+
+/* `Pool("p", 1)`, `TaskGroup()`. */
+static bool is_crew(const Iron_Type *t) {
+    t = behind(t);
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name && from_library((const Iron_Node *)t->object.decl) &&
+           (strcmp(t->object.decl->name, "Pool") == 0 || strcmp(t->object.decl->name, "TaskGroup") == 0);
+}
+
+/* A pool starts its tasks in the order it was given them. How many run at a time is what it
+ * was made with; where that is not told it is one, which leaves the fewest orders. */
+static Val new_crew(Run *r, const Iron_Type *t, Iron_Node *const *args, int argc) {
+    const bool pool = strcmp(behind(t)->object.decl->name, "Pool") == 0;
+    Val count = number(INT_MAX);
+    for (int i = 0; i < argc; i++) count = eval(r, args[i]);
+    if (r->left || argc != (pool ? 2 : 0)) return stop(r);
+    const int obj = new_obj(r, false);
+    r->objs[obj].crew = count.kind == V_INT && count.n > 1 ? (int)(count.n < INT_MAX ? count.n : INT_MAX) : 1;
+    return (Val){ .kind = V_OBJ, .obj = obj };
+}
+
+/* The one that the task is started in; -1: none, or that is not told. */
+static int crew_of(Run *r, const Iron_SpawnStmt *t) {
+    const Iron_Symbol *of = t->pool_expr && t->pool_expr->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)t->pool_expr)->resolved_sym : NULL;
+    const int at = of && of->decl_node && !is_global(of->decl_node) ? binding_of(r, of) : NOT_KNOWN;
+    if (at < 0 || binding_at(r, at)->is_place || binding_at(r, at)->v.kind != V_OBJ) return -1;
+    int obj = binding_at(r, at)->v.obj;
+    for (int k = 0; k < 8 && !r->objs[obj].crew && r->objs[obj].base >= 0; k++) obj = r->objs[obj].base;
+    return r->objs[obj].crew ? obj : -1;
+}
+
+/* The task of the crew that was started first and waits; -1: none. `before`: this handle. */
+static ptrdiff_t first_job(const Run *r, int crew, int before, int *count) {
+    ptrdiff_t first = -1;
+    *count = 0;
+    for (ptrdiff_t i = 0; crew >= 0 && i < arrlen(r->waiting); i++) {
+        if (r->waiting[i].crew != crew || r->waiting[i].obj >= before) continue;
+        ++*count;
+        if (first < 0 || r->waiting[i].obj < r->waiting[first].obj) first = i;
+    }
+    return first;
+}
+
+/* Is there a worker for the task? */
+static bool has_worker(const Run *r, int crew, int obj) {
+    int before;
+    (void)first_job(r, crew, obj, &before);
+    return crew < 0 || r->objs[crew].busy + before < r->objs[crew].crew;
+}
+
+/* Those before it run, until there is one. */
+static void gets_worker(Run *r, int crew, int obj) {
+    while (!r->left && !has_worker(r, crew, obj)) {
+        int before;
+        const ptrdiff_t first = first_job(r, crew, obj, &before);
+        if (first < 0) no_such_order(r);   /* (one that runs waits for it: that never ends) */
+        else starts_now(r, first);
+    }
+}
+
+/* A pool and a group that the block made wait for their tasks when it ends (also in a program
+ * with no other `drop` block: end_object). One that is moved out of it may do so later. */
+static void crews_end(Run *r, ptrdiff_t first, int depth) {
+    for (ptrdiff_t i = arrlen(r->bindings) - 1; arrlen(r->waiting) && i >= first && i >= arrlast(r->frames).first && !r->left; i--) {
+        const Binding b = r->bindings[i];
+        int count;
+        if (b.is_place || b.over || b.depth < depth || b.v.kind != V_OBJ || !r->objs[b.v.obj].crew) continue;
+        for (ptrdiff_t k; !r->left && (k = first_job(r, b.v.obj, INT_MAX, &count)) >= 0;) starts_now(r, k);
+    }
 }
 
 /* ── Tasks that are interrupted ──────────────────────────────────────────── */
@@ -5813,7 +5996,6 @@ static void no_such_order(Run *r) {
 }
 
 static uint64_t way_value(Val v);
-static void takes_step(Run *r, ptrdiff_t at);
 
 /* `all`: what is there; but for what is in locks and atomics, of which one (`in`) is read.
  * `in` < -1: all of it. */
@@ -5867,9 +6049,12 @@ static void tasks_go_on(Run *r, const Lock *want, int until) {
         if (arrlen(all) > 1) qsort(all, (size_t)arrlen(all), sizeof(int), by_object);
         const ptrdiff_t count = arrlen(all);
         int next = -1;
+        ptrdiff_t last = count - 1;
+        while (last > 0 && !has_worker(r, r->waiting[waits_at(r, all[last])].crew, all[last])) last--;
         if (!r->any_answers && count && was_here(r, until)) no_such_order(r);
         for (ptrdiff_t i = 0; i < count && next < 0 && !r->left; i++)
-            if ((must && i + 1 == count) || !stays_back(r)) next = all[i];
+            if (!has_worker(r, r->waiting[waits_at(r, all[i])].crew, all[i])) continue;
+            else if ((must && i == last) || !stays_back(r)) next = all[i];
         arrfree(all);
         if (r->left || next < 0) return;
         takes_step(r, waits_at(r, next));
@@ -6001,9 +6186,14 @@ static void starts_now(Run *r, ptrdiff_t at) {
         tasks_go_on(r, NULL, r->waiting[at].obj);
         return;
     }
+    const int obj = r->waiting[at].obj, crew = r->waiting[at].crew;
+    gets_worker(r, crew, obj);
+    if (r->left || (at = waits_at(r, obj)) < 0) return;
     const Waiting w = r->waiting[at];
     arrdel(r->waiting, at);
+    if (crew >= 0) r->objs[crew].busy++;
     const Val done = task_done(r, w.task, w.around, w.obj + 1);
+    if (crew >= 0) r->objs[crew].busy--;
     const Slot *s = r->left || done.kind != V_OBJ ? NULL : slot_in(r, done.obj, TASK_RESULT);
     if (!s) {
         (void)stop(r);
@@ -6018,7 +6208,8 @@ static void starts_now(Run *r, ptrdiff_t at) {
 static bool starts_last(Run *r, int depth) {
     for (ptrdiff_t i = arrlen(r->waiting) - 1; i >= 0; i--)
         if (r->waiting[i].depth >= depth && r->waiting[i].around == arrlast(r->frames).id) {
-            starts_now(r, i);
+            /* (another name, outside the block, may have it as well) */
+            if (!has_owner(r, i, depth)) starts_now(r, i);
             return true;
         }
     return false;
@@ -6032,7 +6223,7 @@ static void tasks_start(Run *r, const Lock *want) {
         return;
     }
     for (ptrdiff_t i = 0; i < arrlen(r->waiting) && !r->left;)
-        if (r->waiting[i].uses-- > 0) i++;
+        if (r->waiting[i].uses-- > 0 || !has_worker(r, r->waiting[i].crew, r->waiting[i].obj)) i++;
         else starts_now(r, i);
 }
 
@@ -6044,8 +6235,13 @@ static Val run_task(Run *r, const Iron_SpawnStmt *t) {
     r->tasks = true;
     if (arrlen(r->frames)) arrlast(r->frames).kept = true;
     Val v;
-    if (starts_later(r, t, &v)) return v;
+    const int crew = crew_of(r, t);
+    if (starts_later(r, t, crew, &v)) return v;
+    gets_worker(r, crew, INT_MAX);
+    if (r->left) return unknown(0);
+    if (crew >= 0) r->objs[crew].busy++;
     v = task_done(r, t, arrlen(r->frames) ? arrlast(r->frames).id : -1, 0);
+    if (crew >= 0) r->objs[crew].busy--;
     /* (Also when it changed nothing: what comes after it may, before the task reads it.
      * That is no order of the turns of a loop, which is waited for: turns_in_order.) */
     r->one_order |= r->events != events;
@@ -6798,6 +6994,12 @@ static void end_object(Run *r, const Iron_Node *call, int obj, const Iron_Type *
     t = behind(t);
     if (r->objs[obj].ended || !t || !r->program || depth > 16) {
         (void)stop(r);
+        return;
+    }
+    if (r->objs[obj].crew) {   /* each of its tasks is waited for */
+        int count;
+        for (ptrdiff_t i; !r->left && (i = first_job(r, obj, INT_MAX, &count)) >= 0;) starts_now(r, i);
+        if (!r->left) r->objs[obj].ended = true;
         return;
     }
     if (r->apart.ends) aged(r, obj);
@@ -8605,6 +8807,7 @@ static Go run_block(Run *r, const Iron_Node *body) {
     Go go = GO_ON;
     int depth = ++r->depth;
     ptrdiff_t held = arrlen(r->held);
+    const ptrdiff_t names = arrlen(r->bindings);
     for (int i = 0; i < b->stmt_count && go == GO_ON && !r->left; i++) go = run_statement(r, b->stmts[i]);
     while (!r->left && starts_last(r, depth)) {}
     /* What was deferred runs first, the last one first, with the locals and
@@ -8622,6 +8825,10 @@ static Go run_block(Run *r, const Iron_Node *body) {
     while (!r->left && arrlen(r->ends) && arrlast(r->ends).depth >= depth) {
         End e = arrpop(r->ends);
         end_value(r, &e);
+    }
+    if (r->turned || r->scheduled) {
+        crews_end(r, names, depth);
+        names_end(r, names, depth);
     }
     r->depth--;
     if (!r->left) let_go(r, held, unknown(0));
@@ -9351,6 +9558,7 @@ static Go turns_in_order(Run *r, const Iron_ForStmt *f) {
 
 static void came_to_loop(Run *r) {
     r->reached = true;
+    while (r->loop->pool_expr && arrlen(r->waiting) && !r->left) starts_now(r, 0);   /* (its turns wait for the tasks of the pool) */
     if (r->scheduled && arrlen(r->waiting)) tasks_go_on(r, NULL, -1);
     if (r->left) return;
     if (!r->ahead) {
@@ -9527,14 +9735,14 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 Val old = { .kind = V_NULL };
                 const bool ends = has_tasks(type);
                 const Iron_Node *to = without_address(a->target);
-                const Iron_Node *whole = ends ? own_part_of(to) : NULL;
-                bool named = whole && whole->kind == IRON_NODE_IDENT && place_of(r, whole, &p) && p.local;
-                if (named && whole != to) named = place_of(r, to, &p);
-                if (named) old = read_place(r, p, type);
-                named &= old.kind == V_NULL || old.kind == V_OBJ;   /* (else it is not told which one was there) */
+                bool named = ends && (r->turned || r->scheduled) && looked_up(to) && place_of(r, to, &p);
+                /* (nothing is there when an `init` gives a field its first value) */
+                const Obj *in = named && !p.local ? &r->objs[p.at] : NULL;
+                if (named && !(in && !in->shared && !in->lost && !in->list && in->base < 0 && !slot_in(r, p.at, p.name))) old = read_place(r, p, type);
+                named &= old.kind == V_NULL || ((old.kind == V_OBJ || old.kind == V_REF) && !old.may_be_null);   /* (else it is not told which one was there) */
                 Val v = kept(r, a->value);
                 /* (the handle that was there ends then, which waits for its task) */
-                if (named) waiting_end(r, old);
+                if (named) parts_move(r, old);   /* (or another name has it: settles) */
                 else while (ends && arrlen(r->waiting) && !r->left) starts_now(r, 0);
                 if (place_of(r, a->target, &p)) write_place(r, p, v, type);
                 return GO_ON;
@@ -9715,6 +9923,11 @@ static Go run_statement(Run *r, const Iron_Node *s) {
     all_end(r, s, temps);
     /* (the task whose handle a call gave back is waited for where the handle is) */
     for (ptrdiff_t i = 0; s->kind != IRON_NODE_RETURN && i < arrlen(r->waiting) && !r->left;) {
+        if (r->waiting[i].around == AT_STATEMENT) {
+            if (has_owner(r, i, INT_MAX)) i++;
+            else starts_now(r, i), i = 0;
+            continue;
+        }
         if (r->waiting[i].around != WITH_CALLER) {
             i++;
             continue;
@@ -9725,7 +9938,7 @@ static Go run_statement(Run *r, const Iron_Node *s) {
         const Iron_Node *e = mc && is_method(mc, "push", 1) ? mc->args[0] : as ? as->value : NULL;
         const int depth = named ? r->depth : e && e->kind == IRON_NODE_CALL ? keeps_handle(r, e) : 0;
         if (depth) r->waiting[i].depth = depth, r->waiting[i].around = arrlast(r->frames).id;
-        else starts_now(r, i), i = 0;
+        else if (!has_owner(r, i, INT_MAX)) starts_now(r, i), i = 0;
     }
     r->held_before = around;
     r->doing = doing;
