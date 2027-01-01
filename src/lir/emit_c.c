@@ -2538,6 +2538,28 @@ static void emit_bvec_len(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
     iron_strbuf_appendf(sb, ".len");
 }
 
+/* Whether the vector of GET_INDEX `in` has the element, asked of `len`
+ * (index.gone, #2361). Unsigned, as the check of an index is. */
+static void emit_bvec_has(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *in,
+                          IronLIR_BlockId bid, int depth) {
+    iron_strbuf_appendf(sb, "(uint64_t)(");
+    emit_expr_to_buf(sb, in->index.index, fn, ctx, bid, depth);
+    iron_strbuf_appendf(sb, ") < (uint64_t)");
+}
+
+/* The element of GET_INDEX `in`, or the one in its slot where the vector
+ * no longer has it. */
+static void emit_bvec_elem_or_gone(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                                   IronLIR_Instr *in, IronLIR_BlockId bid, int depth) {
+    emit_bvec_has(sb, fn, ctx, in, bid, depth);
+    emit_bvec_len(sb, fn, ctx, in->index.array, bid, depth);
+    iron_strbuf_appendf(sb, " ? ");
+    emit_expr_to_buf(sb, in->index.array, fn, ctx, bid, depth);
+    iron_strbuf_appendf(sb, ".data[");
+    emit_expr_to_buf(sb, in->index.index, fn, ctx, bid, depth);
+    iron_strbuf_appendf(sb, "] : %s", emit_vname(in->index.gone));
+}
+
 /* `v[i]` on a View / ViewMut: the element at v.ptr[i], checked against
  * v.len unless the bounds pass proved the check redundant. Writes `V.ptr[idx]`
  * (the caller adds ` = value` or uses it as an expression). */
@@ -2980,6 +3002,20 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
              * check went with it (an index past the end handed to a `var`
              * parameter or used as a receiver wrote outside the vector,
              * #2322). */
+            if (in->index.gone) {
+                /* The element, or the slot with the part of the variable
+                 * where the vector no longer has it (#2361). */
+                iron_strbuf_appendf(sb, "(");
+                emit_bvec_has(sb, fn, ctx, in, use_block_id, 0);
+                iron_strbuf_appendf(sb, "(*");
+                emit_value_addr(sb, fn, ctx, in->index.array, use_block_id, false);
+                iron_strbuf_appendf(sb, ").len ? &((*");
+                emit_value_addr(sb, fn, ctx, in->index.array, use_block_id, false);
+                iron_strbuf_appendf(sb, ").data[");
+                emit_expr_to_buf(sb, in->index.index, fn, ctx, use_block_id, 0);
+                iron_strbuf_appendf(sb, "]) : &%s)", emit_vname(in->index.gone));
+                return;
+            }
             bool raw = ctx->place_addr_checked <= 0 ||
                        (in->index.bounds_elide && !in->index.bounds_unchecked);
             iron_strbuf_appendf(sb, "&((*");
@@ -7401,6 +7437,12 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
                 /* Phase 23 VEC-01: bounded vector inline index in expression context.
                  * Use .data[] (not .items[] — bvec struct has no items field).
                  * LIST-01: guard against len via iron_bounds_idx. */
+                if (instr->index.gone) {
+                    iron_strbuf_appendf(sb, "(");
+                    emit_bvec_elem_or_gone(sb, fn, ctx, instr, use_block_id, depth + 1);
+                    iron_strbuf_appendf(sb, ")");
+                    break;
+                }
                 emit_expr_to_buf(sb, instr->index.array, fn, ctx, use_block_id, depth+1);
                 if (instr->index.bounds_unchecked) {
                     /* UNCHK-IDX: raw in normal builds, guarded in debug. */
@@ -11182,7 +11224,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * (omitted when the elision pass proved it redundant, or when
                  * the author declared the site unchecked — UNCHK-IDX routes
                  * the latter through IRON_UNCHECKED_IDX below instead). */
-                if (!instr->index.bounds_elide && !instr->index.bounds_unchecked) {
+                if (!instr->index.bounds_elide && !instr->index.bounds_unchecked && !instr->index.gone) {
                 /* Unsigned compare: a negative index is out of range too
                  * (#674), and it is the form clang proves in counted loops. */
                 emit_indent(sb, ind);
@@ -11201,6 +11243,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
                 emit_val(sb, instr->id);
                 iron_strbuf_appendf(sb, " = ");
+                if (instr->index.gone) {
+                    emit_bvec_elem_or_gone(sb, fn, ctx, instr, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ";\n");
+                    break;
+                }
                 emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
                 if (instr->index.bounds_unchecked) {
                     iron_strbuf_appendf(sb, ".data[IRON_UNCHECKED_IDX(");

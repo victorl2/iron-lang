@@ -1086,15 +1086,28 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         "        return;\n"
         "    }\n"
         "    Iron_SplitList_%s__detach(_sl, _ot, _oi);\n"
-        "    if (Iron_SplitList_%s__append(_sl, _val)) {\n"
-        "        /* the appended order entry takes position _i */\n"
-        "        _sl->_order[_i] = _sl->_order[_sl->_order_count - 1];\n"
-        "        _sl->_order_count--;\n"
-        "        _sl->_total_count--;\n"
+        "    switch (_val.tag) {\n",
+        iron_strbuf_get(&drop_old), iface_mangled);
+    /* The element keeps its position, so its entry in the order is written
+     * in place: the order index has room for it at any count, and only the
+     * new implementor's array may have to grow (#2270). */
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl2 = &entry->impls[j];
+        if (!impl2->is_alive) continue;
+        const char *impl_c = emit_c_user_identifier(impl2->type_name, ctx->arena);
+        bool boxed = iface_variant_is_boxed(ctx, iface_mangled, impl2->type_name);
+        iron_strbuf_appendf(sb, "    case %d: Iron_SplitList_%s__put_%s(_sl, %s_val.data.%s);",
+                            impl2->tag, iface_mangled, impl_c, boxed ? "*" : "", impl_c);
+        if (boxed) iron_strbuf_appendf(sb, " iron_mem_free(_val.data.%s);", impl_c);
+        iron_strbuf_appendf(sb, "\n        _sl->_order[_i].tag = %d; _sl->_order[_i].idx = _sl->%s_count++; break;\n",
+                            impl2->tag, lower_impl_name(ctx, impl2->type_name));
+    }
+    iron_strbuf_appendf(sb,
+        "    default: break;\n"
         "    }\n"
         "    %s"
         "}\n\n",
-        iron_strbuf_get(&drop_old), iface_mangled, iface_mangled, iron_strbuf_get(&drop_old));
+        iron_strbuf_get(&drop_old));
     iron_strbuf_free(&drop_old);
 
     /* remove */
@@ -1521,6 +1534,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
     }
 
     /* Push functions per type */
+    bool assigned = ctx->iface_elem_assigned &&
+                    shgeti(ctx->iface_elem_assigned, iface_mangled) >= 0;
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive) continue;
@@ -1536,11 +1551,15 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
 
         ptrdiff_t red_idx = emit_split_impl_is_reduced(ctx, iface_mangled, impl2->type_name) ? 0 : -1;
 
-        /* Push function always accepts FULL struct (caller pushes concrete object) */
+        /* Push function always accepts FULL struct (caller pushes concrete object).
+         * Where elements can be assigned, the part that puts the value in
+         * the slot after the last of its implementor's array is a function
+         * of its own, which `set` uses too: the element it gives another
+         * implementor keeps its entry in the order (#2270). */
         iron_strbuf_appendf(sb,
-            "static inline void Iron_SplitList_%s_push_%s("
+            "static inline void Iron_SplitList_%s_%s_%s("
             "Iron_SplitList_%s *_sl, %s _val) {\n",
-            iface_mangled, impl_c,
+            iface_mangled, assigned ? "_put" : "push", impl_c,
             iface_mangled, im);
 
         if (type_is_soa && impl2->decl) {
@@ -1722,6 +1741,14 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                     lower_name, lower_name);
             }
         }
+
+        if (assigned)
+            iron_strbuf_appendf(sb,
+                "}\n\n"
+                "static inline void Iron_SplitList_%s_push_%s("
+                "Iron_SplitList_%s *_sl, %s _val) {\n"
+                "    Iron_SplitList_%s__put_%s(_sl, _val);\n",
+                iface_mangled, impl_c, iface_mangled, im, iface_mangled, impl_c);
 
         /* Grow order index */
         order_if(sb, iface_mangled, order_optional);

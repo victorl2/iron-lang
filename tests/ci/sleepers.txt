@@ -19,6 +19,7 @@ tests/fuzz/pf_http.py 1
 tests/fuzz/pf_mathlib.py 2
 tests/fuzz/pf_net.py 2
 tests/fuzz/pf_ws.py 1
+tests/fuzz/turn_unknown_fuzz.py 1
 tests/http/conformance.c 2
 tests/integration/c_cache_smoke.sh 3
 tests/integration/channel_timeout.py 1
@@ -39,6 +40,7 @@ tests/integration/time_failure/signal_unread.iron 2
 tests/integration/time_failure/sleep_signal.iron 6
 tests/integration/time_failure/sleep_signal_task.iron 2
 tests/integration/time_failure_convention.sh 1
+tests/integration/turn_past_clock_matrix.py 1
 tests/integration/v4/regressions/globals_wait_for_global_pool.iron 2
 tests/integration/v4/regressions/http_close_wakes_accept.iron 1
 tests/integration/v4/regressions/http_failure_causes.iron 1

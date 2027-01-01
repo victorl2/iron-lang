@@ -423,6 +423,17 @@ struct IronLIR_Instr {
              * is in range and the check of a round is not asked (#3479,
              * bce_ask_before_loop). Ignoring it is always correct. */
             IronLIR_ValueId bounds_ok;
+            /* GET_INDEX of a bounded vector only (#2361): a slot with the
+             * type of the element, or IRON_LIR_VALUE_INVALID. Where the
+             * index is not below the length the vector has now, the element
+             * read, and its address, are the slot's and nothing stops. Set
+             * for the place in the list of a part of a `for` variable that
+             * the round keeps: the round may have shortened the vector in
+             * the list, and the variable still has the part. `gone_keep` is
+             * the keep of that round (round_keep), without which nothing
+             * changes the vector and the access is an ordinary one. */
+            IronLIR_ValueId gone;
+            int             gone_keep;
             /* GET_INDEX only: this is the element read of a `for` loop over
              * a list of interface values whose variable is kept for the
              * round (#2218, hir_to_lir.c): the C emitter copies an
