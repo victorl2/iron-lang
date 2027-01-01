@@ -221,6 +221,30 @@ func work(b: W) {
 func main() { work(W(shared Page())) }
 ''' % (before.replace("%%", "%"), when))
 
+# Turn 1 makes the copy only while turn 0 is between two steps, so no two of the three meet when
+# these run alone. (The first copy makes a list longer, which is not followed in every order.)
+for name, when in (("equal", "f.get() == 1"), ("more", "f.get() > 0")):
+    program(True, "a third turn lets another one copy, " + name, '''object A {
+    val p: shared Page
+    init(p: shared Page) { self.p = p }
+    copy { self.p.xs.push(1) }
+}
+func work(y: A, b: A, f: AtomicInt) {
+    for i in range(3) parallel {
+        if i == 0 {
+            val c = y
+            val a0 = f.add(1)
+            val a1 = f.add(-1)
+        }
+        if i == 1 {
+            if %s { val c = b }
+        }
+        if i == 2 { println("{b.p.xs.len()}") }
+    }
+}
+func main() { work(A(shared Page()), A(shared Page()), AtomicInt.new(0)) }
+''' % when)
+
 # ── What only the copy itself would lead to ─────────────────────────────────
 
 for count in (1, 60, 300000):

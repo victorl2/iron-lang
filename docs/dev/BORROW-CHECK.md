@@ -4355,11 +4355,24 @@ order, also beside one of `now_ms`.
 *What a turn only reads (#4251).* After the readings above found nothing, the turns are followed once more
 with what each one reads (`Write.read`, `Run.reads`): a number, a string or a handle where it lies, `#` for what
 says how much there is in a list or a table, each element that a sum, a search or a loop comes to, and every field
-of a value that is copied. A read meets the writes of the other turns, by the same questions about locks and
+of a value that is copied. Who uses a part also reads the slot that the whole lies in, so `b.p.xs[0]` meets a
+block that puts another list into `b.p.xs`. A read meets the writes of the other turns, by the same questions about locks and
 answers as two writes, and never another read. So does a turn that is run against another one (`Pair.reads`) and
 one whose steps are put in every order (`read_in_order`). The pass says nothing of the loop: what it
 found out besides a race is put back. Where two names may be of one page, or two locks may be two
-(`Run.two_names`), the turns are run from what `main` left there.
+(`Run.two_names`), or how many elements are read is not told, the turns are run from what `main` left there.
+
+*Methods that only look (#4251).* `b.p.xs.len()` and the like are reads for the scan of what each turn holds
+(`only_looks`, borrow_threads.c), where every method of a field was taken for a write. But that scan then no
+longer refuses a loop that writes in a block what the other one reads. So it counts only where it is told
+what all the turns do (`all_is_told`): each was followed to its end and no two were taken apart by what they ask, or
+each two were run against each other from what `main` left (`none_after_main`) and no step is up to what a third
+one changes (`has_plain_steps`), or every order of their steps was
+followed (`never_together`). Else the loop is scanned again with these methods as writes.
+
+*The proof is asked for each finding (#4251).* What a turn asks may be what only the race itself would lead to: `if z > 0
+{ val c = b }`, where `z` is a number of `b.p` that only this copy changes. `never_together` was asked for some findings,
+and is now for all: it follows every order of the steps from each way to the loop, and takes the error back when no two turns meet.
 
 *Rounds that are passed over, and long turns (#4251).* A round that only sets a name that it declares itself
 leaves nothing behind (`Run.round_born`), and one side of `z > 0 and k == 99` may say what the condition is

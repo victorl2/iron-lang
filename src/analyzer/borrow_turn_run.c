@@ -12064,11 +12064,144 @@ static bool may_run_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+typedef struct { Run *r; const Iron_Node **seen; bool plain; } PlainSteps;   /* `seen` (stb_ds): functions and blocks that were looked at */
+
+/* A number that the turn alone tells: of its own number, of the round of a loop over a range, and literals. */
+static bool plain_number(const Run *r, const Iron_Node *e, int depth) {
+    e = without_address(e);
+    if (!e || depth > 8) return false;
+    switch ((int)e->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: return true;
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            return d && d->kind == IRON_NODE_FOR && (d == (const Iron_Node *)r->loop || !((const Iron_ForStmt *)d)->is_parallel) && is_int(type_of(e));
+        }
+        case IRON_NODE_UNARY: return plain_number(r, ((const Iron_UnaryExpr *)e)->operand, depth + 1);
+        case IRON_NODE_BINARY: return plain_number(r, ((const Iron_BinaryExpr *)e)->left, depth + 1) && plain_number(r, ((const Iron_BinaryExpr *)e)->right, depth + 1);
+        default: return false;
+    }
+}
+
+/* `println`, and not the value of a name. */
+static bool calls_built_in(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    const Iron_Node *of = n->kind == IRON_NODE_CALL && !iron_borrow_call_target(table, n) ? ((const Iron_CallExpr *)n)->callee : NULL;
+    const Iron_Symbol *sym = of && of->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)of)->resolved_sym : NULL;
+    return sym && sym->sym_kind == IRON_SYM_FUNCTION && !is_task(type_of(n));
+}
+
+/* It comes to no place that another turn has, so whether it is done is the same to them. */
+static bool own_visit(Iron_Visitor *v, Iron_Node *n) {
+    PlainSteps *s = v->ctx;
+    switch ((int)n->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: case IRON_NODE_STRING_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_NULL_LIT:
+        case IRON_NODE_INTERP_STRING: case IRON_NODE_UNARY: case IRON_NODE_BINARY: case IRON_NODE_BLOCK: case IRON_NODE_IF:
+        case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL: case IRON_NODE_ASSIGN: case IRON_NODE_TYPE_ANNOTATION:
+            break;
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+            s->plain &= sym && (sym->sym_kind == IRON_SYM_FUNCTION || (sym->decl_node && !is_global(sym->decl_node) && is_scalar(type_of(n))));
+            break;
+        }
+        case IRON_NODE_CALL: s->plain &= calls_built_in(s->r->table, n); break;
+        default: s->plain = false;
+    }
+    return s->plain;
+}
+
+static bool is_own(Run *r, const Iron_Node *e) {
+    PlainSteps s = { r, NULL, true };
+    Iron_Visitor in = { &s, own_visit, NULL };
+    if (e) iron_ast_walk((Iron_Node *)e, &in);
+    return s.plain;
+}
+
+/* Does the turn come to the same places whatever the others do in the meantime? Only then is it
+ * enough to run each two of them against each other. Nothing but these kinds of steps, here, in
+ * the functions that it calls and in the blocks of its values. */
+static bool plain_visit(Iron_Visitor *v, Iron_Node *n) {
+    PlainSteps *s = v->ctx;
+    if (!s->plain) return false;
+    const Iron_Node **run = s->r->blocks ? iron_borrow_operand_blocks_of(type_of(n)) : NULL;
+    const Iron_Node *to = NULL;
+    switch ((int)n->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: case IRON_NODE_STRING_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_NULL_LIT:
+        case IRON_NODE_INTERP_STRING: case IRON_NODE_UNARY: case IRON_NODE_FIELD_ACCESS: case IRON_NODE_IDENT:
+        case IRON_NODE_BLOCK: case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL: case IRON_NODE_ASSIGN: case IRON_NODE_RETURN:
+        case IRON_NODE_PARAM: case IRON_NODE_TYPE_ANNOTATION: case IRON_NODE_ARRAY_LIT: case IRON_NODE_RC:
+            break;
+        case IRON_NODE_CONSTRUCT: to = iron_borrow_call_target(s->r->table, n); break;
+        case IRON_NODE_BINARY: {   /* (the right side of `and` may not be come to) */
+            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)n;
+            if (b->op == (Iron_OpKind)IRON_TOK_AND || b->op == (Iron_OpKind)IRON_TOK_OR) s->plain = plain_number(s->r, n, 0);
+            break;
+        }
+        case IRON_NODE_INDEX: s->plain = plain_number(s->r, ((const Iron_IndexExpr *)n)->index, 0); break;
+        case IRON_NODE_IF: {
+            const Iron_IfStmt *f = (const Iron_IfStmt *)n;
+            s->plain = plain_number(s->r, f->condition, 0);
+            for (int i = 0; i < f->elif_count; i++) s->plain &= plain_number(s->r, f->elif_conds[i], 0);
+            s->plain |= !f->elif_count && is_own(s->r, f->body) && is_own(s->r, f->else_body);
+            break;
+        }
+        case IRON_NODE_FOR: {
+            const Iron_ForStmt *f = (const Iron_ForStmt *)n;
+            const Iron_CallExpr *c = f->iterable && f->iterable->kind == IRON_NODE_CALL ? (const Iron_CallExpr *)f->iterable : NULL;
+            s->plain = !f->is_parallel;
+            for (int i = 0; c && i < c->arg_count; i++) s->plain &= plain_number(s->r, c->args[i], 0);
+            if (!c) s->plain &= is_own(s->r, f->body);   /* (how many rounds there are is up to the others) */
+            break;
+        }
+        case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: {
+            /* (a lock or an atomic gives a number, which no step here asks for; a channel may wait) */
+            if (n->kind == IRON_NODE_METHOD_CALL && orders(type_of(((const Iron_MethodCallExpr *)n)->object))) {
+                s->plain = !named_sync(type_of(((const Iron_MethodCallExpr *)n)->object), "Channel");
+                break;
+            }
+            to = iron_borrow_call_target(s->r->table, n);
+            const Iron_Node *of = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->callee : NULL;
+            if (!to && of) s->plain = calls_built_in(s->r->table, n);
+            for (int i = 0; i < (of ? ((const Iron_CallExpr *)n)->arg_count : ((const Iron_MethodCallExpr *)n)->arg_count); i++) {
+                const Iron_Node *arg = of ? ((const Iron_CallExpr *)n)->args[i] : ((const Iron_MethodCallExpr *)n)->args[i];
+                /* (which element or entry is asked for) */
+                if (!of && !to && is_scalar(type_of(arg))) s->plain &= plain_number(s->r, arg, 0) || arg->kind == IRON_NODE_STRING_LIT;
+                s->plain &= !arg || bare(type_of(arg)) == NULL || bare(type_of(arg))->kind != IRON_TYPE_FUNC;
+            }
+            break;
+        }
+        default: s->plain = false;
+    }
+    for (ptrdiff_t i = -1; i < arrlen(run) && s->plain; i++) {
+        const Iron_Node *in = i < 0 ? to : run[i];
+        const Iron_Node *body = !in ? NULL
+                                : in->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)in)->body
+                                : in->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)in)->body : NULL;
+        if (!in || iron_borrow_decl_is_foreign(in)) continue;
+        if (!body) {
+            s->plain = false;
+            break;
+        }
+        if (among_nodes(s->seen, in)) continue;
+        arrput(s->seen, in);
+        Iron_Visitor at = { s, plain_visit, NULL };
+        iron_ast_walk((Iron_Node *)body, &at);
+    }
+    return s->plain;
+}
+
+static bool has_plain_steps(Run *r) {
+    PlainSteps s = { r, NULL, true };
+    Iron_Visitor in = { &s, plain_visit, NULL };
+    iron_ast_walk(r->loop->body, &in);
+    arrfree(s.seen);
+    return s.plain;
+}
+
 /* Is it told of each turn what it writes and what it reads, so that a loop in which no two
  * of them were seen to meet has no race? Every turn was followed on its own to its end, and no
  * two that do something to one place were taken apart by what they ask; or every order of
  * their steps was, from each way to the loop, or each two turns were run against each other
- * from what `main` surely leaves there. */
+ * from what `main` surely leaves there and nothing that they do is up to a third one. */
 static bool all_is_told(Run *r, long long *values) {
     if (!r->blocks) return true;
     MayRunBlocks m = { r, false, false };
@@ -12089,7 +12222,7 @@ static bool all_is_told(Run *r, long long *values) {
     r->quiet = quiet;
     r->asks_more = more, r->asks_apart = apart, r->leaves = leaves, r->unsaid = unsaid, r->ended = ended, r->proved = proved, r->withheld = withheld, r->told = told, r->cut_short = cut;
     if (all) return true;
-    if (r->none_after_main && r->turn_count >= 0 && r->turn_count <= r->none_after_main) return true;
+    if (r->none_after_main && r->turn_count >= 0 && r->turn_count <= r->none_after_main && has_plain_steps(r)) return true;
     return never_together(r);
 }
 
