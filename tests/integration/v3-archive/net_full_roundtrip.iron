@@ -15,7 +15,7 @@ import net
 func roundtrip(listener: TcpListener) -> String {
     -- dial before accept: the accept queue is primed as soon as the TCP
     -- handshake completes; the accept below dequeues it immediately.
-    val dialed = Net.tcp_dial("127.0.0.1", 34503, 2000)
+    val dialed = Net.tcp_dial("127.0.0.1", TcpListener.port(listener).expect("bound port"), 2000)
     if dialed.is_err() { return "dial failed" }
     val client = dialed.expect("dial")
 
@@ -47,7 +47,7 @@ func roundtrip(listener: TcpListener) -> String {
 }
 
 func main() {
-    match Net.tcp_listen("127.0.0.1", 34503) {
+    match Net.tcp_listen("127.0.0.1", 0) {
         Result.Ok(listener) -> {
             println(roundtrip(listener))
             TcpListener.close(listener)

@@ -462,9 +462,10 @@ list. A push that takes a first buffer for an implementor the list did not
 hold yet moves nothing and is allowed, like a push within the capacity.
 Assigning an element (`xs[i] = v`) is allowed as for any list, but one that
 changes the element's implementor appends to the new implementor's array
-and panics when that array or the order index has to grow, so
-`prune_iter_pins` keeps the pin of a loop whose body assigns an element of
-a list of interface values.
+and panics when that array has to grow (the element keeps its position, so
+its entry in the order index is written in place and that index never
+grows, #2270), so `prune_iter_pins` keeps the pin of a loop whose body
+assigns an element of a list of interface values.
 
 The new implementor's array must exist before anyone holds the pin
 (#2236). Whoever holds it reads the list through a value of it taken

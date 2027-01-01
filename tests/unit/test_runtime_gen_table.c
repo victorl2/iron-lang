@@ -213,6 +213,10 @@ void test_list_pins(void) {
     TEST_ASSERT_TRUE(iron_list_row_moves(buf, 4, true));        /* no longer, after a push */
     TEST_ASSERT_TRUE(iron_list_row_moves(buf, 3, false));       /* a sort may move it */
     TEST_ASSERT_FALSE(iron_list_row_moves(buf, 1, false));
+    static const size_t kept[3] = { 2, 1, 0 }, moved[3] = { 1, 2, 0 };
+    TEST_ASSERT_FALSE(iron_list_row_leaves(buf, 3, kept));      /* a sort_by knows its order */
+    TEST_ASSERT_TRUE(iron_list_row_leaves(buf, 3, moved));
+    TEST_ASSERT_FALSE(iron_list_row_leaves(&kept, 3, moved));
     iron_list_row_hold(buf, 0);
     iron_list_row_hold(buf, 0);
     TEST_ASSERT_TRUE(iron_list_row_moves(buf, 3, true));

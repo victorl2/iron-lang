@@ -134,7 +134,7 @@ static bool has_method(const Iron_Program *program, const char *type_name, const
         if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
         const Iron_MethodDecl *m = (const Iron_MethodDecl *)d;
         if (m->type_name && m->method_name && strcmp(m->type_name, type_name) == 0 &&
-            strcmp(m->method_name, name) == 0)
+            strcmp(m->method_name, name) == 0 && !m->is_copy && !m->is_drop)
             return true;
     }
     return false;
