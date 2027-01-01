@@ -4963,8 +4963,13 @@ numbers: the window of `a.start()` does
 not count an access from another root, and a value declared each turn
 renews. `task-locked(T)` says the lock is the caller's or a global;
 `start_lock` finds which one at the call, and gives none when more than
-one could be meant. `published_once` ends the window in the callee when it
-waits for the task's one signal.
+one could be meant. A lock that no caller can name, inside a function value or an
+interface value that the callee made or was handed, is told by
+`Iron_TaskFact.alone` instead (#3702): each access of the fact is made with the lock
+held that holds the object. `start_uses` gives it to `HolderUse.alone`, and two such
+uses are ordered by the rule for an object in one lock (`lone_use`, below).
+`published_once` ends the window in the callee when it waits for the task's one
+signal.
 
 Refused though correct, as the same code without the callee is: tasks
 kept in a list and all awaited; a call on a value that reaches the object
@@ -4973,14 +4978,267 @@ whose lock has no name for the caller. A function that starts a task,
 given to another function together with the handle, is refused as the
 same lambda is. The facts do not tell the fields of an object apart.
 
-Not followed, each with its issue: what a `drop` or a `copy` block starts
-or writes (#3684), a `shared` handle to an interface value under a second
-name (#3685), the `to_string` of an optional value in an interpolated
-string (#3686), and a function held by a global (#3673).
+Not followed: the `to_string` of an optional value in an interpolated
+string (#3686). A function held by a global, a `drop` or a `copy` block and a
+handle to an interface value are followed since #3673 (below).
 
 `tests/integration/handle_route_matrix.py` holds the routes by the ways of
 starting, each with neighbours that must pass, and
 `tests/integration/stub_task_objects.sh` the verdicts through a stub.
+
+### What runs without its name being written (#3673, #3684, #3685)
+
+The rule compares what the text of a function uses. Three things reach an
+object with nothing in the text to say so, and each was an accepted race.
+
+**A function value.** `F(cell)` with `val F = go`, or `f(cell)` in a function
+given `f`. A global whose type holds a function has a *code*
+(`iron_borrow_global_code`): a function declaration nobody wrote whose
+summary is the join of every function the program puts in the global, from
+its initializer and from each assignment. A call through the global has the
+code as its callee, so the summaries, the worklist and the cache treat it as
+any other call, and a change of one of the functions changes the summary of
+the callers. `runs_any` in a summary says that a function calls a value it was
+given or found and cannot name; the caller then answers for the functions it
+handed over. A lambda in the initializer of a global writes globals as a
+function does (`held_lambdas_visit`, `E0380`). In `borrow_lent.c` an object
+with no identity (ROOT_ANY) meets the object of a global that is written. For
+a function value that nothing names, only when some function or lambda that
+the program uses as a value touches that global (`build_values`): a service
+that keeps callbacks beside a task that reads its configuration is otherwise
+refused for a `load()` that no callback calls.
+
+**A block.** `borrow_runs.c` lists, for a function, each place where a `drop`
+or a `copy` block runs: at a node, after it, when a scope is left, when a
+binding is left by an early way out, and in a task that holds the value. It
+takes the places from `borrow_operands.c`, which already knew them for the
+view rules. Each run is a method call made up for it, `x.drop()`, whose
+pointer stays the same for as long as the tables live. The readers of the
+thread rule see a call of the block and need no case of their own; only the
+order (a scope ends after its last statement) and the wording of a message
+(`iron_borrow_run_text`) ask what it is. A block that starts no task, touches
+no global, reads nothing through a handle and makes no value with a block
+that does is left out at the start (`code_matters`), which is nearly all of them, and keeps the cost where it was.
+
+The list of a node is of what may run, not of what does. A function value is
+one closure and an interface value one object: `iron_borrow_operand_ends`
+keeps to what some lambda of the program captured and to the implementors
+(of a local, to the type it was made with where `held_type` shows it: below),
+and `iron_borrow_operand_ends_then` says whether one value may run one block
+and then another (its own block first, its fields from the last to the first,
+the parts of a container in any order). `window_runs` takes those that cannot
+follow the block the window starts at before it, so they still meet the task
+of an earlier round. The temporaries of one full expression end in the order
+they were made, and the `nocopy` ones after the others and from the last to
+the first (`iron_borrow_runs_then`). The flow computes the value of a plain
+assignment before the index and the receiver of its target, as the program
+does (section 4.3 of the manual), and those of `+=` first. A task that ends a value whose block
+leaves another running is not over when it is awaited (`leaves_visit`). A
+value whose end leaves a task running does not keep to
+itself what it reaches (`leaves_task`), even when nothing else names it.
+
+A local of an interface type ends an object of any implementor. With the
+stub of a library that includes a type the stub does not name, so a library
+with one block that harms would refuse each consumer that gives such a local
+to it. `held_type` (`borrow_runs.c`) keeps to the type of the object where
+that is known: the initializer constructs the object in place (`T(...)`, not
+a call of a function, a `match` or another name), and every other use of the
+name in the function calls a method of it or reads a field, and is in no
+closure, task or parallel turn that does not declare the local too. An
+assignment, an argument (it may be a `var` parameter), a capture, a `match` on
+it or a local with no initializer keep the declared type. The cells `held_*`
+and `runs_*` of `tests/integration/stub_task_objects.sh` have both sides.
+
+A library's stub states what its blocks do since format 27
+(`iron_borrow_block_touches`): the tasks they start, the globals they use, and
+`touches(r)` or `touches(w)` for the objects behind the handles of the value.
+`__iron_changes_blocks_<package>` has the join
+of those of private types and of what lambdas capture, for a value of an interface or a function type that may hold one. `__iron_changes_code_<global>`
+has the tasks that the functions of a public global start. The object a value
+is itself a handle to is left out: it is ending, so nobody else holds it.
+
+**An interface handle.** `object_of_type` answered nothing for `shared Shape`,
+so such a handle was compared by name only. It now answers the interface.
+A call through it does what the implementations do, joined.
+
+Not followed: the result of one function parameter given to another,
+`f(k())`, or used by the function itself, `f().v = 1` (#3699). An object a
+value in a lock reaches and the code outside names too is followed since
+#3700 (below).
+
+Refused though correct, each by a rule that was there: a function value that
+only reads what it is given when it comes from a parameter or a list (no
+function can be named, so it writes); a function that starts a task, given to
+another function (the task counts as started where the function is named); a
+value with a handle in it given to a function or read through an interface,
+beside a task, whatever its block does; two values of one type, one ended by
+a task and one beside it, each with an object of its own that has another
+name too.
+
+`tests/integration/unnamed_route_matrix.py` holds the three routes by what the
+code does (starts a task, reads, writes), with the neighbours that must pass
+and, in `OVER`, the correct programs above by name.
+
+### What a lock holds behind a handle or a guard (#3700)
+
+A lock orders its own users. An object it holds may also be named outside, so
+an access under a lock is still an access, with the lock written on it
+(`CallAccess.lock`). Two walks left it out. `reach_types_in` stopped at a
+`shared` handle to an object that threads may share as it is, because nothing
+in such an object can race, and so never saw the `Mutex[D]` inside it with a
+handle in `D`. And a `MutexGuard` was a type with nothing in it. `slot.put()` and
+`put(g)` beside a task that reads the object by name were accepted, and so was
+one object in two locks.
+
+The walk now has three settings: `LOCKS_CLOSED` (what is reached with no lock),
+`LOCKS_OWN` (also what the locks and guards of the value hold) and `LOCKS_ALL` (also
+through handles to shareable objects). An object that only `LOCKS_ALL` or a
+guard reaches is `under` a lock. A recursive enum is walked once
+(`enum_seen`): before, a tree enum given to a call beside a task took time
+exponential in the depth limit.
+
+Reaching more is safe only if the two sides of one lock are still recognized
+as such, so most of the change is the identity of the lock:
+
+- `steady_place` gives the place that a name stands for all its life: a `val`, a
+  parameter, a `var` never assigned again, and chains of `val` fields. It
+  follows copies of a handle, `weak()` and `shared()`, and a field of an object
+  made by the constructor the compiler writes (`made_from`).
+- `lock_beyond` finds the lock that a call takes in a value it is given: the one
+  chain of `val` fields from the value to a lock of what is reached. With two
+  chains, or a list on the way, there is no name and the access is
+  ordered by nothing.
+- `only_under` asks whether a lock guards all the ways to the object. A handle to
+  another lock inside it (`Mutex[[shared Mutex[D]]]`, a pool) is copied out and used
+  with the outer lock released, so the outer one does not order it. Nor does an
+  `RWLock` order what a lock inside it holds: two readers may each write there.
+- `block_self` and `block_lock` name the lock a `drop` or `copy` block takes from
+  the part of the value the block belongs to, not from `self`: two values of one
+  type ended by two threads were taken as one lock, and so were `o.m` and the `m` of
+  a part `o.f`. A part with no path of `val` fields gives no name.
+- A guard made in the call that lends it (`put(m.lock())`) or held by a `val`
+  (`put(g)`) has the lock that made it. Lending a guard does not end it.
+
+A private object (nobody else holds it) is left alone as before when the lock
+is not what reaches it. In `check_turns` a pair of turns that are both `under` a
+lock is reported by the checked modes only (`shut`), since a default build does
+not say which lock is held where; a pair with one side outside any lock is an
+error of every build.
+
+**An object in one lock.** `RegexEngine` keeps eight caches, each behind a lock of
+its own, and a search takes one of them: no name says which. None is needed when
+no object of the type is in two locks. `lock_stores` reads every value the program
+puts in a lock: each must be new at every depth with no other name (`fresh_in`),
+or be a local named only before it is put there (`named_before`: `val made = ..`,
+`made.v = 1`, `Mutex(made)`) or only while the guard is held (`named_while_held`). A
+parameter that an `init` puts in a lock is followed to the calls of the `init`
+(`only_param`). An `init` that takes an object out of a global lock or channel makes
+no new one (`construction_new`). A value that is anything else marks every type it leads to
+(`Ctx.mixed`). Two accesses that are both `alone`, each made with the lock that holds
+the object held and with nothing behind another lock in it (`each_lock_alone`,
+`guard_alone`), of a type that is not marked, are ordered (`lone_object`). What a
+guard hands out cannot reach a second lock: the guard rule keeps it in the guard.
+The answer is one for the program, so `iron_borrow_hidden_reach_hash` has it.
+
+**A callee that only replaces.** `takes_held` in a summary says that the function,
+or what it calls, takes a value with a handle in it out of a guard, a channel or a
+task. One that does not (`keep[i].lock().set([])`) uses none of the objects its
+locks hold (`replaced_only`), unless what it runs puts an object there and uses it by
+another name too (`callee_mixes`), or a `drop` or `copy` block of what they hold
+touches an object behind a handle (`blocks_quiet`).
+
+**A capture that keeps its objects.** An access through a capture nobody else can
+reach the objects of was left out, since the capture's own window finds the
+starter's use of it. That window reports nothing for a value that threads may
+share as it is, and `init(x) { self.a = Mutex(x) self.b = Mutex(x) }` was
+accepted. The access is kept, and compared with uses of the same capture only
+(`HolderUse.through`), when the code that makes the value, or is given it, may put one
+object in two locks (`construction_mixes`). That code is followed from the places
+`stores_mixed` marked (`Ctx.mixed_at`), so a lock made elsewhere in the program
+changes nothing for the value.
+
+**A read guard and an interface.** `l.read().get().up()` on a lock that holds a
+`shared Sh` was not taken for a write: what a handle to an interface value shares is
+known only while the hidden-reach table is on. `guard_use_writes` turns it on for that
+question alone.
+
+Refused though correct, when an object of the type may be in two locks: one lock whose
+handle comes from a list, a channel or a field that an `init` of the program sets, or is
+in a part of a value whose block takes it, since no name shows it is one lock.
+Not followed: a lock that a function takes from a channel it is given (#3707), and
+a lock named by the `val` of a loop whose task of an earlier turn still runs
+(#3703). A lock inside an interface or a function value is followed since #3702
+(below).
+
+`tests/integration/inner_lock_matrix.py` holds the ways to the lock by what is
+on the other side; `--tsan` builds each program and compares with the thread
+sanitizer. In the model `thread_fuzz.py --boxed` writes each lock as a field
+behind one or two `shared` handles.
+
+### A lock inside an interface or a function value (#3702)
+
+The type of such a value shows no lock. The hidden-reach table was built with
+locks closed, so an implementor or a capture that holds `Mutex[shared Cell]` showed
+nothing, and `b.put()` or `h.f()` beside a task that uses the `Cell` by name was
+accepted. The table is now built in three stages (`hidden_pass`): what the
+implementors and the lambdas reach in the open, then what their locks hold and
+nothing else reaches (`HiddenRow.held`), then through how many locks
+(`HeldType.one`).
+
+- `one` says that every implementor (every lambda of that signature) reaches the
+  object through one lock and one chain of `val` parts. It starts true and is taken
+  back until nothing changes; a value that holds another such value has the lock of
+  that one. A captured `var`, two locks or a list of them give no name.
+- With `one`, the value names the lock: `lock_path_in` ends the chain in the name of
+  the object's type, so two uses of one value meet and two values do not. Where the
+  code shows what the value is, `hidden_lock` gives the lock the name it has there:
+  `b.m` for `val f = func() { b.put() }`, for a lambda written as an argument and for
+  a field given one by the constructor. So `f()` and `b.put()` are one lock.
+  That holds without `one` too. A copy of a function value is followed as a copy of a
+  handle is (`copy_is_same`): the captures are made once.
+- A `threadsafe func` has a row of its own. A lambda that reaches an object in the
+  open cannot be one (`E0840`), and must not count against one of the same signature.
+- A summary is made without the table, so it does not say that a function uses a
+  lock inside an interface value a global holds. `uses_lock_global` reads the globals
+  it lists, or `touches_guarded` when the global is itself a lock.
+- `await t` ends what `t` did only when nothing it called left a task running. Now that
+  such a call has accesses, a call of a function value whose body is not in view needs
+  a finer answer than "it may": `fn_leaves` reads the bodies of the lambdas and of the
+  functions named as values of that type, and of what they may call. No task started
+  there, awaited or not, means none is left. The stub of a library in the program, or
+  a `drop` or `copy` block that starts a task, makes the answer "it may" for every type.
+- A function that leaves a task running which makes such an access tells its callers so
+  with `alone` set in the task fact (`object_fact`), beside the plain fact of another
+  task that is under no lock. The fact names the type, so the caller asks `lone_named`:
+  no type of the program that the name may stand for is in two locks. The answer needs
+  the whole program, and what a compiled library puts in its locks is not in it. So the
+  text of a summary leaves `alone` out: the stub of a library states the plain fact, and
+  its consumer refuses what it cannot show. (No library can use a lock today: `Mutex`
+  is unknown in one, `E0202`.)
+  The verdict on such a caller hangs on the whole program, so the key of a function
+  that calls, constructs or ends anything that leaves a task has the hidden-reach hash
+  (`runs_sig` in `borrow_cache.c`).
+- Such an access is `shut`: the turns of a parallel `for` that both make one are left
+  to the checked modes.
+
+Not seen: what a closure or an implementor made inside a compiled library reaches,
+since the library's stub has no bodies (#3712).
+
+Refused though correct: a value that has no name on one side. It comes from a list,
+a channel, a `copy()`, or is the function that a call returned beside the handle it
+captured. A function value that the code does not show, when another lambda of its
+signature (another implementor, for an interface value) reaches the object through two
+locks. A method or a function that leaves a task running which uses such a value,
+called beside another use of it, when an object of the type may be in two locks. Two
+interface values made over one lock. A pool of workers that runs `threadsafe func` jobs from a channel is
+refused when a job reaches, under a lock, an object that has a handle: two jobs may
+hold one object under two locks. Jobs whose locks hold plain values are not affected.
+
+`inner_lock_matrix.py` (`interfaces`, `functions`) holds the shapes, and
+`thread_fuzz.py --hidden` gives the lock of `--boxed` as a function that captured it.
+The tasks that a call leaves running are in the section `told` of the matrix and in
+`tests/fuzz/left_lock_fuzz.py`: random objects, locks and calls, where the way a program
+is made says whether two uses race, and whether each object is in one lock.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 
