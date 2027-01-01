@@ -13,6 +13,10 @@ looks     turns that only read with the methods of a list or a map.
 rounds()  a long inner loop that uses a lock, an atomic, or looks at a page under a lock, and
           then a copy that writes; and one whose last round makes it, which a closure, a
           `defer`, a Float, an enum or an optional leads to.
+replaced  the block puts another list, map, object or enum in the place of one of which the
+          other turn reads a part, or all.
+not told  a method of a field that only looks, beside a copy of which it is not told when a
+          turn makes it: refused, as any method of the field was.
 TASKS     a handle that `main` puts into a field or takes out of a list: `n` is more than 1 in
           one order of the steps (race), or in none.
 
@@ -114,7 +118,8 @@ func main() {
 for wn, (w, to) in WRITES.items():
     for rn, (rd, of) in READS.items():
         for ln, (wl, rl, apart) in LOCKS.items():
-            program(to == of and not apart, "%s, %s, %s" % (wn, rn, ln), WORK % (wl, w, rl, rd), runs=True)
+            program(to == of and not apart, "%s, %s, %s" % (wn, rn, ln),
+                    WORK % (wl, w, rl, rd.replace("b.p", "l.p") if to == "xs" else rd), runs=True)
 program(False, "one turn reads what it wrote", '''func work(b: W) {
     for i in range(3) parallel {
         if i == 0 {
@@ -156,6 +161,99 @@ func main() {
     work(A(p), p, Mutex(0))
 }
 ''' % (("", "if i == 1 { val x = %s }" % rd) if race else ("if i == 1 { val x = %s }" % rd, "")), runs=True)
+
+# ── A whole value is replaced ───────────────────────────────────────────────
+
+PARTS = {       # the field: (its type, its first value, what the block puts there, what is read of it)
+    "a list": ("[Int]", "[1, 2, 3]", "[7, 8]", ("b.p.v.len()", "b.p.v[0]", "b.p.v.sum()")),
+    "a map": ("Map[Int, Int]", "Map()", "Map()", ("b.p.v.len()", "b.p.v.has(1)")),
+    "a list of lists": ("[[Int]]", "[[1], [2]]", "[[3], [4]]", ("b.p.v[0].len()", "b.p.v[1][0]")),
+    "an object": ("In", "In(1)", "In(4)", ("b.p.v.n", "b.p.v.xs[0]")),
+    "a fixed array": ("[Int; 3]", "[1, 2, 3]", "[3, 3, 3]", ("b.p.v[1]",)),
+    "an enum": ("Mode", "Mode.Idle", "Mode.Go", ("b.p.v == Mode.Go",)),
+    "an optional": ("Int?", "null", "4", ("b.p.v == null",)),
+}
+for name, (kind, first, new, reads) in PARTS.items():
+    for rd in reads:
+        for race in (True, False):
+            program(race, "%s is replaced, %s" % (name, rd), '''object In {
+    var n: Int
+    var xs: [Int]
+    init(n: Int) {
+        self.n = n
+        self.xs = [n]
+    }
+}
+object Q {
+    var v: %s
+    var w: %s
+    init() {
+        self.v = %s
+        self.w = %s
+    }
+}
+object R {
+    val p: shared Q
+    init(p: shared Q) { self.p = p }
+    copy { self.p.%s = %s }
+}
+func work(b: R) {
+    for i in range(3) parallel {
+        if i == 0 { val c = b }
+        if i == 1 { val x = %s }
+    }
+}
+func main() { work(R(shared Q())) }
+''' % (kind, kind, first, first, "v" if race else "w", new, rd), runs=True)
+
+# ── It is not told which turn makes the copy ────────────────────────────────
+
+for name, before, when in (("a sine", "", "Math.sin(Float(i)) < 2.0"), ("a string", "", '"{i}abc".contains("abc")'),
+                           ("a long loop", "var t = 0\n        for k in range(300000) { t = (t * 7 + b.p.k) %% 1000003 }", "t >= 0")):
+    program(True, "%s before a copy, and the length" % name, '''import math
+func work(b: W) {
+    for i in range(3) parallel {
+        %s
+        if %s { val c = b }
+        println("{b.p.xs.len()}")
+    }
+}
+func main() { work(W(shared Page())) }
+''' % (before.replace("%%", "%"), when))
+
+# ── What only the copy itself would lead to ─────────────────────────────────
+
+for count in (1, 60, 300000):
+    program(False, "the copy would make its own number, %d rounds" % count, '''func work(b: W, m: Mutex[Int]) {
+    for i in range(3) parallel {
+        for k in range(%d) {
+            var z = 0
+            {
+                val h = m.lock()
+                z = b.p.n
+            }
+            if z > 0 and k == %d { val c = b }
+        }
+    }
+}
+func main() { work(W(shared Page()), Mutex(1)) }
+''' % (count, count - 1), runs=True)
+for count in (100, 1000, 200000):
+    for two in (False, True):
+        program(False, "set and then added to, %d rounds%s" % (count, ", two names" if two else ""), '''func work(b: W, f: AtomicInt, g: AtomicInt) {
+    for i in range(3) parallel {
+        for k in range(%d) {
+            f.set(0)
+            val z = %s.add(1)
+        }
+        if f.get() > 100 { val c = b }
+    }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    work(W(shared Page()), f, f)
+}
+''' % (count, "g" if two else "f"), runs=True)
 
 # ── A global, in every mode ─────────────────────────────────────────────────
 

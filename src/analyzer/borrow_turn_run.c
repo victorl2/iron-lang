@@ -501,6 +501,8 @@ typedef struct {
     bool                        too_long;   /* a turn on its own had more steps than it may have */
     bool                        long_turns;   /* ... and may have STEPS_LONG now */
     bool                        reads;      /* what each turn reads is kept too, and held against what the others write */
+    bool                        some_read;      /* not each place that a turn reads was held against the writes of the other one (run_worlds) */
+    int                         none_met, none_after_main;   /* of so many turns no two came to one place, whatever the answers; ... from what `main` left */
     bool                        two_names;  /* ... and what `main` left says more: two places that were taken for two may be one, two locks that were taken for one may be two (look_for_twins) */
     bool                        weighs;     /* the last reading: each turn may ask about something else (sum_of_answers) */
     bool                        outlasts;   /* a loop that is too long is passed over: what others hold is there, and not known (passed_over) */
@@ -551,7 +553,6 @@ typedef struct {
     Write                       aside[2];   /* two writes that were not reported (set_aside) */
     bool                        withheld;   /* ... there are such */
     bool                        paths_known;
-    bool                        asks_float;    /* something was compared or calculated with a Float that is told, and no answer was known */
     bool                        main_told, home_told;    /* these are all the ways that there are */
     long long                   turn_count; /* how many turns the loop has; -1: not known */
     int                         turns_max;  /* how many are followed */
@@ -2326,7 +2327,7 @@ static void wrote(Run *r, int obj, const char *name) {
     if (write_made(r, o, path, &w)) arrput(r->writes, w);
 }
 
-static bool is_one_word(const Iron_Type *t) { return t && (is_scalar(t) || bare(t)->kind == IRON_TYPE_RC || bare(t)->kind == IRON_TYPE_WEAK_RC); }
+static bool is_one_word(const Iron_Type *t) { return t && (is_scalar(t) || bare(t)->kind == IRON_TYPE_RC || bare(t)->kind == IRON_TYPE_WEAK_RC || bare(t)->kind == IRON_TYPE_ENUM); }
 
 /* The place `path` is read, a part of `o`, which every turn finds. */
 static void read_path(Run *r, const Obj *o, const char *path) {
@@ -2339,7 +2340,10 @@ static void read_path(Run *r, const Obj *o, const char *path) {
         if (r->writes[i].read && strcmp(r->writes[i].path, path) == 0 && same_locks(r, &r->writes[i])) return;
     Write w;
     /* (what is left out is held against nothing) */
-    if (arrlen(r->writes) - r->written >= WRITES_MAX || !write_made(r, o, path, &w)) return;
+    if (arrlen(r->writes) - r->written >= WRITES_MAX || !write_made(r, o, path, &w)) {
+        r->leaves = true;
+        return;
+    }
     w.read = true;
     arrput(r->writes, w);
 }
@@ -2362,7 +2366,9 @@ static void slot_read(Run *r, int obj, const char *name) {
 static void place_read(Run *r, Place p, const Iron_Type *type) {
     if (!counts_reads(r) || p.local) return;
     if (*p.name == '[' && r->objs[p.at].list && !r->objs[p.at].fixed) slot_read(r, p.at, "#");
-    if (is_one_word(type)) slot_read(r, p.at, p.name);
+    /* (Also of a list, an object or an enum: who uses a part of it finds it where it lies, and
+     * another turn may put another one there.) */
+    if (type) slot_read(r, p.at, p.name);
 }
 
 static void fields_read(Run *r, const Obj *o, const char *path, const Iron_ObjectDecl *od, int depth) {
@@ -2371,9 +2377,19 @@ static void fields_read(Run *r, const Obj *o, const char *path, const Iron_Objec
         const Iron_Type *t = f && f->resolved_type ? f->resolved_type : f ? f->field_type_cached : NULL;
         if (!t || !f->name) continue;
         const char *at = joined(r, joined(r, path, "."), f->name);
-        if (is_one_word(t)) read_path(r, o, at);
-        else if (t->kind == IRON_TYPE_OBJECT && !t->object.elem && !orders(t)) fields_read(r, o, at, t->object.decl, depth + 1);
+        read_path(r, o, at);
+        if (t->kind == IRON_TYPE_OBJECT && !t->object.elem && !orders(t)) fields_read(r, o, at, t->object.decl, depth + 1);
     }
+}
+
+/* So many elements are read, and each is said. How many there are may only be told from what
+ * `main` left (from_main). */
+static int elements_read(Run *r, int len) {
+    if (len < 0 || len > LIST_MAX) {
+        r->two_names = true;
+        r->some_read |= r->pair != NULL;
+    }
+    return len < LIST_MAX ? len : LIST_MAX;
 }
 
 /* All of the value is read, to copy it. */
@@ -2383,7 +2399,7 @@ static void value_read(Run *r, int obj) {
     if (!o) return;
     if (o->list && !o->fixed) read_path(r, o, path_of(r, o, "#"));
     if (o->list)
-        for (int k = 0; k < o->len && k < LIST_MAX && !r->left; k++) read_path(r, o, path_of(r, o, element_name(r, k)));
+        for (int k = 0, n = elements_read(r, r->objs[obj].lost ? -1 : o->len); k < n && !r->left; k++) read_path(r, o, path_of(r, o, element_name(r, k)));
     else if (o->whole) read_path(r, o, path_of(r, o, "#"));
     else if (o->type) fields_read(r, o, o->path, o->type, 0);
 }
@@ -3488,7 +3504,6 @@ static Val compute(Run *r, int op, Val a, Val b, const Iron_Type *type) {
             return truth_of(assume_of(r, key, op == IRON_TOK_EQUALS ? ASK_EQUAL : swap ? ASK_MORE : ASK_LESS, of.key,
                                       c.kind == V_INT ? c.n : (long long)(c.key >> 2), place));
     }
-    r->asks_float |= a.real || b.real;
     return computed(key_of_sum(r, op, a, b, type), a, b);
 }
 
@@ -4041,7 +4056,7 @@ static Val of_all(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_Typ
     int len = r->objs[obj].lost ? -1 : r->objs[obj].len;
     if (!in) value_read(r, obj);
     else if (counts_reads(r))   /* (`contains` is done where it finds the value) */
-        for (int k = 0; k < len && k < LIST_MAX && !r->left; k++) {
+        for (int k = 0, n = elements_read(r, len); k < n && !r->left; k++) {
             slot_read(r, obj, element_name(r, k));
             if (compared(slot_get(r, obj, element_name(r, k), elem), *in, false) != 0) break;
         }
@@ -8813,7 +8828,8 @@ static long long pass_syncs(Kinds *a, long long k, long long end) {
     if (a->off) return 0;
     Place cell[4];
     Val sum[4];
-    int sums = 0;
+    int sums = 0, used[4];
+    bool adds[4];
     for (int i = 0; i < b->stmt_count; i++) {
         const Iron_Node *of = NULL;
         const Iron_MethodCallExpr *mc = sync_step(a, b->stmts[i], &of);
@@ -8822,10 +8838,12 @@ static long long pass_syncs(Kinds *a, long long k, long long end) {
         if (!mc || !told_in_round(a, mc->args[0], k, &by, 0)) return 0;
         at = eval(r, of);   /* (a name) */
         if (r->left || (at.kind != V_SYNC && at.kind != V_LOCK) || at.may_be_null) return 0;
-        if (strcmp(mc->method, "add") != 0) continue;
+        used[i] = at.obj;
+        adds[i] = strcmp(mc->method, "add") == 0;
+        for (int q = 0; q < i; q++)   /* (`f.set(0)` and `f.add(1)` in one round: nothing adds up) */
+            if (used[q] == at.obj && (adds[q] || adds[i])) return 0;
+        if (!adds[i]) continue;
         const Slot *is = slot_in(r, at.obj, IN_LOCK);
-        for (int q = 0; q < sums; q++)
-            if (cell[q].at == at.obj) return 0;
         if (names_it(a, mc->args[0]) || !is || is->v.kind != V_INT || __builtin_mul_overflow(by, end - 1 - k, &total) || __builtin_add_overflow(is->v.n, total, &total)) return 0;
         cell[sums] = (Place){ .at = at.obj, .name = IN_LOCK };
         sum[sums++] = number(total);
@@ -11567,6 +11585,7 @@ static bool run_against(Run *r, World *w, int outer, int inner, int before, int 
             arrsetlen(p->log, 0);
             events = p->events;
             if (!p->waits) break;
+            r->some_read |= at == PAIR_USES - 1;
             r->cut_short |= at == PAIR_WRITES - 1 && !p->reads;   /* (what it writes after that is held against nothing) */
             if (!p->met || !all_there(r)) continue;
             bool known = false;
@@ -11629,6 +11648,7 @@ static void run_worlds(Run *r, bool reads, Iron_TurnClash **out) {
     r->worlds = r->joint = true;
     r->total = r->ways = 0;
     r->steps_max = STEPS_PAIR;
+    r->some_read = false;
     arrsetlen(r->world, 0);
     long long values[PAIR_TURNS];
     bool every = true, ended;
@@ -11658,7 +11678,11 @@ static void run_worlds(Run *r, bool reads, Iron_TurnClash **out) {
             report(r, a, b, values[a->turn], values[b->turn], out);
             if (arrlen(*out)) r->met[0] = *a, r->met[1] = *b;
         }
+    r->none_met = reads && ended && !r->cut_short && !r->some_read ? pair.turns : 0;
     for (ptrdiff_t i = 0; i < arrlen(all); i++) {
+        if (arrlen(all[i].clashes)) r->none_met = 0;
+        for (int t = 0; t < pair.turns; t++)
+            if (!all[i].whole[t]) r->none_met = 0;
         for (int t = 0; t < PAIR_TURNS; t++) arrfree(all[i].alone[t]);
         arrfree(all[i].clashes);
     }
@@ -11725,7 +11749,10 @@ static void turn_against_turn(Run *r, Iron_TurnClash **out) {
     bool main_known = run_main(r);
     if (main_known) against_after_main(r, false, out);
     bool leaves = r->leaves;
-    if (main_known && !arrlen(*out)) against_after_main(r, true, out);
+    if (main_known && !arrlen(*out)) {
+        against_after_main(r, true, out);
+        r->none_after_main = r->none_met;
+    }
     if (main_known && !arrlen(*out) && !r->was.known) {
         r->was = r->start;
         r->was_ordered = r->one_order;
@@ -11877,23 +11904,25 @@ static int next_turn(Run *r, int turn) {
 /* Each turn on its own, a few ways of it. */
 /* `work(W(p), W(p))`: each of two turns that copy `a` and `b` writes `a.p.n` and `b.p.n`, and
  * these are one place. So may two locks be two, that are parameters. Which it is, `main` says
- * (from_main). Only the last part of the two names has to be the same. */
-typedef struct { const char *path, *global; int turn; bool wrote, turns, paths; } Twin;
+ * (from_main). Only the last part of the two names has to be the same. Two parts of one place,
+ * `a.p.xs[1]` and how many there are, are two whatever `main` gives. */
+typedef struct { const char *path, *global; size_t part; int turn; bool wrote, turns, paths; } Twin;
 typedef struct { char *key; Twin value; } TwinMap;
 
 static void look_for_twins(Run *r, TwinMap **all, const Write *w) {
-    const char *last = w->path;
+    const char *last = w->path, *part = w->path;
     for (const char *p = w->path; *p; p++)
-        if (*p == '.' || *p == '[' || *p == '#') last = *p == '.' ? p : "[";
+        if (*p == '.' || *p == '[' || *p == '#') last = *p == '.' ? p : "[", part = p;
+    const size_t before = (size_t)(part - w->path);
     const ptrdiff_t at = shgeti(*all, last);
     if (at < 0) {
-        shput(*all, last, ((Twin){ .path = w->path, .global = w->global_name, .turn = w->turn, .wrote = !w->read }));
+        shput(*all, last, ((Twin){ .path = w->path, .part = before, .global = w->global_name, .turn = w->turn, .wrote = !w->read }));
         return;
     }
     Twin *is = &(*all)[at].value;
     is->wrote |= !w->read;
     is->turns |= is->turn != w->turn;
-    is->paths |= strcmp(is->path, w->path) != 0;
+    is->paths |= strcmp(is->path, w->path) != 0 && !(is->part == before && strncmp(is->path, w->path, before) == 0 && strcmp(is->global, w->global_name) == 0);
     r->two_names |= is->wrote && is->turns && is->paths;
 }
 
@@ -12019,6 +12048,49 @@ static void reads_on_their_own(Run *r, long long *values, Iron_TurnClash **out) 
     for (int reads = 0; reads < 2 && !arrlen(*out); reads++) once_more(r, reads, values, out);
     r->steps_max = STEPS_TURN;
     r->long_turns = false;
+}
+
+static bool never_together(Run *r);
+typedef struct { Run *r; bool may, looks; } MayRunBlocks;
+
+/* May a statement of the loop run a block, or a function of the program that does? And does one
+ * call a built-in method of a field, `b.p.xs.len()`? Only then is the answer asked for. */
+static bool may_run_visit(Iron_Visitor *v, Iron_Node *n) {
+    MayRunBlocks *m = v->ctx;
+    const Iron_Node *to = n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ? iron_borrow_call_target(m->r->table, n) : NULL;
+    m->may |= runs_blocks(m->r, type_of(n)) || (to ? !iron_borrow_decl_is_foreign(to) : n->kind == IRON_NODE_CALL);
+    const Iron_Node *of = n->kind == IRON_NODE_METHOD_CALL ? without_address(((const Iron_MethodCallExpr *)n)->object) : NULL;
+    m->looks |= of && (of->kind == IRON_NODE_FIELD_ACCESS || of->kind == IRON_NODE_INDEX) && (!to || iron_borrow_decl_is_foreign(to));
+    return true;
+}
+
+/* Is it told of each turn what it writes and what it reads, so that a loop in which no two
+ * of them were seen to meet has no race? Every turn was followed on its own to its end, and no
+ * two that do something to one place were taken apart by what they ask; or every order of
+ * their steps was, from each way to the loop, or each two turns were run against each other
+ * from what `main` surely leaves there. */
+static bool all_is_told(Run *r, long long *values) {
+    if (!r->blocks) return true;
+    MayRunBlocks m = { r, false, false };
+    Iron_Visitor in = { &m, may_run_visit, NULL };
+    iron_ast_walk(r->loop->body, &in);
+    if (!m.may || !m.looks) return !m.may;
+    Iron_TurnClash *none = NULL;
+    const bool more = r->asks_more, apart = r->asks_apart, leaves = r->leaves, unsaid = r->unsaid, ended = r->ended, proved = r->proved, withheld = r->withheld, told = r->told, cut = r->cut_short;
+    const Iron_Node ***quiet = r->quiet;
+    r->quiet = NULL;
+    r->asks_more = r->asks_apart = r->leaves = r->cut_short = r->two_names = false;
+    r->reads = true;
+    start_over(r);
+    each_on_its_own(r, values, &none);
+    r->reads = false;
+    const bool all = !arrlen(none) && !r->asks_more && !r->asks_apart && !r->leaves && !r->two_names && !r->cut_short && r->turn_count >= 0 && r->turn_count <= TURNS_MAX;
+    arrfree(none);
+    r->quiet = quiet;
+    r->asks_more = more, r->asks_apart = apart, r->leaves = leaves, r->unsaid = unsaid, r->ended = ended, r->proved = proved, r->withheld = withheld, r->told = told, r->cut_short = cut;
+    if (all) return true;
+    if (r->none_after_main && r->turn_count >= 0 && r->turn_count <= r->none_after_main) return true;
+    return never_together(r);
 }
 
 /* The turns with one answer for all of them, and in one state. */
@@ -13011,7 +13083,7 @@ static bool never_together(Run *r) {
 }
 
 bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
-                          Iron_Arena *arena, Iron_TurnClash **out, const Iron_Node ***quiet) {
+                          Iron_Arena *arena, Iron_TurnClash **out, const Iron_Node ***quiet, bool *all) {
     if (!loop || !loop->body || !loop->iterable) return false;
     Run r;
     memset(&r, 0, sizeof(r));
@@ -13074,8 +13146,10 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
         if (!arrlen(*out) && r.two_names) from_main(&r, !looked, out);
     }
     if (!arrlen(*out) && r.withheld && !r.proved) report(&r, &r.aside[0], &r.aside[1], *value_of_turn(&r, values, r.aside[0].turn), *value_of_turn(&r, values, r.aside[1].turn), out);
-    /* (No filter above knows what a question about a Float says of the numbers of `main`.) */
-    if (arrlen(*out) && r.asks_float && never_together(&r)) arrsetlen(*out, 0);
+    /* (What a turn asks may be what no order leaves there: `if z > 0 { val q = b }`, where only that
+     * copy would make the number that `z` is of `b.p` more than 0, #4251.) */
+    if (arrlen(*out) && never_together(&r)) arrsetlen(*out, 0);
+    if (all) *all = !arrlen(*out) && all_is_told(&r, values);
     free_start(&r);
     r.start = r.was;
     free_start(&r);
@@ -13140,7 +13214,9 @@ static bool hash_visit(Iron_Visitor *v, Iron_Node *n) {
     Iron_Arena scratch = iron_arena_create(8192);
     Iron_TurnClash *found = NULL;
     const Iron_Node **quiet = NULL;
-    h->h = hash_u64(h->h, iron_borrow_turn_run(h->table, h->program, (const Iron_ForStmt *)n, &scratch, &found, &quiet));
+    bool all = false;
+    h->h = hash_u64(h->h, iron_borrow_turn_run(h->table, h->program, (const Iron_ForStmt *)n, &scratch, &found, &quiet, &all));
+    h->h = hash_u64(h->h, all);
     for (ptrdiff_t i = 0; i < arrlen(quiet); i++) h->h = hash_u64(hash_u64(h->h, quiet[i]->span.line), quiet[i]->span.col);
     arrfree(quiet);
     h->h = hash_u64(h->h, (uint64_t)arrlen(found));
