@@ -493,6 +493,8 @@ typedef struct {
     Binding                    *bindings;   /* stb_ds */
     Frame                      *frames;     /* stb_ds */
     Assumed                    *assumed;    /* stb_ds, of the way being followed */
+    ptrdiff_t                   sifted;     /* so many of them are in `sieve` (answer_to); 0 wherever there are fewer, or others */
+    uint64_t                    sieve[1024];
     Write                      *writes;     /* stb_ds, of the loop */
     int                         written;    /* those of the way being followed start here */
     Way                        *followed;   /* stb_ds */
@@ -2735,6 +2737,24 @@ static bool may_be_any(const Run *r, uint64_t about, About place) {
 /* A question about a value that is not known: the answer that this way of
  * the turn assumes. `of` and `n`: the value and the constant it is held
  * against, for one that is no ASK_YES. */
+/* What was answered to this on the way; NULL: it was not asked. `while Time.now_ms() < end { }` asks
+ * something else in each of thousands of rounds, and most of it is found to be new by its bit. */
+static const Assumed *answer_to(Run *r, uint64_t key) {
+    const ptrdiff_t count = arrlen(r->assumed), bits = (ptrdiff_t)sizeof(r->sieve) * 8;
+    if (count > 256) {
+        if (!r->sifted) memset(r->sieve, 0, sizeof(r->sieve));
+        for (; r->sifted < count; r->sifted++) {
+            const uint64_t at = hash_u64(0x73696576, r->assumed[r->sifted].key) % (uint64_t)bits;
+            r->sieve[at / 64] |= 1ull << (at % 64);
+        }
+        const uint64_t at = hash_u64(0x73696576, key) % (uint64_t)bits;
+        if (!(r->sieve[at / 64] >> (at % 64) & 1)) return NULL;
+    }
+    for (ptrdiff_t i = 0; i < count; i++)
+        if (r->assumed[i].key == key) return &r->assumed[i];
+    return NULL;
+}
+
 static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long n, About place) {
     const bool own = !key && r->deep && !r->worlds && !r->left && !r->declaring && !r->in_main;
     if (own) {
@@ -2753,8 +2773,8 @@ static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long 
         (void)stop(r);
         return false;
     }
-    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++)
-        if (r->assumed[i].key == key) return r->assumed[i].value;
+    const Assumed *was = answer_to(r, key);
+    if (was) return was->value;
     for (ptrdiff_t i = 0; r->worlds && i < arrlen(r->world); i++)
         if (r->world[i].key == key) {
             arrput(r->assumed, r->world[i]);
@@ -3149,7 +3169,7 @@ static TurnState turn_aside(Run *r, int below) {
     r->task_objs = r->own_from = r->readings = 0;
     r->bindings = NULL;
     r->frames = NULL;
-    r->assumed = NULL;
+    r->assumed = NULL, r->sifted = 0;
     r->held = r->taken = r->others = NULL;
     r->defers = NULL;
     r->steps = r->depth = r->how = r->held_before = 0;
@@ -3165,6 +3185,7 @@ static void turn_back(Run *r, const TurnState *t) {
     arrfree(r->bindings);
     arrfree(r->frames);
     arrfree(r->assumed);
+    r->sifted = 0;
     arrfree(r->held);
     arrfree(r->taken);
     arrfree(r->others);
@@ -3178,7 +3199,7 @@ static void turn_back(Run *r, const TurnState *t) {
     r->temps = t->temps;
     r->ends = t->ends, r->redone = t->redone, r->apart = t->apart;
     r->gives = t->gives, r->task_objs = t->task_objs, r->oldest = t->oldest, r->numbered = t->numbered, r->own_from = t->own_from, r->readings = t->readings;
-    r->bindings = t->bindings, r->frames = t->frames, r->assumed = t->assumed;
+    r->bindings = t->bindings, r->frames = t->frames, r->assumed = t->assumed, r->sifted = 0;
     r->held = t->held, r->taken = t->taken, r->others = t->others, r->defers = t->defers;
     r->turn = t->turn, r->steps = t->steps, r->depth = t->depth;
     r->how = t->how, r->bound_at = t->bound_at, r->held_before = t->held_before;
@@ -8781,7 +8802,7 @@ static bool asked_alone(void *run, const Iron_Node *call, Iron_NumberValue *v) {
         r->depth = depth;
         r->left = false;
     }
-    if (arrlen(r->assumed) > t.assumed) arrsetlen(r->assumed, t.assumed);
+    if (arrlen(r->assumed) > t.assumed) arrsetlen(r->assumed, t.assumed), r->sifted = 0;
     if (same) *v = (Iron_NumberValue){ .kind = IRON_NUMBER_KNOWN, .n = is.n, .count = -1 };
     return same;
 }
@@ -10519,6 +10540,7 @@ static void forget(Run *r) {
     arrsetlen(r->bindings, 0);
     arrsetlen(r->frames, 0);
     arrsetlen(r->assumed, 0);
+    r->sifted = 0;
     arrput(r->frames, ((Frame){ .first = 0, .depth = r->depth, .id = ++r->frame_ids, .below = -1 }));
     arrsetlen(r->held, 0);
     arrsetlen(r->taken, 0);
