@@ -232,6 +232,61 @@ CELLS = {
     'same_array_other_set': (A, 'a[0]', 'use', 'a[1] = Tcp(8)  a[0].close()', STOP),
 }
 
+# Ways an object the callee has a copy of comes back to its place past
+# another value that leaves. `MORE` is added to the declarations.
+MORE = '''object Plain impl Link {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func usable() -> Bool { return true }
+    readonly func num() -> Int { return self.n }
+    func close() { self.n = 77 }
+}
+interface Names { readonly func count() -> Int }
+object Some impl Names {
+    var xs: [Int]
+    init(i: Int) { self.xs = [i] }
+    readonly func count() -> Int { return self.xs.len() }
+}
+var park: Link? = null
+object K {
+    var l: Link?
+    var keep: Bool
+    init(i: Int, k: Bool) { self.l = Tcp(i)  self.keep = k }
+    drop { if self.keep { park = self.l.take() } }
+    func close() { if self.l != null { self.l.close() } }
+}
+func use_k(var k: K, f: func() -> Void) -> String {
+    if k.l != null { return use(k.l, f) }
+    return "null"
+}
+var gk: K = K(0, false)
+'''
+KK = 'var k = K(1, true)'
+MORE_CELLS = {
+    # `xs.pop()` as a statement speaks for the element it hands out alone.
+    'same_popped_past_unrecorded': ('var xs: [Link] = [Tcp(1), Plain(5), Tcp(2)]', 'xs[2]', 'use',
+                                    'val t = xs.pop()  xs.pop()  xs.push(t.take())  xs[1].close()', STOP),
+    'same_removed_past_unrecorded': ('var xs: [Link] = [Tcp(1), Plain(5), Tcp(2)]', 'xs[2]', 'use',
+                                     'val t = xs.remove(2)  xs.remove(1)  xs.push(t.take())  xs[1].close()', STOP),
+    'same_popped_past_columns': (HS + '\n    var cs: [H, layout: soa] = [H(5), H(6)]', 'hs[1].l', 'use',
+                                 'val t = hs.pop()  cs.pop()  hs.push(t.take())  hs[1].l.close()', STOP),
+    'same_removed_past_columns': (HS + '\n    var cs: [H, layout: soa] = [H(5), H(6)]', 'hs[1].l', 'use',
+                                  'val t = hs.pop()  cs.remove(0)  hs.push(t.take())  hs[1].l.close()', STOP),
+    'same_popped_past_bounded_lists': (HS + '\n    var bs: [Names; <=3] = [Some(5), Some(6)]', 'hs[1].l', 'use',
+                                       'val t = hs.pop()  bs.pop()  hs.push(t.take())  hs[1].l.close()', STOP),
+    'same_removed_past_bounded_lists': (HS + '\n    var bs: [Names; <=3] = [Some(5), Some(6)]', 'hs[1].l', 'use',
+                                        'val t = hs.pop()  bs.remove(0)  hs.push(t.take())  hs[1].l.close()', STOP),
+    # The `drop` block of the value that is replaced hands the object on.
+    'same_back_from_drop_block': (KK, 'k', 'use_k', 'k = K(8, false)  k.l = park.take()  k.close()', STOP),
+    'same_global_back_from_drop_block': ('gk = K(1, true)', 'gk', 'use_k',
+                                         'gk = K(8, false)  gk.l = park.take()  gk.close()', STOP),
+    'drop_block_hands_nothing_on': ('var k = K(1, false)', 'k', 'use_k', 'k = K(8, false)  k.close()', PART),
+    # Not needed: nobody knows that what is stored is not what was handed
+    # out (`same_holders_stored_by_index`).
+    'kept_popped_another_stored': (HS, 'hs[1].l', 'use',
+                                   'val t = hs.pop()  hs.push(H(7))  hs[1] = H(8)  hs[1].l.close()', STOP),
+}
+
 
 def nested_cells():
     """What the method of the outer object changes, by where the inner
@@ -251,12 +306,12 @@ def nested_cells():
 
 
 def cases():
-    for decls, cells in ((DECLS, CELLS.items()), (NESTED, nested_cells())):
+    for decls, cells in ((DECLS, CELLS.items()), (DECLS + MORE, MORE_CELLS.items()), (NESTED, nested_cells())):
         for name, (decl, lent, fn, text, wants) in cells:
             for (kind, (field, init, drop)), want in zip(KINDS.items(), wants):
                 head = decls.replace('@FIELD@', field).replace('@SET@', init).replace('@DROP@', drop)
                 body = ''.join(f'        {s}\n' for s in text.split('  '))
-                expect = 'true 2' if lent.endswith('[1]') or '[1].' in lent else 'true 1'
+                expect = 'true 2' if lent.endswith(('[1]', '[2]')) or '[1].' in lent else 'true 1'
                 yield f'{name}-{kind}', head + f'''func main() {{
     {decl}
     val got = {fn}({lent}, func() {{

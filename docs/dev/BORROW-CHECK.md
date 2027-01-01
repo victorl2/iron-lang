@@ -11466,12 +11466,19 @@ cell. Main has the first of these for a large implementor (#2576). So:
   that releases something got that from the hold (a parked value is not
   watched); one that releases nothing has no hold, a value lent inside a
   holder has a guard of the holder and no hold either, and there the record
-  stayed and stopped a change of the next value. `guards_value_ends`
-  (`iron_heap_track.c`) ends the records of interface values that lie in the
-  bytes: at `IRON_REPLACED` and `IRON_MATCH_MOVED` (every assignment of a
-  type with an interface value in it), at `IRON_LENT_BYTES_GONE` (a list
-  emptied or freed), and by `IRON_LENT_VALUE_ENDS` in the `set`, `clear` and
-  `free` of a list of interface values and the `clear` of a bounded vector.
+  stayed and stopped a change of the next value. The record of an interface
+  value that lies in the bytes ends
+  - with an assignment, when the old value has been released
+    (`IRON_REPLACED_END`): a `drop` block may take a part out of the value
+    and store it in the same place again, so until then the entry only says
+    in which slot its value waits (`left`);
+  - with the element an assignment of an element moves out
+    (`IRON_MATCH_MOVED`), as it did;
+  - with a list that is emptied or freed (`IRON_LENT_BYTES_GONE`), and by
+    `IRON_LENT_VALUE_ENDS` in the `set`, `clear` and `free` of a list of
+    interface values and the `clear` of a bounded vector, for values whose
+    release runs no code.
+
   The record of an object declared `nocopy` itself
   (`iron_lent_copy_guard_object`) does not end there: the assignment that
   replaces it stops (#2420).
@@ -11480,8 +11487,11 @@ cell. Main has the first of these for a large implementor (#2576). So:
   where it is, marked (`out`), and no later assignment of the place ends it.
   Only where the statement is the `pop()` or the `remove(i)` and nothing
   else does the object end (`note_handed_out_ends` in `hir_to_lir.c`,
-  `$lent_changed_out`, `IRON_LENT_OUT_ENDS`). So `val t = hs.pop()` and then
-  a change of what is pushed next still stops, needed or not.
+  `$lent_changed_out`, `IRON_LENT_OUT_ENDS`). That speaks for the last value
+  the thread was handed, so every `pop()` and `remove(i)` such a statement
+  can be says which one it hands out (`iron_lent_value_out`, NULL for one
+  with no record). `val t = hs.pop()` and then a change of what is
+  stored there next stops, needed or not: nobody knows whether it is `t`.
 - **The head asks about the value as it is.** A method of a type that holds
   a `nocopy` object only in some of its values (behind an optional, an enum,
   an interface value) asks when the receiver holds one in its bytes now

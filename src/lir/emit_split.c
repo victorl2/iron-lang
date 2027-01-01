@@ -725,7 +725,8 @@ static bool split_impl_recorded(EmitCtx *ctx, const Iron_IfaceImpl *impl) {
 static void split_elements_end(EmitCtx *ctx, Iron_StrBuf *sb, Iron_IfaceEntry *entry) {
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl = &entry->impls[j];
-        if (!split_impl_recorded(ctx, impl)) continue;
+        /* (A `drop` block may hand a part of the element on.) */
+        if (!split_impl_recorded(ctx, impl) || od_needs_drop(ctx, impl->decl)) continue;
         const char *ln = lower_impl_name(ctx, impl->type_name);
         iron_strbuf_appendf(sb, "    IRON_LENT_VALUE_ENDS(_sl->%s_items, (size_t)_sl->%s_count * sizeof(_sl->%s_items[0]));\n",
                             ln, ln, ln);
@@ -1033,7 +1034,7 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
     Iron_StrBuf recorded = iron_strbuf_create(64);
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
-        if (!split_impl_recorded(ctx, impl2)) continue;
+        if (!split_impl_recorded(ctx, impl2) || od_needs_drop(ctx, impl2->decl)) continue;
         const char *ln = lower_impl_name(ctx, impl2->type_name);
         iron_strbuf_appendf(&recorded, "    case %d: IRON_LENT_VALUE_ENDS(&_sl->%s_items[_oi], sizeof(_sl->%s_items[0])); break;\n",
                             impl2->tag, ln, ln);
@@ -1108,6 +1109,9 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         "    switch (_ot) {\n",
         iface_mangled, iface_mangled, iface_mangled,
         split_site(site, sizeof(site), iface_mangled, "remove"), iface_mangled);
+    bool any_recorded = false;
+    for (int j = 0; j < entry->impl_count && !any_recorded; j++)
+        any_recorded = split_impl_recorded(ctx, &entry->impls[j]);
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive) continue;
@@ -1117,6 +1121,8 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
                             impl2->tag, iface_mangled, impl_c, ln);
         if (split_impl_recorded(ctx, impl2))
             iron_strbuf_appendf(sb, " IRON_LENT_VALUE_OUT(&_sl->%s_items[_oi], sizeof(_sl->%s_items[0]));", ln, ln);
+        else if (any_recorded)
+            iron_strbuf_appendf(sb, " IRON_LENT_VALUE_OUT(NULL, 0);");
         iron_strbuf_appendf(sb, " break;\n");
     }
     iron_strbuf_appendf(sb,

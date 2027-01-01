@@ -5848,6 +5848,7 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
      * keep, in a vector inside a value an operation was given a copy of:
      * handing it out is the same move (#2320). */
     bool lent_part = emit_type_lent_unkept(ctx, bt->array.elem);
+    bool recorded = emit_type_value_recorded(ctx, bt->array.elem);
     /* With an object that has a `drop` block in it, also in the element a
      * round of a `for` loop keeps (#2382): what is handed out is dropped
      * by whoever takes it, under the round. */
@@ -5890,6 +5891,9 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, "%s(&_bv->data[_bv->len - 1], sizeof(%s), "
                                     "\"pop\");\n", lent_check, elem_c);
             emit_indent(sb, ind + 1);
+        } else if (recorded) {
+            iron_strbuf_appendf(sb, "IRON_LENT_VALUE_OUT(&_bv->data[_bv->len - 1], sizeof(%s));\n", elem_c);
+            emit_indent(sb, ind + 1);
         }
         if (ends_payloads) {
 iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof(%s)); "
@@ -5930,7 +5934,7 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
         emit_indent(sb, ind + 1);
         /* (What a call was lent a copy of ends with the elements, #2577.) */
-        if (emit_type_value_recorded(ctx, bt->array.elem)) {
+        if (emit_type_value_recorded(ctx, bt->array.elem) && !bvec_needs_glue(ctx, bt, false)) {
             iron_strbuf_appendf(sb, "IRON_LENT_VALUE_ENDS(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
             emit_indent(sb, ind + 1);
         }
@@ -5995,6 +5999,9 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb, "%s(&_bv->data[_bi], sizeof(%s), "
                                     "\"remove\");\n", lent_check, elem_c);
+        } else if (recorded) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "IRON_LENT_VALUE_OUT(&_bv->data[_bi], sizeof(%s));\n", elem_c);
         }
         /* The element leaves and the ones behind it move down: a call
          * that is using one of them where it is would go on with another
@@ -12463,6 +12470,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * #2382) */
                     iron_strbuf_appendf(sb, "%s(", emit_type_drop_part(ctx, tt)
                                                    ? "IRON_LENT_TAKE_CHECK" : "IRON_LENT_PART_TAKE_CHECK");
+                    emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(tt, ctx));
+                } else if (emit_type_value_recorded(ctx, tt)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_LENT_VALUE_OUT(");
                     emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(tt, ctx));
                 }

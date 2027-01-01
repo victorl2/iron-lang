@@ -1293,6 +1293,11 @@ static struct {
      * handing out, which ends the entry when its result is thrown away
      * (iron_lent_out_ends). 0 on every other entry. */
     uint64_t out;
+    /* With `copy`: the value the bytes belong to has left them and waits in
+     * this slot to be released (IRON_REPLACED). The entry ends with the
+     * release (iron_lent_left_end), unless a `drop` block that the release
+     * runs hands the value on. 0 on every other entry. */
+    uintptr_t left;
 } *s_guards;
 static size_t s_nguards, s_guardcap;
 static uint64_t s_guard_outs;       /* under the pin lock */
@@ -1471,12 +1476,12 @@ static void guard_del(size_t g) {
     atomic_fetch_sub_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
 }
 
-/* The value in the `size` bytes at `lo` ends there or is replaced: what is
- * recorded of an interface value that lies in them (iron_lent_copy_guard)
- * ends, since the operation goes on with the copy it was given and nobody
- * can change that value any more (#2577). The record of an object declared
- * `nocopy` stays: the assignment that replaces it asks for it
- * (iron_lent_copy_replaced). Called with the pin lock held. */
+/* The value in the `size` bytes at `lo` ends there: what is recorded of an
+ * interface value that lies in them (iron_lent_copy_guard) ends, since the
+ * operation goes on with the copy it was given and nobody can change that
+ * value any more (#2577). The record of an object declared `nocopy` stays:
+ * the assignment that replaces it asks for it (iron_lent_copy_replaced).
+ * Called with the pin lock held. */
 static bool guard_of_value_in(size_t g, uintptr_t lo, size_t size) {
     return s_guards[g].copy && !s_guards[g].whole && !s_guards[g].place &&
            s_guards[g].at >= lo && s_guards[g].at - lo < size &&
@@ -1484,14 +1489,7 @@ static bool guard_of_value_in(size_t g, uintptr_t lo, size_t size) {
 }
 static void guards_value_ends(uintptr_t lo, size_t size) {
     for (size_t g = s_nguards; g-- > 0;)
-        if (!s_guards[g].out && guard_of_value_in(g, lo, size)) guard_del(g);
-}
-
-/* The same value is handed out instead. */
-static void guards_value_out(uintptr_t lo, size_t size) {
-    s_guard_out = ++s_guard_outs;
-    for (size_t g = 0; g < s_nguards; g++)
-        if (!s_guards[g].out && guard_of_value_in(g, lo, size)) s_guards[g].out = s_guard_out;
+        if (!s_guards[g].out && !s_guards[g].left && guard_of_value_in(g, lo, size)) guard_del(g);
 }
 
 /* The tracks that share a byte with the `size` bytes at `lo` are split
@@ -1933,6 +1931,24 @@ static ptrdiff_t left_at(uintptr_t lo) {
     for (size_t i = iron_lent_left_count; i-- > 0;)
         if (lo >= s_left[i].at && lo - s_left[i].at < s_left[i].size) return (ptrdiff_t)i;
     return -1;
+}
+
+/* The value in the `size` bytes at `lo` is handed out by value instead: also
+ * one that waits to be released, out of which a `drop` block takes a part.
+ * Its record is where it lay. */
+static void guards_value_out(uintptr_t lo, size_t size) {
+    s_guard_out = ++s_guard_outs;
+    for (size_t g = 0; g < s_nguards; g++)
+        if (!s_guards[g].out && !s_guards[g].left && guard_of_value_in(g, lo, size))
+            s_guards[g].out = s_guard_out;
+    ptrdiff_t i = left_at(lo);
+    for (size_t n = iron_lent_left_count; i >= 0 && n-- > 0; i = left_at(lo)) {
+        lo = s_left[i].from + (lo - s_left[i].at);
+        for (size_t g = 0; g < s_nguards; g++)
+            if (!s_guards[g].out && s_guards[g].left == (uintptr_t)s_left[i].slot &&
+                guard_of_value_in(g, lo, size))
+                s_guards[g].out = s_guard_out;
+    }
 }
 
 /* Do the `size` bytes at `lo` share a byte with the guard at `g`, as
@@ -3326,7 +3342,10 @@ void iron_lent_value_ends(const void *place, size_t size) {
 }
 
 void iron_lent_value_out(const void *place, size_t size) {
-    if (!place || size == 0) return;
+    if (!place || size == 0) {          /* (one that is not recorded) */
+        s_guard_out = 0;
+        return;
+    }
     pin_lock();
     guards_value_out((uintptr_t)place, size);
     pin_unlock();
@@ -3394,7 +3413,10 @@ void iron_lent_left_end(const void *slot) {
         s_left[i] = s_left[--iron_lent_left_count];
         pin_lock();
         for (size_t g = s_nguards; g-- > 0;)
-            if (s_guards[g].at >= at && s_guards[g].at - at < size) guard_del(g);
+            if ((s_guards[g].at >= at && s_guards[g].at - at < size) ||
+                (s_guards[g].left == (uintptr_t)slot && !s_guards[g].out))
+                guard_del(g);
+            else if (s_guards[g].left == (uintptr_t)slot) s_guards[g].left = 0;
         pin_unlock();
     }
     if (iron_lent_left_count == 0) {
@@ -3539,7 +3561,6 @@ static void moved_to_be_released(const void *from, const void *to, size_t size, 
      * the copy with them, and its guard follows (#2320). */
     guards_single((uintptr_t)from, size);
     tracks_split((uintptr_t)from, size, true);      /* it is released there */
-    guards_value_ends((uintptr_t)from, size);
     for (size_t g = 0; g < s_nguards; g++) {
         uintptr_t at = s_guards[g].at, lo = (uintptr_t)from;
         if (s_guards[g].copy && (!copies || s_guards[g].out)) continue;
@@ -3571,11 +3592,19 @@ void iron_match_moved_slow(const void *from, const void *to, size_t size) {
 /* The same for a value that leaves its place before the place is assigned
  * (IRON_REPLACED). The guards against a change of an object declared
  * `nocopy` that an operation reads a copy of stay: the assignment asks
- * them, as it is that change. */
+ * them, as it is that change. The record of an interface value stays until
+ * the value has been released (iron_lent_left_end): a `drop` block may take
+ * a part out of it and store that here again. */
 void iron_replaced_slow(const void *from, const void *to, size_t size, const void *slot) {
     moved_to_be_released(from, to, size, false);
-    if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))
+    if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed)) {
         lent_left(from, to, size, slot);
+        pin_lock();
+        for (size_t g = 0; g < s_nguards; g++)
+            if (!s_guards[g].left && !s_guards[g].out && guard_of_value_in(g, (uintptr_t)from, size))
+                s_guards[g].left = (uintptr_t)slot;
+        pin_unlock();
+    }
 }
 
 /* The `size` bytes at `from` were moved to `to` inside one buffer, which

@@ -1075,14 +1075,17 @@ bool   iron_lent_copy_replaced(const void *place, size_t size);
 /* The record of an interface value (iron_lent_copy_guard) is no reason to
  * stop when the value is replaced: the operation goes on with the one it
  * was given. It ends there (#2577), so that the value that lies in those
- * bytes next may be changed. IRON_REPLACED and IRON_MATCH_MOVED end it for
- * an assignment, IRON_LENT_BYTES_GONE for a list that is emptied or freed;
- * IRON_LENT_VALUE_ENDS is for what stores or clears with none of them. A
- * value that is handed out (`pop()`, `remove(i)`, `take()`) goes on
+ * bytes next may be changed. IRON_REPLACED_END ends it for an assignment,
+ * IRON_LENT_BYTES_GONE for a list that is emptied or freed;
+ * IRON_LENT_VALUE_ENDS is for what stores or clears with none of them and
+ * runs no code of the program to release the value (a `drop` block may take
+ * a part out of it and store that again). A value that is handed out (`pop()`, `remove(i)`, `take()`) goes on
  * elsewhere and may come back, so its record stays where it is
  * (IRON_LENT_VALUE_OUT, and the handout checks below), unless the result is
  * thrown away by the statement: IRON_LENT_OUT_ENDS, which speaks for the
- * last value this thread was handed. */
+ * last value this thread was handed. So every `pop()` and `remove(i)` of a
+ * type whose values are recorded says which one that is, with a NULL place
+ * for a value no record is of. */
 void   iron_lent_value_ends(const void *place, size_t size);
 void   iron_lent_value_out(const void *place, size_t size);
 void   iron_lent_out_ends(void);
