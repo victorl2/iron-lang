@@ -126,6 +126,8 @@ pic=$deps/picture
 if [ ! -f "$pic/lib/libwebp.a" ]; then
     (
         export CC CFLAGS="-O3 $march -DNDEBUG"
+        # zlib 1.3 takes macOS for the system before it, which had no fdopen.
+        [ "$(uname -s)" != Darwin ] || CFLAGS="$CFLAGS -Dfdopen=fdopen"
         cd "$deps/zlib-1.3" && ./configure --static --prefix="$pic" && make -j4 install &&
         cd "$deps/libpng-1.6.43" && CPPFLAGS=-I$pic/include LDFLAGS=-L$pic/lib ./configure --disable-shared --prefix="$pic" && make -j4 install &&
         cd "$deps/libjpeg-turbo-2.1.5.1" && cmake -S . -B out -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DENABLE_SHARED=OFF \

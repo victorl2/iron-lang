@@ -1066,6 +1066,14 @@ static void *stbi__malloc_mad4(int a, int b, int c, int d, int add)
 }
 #endif
 
+// Iron: whether `units` of decoded data can come from this file, where one byte of it makes `per_byte` of them
+// at the most. A size that cannot is not the file's, and an allocation of it would end the program (#4061)
+static int stbi__file_makes(stbi__context *s, unsigned long long units, stbi__uint32 per_byte)
+{
+   if (s->read_from_callbacks) return 1;
+   return units <= (unsigned long long) (s->img_buffer_original_end - s->img_buffer_original) * per_byte;
+}
+
 // returns 1 if the sum of two signed ints is valid (between -2^31 and 2^31-1 inclusive), 0 on overflow.
 static int stbi__addints_valid(int a, int b)
 {
@@ -5181,6 +5189,8 @@ static int stbi__parse_png_file(stbi__png *z, int scan, int req_comp)
             }
             if (c.length > (1u << 30)) return stbi__err("IDAT size limit", "IDAT section larger than 2^30 bytes");
             if ((int)(ioff + c.length) < (int)ioff) return 0;
+            // Iron: no more than the file has left
+            if (!s->read_from_callbacks && c.length > (stbi__uint32) (s->img_buffer_end - s->img_buffer)) return stbi__err("outofdata","Corrupt PNG");
             if (ioff + c.length > idata_limit) {
                stbi__uint32 idata_limit_old = idata_limit;
                stbi_uc *p;
@@ -5205,6 +5215,8 @@ static int stbi__parse_png_file(stbi__png *z, int scan, int req_comp)
             // initial guess for decoded data size to avoid unnecessary reallocs
             bpl = (s->img_x * z->depth + 7) / 8; // bytes per line, per component
             raw_len = bpl * s->img_y * s->img_n /* pixels */ + s->img_y /* filter mode per row */;
+            // Iron: a byte of deflated data makes 1032 at the most, 258 of them from two bits
+            if (raw_len / 1032 > ioff) return stbi__err("not enough pixels","Corrupt PNG");
             z->expanded = (stbi_uc *) stbi_zlib_decode_malloc_guesssize_headerflag((char *) z->idata, ioff, raw_len, (int *) &raw_len, !is_iphone);
             if (z->expanded == NULL) return 0; // zlib should set error
             STBI_FREE(z->idata); z->idata = NULL;
@@ -5594,6 +5606,10 @@ static void *stbi__bmp_load(stbi__context *s, int *x, int *y, int *comp, int req
    // sanity-check size
    if (!stbi__mad3sizes_valid(target, s->img_x, s->img_y, 0))
       return stbi__errpuc("too large", "Corrupt BMP");
+
+   // Iron: the pixels are not compressed, and the smallest has one bit
+   if (!stbi__file_makes(s, (unsigned long long) s->img_x * s->img_y, 8))
+      return stbi__errpuc("outofdata", "Corrupt BMP");
 
    out = (stbi_uc *) stbi__malloc_mad3(target, s->img_x, s->img_y, 0);
    if (!out) return stbi__errpuc("outofmem", "Out of memory");

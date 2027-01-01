@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""reverse() and sort() of a list or an array while a call has one of its
-elements where it is (#3153, #3160).
+"""reverse(), sort() and sort_by() of a list or an array while a call has one
+of its elements where it is (#3153, #3160).
 
 An element given to a `var` parameter, to a pointer parameter or to a method
 that changes it is given by its address. A reverse and a sort leave the
 buffer where it is and put another element at that address, and the call
 went on with that one: accepted in every mode, nothing for valgrind to see.
-Such a call now pins its element, and both stop while it runs. Nothing else
+Such a call now pins its element, and all three stop while it runs. Nothing else
 that reads the list pins it so: a loop, a call given the value, a call that
 has returned and an element of another list go on.
 
@@ -166,6 +166,13 @@ LENT = ("var", "pass", "task", "pointer", "opt_pointer", "later", "later_pointer
         "later_receiver", "part", "later_part", "middle", "later_middle")
 READS = ("pointer", "opt_pointer", "later_pointer", "value", "loop")
 USES = LENT + ("value", "loop", "ended")
+# The key of a sort_by, for each kind of element: the order of a sort.
+KEYS = {
+    "p": "func(v: P) -> String { return v.tag }",
+    "i": "func(v: Int) -> Int { return v }",
+    "s": "func(v: String) -> String { return v }",
+    "h": "func(v: shared Holder) -> String { return v.p.tag }",
+}
 PLACES = {
     "global": ("var xs: %(decl)s = %(make)s", "", "xs"),
     "field": ("object Book {\n    var xs: %(decl)s\n    init() { self.xs = %(make)s }\n}\nvar b: Book = Book()", "", "b.xs"),
@@ -260,7 +267,7 @@ def model(kind, use, change):
     lent = xs[at]           # the value of the element, wherever it goes
     if change == "reverse":
         xs.reverse()
-    elif change == "sort":
+    elif change in ("sort", "sort_by"):
         xs.sort()
     out = []
     if use in READS:
@@ -282,7 +289,9 @@ def program(kind, place, jobs):
     out = ["import os\n", "var other: %s = %s\n" % (decl, make)]
 
     def act(c):
-        return "%s.%s()" % (at, c) if c != "other" else "other.reverse()"
+        if c == "other":
+            return "other.reverse()"
+        return "%s.%s(%s)" % (at, c, KEYS[n] if c == "sort_by" else "")
     if place != "captured":
         out.append(head % {"decl": decl, "make": make} + "\n")
         out += ["func f_%s() { %s }\n" % (c, act(c)) for c in changes]
@@ -312,15 +321,19 @@ def one_source(lib):
 
 
 def cells():
-    for k, (n, _, _, _, _) in KINDS.items():
+    for k, (n, _, _, _, stop) in KINDS.items():
+        growable = stop == LIST_STOP or k == "handles"
         for u in USES:
             if n == "h":
                 if u not in ("receiver", "later_receiver", "part", "later_part", "later_pointer"):
                     continue
             elif u == "later_part" or (n != "p" and u in ("receiver", "later_receiver", "part")):
                 continue
-            for c in ("reverse", "sort", "other"):
+            for c in ("reverse", "sort", "sort_by", "other"):
                 if c == "sort" and n not in ("i", "s"):
+                    continue
+                # (An array and a bounded vector have no sort_by.)
+                if c == "sort_by" and not growable:
                     continue
                 for p in PLACES:
                     # What the other places decide is where the list is,
@@ -398,7 +411,8 @@ def main():
             want = model(kind, use, change)
             # (Under valgrind where it goes on: a stop reads nothing more.)
             r = subprocess.run((vg if want and place == "global" else []) + [exe], cwd=work, env=dict(env, CELL="%s_%s" % (use, change)),
-                               preexec_fn=no_core, capture_output=True, text=True, timeout=300)
+                               preexec_fn=no_core, capture_output=True, text=True, errors="replace",
+                               timeout=300)
             if "Invalid" in r.stderr or "uninitialised" in r.stderr:
                 return "%s: memory error\n%s" % (name, r.stderr[:1200])
             if want is None:

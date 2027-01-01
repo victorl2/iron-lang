@@ -1,0 +1,53 @@
+-- for
+x 1
+x 2
+drop 1
+first long string 2
+second long string 2
+drop 2
+first long string 3
+second long string 3
+drop 3
+x 4
+x 5
+drop 4
+drop 5
+x 10
+x 11
+drop 10
+drop 11
+x 12
+x 13
+drop 12
+drop 6
+7
+-- match
+payload long string 20
+drop 20
+drop 21
+r payload long string 21
+22 long enough for the heap 22
+drop 22
+23 long enough for the heap 23
+drop 23
+23
+24 long enough for the heap 24
+drop 24
+drop 25
+26 long enough for the heap 26
+drop 26
+-- result
+30 long enough for the heap 30
+drop 30
+long enough for the heap 31 1
+drop 31
+32 long enough for the heap 32
+drop 32
+33 long enough for the heap 33
+drop 33
+34 long enough for the heap 34
+drop 34
+35 long enough for the heap 35
+drop 35
+36 long enough for the heap 36
+drop 36
