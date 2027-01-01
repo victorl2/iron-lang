@@ -461,6 +461,185 @@ class Tasks:
         return min(self.most(), 4) > 1
 
 
+class Orders:
+    """Tasks that wait for another moment each, or are interrupted between two steps (#4233).
+
+    Each step is (what, ...) and is done at once; `lock` waits while another one has the lock.
+    `main` may put a handle in the place of another one, and get handles from a function."""
+    def __init__(self, r):
+        self.r = r
+        self.names = 0
+        self.steps, self.lines = [], []     # of `main`: what it does, and the program
+        self.tasks = []                     # the steps of each, the last one gives its result
+        self.starts = []                    # functions that start tasks
+        self.make()
+
+    def name(self, letter):
+        self.names += 1
+        return "%s%d" % (letter, self.names)
+
+    def change(self, steps, lines, pad, inside=False):
+        r = self.r
+        k = r.random()
+        if k < .35:
+            n = r.choice([0, 1, 1, 2])
+            steps.append(("f", "set", n))
+            lines.append("%sf.set(%d)" % (pad, n))
+        elif k < .55:
+            steps.append(("f", "add", 1))
+            lines.append("%sval %s = f.add(1)" % (pad, self.name("x")))
+        elif inside:
+            steps.append(("in", "add", 1))
+            lines.append("%sg.set(g.get() + 1)" % pad)
+        elif k < .7:
+            n = r.choice([0, 1, 2])
+            steps.append(("m", "set", n))
+            lines.append("%sm.lock().set(%d)" % (pad, n))
+        else:
+            steps.append(("lock",))
+            lines += [pad + "{", pad + "    val g = m.lock()"]
+            for _ in range(r.choice([1, 2, 2])):
+                self.change(steps, lines, pad + "    ", True)
+            steps.append(("unlock",))
+            lines.append(pad + "}")
+
+    def task(self, lines, pad, head):
+        r, steps, inner = self.r, [], []
+        for _ in range(r.choice([1, 1, 2])):
+            self.change(steps, inner, pad + "    ")
+        gives = r.choice(["f.get()", "m.lock().get()", "1"])
+        steps.append(("give", gives))
+        self.tasks.append(steps)
+        lines += [pad + head + 'spawn("t") {'] + inner + [pad + "    return " + gives, pad + "}"]
+        return len(self.tasks) - 1
+
+    def ask(self):
+        r = self.r
+        op, n, by, how = r.choice(["==", "==", ">"]), r.choice([0, 1, 1, 2]), r.choice([1, 1, 2]), r.choice(["f", "f", "m"])
+        self.steps.append(("ask", how, op, n, by))
+        self.lines.append("    if %s %s %d { n += %d }" % ({"f": "f.get()", "m": "m.lock().get()"}[how], op, n, by))
+
+    def make(self):
+        r, live = self.r, {}        # name: the tasks it has
+        for _ in range(r.choice([1, 2, 2, 3])):
+            k = r.random()
+            var = [h for h in live if h[0] == "k"]
+            if k < .25 and len(live) > 1 and var:
+                to = r.choice(var)
+                h = r.choice([x for x in live if x != to and x[0] != "l"] or [None])
+                if h:
+                    self.lines.append("    %s = %s.take()" % (to, h))
+                    self.steps.append(("join", live[to]))
+                    live[to] = live.pop(h)
+                    continue
+            if k < .4 and var:
+                to = r.choice(var)
+                h = self.name("h")
+                at = self.task(self.lines, "    ", "val %s = " % h)
+                self.lines.append("    %s = %s.take()" % (to, h))
+                self.steps += [("start", [at]), ("join", live[to])]
+                live[to] = [at]
+            elif k < .6:
+                name, lines, mine = self.name("start"), ["func NAME(f: AtomicInt, m: Mutex[Int]) -> [Task[Int]] {", "    var hs: [Task[Int]] = []"], []
+                for _ in range(r.choice([1, 1, 2])):
+                    h = self.name("h")
+                    mine.append(self.task(lines, "    ", "val %s = " % h))
+                    lines.append("    hs.push(%s.take())" % h)
+                lines[0] = lines[0].replace("NAME", name)
+                self.starts += lines + ["    return hs", "}"]
+                l = self.name("l")
+                self.lines.append("    val %s = %s(f, m)" % (l, name))
+                self.steps += [("start", [t]) for t in mine]
+                live[l] = mine
+            else:
+                h = self.name(r.choice("hk"))
+                at = self.task(self.lines, "    ", "%s %s = " % ("var" if h[0] == "k" else "val", h))
+                self.steps.append(("start", [at]))
+                live[h] = [at]
+            if r.random() < .5:
+                self.ask()
+        for _ in range(r.choice([1, 2, 2, 3])):
+            k = r.random()
+            single = [h for h in live if h[0] != "l"]
+            if single and k < .2:
+                h, q = r.choice(single), self.name("q")
+                n = r.choice([0, 1, 1, 2])
+                self.lines += ["    val %s = await %s" % (q, h), "    if %s == %d { n += 1 }" % (q, n)]
+                self.steps.append(("await", live.pop(h)[0], n))
+            elif k < .35:
+                self.change(self.steps, self.lines, "    ")
+            else:
+                self.ask()
+
+    def program(self):
+        return HEAD % "copy { self.p.n += 1 }" + """func work(on: AtomicInt, b: W, n: Int) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+%s
+func main() {
+    val f = AtomicInt.new(0)
+    val m = Mutex(0)
+    var n = 0
+%s
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+""" % ("\n".join(self.starts), "\n".join(self.lines))
+
+    def races(self):
+        ops = {"==": lambda a, b: a == b, ">": lambda a, b: a > b}
+        count = len(self.tasks)
+        # where `main` is, n, f, m, who has the lock (-1: nobody, -2: main), where each task is (-1: not started), what it gave
+        first = (0, 0, 0, 0, -1, (-1,) * count, (None,) * count)
+        seen, todo, self.many = {first}, [first], False
+        while todo:
+            at, n, f, m, has, where, gave = todo.pop()
+            then = []
+            for who in range(-2, count):
+                if who == -1 or (who >= 0 and (where[who] < 0 or where[who] == len(self.tasks[who]))) or (who == -2 and at == len(self.steps)):
+                    continue
+                s = self.steps[at] if who == -2 else self.tasks[who][where[who]]
+                n2, f2, m2, has2, where2, gave2 = n, f, m, has, list(where), list(gave)
+                asks_m = s[0] == "m" or s[0] == "lock" or s[:2] == ("ask", "m") or s == ("give", "m.lock().get()")
+                if asks_m and has != -1:
+                    continue
+                if s[0] == "start":
+                    where2[s[1][0]] = 0
+                elif s[0] == "join":
+                    if any(where[t] < len(self.tasks[t]) for t in s[1]):
+                        continue
+                elif s[0] == "await":
+                    if where[s[1]] < len(self.tasks[s[1]]):
+                        continue
+                    n2 += gave[s[1]] == s[2]
+                elif s[0] == "ask":
+                    n2 += s[4] * ops[s[2]](f if s[1] == "f" else m, s[3])
+                elif s[0] == "f":
+                    f2 = s[2] if s[1] == "set" else f + s[2]
+                elif s[0] == "m":
+                    m2 = s[2]
+                elif s[0] == "in":
+                    m2 += s[2]
+                elif s[0] == "lock":
+                    has2 = who
+                elif s[0] == "unlock":
+                    has2 = -1
+                elif s[0] == "give":
+                    gave2[who] = {"f.get()": f, "m.lock().get()": m, "1": 1}[s[1]]
+                if who >= 0:
+                    where2[who] += 1
+                then.append((at + (who == -2), n2, f2, m2, has2, tuple(where2), tuple(gave2)))
+            if at == len(self.steps) and n > 1:
+                return True
+            for t in then:
+                if t not in seen:
+                    seen.add(t)
+                    todo.append(t)
+        return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ironc")
@@ -470,13 +649,14 @@ def main():
     ap.add_argument("-j", type=int, default=2)
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--more", action="store_true")
+    ap.add_argument("--orders", action="store_true")
     a = ap.parse_args()
     ironc = os.path.abspath(a.ironc)
     os.makedirs(a.out, exist_ok=True)
 
     def one(seed):
-        r = random.Random(("more %d" if a.more else "late %d") % seed)
-        what = (Sums(r) if a.more else Rounds(r)) if seed % 2 else Tasks(r, a.more)
+        r = random.Random(("orders %d" if a.orders else "more %d" if a.more else "late %d") % seed)
+        what = Orders(r) if a.orders else (Sums(r) if a.more else Rounds(r)) if seed % 2 else Tasks(r, a.more)
         text, race = what.program(), what.races()
         path = os.path.join(a.out, "%d.iron" % seed)
         with open(path, "w") as f:

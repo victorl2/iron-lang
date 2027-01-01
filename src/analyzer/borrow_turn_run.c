@@ -113,6 +113,8 @@ enum {
     ALIKE_AFTER = 64,    /* rounds of a loop that only fills a list or a channel, before the rest is counted */
     TRIED_ALL = 400000,  /* values that are tried for what two turns assumed (borrow_turn_answers.c), in all */
     PATHS_MAX = 512,     /* ways to the loop that are followed, of `main` and of the function that has it (follow_paths) */
+    ORDERS_MAIN = 20000, /* orders of the steps of `main` and the tasks before the loop, as far as they come to other places (was_here) */
+    ORDERS_OTHER = 1000, /* and others of these, at random, when there are more */
     PATHS_OTHER = 64,    /* and others, when there are more than those (other_answer) */
     PATH_ASKS = 160,      /* questions on one of them */
     PATH_ROUNDS = 128,   /* rounds of a loop that nothing says the end of, there (no fewer than TURNS_MAX) */
@@ -286,7 +288,10 @@ typedef struct { int obj; const char *name; } SlotName;
 
 /* A task that was started and did nothing until now (starts_later). `obj`: its handle;
  * `uses`: how often a lock or an atomic is used before it runs. */
-typedef struct { const Iron_SpawnStmt *task; int around, depth, obj, uses; } Waiting;   /* `depth`: of the block its handle ends with; -1: it has none */
+/* `log`: where it may be interrupted (Run.scheduled), what was there when it started and before
+ * each use of a lock or an atomic that it made. `found`: what it may have read of that.
+ * `has`: the locks it holds where it waits. */
+typedef struct { const Iron_SpawnStmt *task; int around, depth, obj, uses; Obj **log; uint64_t found; struct Lock *has; } Waiting;   /* `depth`: of the block its handle ends with; -1: it has none */
 enum { WITH_CALLER = -2 };   /* `around`: the handle is given back by the function that has the task */
 typedef struct { const char *path, *name; } PathName;
 
@@ -318,6 +323,7 @@ typedef struct {
     bool      type;    /* which object is behind an interface */
     bool      content; /* is there anything in a value at all (holds_some) */
     bool      there;   /* the program asks whether a value is null, or which variant it is */
+    bool      order;   /* which one goes on, and nothing about a value (stays_back) */
     uint64_t  datum, mask;
 } Assumed;
 
@@ -337,7 +343,7 @@ typedef struct {
 } Path;
 
 /* A lock that was taken. */
-typedef struct {
+typedef struct Lock {
     const char *path;    /* NULL: one that the turn made */
     int         obj;
     Reach       reach;
@@ -486,6 +492,13 @@ typedef struct {
     int                         beside;     /* turns of a parallel loop run on it: what they read of a clock is in no order */
     bool                        any_order;  /* one of the ways was `one_order` */
     Waiting                    *waiting;    /* stb_ds */
+    bool                        scheduled;  /* they go on step by step, in each order (tasks_go_on) */
+    bool                        may_wait;   /* there is a task that could start later */
+    int                         reads_now;  /* the lock or the atomic that is used next, when that reads what is in it; -1 */
+    struct Piece               *piece;      /* the task that runs a part of its way */
+    struct { uint64_t key; bool value; } *orders_seen;   /* stb_ds: where `main` was, with what was there: other orders that come there do nothing else (was_here) */
+    bool                        any_answers;   /* the answers are not each in turn (other_answer) */
+    int                         uses_main;  /* how often `main` used a lock or an atomic on this way */
     bool                        asked_again;   /* the function that has the loop used a lock or an atomic twice before it */
     bool                        at_home;    /* ... from the start of the function that has the loop */
     bool                       *answers;    /* stb_ds: those of this way */
@@ -1997,6 +2010,11 @@ static bool stays(Run *r, int obj) {
 }
 
 static void comes_between(Run *r, const Lock *want);
+static void free_waiting(Waiting *w);
+static int object_of(Val v);
+static void takes_step(Run *r, ptrdiff_t at);
+static void tasks_go_on(Run *r, const Lock *want, int until);
+static void used_by_task(Run *r, const Lock *want);
 static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle);
 static int leads(Val v);
 static void leads_to(Run *r, Val v, unsigned char *seen);
@@ -2006,6 +2024,7 @@ static void starts_for(Run *r, ptrdiff_t at, int handle);
 static ptrdiff_t waiting_of(const Run *r, Val v);
 static void handle_moves(Run *r, const Iron_Node *e, Val v);
 static void waiting_end(Run *r, Val v);
+static ptrdiff_t waiting_in(Run *r, Val v, ptrdiff_t which);
 static bool starts_last(Run *r, int depth);
 
 /* A lock, an atomic or a channel is used in a round of a loop without an
@@ -2023,6 +2042,7 @@ static Val take_lock(Run *r, Val of, bool read) {
     r->events++;
     if (of.kind != V_LOCK || of.may_be_null || arrlen(r->taken) >= LOCKS_MAX) return stop(r);
     Lock l = { .path = r->objs[of.obj].shared ? r->objs[of.obj].path : NULL, .obj = of.obj, .reach = r->objs[of.obj].reach, .read = read };
+    r->reads_now = of.obj;
     comes_between(r, &l);
     if (r->left) return stop(r);
     const Obj *o = &r->objs[of.obj];
@@ -2153,6 +2173,7 @@ static Val by_hand(Run *r, const Iron_MethodCallExpr *mc) {
         if (iron_channel_sends(m)) (void)taken_up(r, args[i]);
     }
     r->events++;
+    r->reads_now = of.kind == V_SYNC && strcmp(m, "set") != 0 ? of.obj : -1;
     comes_between(r, NULL);
     if (r->left || of.kind != V_SYNC || of.may_be_null) return stop(r);
     int at = of.obj;
@@ -5170,6 +5191,9 @@ static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
     return r->left ? unknown(0) : handle;
 }
 
+/* A number, or a handle to a lock or an atomic: the task has its own (starts_later). */
+static bool goes_along(Val v) { return v.kind <= V_BOOL || ((v.kind == V_SYNC || v.kind == V_LOCK) && !v.may_be_null); }
+
 /* What the task captured ends before a handle that ends with the block `depth` does, or is
  * another one in the next round by then. So it does not wait that long. (It has the number
  * of a `val` as it was: starts_later.) */
@@ -5179,7 +5203,7 @@ static bool handle_outlives(const Run *r, const Iron_SpawnStmt *t, int depth) {
         const Iron_Symbol *of = t->captures[i].sym;
         const int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
         if (at < 0 || binding_at((Run *)r, at)->is_place || binding_at((Run *)r, at)->depth <= depth) continue;
-        if (of->decl_node->kind == IRON_NODE_VAR_DECL || binding_at((Run *)r, at)->v.kind > V_BOOL) return true;
+        if (of->decl_node->kind == IRON_NODE_VAR_DECL || !goes_along(binding_at((Run *)r, at)->v)) return true;
     }
     return false;
 }
@@ -5188,7 +5212,7 @@ static bool handle_outlives(const Run *r, const Iron_SpawnStmt *t, int depth) {
  * so between the two (#4215). On some ways (Run.turned) a task waits until a lock or an
  * atomic was used once, twice, or for as long as nobody asks for it. */
 static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle) {
-    if (!r->ahead || !r->turned || r->task_objs || r->declaring || r->apart.on || r->left || !t->body || !arrlen(r->frames)) return false;
+    if (!r->ahead || (!r->turned && !r->scheduled) || r->task_objs || r->declaring || r->apart.on || r->left || !t->body || !arrlen(r->frames)) return false;
     for (int i = 0; i < t->capture_count; i++)
         if (iron_borrow_copy_block_in(t->captures[i].type) || ends_out(r, t->captures[i].type)) return false;
     /* (A handle that ends waits for its task, also one that `h = spawn(..)` lets go of.) */
@@ -5197,29 +5221,34 @@ static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle) {
     const int depth = alone ? -1 : keeps_handle(r, (const Iron_Node *)t);
     if (depth == 0) return false;
     if (handle_outlives(r, t, depth)) return false;
+    r->may_wait = true;
     const int obj = new_obj(r, false);
     r->objs[obj].task = true;
     for (int i = 0; i < t->capture_count; i++) {
         const Iron_Symbol *of = t->captures[i].sym;
         const int at = of && of->decl_node && of->decl_node->kind != IRON_NODE_VAR_DECL ? binding_of(r, of) : NOT_KNOWN;
-        if (at < 0 || binding_at(r, at)->is_place || binding_at(r, at)->v.kind > V_BOOL) continue;
+        if (at < 0 || binding_at(r, at)->is_place || !goes_along(binding_at(r, at)->v)) continue;
         const Slot has = { element_name(r, i), binding_at(r, at)->v };
         arrput(r->objs[obj].slots, has);
     }
     *handle = (Val){ .kind = V_OBJ, .obj = obj };
-    arrput(r->waiting, ((Waiting){ t, arrlast(r->frames).id, depth, obj, r->turned < TURNED_MAX ? r->turned : INT_MAX }));
+    arrput(r->waiting, ((Waiting){ .task = t, .around = arrlast(r->frames).id, .depth = depth, .obj = obj, .uses = r->turned < TURNED_MAX ? r->turned : INT_MAX }));
     r->one_order = true;
     return true;
 }
 
-/* The block at whose end the handle `e` ends, when the statement gives it a name, or
- * puts it into a list that has one; 0: that is not told. */
+/* The block at whose end the handle `e` ends, when the statement gives it a name, also one
+ * that had another handle (`k = h.take()`), or puts it into a list that has one; 0: that is
+ * not told. */
 static int keeps_handle(Run *r, const Iron_Node *e) {
     const Iron_Node *by = r->doing;
     if (by == e || (by && by->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)by)->init == e)) return r->depth;
+    if (by && by->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)by)->init == e) return r->depth;
     const Iron_MethodCallExpr *mc = by && by->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)by : NULL;
-    const Iron_Node *of = mc && is_method(mc, "push", 1) && mc->args[0] == e ? without_address(mc->object) : NULL;
-    const Iron_Symbol *sym = of && of->kind == IRON_NODE_IDENT && is_dynamic_list(type_of(of)) ? ((const Iron_Ident *)of)->resolved_sym : NULL;
+    const Iron_AssignStmt *as = by && by->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)by : NULL;
+    const bool gets = as && as->op == (Iron_OpKind)IRON_TOK_ASSIGN && as->value == e;
+    const Iron_Node *of = gets ? without_address(as->target) : mc && is_method(mc, "push", 1) && mc->args[0] == e ? without_address(mc->object) : NULL;
+    const Iron_Symbol *sym = of && of->kind == IRON_NODE_IDENT && (gets || is_dynamic_list(type_of(of))) ? ((const Iron_Ident *)of)->resolved_sym : NULL;
     for (ptrdiff_t i = arrlen(r->bindings) - 1; sym && i >= arrlast(r->frames).first; i--)
         if (r->bindings[i].decl == sym->decl_node && strcmp(r->bindings[i].name, sym->name) == 0) return r->bindings[i].is_place ? 0 : r->bindings[i].depth;
     return 0;
@@ -5254,27 +5283,325 @@ static void handle_moves(Run *r, const Iron_Node *e, Val v) {
     else r->waiting[at].depth = depth, r->waiting[at].around = arrlast(r->frames).id;
 }
 
-/* A call or a statement that is given the value may wait for the tasks whose handles are
- * in it. So these start before that. */
-static void waiting_end(Run *r, Val v) {
-    if (!arrlen(r->waiting) || leads(v) < 0) return;
+/* One that waits and whose handle is in the value: the first one, or is it `which`? -1: none. */
+static ptrdiff_t waiting_in(Run *r, Val v, ptrdiff_t which) {
+    if (!arrlen(r->waiting) || leads(v) < 0) return -1;
     const size_t n = arrlenu(r->objs);
     unsigned char *seen = calloc(n ? n : 1, 1);
     if (!seen) {
         (void)stop(r);
-        return;
+        return -1;
     }
     leads_to(r, v, seen);
-    for (ptrdiff_t i = 0; i < arrlen(r->waiting) && !r->left;) {
-        bool in = false;
-        for (size_t k = 0; k < n && !in; k++) in = seen[k] && waiting_of(r, (Val){ .kind = V_OBJ, .obj = (int)k }) == i;
-        if (in) starts_now(r, i), i = 0;
-        else i++;
+    ptrdiff_t found = -1;
+    for (size_t k = 0; k < n && found < 0; k++) {
+        const ptrdiff_t i = seen[k] ? waiting_of(r, (Val){ .kind = V_OBJ, .obj = (int)k }) : -1;
+        if (i >= 0 && (which < 0 || i == which)) found = i;
     }
     free(seen);
+    return found;
+}
+
+/* A call or a statement that is given the value may wait for the tasks whose handles are
+ * in it. So these start before that. */
+static void waiting_end(Run *r, Val v) {
+    for (ptrdiff_t i; !r->left && (i = waiting_in(r, v, -1)) >= 0;) starts_now(r, i);
+}
+
+/* ── Tasks that are interrupted ──────────────────────────────────────────── */
+
+/* Two tasks may wait for another moment each, and one may be interrupted between two of
+ * its steps (#4233). So on some ways (Run.scheduled) each task goes on step by step: before
+ * `main` uses a lock, an atomic or a channel, and where it waits for a task, each one that
+ * waits may take a step, or stay. Both are answers, like those of a condition.
+ *
+ * No task can be left in the middle and gone on with later. So it runs again from its start,
+ * alone: before each use that it made already, what was there then is put back (Waiting.log),
+ * and at the next one what is there now. After that use it goes on to the one that follows,
+ * and is left there.
+ *
+ * Most orders come to where another one was with the same there. They end at that place
+ * (was_here). */
+
+typedef struct Piece {
+    Waiting       w;
+    bool          lived;      /* the use that is new was made */
+    bool          paused;
+    bool          wrong;      /* something cannot be put back */
+    int           at;         /* in `log`: what was put back last */
+    int           base;       /* the objects from here on are its own */
+    int           readings;
+    Obj          *now;        /* stb_ds: what was there before it ran again */
+    Obj          *then;       /* stb_ds: what there is where it is left */
+    Lock         *above;      /* stb_ds: the locks that `main` holds */
+} Piece;
+
+static void free_snap(Obj *all) {
+    for (ptrdiff_t i = 0; i < arrlen(all); i++) arrfree(all[i].slots);
+    arrfree(all);
+}
+
+static void free_waiting(Waiting *w) {
+    for (ptrdiff_t i = 0; i < arrlen(w->log); i++) free_snap(w->log[i]);
+    arrfree(w->log);
+    arrfree(w->has);
+}
+
+/* The first `count` objects as they are. `wrong`: one of them leads to another one. */
+static Obj *snap(Run *r, int count, bool *wrong) {
+    Obj *all = NULL;
+    for (int i = 0; i < count; i++) {
+        Obj o = r->objs[i];
+        Slot *own = NULL;
+        *wrong |= o.base >= count || o.keys > count;
+        for (ptrdiff_t k = 0; k < arrlen(o.slots); k++) {
+            *wrong |= object_of(o.slots[k].v) >= count;
+            arrput(own, o.slots[k]);
+        }
+        o.slots = own;
+        arrput(all, o);
+    }
+    r->steps += count / 8 + 1;
+    return all;
+}
+
+static void put_back_snap(Run *r, const Obj *all) {
+    for (ptrdiff_t i = 0; i < arrlen(all); i++) {
+        arrfree(r->objs[i].slots);
+        r->objs[i] = all[i];
+        r->objs[i].slots = NULL;
+        for (ptrdiff_t k = 0; k < arrlen(all[i].slots); k++) arrput(r->objs[i].slots, all[i].slots[k]);
+    }
+    r->made_of = -1;
+    r->came_between++;
+}
+
+/* Does the one that waits stay where it is? Each answer is a way of its own. */
+static bool stays_back(Run *r) {
+    const ptrdiff_t k = arrlen(r->assumed);
+    if (k >= PATH_ASKS) {
+        (void)stop(r);
+        return true;
+    }
+    Assumed a;
+    memset(&a, 0, sizeof(a));
+    a.key = name_of(71, (uint64_t)k + 1, 1);
+    a.ask = ASK_YES;
+    a.order = true;
+    a.value = k >= arrlen(r->answers) || r->answers[k];
+    arrput(r->assumed, a);
+    return a.value;
+}
+
+static int by_object(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+
+static bool is_in(const Lock *all, const Lock *l) {
+    for (ptrdiff_t i = 0; l && i < arrlen(all); i++)
+        if (one_lock(&all[i], l, true)) return true;
+    return false;
+}
+
+static ptrdiff_t waits_at(const Run *r, int obj) {
+    for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++)
+        if (r->waiting[i].obj == obj) return i;
+    return -1;
+}
+
+/* No program comes this way. */
+static void no_such_order(Run *r) {
+    r->never = true;
+    (void)stop(r);
+}
+
+static uint64_t way_value(Val v);
+static void takes_step(Run *r, ptrdiff_t at);
+
+/* `all`: what is there; but for what is in locks and atomics, of which one (`in`) is read.
+ * `in` < -1: all of it. */
+static uint64_t snap_hash(uint64_t h, const Obj *all, int in) {
+    for (ptrdiff_t i = 0; i < arrlen(all); i++) {
+        const Obj *o = &all[i];
+        h = hash_u64(hash_u64(hash_u64(h, (uint64_t)arrlen(o->slots)), (uint64_t)o->len), (uint64_t)o->head << 3 | o->jumbled << 2 | o->lost << 1 | o->ended);
+        h = hash_u64(hash_u64(hash_u64(h, (uint64_t)(uintptr_t)o->many), (uint64_t)(uintptr_t)o->type), (uint64_t)(uintptr_t)o->variant);
+        h = hash_u64(hash_u64(h, (uint64_t)o->again), (uint64_t)o->base);
+        for (ptrdiff_t k = 0; k < arrlen(o->slots); k++)
+            if (in < -1 || i == in || strcmp(o->slots[k].name, IN_LOCK) != 0) h = hash_u64(hash_u64(hash_u64(hash_str(h, o->slots[k].name), o->slots[k].v.kind), (uint64_t)o->slots[k].v.n), way_value(o->slots[k].v));
+    }
+    return h;
+}
+
+/* Was `main` here before with all of it the same: what is there, the answers, its names,
+ * and how far each task is, with what it found? Then every order that goes on from here was
+ * followed, since the last question is always the next one that is answered anew. */
+static bool was_here(Run *r, int until) {
+    if (arrlen(r->assumed) < arrlen(r->answers)) return false;   /* (this part is the same as that of the way before) */
+    uint64_t h = hash_u64(hash_u64(hash_u64(0x68657265, (uint64_t)r->uses_main), (uint64_t)(uintptr_t)r->doing), (uint64_t)(int64_t)until);
+    h = hash_u64(hash_u64(h, (uint64_t)r->readings), (uint64_t)arrlen(r->frames) << 32 | (uint64_t)r->came);
+    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++)
+        if (!r->assumed[i].order) h = hash_u64(hash_u64(h, r->assumed[i].key), r->assumed[i].value);
+    for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++) h = hash_u64(hash_u64(hash_u64(h, r->bindings[i].v.kind), (uint64_t)r->bindings[i].v.n), way_value(r->bindings[i].v));
+    h = snap_hash(h, r->objs, -2);
+    uint64_t tasks = 0;   /* (in which order they are listed is no matter) */
+    for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++) {
+        uint64_t t = hash_u64(hash_u64(0x7461736b, (uint64_t)r->waiting[i].obj), (uint64_t)arrlen(r->waiting[i].log));
+        tasks += hash_u64(t, r->waiting[i].found);
+    }
+    h = hash_u64(h, tasks);
+    if (hmgeti(r->orders_seen, h) >= 0) return true;
+    hmput(r->orders_seen, h, true);
+    return false;
+}
+
+/* One of those that wait takes a step, or none does: that is up to the scheduler. They go on
+ * until none does, and (`until` >= 0) until the one with this handle came to its end. `want`:
+ * the lock that is waited for. */
+static void tasks_go_on(Run *r, const Lock *want, int until) {
+    r->uses_main++;
+    while (!r->left) {
+        if (until >= 0 && waits_at(r, until) < 0) return;
+        bool must = until >= 0;
+        int *all = NULL;
+        for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++) {
+            arrput(all, r->waiting[i].obj);
+            must |= is_in(r->waiting[i].has, want);
+        }
+        if (arrlen(all) > 1) qsort(all, (size_t)arrlen(all), sizeof(int), by_object);
+        const ptrdiff_t count = arrlen(all);
+        int next = -1;
+        if (!r->any_answers && count && was_here(r, until)) no_such_order(r);
+        for (ptrdiff_t i = 0; i < count && next < 0 && !r->left; i++)
+            if ((must && i + 1 == count) || !stays_back(r)) next = all[i];
+        arrfree(all);
+        if (r->left || next < 0) return;
+        takes_step(r, waits_at(r, next));
+    }
+}
+
+/* A lock, an atomic or a channel is about to be used. */
+static void used_by_task(Run *r, const Lock *want) {
+    Piece *p = r->piece;
+    if (r->left || r->declaring) return;
+    if (p->at + 1 < (int)arrlen(p->w.log)) {
+        put_back_snap(r, p->w.log[++p->at]);
+        return;
+    }
+    if (p->lived) {
+        p->paused = true;
+        p->wrong |= r->readings != p->readings;
+        p->then = snap(r, p->base, &p->wrong);
+        for (ptrdiff_t i = 0; i < arrlen(r->held); i++) arrput(p->w.has, r->held[i]);
+        (void)stop(r);
+        return;
+    }
+    if (p->now) {
+        put_back_snap(r, p->now);
+        free_snap(p->now);
+        p->now = NULL;
+    }
+    bool waits = is_in(p->above, want);
+    for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++) waits |= is_in(r->waiting[i].has, want);
+    if (waits) {
+        no_such_order(r);   /* (who holds the lock goes on before) */
+        return;
+    }
+    p->lived = true;
+    arrput(p->w.log, snap(r, p->base, &p->wrong));
+    p->w.found = snap_hash(p->w.found, arrlast(p->w.log), r->reads_now);
+    p->at++;
+}
+
+/* The task goes on, with its next use of a lock or an atomic and up to the one after that. */
+static void takes_step(Run *r, ptrdiff_t at) {
+    if (r->piece || r->apart.on) {
+        (void)stop(r);
+        return;
+    }
+    Piece p = { .w = r->waiting[at], .base = (int)arrlen(r->objs), .readings = r->readings, .above = r->held };
+    arrdel(r->waiting, at);
+    arrfree(p.w.has);
+    if (arrlen(p.w.log)) {
+        bool wrong = false;
+        p.now = snap(r, p.base, &wrong);
+        put_back_snap(r, p.w.log[0]);
+    } else {
+        arrput(p.w.log, snap(r, p.base, &p.wrong));
+        p.w.found = snap_hash(0, p.w.log[0], -1);
+    }
+    Binding *bindings = NULL;
+    Frame *frames = NULL;
+    End *ends = NULL;
+    Temp *temps = NULL;
+    Deferred *defers = NULL;
+    for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++) arrput(bindings, r->bindings[i]);
+    for (ptrdiff_t i = 0; i < arrlen(r->frames); i++) arrput(frames, r->frames[i]);
+    for (ptrdiff_t i = 0; i < arrlen(r->ends); i++) arrput(ends, r->ends[i]);
+    for (ptrdiff_t i = 0; i < arrlen(r->temps); i++) arrput(temps, r->temps[i]);
+    for (ptrdiff_t i = 0; i < arrlen(r->defers); i++) arrput(defers, r->defers[i]);
+    const ptrdiff_t temps_before = arrlen(r->temps), taken = arrlen(r->taken), envs = arrlen(r->envs), captured = arrlen(r->captured), redone = arrlen(r->redone), stores = arrlen(r->stores);
+    const Run was = *r;
+    r->held = NULL;
+    r->piece = &p;
+    const Val done = task_done(r, p.w.task, p.w.around, p.w.obj + 1);
+    r->piece = NULL;
+    arrfree(r->held);
+    r->held = p.above;
+    const bool whole = !p.now && p.at + 1 >= (int)arrlen(p.w.log);   /* (it came to what it did last time) */
+    free_snap(p.now);
+    if (p.paused && !p.wrong && !r->never) {
+        arrfree(r->bindings);
+        arrfree(r->frames);
+        arrfree(r->ends);
+        arrfree(r->temps);
+        arrfree(r->defers);
+        r->bindings = bindings, r->frames = frames, r->ends = ends, r->temps = temps, r->defers = defers;
+        for (ptrdiff_t i = envs; i < arrlen(r->envs); i++) arrfree(r->envs[i].bindings);
+        arrsetlen(r->envs, envs);
+        arrsetlen(r->taken, taken);
+        arrsetlen(r->captured, captured);
+        arrsetlen(r->redone, redone);
+        ptrdiff_t kept = stores;
+        for (ptrdiff_t i = stores; i < arrlen(r->stores); i++)
+            if (r->stores[i].obj < p.base) r->stores[kept++] = r->stores[i];
+        arrsetlen(r->stores, kept);
+        for (ptrdiff_t i = p.base; i < arrlen(r->objs); i++) arrfree(r->objs[i].slots);
+        arrsetlen(r->objs, p.base);
+        put_back_snap(r, p.then);
+        r->left = r->tried = false;
+        r->depth = was.depth, r->how = was.how, r->bound_at = was.bound_at, r->held_before = was.held_before, r->task_objs = was.task_objs;
+        r->own_from = was.own_from, r->own_changed = was.own_changed, r->oldest = was.oldest, r->gives = was.gives, r->gave = was.gave, r->closures = was.closures;
+        r->either = was.either, r->lending = was.lending, r->exact = was.exact, r->read_out = was.read_out, r->beside = was.beside;
+        r->call = was.call, r->callee = was.callee, r->doing = was.doing, r->round_of = was.round_of, r->turn = was.turn;
+        r->result = was.result, r->bound = was.bound, r->apart = was.apart, r->turns = was.turns;
+        arrput(r->waiting, p.w);
+    } else {
+        arrfree(bindings);
+        arrfree(frames);
+        arrfree(ends);
+        arrfree(temps);
+        arrfree(defers);
+        free_waiting(&p.w);
+        const Slot *s = r->left || !whole || done.kind != V_OBJ ? NULL : slot_in(r, done.obj, TASK_RESULT);
+        if (s) {
+            const Val gave = s->v;
+            arrput(r->objs[p.w.obj].slots, ((Slot){ TASK_RESULT, gave }));
+            /* What only the task had is gone, so that what is there does not depend on when it ran. */
+            bool kept = r->closures || arrlen(r->temps) > temps_before;
+            free_snap(snap(r, p.base, &kept));
+            for (ptrdiff_t i = stores; i < arrlen(r->stores); i++) kept |= r->stores[i].obj >= p.base;
+            for (ptrdiff_t i = p.base; !kept && i < arrlen(r->objs); i++) arrfree(r->objs[i].slots);
+            if (!kept) arrsetlen(r->objs, p.base), arrsetlen(r->taken, taken), r->made_of = -1;
+        } else {
+            (void)stop(r);
+        }
+    }
+    free_snap(p.then);
 }
 
 static void starts_now(Run *r, ptrdiff_t at) {
+    if (r->scheduled) {
+        tasks_go_on(r, NULL, r->waiting[at].obj);
+        return;
+    }
     const Waiting w = r->waiting[at];
     arrdel(r->waiting, at);
     const Val done = task_done(r, w.task, w.around, w.obj + 1);
@@ -5299,7 +5626,12 @@ static bool starts_last(Run *r, int depth) {
 }
 
 /* A lock or an atomic is about to be used. */
-static void tasks_start(Run *r) {
+static void tasks_start(Run *r, const Lock *want) {
+    if (r->scheduled) {
+        if (r->piece) used_by_task(r, want);
+        else if (!r->declaring && !r->apart.on) tasks_go_on(r, want, -1);
+        return;
+    }
     for (ptrdiff_t i = 0; i < arrlen(r->waiting) && !r->left;)
         if (r->waiting[i].uses-- > 0) i++;
         else starts_now(r, i);
@@ -5786,6 +6118,8 @@ static Val eval(Run *r, const Iron_Node *e) {
             const ptrdiff_t later = r->left ? -1 : waiting_of(r, v);
             if (later >= 0) starts_for(r, later, v.obj);
             Slot *s = r->left || v.kind != V_OBJ ? NULL : slot_in(r, v.obj, TASK_RESULT);
+            /* (It may have come to its end since its handle moved.) */
+            for (int k = 0, of = v.obj; !s && !r->left && v.kind == V_OBJ && k < 8 && (of = r->objs[of].base) >= 0; k++) s = slot_in(r, of, TASK_RESULT);
             if (!s) return stop(r);
             Val got = s->v;
             if (!runs_blocks(r, type_of(e))) return got;
@@ -7638,7 +7972,7 @@ static void each_holder(Run *r, Packing *p, const int *to, int first) {
  * round began: those after them are gone. */
 static void pack(Run *r, int first, ptrdiff_t names) {
     const int count = (int)arrlen(r->objs);
-    if (!r->in_main || r->left || r->declaring || r->apart.on || r->task_objs || r->pair || arrlen(r->defers) ||
+    if (!r->in_main || r->left || r->declaring || r->apart.on || r->task_objs || r->pair || arrlen(r->defers) || arrlen(r->waiting) ||
         count - (r->packed > first ? r->packed : first) < PACK_AFTER)
         return;
     if (!r->closures && !arrlast(r->frames).kept)
@@ -8328,6 +8662,7 @@ static void keep_path(Run *r) {
     for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++) {
         uint64_t *in = NULL;
         const Assumed *x = &r->assumed[i];
+        if (x->order) continue;
         if (!iron_turn_term_places(r->terms, x->ask == ASK_YES ? x->key : x->of, &in)) arrfree(in);
         arrput(p.assumed, *x);
         arrput(p.about, in);
@@ -8362,6 +8697,8 @@ static Go turns_in_order(Run *r, const Iron_ForStmt *f) {
 
 static void came_to_loop(Run *r) {
     r->reached = true;
+    if (r->scheduled && arrlen(r->waiting)) tasks_go_on(r, NULL, -1);
+    if (r->left) return;
     if (!r->ahead) {
         keep_start(r);
         (void)stop(r);
@@ -8532,14 +8869,16 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 return GO_ON;
             }
             if (a->op == (Iron_OpKind)IRON_TOK_ASSIGN) {
-                /* (the handle that was there ends, which waits for its task) */
                 Place p;
-                if (arrlen(r->waiting) && has_tasks(type)) {
-                    const Iron_Node *to = without_address(a->target);
-                    if (to && to->kind == IRON_NODE_IDENT && place_of(r, to, &p) && p.local) waiting_end(r, read_place(r, p, type));
-                    else while (arrlen(r->waiting) && !r->left) starts_now(r, 0);
-                }
+                Val old = { .kind = V_NULL };
+                const bool ends = has_tasks(type);
+                const Iron_Node *to = without_address(a->target);
+                const bool named = ends && to && to->kind == IRON_NODE_IDENT && place_of(r, to, &p) && p.local;
+                if (named) old = read_place(r, p, type);
                 Val v = kept(r, a->value);
+                /* (the handle that was there ends then, which waits for its task) */
+                if (named) waiting_end(r, old);
+                else while (ends && arrlen(r->waiting) && !r->left) starts_now(r, 0);
                 if (place_of(r, a->target, &p)) write_place(r, p, v, type);
                 return GO_ON;
             }
@@ -8571,8 +8910,8 @@ static Go run_one(Run *r, const Iron_Node *s) {
             } else {
                 r->gives = type_of(value);
             }
-            const ptrdiff_t later = waiting_of(r, v);
-            if (later >= 0) r->waiting[later].around = WITH_CALLER;
+            for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++)   /* (also in a list) */
+                if (waiting_in(r, v, i) >= 0) r->waiting[i].around = WITH_CALLER;
             r->result = v;
             return GO_RETURN;
         }
@@ -8719,9 +9058,10 @@ static Go run_statement(Run *r, const Iron_Node *s) {
             i++;
             continue;
         }
-        const bool named = s->kind == IRON_NODE_VAL_DECL && arrlen(r->bindings) > r->bound_at && r->bound_at >= 0 && waiting_of(r, r->bindings[r->bound_at].v) == i;
+        const bool named = (s->kind == IRON_NODE_VAL_DECL || s->kind == IRON_NODE_VAR_DECL) && arrlen(r->bindings) > r->bound_at && r->bound_at >= 0 && waiting_in(r, r->bindings[r->bound_at].v, i) >= 0;
         const Iron_MethodCallExpr *mc = s->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)s : NULL;
-        const Iron_Node *e = mc && is_method(mc, "push", 1) ? mc->args[0] : NULL;
+        const Iron_AssignStmt *as = s->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)s : NULL;
+        const Iron_Node *e = mc && is_method(mc, "push", 1) ? mc->args[0] : as ? as->value : NULL;
         const int depth = named ? r->depth : e && e->kind == IRON_NODE_CALL ? keeps_handle(r, e) : 0;
         if (depth) r->waiting[i].depth = depth, r->waiting[i].around = arrlast(r->frames).id;
         else starts_now(r, i), i = 0;
@@ -8748,6 +9088,7 @@ static void forget(Run *r) {
     arrsetlen(r->twins, 0);
     arrsetlen(r->ends, 0);
     arrsetlen(r->redone, 0);
+    for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++) free_waiting(&r->waiting[i]);
     arrsetlen(r->waiting, 0);
     for (ptrdiff_t i = 0; i < arrlen(r->envs); i++) arrfree(r->envs[i].bindings);
     arrsetlen(r->envs, 0);
@@ -9512,6 +9853,7 @@ static void claim(Claims *c, uint64_t of, int op, long long n, bool value, bool 
 
 /* Is it told what the answer is about? */
 static bool claim_answer(Run *r, Claims *c, const Assumed *x) {
+    if (x->order) return true;
     const uint64_t of = x->ask == ASK_YES ? x->key : x->of;
     if (!iron_turn_term_places(r->terms, of, &c->places)) return false;
     claim(c, of, x->ask == ASK_EQUAL ? IRON_TOK_EQUALS : x->ask == ASK_LESS ? IRON_TOK_LESS : x->ask == ASK_MORE ? IRON_TOK_GREATER : IRON_TOK_EOF, x->n, x->value, false);
@@ -9646,7 +9988,10 @@ static bool next_path(Run *r) {
 
 /* The answer to the question `i` on the way `k` of those that are looked at when not
  * all are: no to all, then no to all but one, yes to all but one, and any. */
-static bool other_answer(int k, int i) {
+static bool other_answer(int k, int i, bool order) {
+    /* (Of very many orders some at random show more than the first ones of them. The one that
+     * waits stays in half of the cases, in three of four or in seven of eight.) */
+    if (order) return ((hash_u64(hash_u64(0x6f72646572, (uint64_t)k), (uint64_t)i) >> 17) & 7) >= (uint64_t)(4 >> k % 3);
     if (k == 0) return false;
     if (k <= 16) return i == k - 1;
     if (k <= 32) return i != k - 17;
@@ -9718,23 +10063,24 @@ static bool all_paths(Run *r, const Iron_Node *fn, Path **out) {
     long long most = STEPS_PATHS;
     int other = -1;
     for (int k = 0;; k++) {
-        if (other < 0 && (k == PATHS_MAX || steps > most)) {
+        if (other < 0 && (k == (r->scheduled ? ORDERS_MAIN : PATHS_MAX) || steps > most)) {
             /* The last questions were answered both ways, and the first ones only with
              * yes. Some other ways show a race that these have not. */
             told = false;
             other = 0;
-            most = steps + STEPS_PATHS / 2;
+            most = steps + (r->scheduled ? STEPS_PATHS : STEPS_PATHS / 2);
         }
         if (other >= 0) {
-            if (other == PATHS_OTHER || steps > most) break;
+            if (other == (r->scheduled ? ORDERS_OTHER : PATHS_OTHER) || steps > most) break;
             arrsetlen(r->answers, 0);
-            for (int i = 0; i < PATH_ASKS; i++) arrput(r->answers, other_answer(other, i));
+            for (int i = 0; i < PATH_ASKS; i++) arrput(r->answers, other_answer(other, i, r->scheduled));
             other++;
         }
         forget(r);
         const int events = r->events;
         r->guessed = r->never = r->one_order = r->others_ran = r->tasks = false;
-        r->came = 0;
+        r->came = r->uses_main = 0;
+        r->any_answers = other >= 0;
         if (r->stirred_first && !r->at_home) run_initializers(r);
         if (r->left) (void)0;
         else if (r->at_home) (void)run_block(r, body);
@@ -9748,6 +10094,7 @@ static bool all_paths(Run *r, const Iron_Node *fn, Path **out) {
         if (other < 0 && !next_path(r)) break;
     }
     r->paths = NULL;
+    hmfree(r->orders_seen);
     forget(r);
     return told;
 }
@@ -9762,6 +10109,11 @@ static bool follow_paths(Run *r, const Iron_Node *fn, Path **out) {
     if (!r->at_home && r->any_order) {
         for (r->turned = 1; r->turned <= TURNED_MAX; r->turned++) (void)all_paths(r, fn, &r->in_order);
         r->turned = 0;
+        if (r->may_wait) {
+            r->scheduled = true;
+            (void)all_paths(r, fn, &r->in_order);
+            r->scheduled = false;
+        }
     }
     if (!passed) return false;
     if (r->at_home) free_paths(out);
@@ -10601,7 +10953,7 @@ static void run_inner(Run *r) {
 
 static void comes_between(Run *r, const Lock *want) {
     Pair *p = r->pair;
-    if (arrlen(r->waiting)) tasks_start(r);
+    if (arrlen(r->waiting) || r->piece) tasks_start(r, want);
     if (p && p->orders) {
         pauses(r, PAUSE_EVENT, want, NULL, NULL);
         return;
