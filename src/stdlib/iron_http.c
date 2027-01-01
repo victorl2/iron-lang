@@ -100,16 +100,6 @@ static int64_t http_build_request(char **out, size_t *out_len,
     return 0;
 }
 
-static void http_set_nodelay(int64_t fd) {
-#ifdef _WIN32
-    BOOL one = TRUE;
-    setsockopt((SOCKET)fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
-#else
-    int one = 1;
-    setsockopt((int)fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-#endif
-}
-
 /* ── What the last failed operation of this thread knew (#1881) ─────────────
  *
  * Inside this file a failure travels as a code of iron_errors.h, as it
@@ -1937,6 +1927,7 @@ Iron_HttpConnection Iron_httpserver__accept(Iron_HttpServer server,
         return out;
     }
     iron_net_release(hold);
+    iron_net_set_nodelay(ar.v0.fd);
     out.fd = ar.v0.fd;
     out.stamp = ar.v0.stamp;
     return out;
@@ -2104,6 +2095,7 @@ static int64_t https_accept_tcp(Iron_HttpsServer server, int64_t timeout,
         return code;
     }
     http_handle_unpin(server.context);
+    iron_net_set_nodelay(accepted.v0.fd);
     HttpTlsPending *pending = (HttpTlsPending *)calloc(1, sizeof(*pending));
     int64_t handle = 0;
     if (pending) {
@@ -2976,7 +2968,7 @@ static int64_t http_dial(const char *host_text, int64_t port,
         int64_t last = iron_net_last_dial_code();
         return http_net_failed(last != 0 ? last : dial.v1.code);
     }
-    http_set_nodelay(dial.v0.fd);
+    iron_net_set_nodelay(dial.v0.fd);
     *socket = dial.v0;
     return 0;
 }
@@ -3162,6 +3154,7 @@ static void http_client_unlock(HttpClientState *client) {
 #endif
 }
 
+/* Wakes every task that waits: for a connection, or in the close. */
 static void http_client_signal(HttpClientState *client) {
 #ifdef _WIN32
     WakeAllConditionVariable(&client->available);
@@ -3173,13 +3166,22 @@ static void http_client_signal(HttpClientState *client) {
 }
 
 /* One connection is free: only one of those that wait can have it. With
- * hundreds of them, waking all each time took more time than the requests. */
-#ifdef IRON_TASKS_VIRTUAL
-#define http_client_signal_one(client) \
-    ((client)->closing ? iron_cond_broadcast(&(client)->available) : iron_cond_signal(&(client)->available))
+ * hundreds of them, waking all each time took more time than the requests
+ * (#3701). While the client closes, the closing task waits here too, and
+ * all are woken. */
+static void http_client_signal_one(HttpClientState *client) {
+    if (client->closing) {
+        http_client_signal(client);
+        return;
+    }
+#ifdef _WIN32
+    WakeConditionVariable(&client->available);
+#elif defined(IRON_TASKS_VIRTUAL)
+    iron_cond_signal(&client->available);
 #else
-#define http_client_signal_one(client) http_client_signal(client)
+    pthread_cond_signal(&client->available);
 #endif
+}
 
 static int http_client_wait(HttpClientState *client, int milliseconds) {
     iron_sched_refuse("a connection of an HTTP client");
@@ -3223,6 +3225,29 @@ static void http_client_slot_close(HttpClientSlot *slot) {
     slot->last_used_ms = 0;
 }
 
+/* Whether the connection an earlier request left open can carry the next
+ * one. A server may close it at any time after its answer, and a request
+ * written to a closed connection fails in a way that does not say whether
+ * the server saw it (#1910). Nothing is waited for: a close that has not
+ * arrived yet is not seen. Bytes that no request asked for make the
+ * connection unusable too, for the next answer would begin with them. */
+static bool http_client_slot_usable(const HttpClientSlot *slot) {
+    Iron_TcpSocket socket = slot->transport.socket;
+    if (http_pending_has(socket.fd, socket.stamp)) return false;
+    if (slot->transport.tls) return iron_tls_stream_is_idle(slot->transport.tls);
+    char byte;
+#ifdef _WIN32
+    return recv((SOCKET)socket.fd, &byte, 1, MSG_PEEK) < 0 &&
+           WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+    ssize_t got;
+    do {
+        got = recv((int)socket.fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+    } while (got < 0 && errno == EINTR);
+    return got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+#endif
+}
+
 static HttpClientSlot *http_client_acquire(HttpClientState *client,
                                            Iron_Deadline deadline,
                                            int64_t *error) {
@@ -3254,10 +3279,9 @@ static HttpClientSlot *http_client_acquire(HttpClientState *client,
         if (cancelled || remaining <= 0 ||
             (!http_client_wait(client, slice) && slice == remaining)) {
             *error = cancelled ? IRON_ERR_NET_CANCELLED : IRON_ERR_NET_TIMEOUT;
-#ifdef IRON_TASKS_VIRTUAL
-            /* The wake-up may have been for this one, which does not use it. */
+            /* The wake-up may have been for this one, which does not use
+             * it: it goes on to the next. */
             http_client_signal_one(client);
-#endif
             http_client_unlock(client);
             return NULL;
         }
@@ -3421,6 +3445,7 @@ static int64_t http_client_request(
     int64_t acquire_error = 0;
     HttpClientSlot *slot = http_client_acquire(client, deadline, &acquire_error);
     if (!slot) return acquire_error;
+    if (slot->connected && !http_client_slot_usable(slot)) http_client_slot_close(slot);
     int retry_safe = body_length == 0 &&
         (ascii_ieq_n(method, method_length, "GET", 3) ||
          ascii_ieq_n(method, method_length, "HEAD", 4));
@@ -3966,10 +3991,6 @@ static void http_poller_wake(HttpPollerState *st) {
 #endif
 }
 
-static void http_poller_set_socket_options(int64_t fd) {
-    http_set_nodelay(fd);
-}
-
 /* The next connection of the listen queue, or -1: *sys is 0 when the
  * queue is empty (or the connection went away before it was taken) and
  * the system's error number when accept failed (no descriptor left, no
@@ -4038,7 +4059,7 @@ static int http_poller_accept_burst(HttpPollerState *st, uint64_t now) {
             if (sys != 0 && !iron_net_hold_closing(listener)) st->fail_sys = sys;
             break;
         }
-        http_poller_set_socket_options(fd);
+        iron_net_set_nodelay(fd);
         int64_t stamp = iron_net_adopt(fd, true);
         if (stamp == 0) {
             /* No memory for the registration: the descriptor was never
@@ -4509,7 +4530,7 @@ int64_t Iron_httppollernative_park(int64_t h, Iron_HttpConnection connection) {
     } else {
         /* A connection the poller did not hand out (HttpServer.accept),
          * or one whose number an earlier connection left a slot for. */
-        http_poller_set_socket_options(fd);
+        iron_net_set_nodelay(fd);
         slot = http_poller_add(st, fd, stamp, HTTP_POLL_PARKED, now);
     }
     if (!slot) {

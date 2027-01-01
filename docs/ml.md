@@ -49,12 +49,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 28); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 31); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi28 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi31 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -235,7 +235,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 28, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi28; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 31, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi31; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -790,10 +790,76 @@ no gradient is passed on as if the hook had kept it.
   error. Removing a hook that was already removed does nothing, as
   upstream.
 
+<!-- unreleased -->
+**Hooks on the graph.** Besides a tensor's gradient, a hook can watch a node
+of the graph, a leaf after its gradient is accumulated, and the end of a
+backward:
+
+| Iron | Upstream |
+| --- | --- |
+| `t.grad_fn() -> MlResult[MlNode?]`, `node.name()`, `node.next_functions()` | `grad_fn()`, `Node::name`, `Node::next_edges` |
+| `node.register_hook(hook) -> MlResult[Int]`, `node.remove_hook(id)` | `Node::add_post_hook`, `del_post_hook` |
+| `node.register_prehook(hook) -> MlResult[Int]`, `node.remove_prehook(id)` | `Node::add_pre_hook` |
+| `t.register_post_accumulate_grad_hook(hook) -> MlResult[Int]`, `t.remove_post_accumulate_grad_hook(id)` | `Tensor.register_post_accumulate_grad_hook` of PyTorch |
+| `Ml.queue_callback(callback)` | `Engine::queue_callback` |
+
+- A node's hook runs after the node, with the gradients it computed for its
+  inputs and the ones it was given:
+  `threadsafe func([Tensor?], [Tensor?]) -> MlResult[[Tensor?]?]`. A
+  pre-hook runs before it, with the ones it is given. Null in a list is an
+  undefined gradient.
+- `Ok(null)` keeps the gradients. A list replaces what the node computed
+  (or, for a pre-hook, what it is given). It has as many gradients, null
+  where they were null, each of the same sizes, element type and device;
+  any other is an `InvalidArgument` error of the backward.
+- Hooks of a node run in the order they were registered, each with what the
+  one before it returned. A backward calls the hooks a node has when it
+  gets there: one added or removed by a hook of that run counts from the
+  next.
+- A post-accumulate hook is for a leaf that requires a gradient. `t.grad()`
+  is the new total when it runs, so it can step that parameter alone or
+  free its gradient (`t.set_grad(null)`) before the backward ends. `Ml.grad`
+  accumulates nothing and does not run it.
+- `Ml.queue_callback` works inside a hook or a custom `backward` only. The
+  callback runs when every gradient of that backward is there, before
+  `backward()` returns, and its error is the backward's.
+- They run on the threads described above, and all of them are `threadsafe
+  func`s. Register a node's first hook before a backward reaches the node
+  from another thread: LibTorch reads its list of hooks without a lock.
+- `grad_fn()` is null for a leaf. It is an error for a view autograd has
+  lost track of (made with grad mode off, its base then changed in place).
+  Tasks may register hooks on the same tensor or node at the same time.
+- What a hook captured is let go when the hook is removed, with no lock of
+  the library held, so its `drop` blocks may take the program's locks.
+- A hook that captures its own node, or a tensor whose graph holds it,
+  keeps both alive until the hook is removed.
+
+This takes one step per parameter as soon as its gradient is complete:
+
+<!-- doctest-skip: building installs the ml backend (LibTorch) -->
+```iron
+val id = w.register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
+    val off = MlNoGradGuard.new()
+    val g = t.grad()
+    if g != null {
+        match t.add_tensor_with_(g, MlAddTensorOpOptions(MlScalar.float(-0.1))) {
+            MlResult.Ok(stepped) -> {}
+            MlResult.Err(e) -> return e
+        }
+    }
+    return t.set_grad(null)
+})
+```
+
+Not bound, and listed as missing in the inventory: `setup_context`-style
+functions. C++ modules have no forward hooks.
+<!-- /unreleased -->
+<!-- released:
 Not bound yet, and listed as missing in the inventory: hooks on a `grad_fn`
 node (pre- and post-hooks), post-accumulate-grad hooks,
 `Engine::queue_callback`, and `setup_context`-style functions. C++ modules
 have no forward hooks.
+-->
 
 ## Serialization
 
@@ -836,6 +902,232 @@ MlInputArchive.load_from: the archive model.pt is damaged: the record archive/da
 LibTorch does not make this check itself, and would load the damaged
 tensor as other numbers. A record written with checksums turned off (its
 entry holds 0) is not checked.
+<!-- unreleased -->
+### Files torch.save wrote
+
+A model trained in Python usually leaves its weights as `torch.save` of a
+`state_dict`, not as a TorchScript archive. `Ml.pickle_load(path)` reads
+such a file with LibTorch's `torch::pickle_load` and gives the value as an
+`MlIValue` (see TorchScript below for its accessors):
+
+<!-- doctest-skip: building installs the ml backend (LibTorch) -->
+```iron
+import ml
+
+func main() {
+    // Saved in Python (a dict: LibTorch does not read the OrderedDict
+    // state_dict() returns):
+    //   torch.save(dict(model.state_dict()), "weights.pt")
+    match Ml.pickle_load_to("weights.pt", MlDevice.cpu()) {
+        MlResult.Ok(v) -> {
+            match v.to_tensor_dict() {
+                MlResult.Ok(entries) -> {
+                    for e in entries {
+                        println("{e.name} has {e.tensor.numel()} values")
+                    }
+                }
+                MlResult.Err(err) -> println(err.to_string())
+            }
+        }
+        MlResult.Err(err) -> println(err.to_string())
+    }
+}
+```
+
+| Iron | Upstream |
+| --- | --- |
+| `Ml.pickle_load(path)` | `torch::pickle_load`; Python's `torch.load(path)` |
+| `Ml.pickle_load_to(path, device)` | `torch.load(path, map_location=device)` |
+| `Ml.pickle_save(path, value)` | `torch::pickle_save`; Python reads it with `torch.load` |
+| `MlIValue.tensor_dict(entries)` | a `Dict[str, Tensor]` (a `state_dict`) of `MlNamedTensor`s |
+
+What reads:
+- tensors of every element type, with their sizes, strides and storage
+  offset; tensors that shared a storage in Python share one after loading
+  (a view of a saved tensor is still a view of it);
+- a `state_dict` saved as a dict, `torch.save(dict(model.state_dict()))` (`to_tensor_dict` gives its entries in their order; copy
+  them into the parameters and buffers of the same model built in Iron with
+  `copy_` under `MlNoGradGuard`);
+- an optimizer's `state_dict` (Int keys, nested dicts, tuples, None), and
+  lists, tuples and dicts of numbers, strings, Bools, None and tensors.
+
+Values of no common type load as `List[Any]` and `Dict[str, Any]`, as
+`torch.load` makes them; `MlIValue.list` and `MlIValue.dict` build them the
+same way.
+
+What does not read, and is an error:
+- `torch.save(model.state_dict())` itself: `state_dict()` returns an
+  `OrderedDict`, which LibTorch's unpickler reads as None; the message says
+  to save `dict(model.state_dict())`. An empty `OrderedDict` inside another
+  value is the one case with no error: it loads as None, because LibTorch
+  drops what it was;
+- the legacy format (`torch.save(..., _use_new_zipfile_serialization=False)`,
+  or a file from PyTorch before 1.6): its message says to save it again with
+  the default;
+- objects of Python classes, such as `torch.save(model)` of a whole
+  `nn.Module`: LibTorch has no Python to rebuild them (the message names the
+  class); save the `state_dict` instead, or script the model;
+- a TorchScript archive (load it with `MlScriptModule.load`);
+- a file whose stored records do not match their checksums, checked first,
+  as for `MlInputArchive`, whose tensors state more bytes than their
+  record holds, or whose sparse tensors have an index past their size;
+- a value that contains itself, or is nested more than 1000 levels deep
+  (`pickle_save` refuses to write one too). A file made to harm can still
+  end the process: LibTorch's unpickler frees what it had read of a very
+  deep value by recursion when a later part of the file is wrong. Load
+  files you trust, as with `torch.load`;
+- tensors saved on CUDA, loaded with `pickle_load` by a CPU package:
+  `pickle_load_to(path, MlDevice.cpu())` reads them, as `map_location` does.
+
+`pickle_load` puts each tensor on the device it was saved on, as
+`torch.load(path)` does. For a file saved on CUDA whose tensors share a
+storage it reads the file a second time, because LibTorch's unpickler moves
+each tensor by itself; `pickle_load_to` reads once and moves a storage once.
+
+`pickle_save` writes through a temporary file renamed over the target, as
+the archives are. The tests read files PyTorch 2.15.0 wrote
+(`tests/integration/ml/fixtures/make_pickle_fixtures.py`) and compare every
+value with what `torch.load` printed for them, on the CPU and on `cuda:0`
+(`pickle.iron pytorch`); `pickle.iron checks` covers the errors and saving;
+`frontend/pickle` compares saving and reading with `torch::pickle_save` and
+`torch::pickle_load` in C++ bit for bit.
+<!-- /unreleased -->
+
+<!-- unreleased -->
+## TorchScript
+
+`src/stdlib/ml_jit.iron` runs a model trained elsewhere: a module scripted
+(`torch.jit.script`) or traced (`torch.jit.trace`) in Python and saved
+with `torch.jit.save`, loaded with LibTorch's `torch::jit::load`. It is the
+usual way a model trained in Python reaches a native program; the model's
+code travels in the file, so Iron needs no description of its layers.
+
+<!-- doctest-skip: building installs the ml backend (LibTorch) -->
+```iron
+import ml
+
+func main() {
+    // Saved in Python:
+    //   torch.jit.save(torch.jit.script(model), "model.pt")
+    match MlScriptModule.load_to("model.pt", MlDevice.cpu()) {
+        MlResult.Ok(model) -> {
+            val e = model.eval()
+            val guard = MlNoGradGuard.new()
+            match Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(2.0), Float32(0.25)], [1, 4], MlDevice.cpu()) {
+                MlResult.Ok(x) -> {
+                    match model.forward_tensors([x]) {
+                        MlResult.Ok(y) -> println("a prediction of {y.numel()} values")
+                        MlResult.Err(err) -> println(err.to_string())
+                    }
+                }
+                MlResult.Err(err) -> println(err.to_string())
+            }
+        }
+        MlResult.Err(err) -> println(err.to_string())
+    }
+}
+```
+
+| Iron | Upstream |
+| --- | --- |
+| `MlScriptModule.load(path)`, `load_to(path, device)` | `torch::jit::load(filename)`, `torch::jit::load(filename, device)` |
+| `forward(inputs)`, `run_method(name, inputs)` | `forward(std::vector<IValue>)`, `run_method(name, args...)` |
+| `forward_tensors(ts)` | `forward({ts...}).toTensor()` |
+| `method_names()`, `has_method(name)` | `get_methods()`, `find_method(name)` |
+| `attr(name)`, `hasattr(name)`, `setattr(name, v)` | the same |
+| `parameters()`, `named_parameters()`, `buffers()`, `named_buffers()` | the same (`recurse` true) |
+| `named_children()`, `named_modules()` | `named_children()`, `named_modules()` without the module itself |
+| `train()`, `eval()`, `set_training(on)`, `is_training()` | `train(on)`, `eval()`, `is_training()` |
+| `to(device)`, `to_dtype(dtype)` | `to(device)`, `to(dtype)` |
+| `save(path)` | `save(filename)` |
+| `clone()`, `deepcopy()` | the same |
+| `freeze()`, `optimize_for_inference()` | `torch::jit::freeze`, `torch::jit::optimize_for_inference`, each of a deep copy |
+| `type_name()` | `type()->name()->qualifiedName()` |
+| `Ml.set_graph_executor_optimize(on)`, `Ml.graph_executor_optimize()` | `torch::jit::setGraphExecutorOptimize`, `getGraphExecutorOptimize` |
+
+A method takes and returns `MlIValue` (upstream `c10::IValue`): None, a
+Bool, an Int, a Double (Iron `Float`), a String, a Tensor, a tuple, a list
+or a dict of these.
+
+| Iron | Upstream |
+| --- | --- |
+| `MlIValue.none()`, `from_bool`, `from_int`, `from_double`, `from_string`, `from_tensor` | `IValue()`, `IValue(v)` |
+| `MlIValue.tuple(items)`, `list(items)`, `dict(keys, values)`, `tensor_list(ts)` | `ivalue::Tuple::create`, `c10::List`, `c10::Dict` |
+| `kind()` (`MlIValueKind`), `is_none`, `is_bool`, `is_int`, `is_double`, `is_string`, `is_tensor`, `is_tuple`, `is_list`, `is_generic_dict` | `isNone()`, ... `isGenericDict()` |
+| `to_bool`, `to_int`, `to_double`, `to_string_ref`, `to_tensor` | `toBool()`, `toInt()`, `toDouble()`, `toStringRef()`, `toTensor()` |
+| `to_tuple()`, `to_list()`, `to_tensor_list()`, `to_generic_dict()` | `toTupleRef().elements()`, `toList()`, `toTensorList()`, `toGenericDict()` |
+| `to_tensor_dict()` | a `Dict[str, Tensor]` as `[MlNamedTensor]` |
+| `tag_kind()`, `type_str()`, `to_string()` | `tagKind()`, `type()->annotation_str()`, `operator<<` |
+
+A value of another kind is a `Type` error (`to_int` of a String names
+both). A list has one element type, as `c10::List` does: its items' types
+unify (tensors of any sizes make a `List[Tensor]`), items with no common
+type make a `List[Any]` (what `torch.load` makes of a Python list), and an
+empty list is a `List[Tensor]`. Dict keys are Strings, Ints, Doubles,
+Bools or tensors of one type; values unify the same way. The order of a
+dict is its insertion order, as in Python.
+
+What a method does is the archive's code: inputs its schema refuses (their
+number, a type) are errors with TorchScript's message, and grad mode is
+the thread's, so a forward under `MlNoGradGuard` records no graph. The
+parameters of a loaded module are ordinary tensors: they take gradients,
+and an optimizer over `parameters()` trains the module, whose `save`
+writes a file `torch.jit.load` in Python reads. Copies of an
+`MlScriptModule` share the module, as upstream's `Module` does (it is a
+reference): a submodule from `named_children` changes the parent's,
+and `clone()` and `deepcopy()` make a module of their own with copies of
+its values, keeping which of them alias each other (a weight two
+submodules share stays one tensor). The parameters of such a copy are
+leaves that require gradients as the module's do, so the copy trains on
+its own. Upstream's `clone` and `deepcopy` copy with autograd recording:
+made with grad mode on, their parameters are results computed from the
+original's, and training the copy adds to the original's gradients. It
+also shares the weights of a submodule whose class defines `__getstate__`.
+
+`to_dtype` converts the floating point and complex parameters and buffers
+and their gradients, as PyTorch's `Module.to` does, and takes only such
+types; an integer buffer (a step count, indices) keeps its type and its
+digits. LibTorch's C++ `Module::to(dtype)` converts those too.
+
+A method can return a list that contains itself. Such a value, and one
+nested more than 1000 levels deep, prints as `<GenericList that contains
+itself>`, and a module that holds one is an `InvalidArgument` error of
+`save`, `clone`, `deepcopy` and `freeze`: upstream's recursion over it
+ends the process.
+
+**Files.** `load` and `load_to` check the archive's stored records against
+their checksums first, as `MlInputArchive` does, so a damaged file is an
+error that names the record. A missing file, a file that is not a zip
+archive, and a zip archive that is not a TorchScript module (`torch.save`
+of a `state_dict` is a pickle, not a module) are `Torch` errors with
+LibTorch's message; `load_to` a CUDA device with the CPU package is
+`DeviceUnavailable`. `save` writes through a temporary file renamed over
+the target, as the archives do.
+
+**Inference.** `freeze()` turns parameters and attributes into constants of
+the methods and optimizes them; the module must be in evaluation mode.
+It freezes a deep copy and leaves the module as it was. Upstream's
+`torch::jit::freeze` (and Python's `torch.jit.freeze`) changes the
+attribute lists of the module it is given: after it, a scripted LSTM's
+weights in `_flat_weights` are no longer its parameters, and training the
+original module gives them no gradient, without an error.
+`optimize_for_inference()` also works on a copy.
+Folding (a convolution and the batch norm after it, for example) can
+change the last bits of a result. TorchScript's executor optimizes a
+method after its first runs and can fuse operations there, whose results
+can differ in the last bits from the first runs'; a program that needs
+every run to take one path turns it off with
+`Ml.set_graph_executor_optimize(false)`, for the whole process.
+
+Checked against PyTorch 2.15.0: `tests/integration/ml/fixtures/make_jit_fixtures.py`
+scripts and traces modules with PyTorch, saves them in `fixtures/`, loads
+them back with `torch.jit.load` and prints what every method returns;
+`jit.iron pytorch` runs the same archives and must print the same lines,
+on the CPU and on `cuda:0`. `frontend/jit.iron` runs an LSTM in PyTorch's
+random initialization (forward, a training step's gradients, a frozen
+copy) against the same through `torch::jit::load` in C++, bit for bit,
+and each side loads the file the other saved.
+<!-- /unreleased -->
 
 ## Modules
 
@@ -1508,7 +1800,7 @@ ran.
 `src/ml/frontend_inventory.tsv` lists the C++ frontend beside the operators:
 - every public `torch::nn` module of the pinned LibTorch, and the init and utils functions;
 - archives, data loading, autograd, optimizers and schedulers;
-- devices, runtime switches, and the surfaces Iron does not bind (TorchScript, AOT Inductor, distributed, custom operator registration).
+- devices, runtime switches, <!-- unreleased -->TorchScript, <!-- /unreleased -->and the surfaces Iron does not bind (<!-- unreleased -->AOT Inductor<!-- /unreleased --><!-- released: TorchScript, AOT Inductor -->, distributed, custom operator registration).
 
 Each row gives the upstream name, the Iron name, a status and, for a verified row, the test and programs that show it. `test_ml_frontend_inventory` checks that:
 - every Iron name is declared;
@@ -1520,13 +1812,13 @@ With a backend package, `test_ml_frontend_inventory_pin` also checks that the mo
 | --- | --- | --- | --- | --- |
 | `nn.module` (133 modules) | <!-- unreleased -->133<!-- /unreleased --><!-- released: 32 --> | | <!-- released: 101 --> | |
 | `nn.init`, `nn.utils` | 18 | | | |
-| `serialize` | 6 | | | |
+| `serialize` | <!-- unreleased -->8<!-- /unreleased --><!-- released: 6 --> | | | |
 | `data` | 15 |  | 9 | |
-| `autograd` | 12 |  | 4 | |
+| `autograd` | <!-- unreleased -->16<!-- /unreleased --><!-- released: 12 --> |  | <!-- unreleased -->1<!-- /unreleased --><!-- released: 4 --> | |
 | `optim` | 12 |  | | |
 | `device` | 6 | | 1 | 2 unavailable (MPS, XPU) |
 | `runtime` | <!-- unreleased -->18<!-- /unreleased --><!-- released: 16 --> | | <!-- released: 1 --> | |
-| `other` | | | 5 | 2 operators, 2 outside |
+| `other` |<!-- unreleased --> 5<!-- /unreleased --> | | 5 | 2 operators, 2 outside |
 
 <!-- unreleased -->Every module row is verified by a program of `tests/integration/ml/frontend` and its C++ twin: output, input and parameter gradients, buffers, training and evaluation mode, save and load in both directions, compared as bits. A row's note says what the C++ frontend itself lacks beside Python (`batch_first` of the transformer modules, for example).<!-- /unreleased --><!-- released: For most missing modules, the functional form is a generated operator (`avg_pool1d`, `elu`, `huber_loss`), and an `MlLayer` object whose `forward` calls it stands in for the module. The composite ones have no single operator; their rows say what they are built from. These include the transformer modules, `MultiheadAttention` and `AdaptiveLogSoftmaxWithLoss`. -->
 
@@ -1538,10 +1830,9 @@ runs on a CUDA device:
 
 | `cuda` | Rows | Meaning |
 | --- | --- | --- |
-| `test_ml_frontend_gpu` | 183 | the row's program in `tests/integration/ml/frontend` and its C++ twin run on `cuda:0` and print the same lines: every module, loss, initialization and parameter utility, the optimizers and their checkpoints, autograd, hooks and custom functions, archives, the gradient scaler, and the twelve element types |
-| `test_ml_gpu` | 20 | a program of the GPU pass checks it on `cuda:0` against its own expected output, not against native C++: device calls, memory counters, determinism and cuDNN switches, the CUDA generator, checkpoints across devices |
+| `test_ml_frontend_gpu` | 192 | the row's program in `tests/integration/ml/frontend` and its C++ twin run on `cuda:0` and print the same lines: every module, loss, initialization and parameter utility, the optimizers and their checkpoints, autograd, hooks on tensors and on autograd nodes, custom functions, archives, files `torch.save` wrote, the gradient scaler, a TorchScript module PyTorch saved, and the twelve element types |
+| `test_ml_gpu` | 23 | a program of the GPU pass checks it on `cuda:0` against its own expected output, not against native C++: device calls, memory counters, determinism and cuDNN switches, the CUDA generator, checkpoints across devices, TorchScript methods and values against what PyTorch printed |
 | `host` | 20 | not a device surface: datasets, samplers, loaders and their workers, thread counts, the CPU generator, the archive fixture |
-| `none` | 0 | checked on the CPU only |
 
 Both sides of a frontend program draw initial parameters and inputs on the
 CPU from the same seed and move them, so they start from the same bits on
@@ -1920,7 +2211,17 @@ the package's `libtorch/lib` is on `LD_LIBRARY_PATH`.
   exits from a region;
   `class_labels.iron` passes target labels outside the classes to the
   CTC operators and module (refused, padding ignored) and to the other
-  losses that take class indices;<!-- /unreleased -->
+  losses that take class indices; `jit.iron pytorch` runs the TorchScript
+  archives PyTorch 2.15.0 wrote (`fixtures/jit_*.pt`, made by
+  `fixtures/make_jit_fixtures.py`) and must print what PyTorch printed
+  (`jit_pytorch.out`; `gpu/jit_pytorch_cuda.out` on `cuda:0`), and
+  `jit.iron checks` the errors of loading and calling, copies, saving,
+  freezing, attributes and values (`jit.out`); `pickle.iron pytorch`
+  reads the files `torch.save` wrote with PyTorch 2.15.0
+  (`fixtures/pickle_*.pt`, made by `fixtures/make_pickle_fixtures.py`) and
+  must print what `torch.load` printed (`pickle_pytorch.out`;
+  `gpu/pickle_pytorch_cuda.out` on `cuda:0`), and `pickle.iron checks` the
+  errors, a `state_dict` copied into a model and saving (`pickle.out`);<!-- /unreleased -->
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
   leak checking on;
 - `test_ml_backend_tsan`: `data_workers.iron` and `hook_threads.iron` under
@@ -1939,8 +2240,8 @@ the package's `libtorch/lib` is on `LD_LIBRARY_PATH`.
   CPU and GPU tolerance), `gpu/switches_gpu.iron` (the cuBLAS setting
   before and after the first CUDA work, the CUDA generator, autocast) and
   `gpu/determinism.iron` (the table above)<!-- unreleased -->, `amp.iron` on `cuda:0`, and
-  `frontend/amp.iron` against its C++ twin on `cuda:0`, and `tied.iron` on
-  `cuda:0`. `gpu/nvrtc.iron`:
+  `frontend/amp.iron` against its C++ twin on `cuda:0`, and `tied.iron`,
+  `jit.iron` and `pickle.iron` on `cuda:0`. `gpu/nvrtc.iron`:
   the operators LibTorch compiles on the device against the CPU, and the
   same program against the package without `libnvrtc-builtins` (each of
   them returns a short error that says how to install it, the rest
@@ -2008,7 +2309,13 @@ the package's `libtorch/lib` is on `LD_LIBRARY_PATH`.
   2.15.0 printed (`tied_pytorch.out`, recorded by `tied_pytorch.py` on an
   Intel processor with the CPU kernels pinned to AVX2, and compared under
   those pins on such a processor only; the `--gpu` run compares the two
-  sides on `cuda:0` only).<!-- /unreleased --> Every comparison is of bits, without a tolerance: both sides
+  sides on `cuda:0` only). `jit` loads a TorchScript LSTM PyTorch saved and
+  compares its forward, a training step's gradients and a frozen copy with
+  `torch::jit::load` in C++, and each side loads the file the other
+  saved. `pickle` writes a nested value with `Ml.pickle_save` and
+  `torch::pickle_save`, and each side reads both. `nodes` puts hooks on
+  autograd nodes and on leaves and queues callbacks, against
+  `Node::add_pre_hook`, `add_post_hook` and `Engine::queue_callback`.<!-- /unreleased --> Every comparison is of bits, without a tolerance: both sides
   run the same LibTorch kernels on one thread from the same seeds.
   For `serialize`, each side writes an archive and reads both, so a C++
   archive reads in Iron and the reverse. `nn` builds an Iron-defined model

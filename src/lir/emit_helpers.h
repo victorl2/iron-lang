@@ -148,6 +148,7 @@ typedef struct {
     struct { char *key; bool value; } *lent_range_types;
     bool          lent_ranges_all;
     bool          parts_hold_view;      /* emit_parts_holds writes the holds of a round over a view (#2759) */
+    bool          parts_hold_stage;     /* ... or those of a list stage over an array (#2670) */
     char        **emitted_rc_lists;     /* Iron_List_rc_<T> types already emitted */
     /* Phase 26 POL-06 (Plan 26-03): per-type rc-drop trampoline synthesis dedup.
      * Parallel to emitted_drops; same arrput/arrlen/strcmp shape. The trampoline
@@ -984,6 +985,11 @@ const char *iron_int_check_suffix(const Iron_Type *t, const char **name);
 #endif /* IRON_EMIT_HELPERS_H */
 
 bool emit_list_has_columns(EmitCtx *ctx, const Iron_Type *t);
+/* The number of its columns (`Iron_List_<T>_col0` and on, emit_structs.c). */
+int  emit_soa_column_count(EmitCtx *ctx, Iron_ObjectDecl *od);
+/* The type of the values in one of them, NULL for the tag or the parent of
+ * an object. */
+const Iron_Type *emit_soa_column_type(EmitCtx *ctx, Iron_ObjectDecl *od, int at);
 
 /* Looks for a pinned view of bytes that lie in the `count` rows at `base`
  * themselves (IRON_VIEW_ROWS_CHECK, #3081); defined in emit_c.c. */
