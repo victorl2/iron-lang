@@ -6946,6 +6946,40 @@ given to a function which runs it counts where it runs.
 <!-- /unreleased -->
 
 <!-- unreleased -->
+A checked pointer is another name of what it points to. A loop over a list
+behind a pointer holds the list of the object the pointer was made from, also
+when a function or a method of an interface value returned it:
+
+```iron
+object Cell {
+    val marks: [Int]
+}
+
+object Bag {
+    var k: Cell
+    var n: Int
+    init() {
+        self.k = Cell([1, 2])
+        self.n = 0
+    }
+    func cell() -> *Cell { return self.k }
+    func count() { self.n += 1 }
+}
+
+func main() {
+    var b = Bag()
+    for m in b.cell().marks {
+        b.count()                // another field: accepted
+        println("{m}")
+    }
+}
+```
+
+With `b.k = Cell([3])` in the loop, written there or in a method the loop
+calls, the program is `E0377`.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 Two elements of one list are told apart by constant indices. A loop over
 `books[0]` whose body changes `books[1]` is accepted:
 
@@ -11043,6 +11077,14 @@ body. It is not a proof about the program, for these reasons:
     the other, and stops at the list's run-time check.<!-- unreleased --> The
     local copy is followed up to the assignment and in a lambda that runs at
     the call; not across an `await`, in a task or in a `defer`.<!-- /unreleased -->
+<!-- unreleased -->
+  - A second name of an object that is a pointer (6.9.7), when the pointer is
+    a `var` that is assigned, was bound under a handle that is a `var`, is
+    read out of a field (but for one of a local `val`), or is the result of a
+    function value or of a library function. A loop over a list behind it is
+    accepted when the list is changed under the name of the object, and stops
+    at the list's run-time check.
+<!-- /unreleased -->
   - What a closure does when it runs later: one that a callee keeps, one
     reached through a field or a parameter, one that a callee passes on to
     another function before it is called. Only a lambda written at the

@@ -1,0 +1,35 @@
+-- B3 (#2341): the loop is over a list in the object a method of an interface
+-- value points to, and another method of the value replaces that object.
+interface Shape {
+    func cell() -> *Cell
+    func grow(n: Int)
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    var c: Cell
+    init(c: Cell) { self.c = c.copy() }
+    func cell() -> *Cell { return self.c }
+    func grow(n: Int) { self.c = Cell(self.c.v + n, [n]) }
+}
+object Square impl Shape {
+    val pad: Int
+    var k: Cell
+    init(pad: Int, k: Cell) {
+        self.pad = pad
+        self.k = k.copy()
+    }
+    func cell() -> *Cell { return self.k }
+    func grow(n: Int) { self.k = Cell(self.k.v + n, [n]) }
+}
+
+//iron:borrow
+func main() {
+    var sh: Shape = Square(4096, Cell(3, [3, 4]))
+    for m in sh.cell().marks {
+        sh.grow(1)
+        println("{m}")
+    }
+}
