@@ -476,6 +476,16 @@ static void forgotten_free(Ctx *c) {
 static void unused_import(Ctx *c) {
     uint32_t l = c->d->span.line;
     if (!has_line(&c->src, l)) return;
+    /* A declaration can share its line with another one. */
+    size_t a, b;
+    if (!span_range(&c->src, c->d->span, &a, &b)) return;
+    size_t after = b;
+    while (after < line_end(&c->src, c->d->span.end_line) && blank(c->src.text[after])) after++;
+    if (a != line_start(&c->src, l) + indent_of(&c->src, l) ||
+        after < line_end(&c->src, c->d->span.end_line) || c->d->span.end_line != l) {
+        add(c, "Remove unused import", false, a, after, "");
+        return;
+    }
     size_t end = line_next(&c->src, l);
     if (has_line(&c->src, l + 1) && line_next(&c->src, l + 1) > end) {
         size_t i = end;

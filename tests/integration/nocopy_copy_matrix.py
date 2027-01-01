@@ -423,8 +423,6 @@ OPTIONALS = ('opt', 'optslot', 'optres', 'optholder', 'opthas')
 
 
 def unwritable_return(kind, way):
-    if kind == 'res' and way in ('return_own', 'return_own_var', 'return_own_part'):
-        return True                     # E0286 also for a local: written `return v.take()`
     if way.endswith('narrowed'):
         return kind not in OPTIONALS
     if kind in OPTIONALS and way.endswith('_opt'):

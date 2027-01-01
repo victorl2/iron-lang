@@ -287,7 +287,9 @@ patch object WebSocket {
     -- result says. A receive or a send another task has in progress on
     -- the socket fails with Closed and has returned before the connection
     -- is closed: closing the socket is how a reader in another task is
-    -- stopped.
+    -- stopped. A send that has part of its message out finishes it first,
+    -- within the time limit of the close, and succeeds; when it cannot,
+    -- the connection is cut and the close is TimedOut(false).
     static func close(socket: WebSocket, code: Int, reason: String, timeout: Int) -> Result[Void, WebSocketError] {
         return WebSocket._done(WebSocket._close(socket, code, reason, timeout))
     }

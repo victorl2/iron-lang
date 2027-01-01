@@ -1,7 +1,7 @@
 -- Keyboard, text input and mouse, driven by real X events (tests/raylib/
 -- xinject.c): a key press and release, typed text that is not ASCII, the
 -- pointer, both buttons, the wheel, and Escape closing the window.
--- inject: wait-window move 100 50 key a key space type hiç€ key Return move 200 120 click 1 click 3 wheel 1 key Escape
+-- inject: wait-window by-frames move 100 50 key a key space type hiç€ key Return move 200 120 click 1 click 3 wheel 1 key Escape
 
 import raylib
 

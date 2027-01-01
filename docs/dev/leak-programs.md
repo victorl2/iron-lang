@@ -18,10 +18,15 @@ main features of the language, the runtime and the standard library
 A program runs *scenarios* over one *kind* of value. A kind is a type with
 a way to make a fresh value (`mk_K(i)`), to read one (`use_K(x)`) and to
 give it a second owner (`x` where the language copies implicitly,
-`x.copy()` where it does not). Kinds are compositions: ten base kinds (a
+`x.copy()` where it does not). A kind with a single owner (`single`) has no
+such way: a scenario makes another value where it would copy one, and a
+function returns a value it makes (`$GIVE`). Kinds are compositions:
+sixteen base kinds (a
 string, objects with and without `drop`, an object owning a list and a
 map, an interface value, an enum with payloads, a closure, a `shared` and
-a `weak` handle, a shared list) under twelve wrappers (list, optional, map
+a `weak` handle, a shared list, a `nocopy` object, a `Mutex`, an `RWLock`,
+a `Channel` with items left in it, an open file and a reader of lines)
+under twelve wrappers (list, optional, map
 value, map key, set, object field, generic object, enum payload, tuple,
 `shared`, closure capture, interface implementor). `l_o_res` is a list of
 optional `Res`; `leak_gen.py --seed N` composes a random one.

@@ -3913,8 +3913,8 @@ that is not followed is not seen, so these are followed too:
 - *Which blocks count* is said by `reaches_out`: one that writes a global,
   through a handle, or uses a lock, an atomic or a channel, itself or through
   the functions it calls and the values it ends. The others end what is their
-  own. A `copy` block that reaches out leaves the turn, since how often a value
-  is copied is not told.
+  own. A `copy` block that reaches out runs where the copy is made, and the turn
+  is left there: see "What a copy does" below.
 - *A round that changes nothing* is counted and not run again (`trace_round`),
   and so is the rest of a long loop that only puts one value into a list or a
   channel (`fills`, after 64 rounds).
@@ -3969,8 +3969,37 @@ does. The order below was measured on compiled programs, and
   `turn_rounds_fuzz.py` writes rounds that leave something for the next one, and
   runs them to see which came first.
 
-A compound assignment ends what its index was read out of with the block: the
-turn is left there. It is left too at a `copy` block of an unnamed value, a
+**What a copy does (#4044).** The type of a list, an optional or an enum does
+not say whether a value has the part with a `copy` block. The turn has the
+value, so it does (`copy_made`). Where a copy is made, the blocks of the parts
+that are there run on the new value: the fields of an object before its own
+block, elements from the first one on, those of a list of an interface by their
+type, the values of a map in any order. The first block that does something is
+the last thing that is followed, since how often the compiler copies is not
+told: that it ran once is sure. What is copied, and when, was measured on
+compiled programs, and `turn_copy_value_matrix.py` counts it again:
+
+- a name, a part of a value or an element that is bound, assigned, put into
+  something or returned, in its turn among the other operands;
+- `copy()`, a slice, what `filter` keeps, `get`, `find` and `get_or` of a map
+  (whatever is done with the result), and `get` of a list only where something
+  keeps the element;
+- what an arm of a `match` binds, used or not, the value in `for (k, v) in m`,
+  the parts of a named tuple, what a lock gives with `get()`, and a `val` that a
+  lambda or a task captures.
+
+An argument, the receiver of a method, the variable of a loop over a list and
+what is moved are not copied (`lent_copy`): the turn goes on with them. A list
+that a lambda or a task captures is borrowed, a payload that an arm views
+(`iron_type_pattern_views_payload`: a list, an interface value) stays in the
+subject, and a map lends its values of an interface
+(`iron_type_map_value_lends`). Not followed: objects as the keys of a map or in
+a set, `get` of a list and a field behind a handle that have no name (`LEFT` in
+the matrix), and what `try` gave.
+
+The turn is left at a compound assignment whose index was read out of an unnamed
+value (that value ended with the block until #4035, and ends with the assignment
+now). It is left too at a `copy` block of an unnamed value, a
 `match` on an interface value in a list or an object, a `try` after an argument
 that was read out of an unnamed value, at an unnamed list that is lent to a
 view (#2705), at a `nocopy` element read out of one (#2543), and at a lambda
@@ -3981,7 +4010,7 @@ with two captured values that have a block.
 for the same bits, and an answer that differs between `Float` and `Float32` is
 unknown.
 
-*Loops that only calculate* (`borrow_turn_numbers.c`, #3901, #3937, #3996, #4012). `for k in
+*Loops that only calculate* (`borrow_turn_numbers.c`, #3901, #3937, #3996, #4012, #4030). `for k in
 range(30000) { t = (t * 3 + k) % 1000 }` uses up every budget node by node. A
 loop whose body only reads and sets numbers, with `if`, `break`, `continue`,
 loops and calls of functions and methods that do no more, is turned into a list
@@ -4020,20 +4049,57 @@ written, so that a key that is put together is not known, and nor is the map
 then. One with more than 64 entries is kept beside the slots of its object
 (`Obj.entries`), as a long list is.
 
+*What #4030 added.* A function that calls itself may return an object, a list or
+a tuple: it is taken to be one that the function makes, and when the reading of
+the function says otherwise the loop is not read (`taken_as_own`). A list stage
+(`map`, `filter`, `reduce`, `forEach`) with a function that is written there is
+read where it stands, so that it finds what it captured (`stage`), and so is the
+body of a local `val f = func(..)` at each call (`inlined`). So an expression may write a
+name of the round (`xs[f()] += 1`), which counts as a write (`own_names`). `T.of(k)` of an `init`
+with a name makes an object as `T(k)` does. A `nocopy` value is lent where it lies.
+A field that is an enum without a payload, nullable or a function may be set in
+the `init` to a variant, `null` or a function, and is then not known
+(`is_carried`).
+
+A map may have objects that are nothing but numbers and handles, and lists may
+have maps. What is put into one lasts longer than the round, so it is copied to
+where no round ends it (`settled`), and is made an object of the run afterwards
+(`from_loop`). A handle to something that the loop made is not put there. After a handle was
+put into a map, a way through the map leads to what the handle does, so such a
+loop is run to its end or nothing is known (`untold`). The
+order of the entries is not said by the language, so `for (k, v) in m`, and a
+loop over `keys()` or `values()`, is read only when it does nothing but `n += e` and
+`n -= e`, where no `e` and no condition asks such an `n` (`any_order`); `len()` and
+`sum()` of `keys()` and `values()` have no order. Such a loop is run from its first
+round (`at_once`), since the first rounds, node by node, would lose the sum.
+
 Not read, so that the turns after such a loop are accepted: types with a `drop`
-or a `copy` block, `nocopy` ones and generic ones; fields that are nullable, an
-enum, an interface or a function; a `for` over a map, `find`; a function that
-calls itself with what it made; an object that is lent while the function it is
-given to changes the original, where that is a global; a function given to
-`map`, `filter`, `reduce` or `forEach` in a loop, and what it reads of an element
-that it wrote in the list that is gone over.
+or a `copy` block; what an enum, an optional, an interface value or a function
+in a field is; a loop over a map whose result may be up to the order, also `t = (t
++ v) % 1000`; `find`; a handle that the loop made and puts into a map; an index in
+the place of an assignment that writes something; `xs[N] += f()` where `f` changes
+`N` (#4035). `long_loop_matrix.py` has them in `GAPS`.
 
 What is given by value is read as it was at the call, also when the function
 changes the original (`G.t += 1` in `of(a: Acc)`, called with `G`; a `readonly`
 method; an array of a fixed length). When the function writes anything, the
 call has a copy (`copy_of`), and a list that can grow, which is not copied but
 kept, may not be written until the call is done (`hold`): that stops the
-program. A loop over an array of a fixed length goes over it as it was.
+program. An argument is read when its own turn comes: `f(G, g())` has `G` as it was
+before `g()` changed it. A list and a `nocopy` value are lent as they are. A
+round of a loop over a list, and of a stage, reads the element that the list has
+then, and `filter` keeps the one it has after the call; an array of a fixed
+length is gone over as it was. An element of that one may be written by another
+name: by a `var` number that it was given to (so a write of such a number counts
+as one of a list, and the list gets its length as soon as a type says it), or in
+an object or a row that lies in it (`has_parts`: the loop goes over a copy, also of a
+global). All of this is the same with and without
+`--release` and `--debug`, and with the checker `off` and `on` (213 programs of
+container, loop and write).
+
+Whole numbers wrap at the width of their type and a shift by the width or more
+gives 0 or the sign, as section 3.2 of the manual says (`iron_turn_calculated`). A
+`UInt64` of 2^63 or more is not known.
 
 A list of more than 64 numbers is kept beside the slots of its object
 (`Obj.many`). `sort`, `reverse`, `pop`, `insert`, `remove`, `sum` and `contains`
@@ -4044,7 +4110,8 @@ of one, a slice, `fill` and `copy_from`, and `map`, `filter`, `reduce` and
 `turn_number_fuzz.py` holds the results against compiled programs, in six
 streams: numbers in variables, globals that `main` changes, objects and lists,
 what a number picks, in locals of the turns and in globals of `main`, and what a
-loop makes. `long_loop_matrix.py` has each shape with the number it comes to.
+loop makes. `turn_carry_fuzz.py` does so for what #4030 added and for the narrow
+whole number types. `long_loop_matrix.py` has each shape with the number it comes to.
 
 *An element whose index is not known* (`is_vague`: its slot is named by the value,
 `[#..?]`). It may be any element, so writing it makes the others unknown, and
@@ -4145,6 +4212,32 @@ says nothing.
 - A value that was changed through one handle is not read through another one
   that may lead to the same object (`stale`).
 
+**One turn writes what another one reads (#4029).** `put(c, cur)`, and then
+`if k == 0 { go(c) } else { peek() }`, where `go` writes what it takes out of the
+channel and `peek` reads `cur.v`. No global is written by its name, so nothing else
+says it in every build. When no two turns meet at a write, the orders are tried once
+more with the reads of numbers, strings and handles counted (`Pair.reads`): one turn
+stands before a write and the other before a read of the same place. It is reported
+only when it is so for every answer to what is not known.
+
+- A turn that cannot be followed to its end alone may do more than it was seen to
+  do (`Pair.open`): it waits for a message of the other one, or loops 20,000 times.
+  So another turn is stopped at each place it uses, not only where the two are
+  known to meet.
+- The same place is one stop until the turn uses a lock, an atomic or a channel
+  again (`Pair.stops`), so a loop does not use up the twelve that are tried.
+- `next`, `recv_or_stop` and `recv_timeout` take a message that is there. With none
+  there the turn is left.
+- `for x in xs parallel` has been rewritten to a loop over the indices by the type
+  checker. Its new names have no symbol, and none of the readings followed such a
+  loop before.
+- A lambda that is given to the function of the loop reads the names of its callers.
+
+`turn_object_matrix.py` has the shapes, each race beside a correct twin that is run.
+`turn_object_fuzz.py` holds random turns that receive, use and send objects against a
+model of every order. Not found: what needs the turns to stop half way more than
+once, and an object that went through a map (`m.put(1, ch.recv())`, `m.get(1)`).
+
 `turn_state_fuzz.py` holds this against a model that steps three turns with
 counts, free places, atomics and channels through every order.
 `turn_state_matrix.py` has the shapes, each with programs that look like it and
@@ -4154,9 +4247,8 @@ Still accepted by a build without the checker though the turns race: what needs
 an order that is not tried (three turns that each stop half way), a lock that
 other code changes and that the turns count with, a fifth turn, and what lies
 behind code out of view. So is what is up to the result of a calculation that is
-longer than the limits above, or of a long loop that picks an object by a number
-(`xs[k % 2].add(k)`), or that lends an object by value to a function which
-changes that object (#3996). `turn_end_shapes.py` has more of them, in the third part
+longer than the limits above, or of a long loop that is not read (above).
+`turn_end_shapes.py` has more of them, in the third part
 of each group, each with a program.
 `turn_end_fuzz.py` writes random functions that make, lend, move, replace and
 drop values. Each writes what happens into one number, and is checked with the
@@ -4833,10 +4925,22 @@ can order two threads there:
   the body one turn may write and then let the others go on. Such a place
   counts as ordered. A place every turn comes to with no lock behind it is
   a race whatever follows.
-- *Later.* A `drop` or `copy` block, a function that is only named, a
-  lambda and a deferred statement run at a time the place does not show:
-  any use of a lock in the body orders them, and so does a call of code not
-  in view that is given a function.
+- *Later.* A `drop` block, a function that is only named, a lambda and a
+  deferred statement run at a time the place does not show: any use of a lock
+  in the body orders them, and so does a call of code not in view that is
+  given a function.
+- *Copies.* A `copy` block runs where the copy is made, and is judged there
+  as a call is (`iron_borrow_copy_time`): `x.copy()` of a name or a part of a
+  value, a name that is bound, assigned, put in a list, a tuple, an enum or an
+  object, a parameter that is given back, and what a lambda or a task
+  captures. A value without a name is moved and copies nothing. When the
+  value may lack the part with the block (an element of a list or a map, an
+  optional, a variant, one implementor of several), the place counts as one
+  that only some runs come to. Any other expression whose type has the block
+  is judged as *later*: the lists of blocks are made by type and name it also
+  where nothing is copied. `turn_copy_block_matrix.py` counts what each
+  spelling copies and holds the rule to it. Whether the value has the part is
+  asked where the turn is followed by value ("What a copy does").
 
 - *Whose.* A lock that the turn made orders nobody. A name of the body leads
   to the locks of all it is bound to, given, or has put into it, under any
@@ -5704,7 +5808,7 @@ wrote freed memory.
   nothing.
 - A store is given a place, as a method that changes its receiver is
   (`xs.push(f(xs))` runs on what `f` left), and the compound assignment
-  already evaluated its index first (`lower_ca_operand_dual` hoists it).
+  already evaluated its index first (`ca_evaluate_place` hoists it).
   So the target is found after the index (`store_target_after`): the
   indexes on the way are evaluated first, in the order written
   (`inline_array_place_after`), then the index, then the array is

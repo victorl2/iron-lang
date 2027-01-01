@@ -593,8 +593,9 @@ def in_main(args, picks=None):
     if race.returncode and "E0380" not in race.stdout + race.stderr:
         bad.append("seed %d of main, race: %s" % (seed, (race.stdout + race.stderr)[:600]))
     if not bad:
-        for end in ("", ".iron", "_own.iron", "_race.iron"):
-            os.remove(path + end)
+        for end in ("", ".exe", ".iron", "_own.iron", "_race.iron"):   # (the program is a .exe on Windows)
+            if os.path.exists(path + end):
+                os.remove(path + end)
     return seed, 1, int(race.returncode != 0), bad
 
 
@@ -618,7 +619,7 @@ def judge(args):
     if own is None or race is None:
         return seed, 0, 0, ["%s: %s" % (name, why or why2)]
     if not own:
-        for end in ("", ".iron", "_own.iron", "_race.iron"):
+        for end in ("", ".exe", ".iron", "_own.iron", "_race.iron"):
             path = os.path.join(workdir, name + end)
             if os.path.exists(path):
                 os.remove(path)

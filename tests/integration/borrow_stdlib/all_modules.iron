@@ -26,5 +26,14 @@ import encoding
 import mysql
 import ml
 
+// Name a type from each module so the whole-library check stays warning-free.
+func library_types(
+    math: Math, io: IO, time: Time, log: Log, hint: Hint, os: OS,
+    cell: AtomicInt, net: Net, http: HttpError, ws: WebSocketMessage,
+    testing: Testing, url: Url, decimal: Decimal, compress: Compress,
+    binary: Binary, csv: CsvOptions, regex: Regex, image: ImageInfo,
+    db: DbError, json: Json, crypto: Crypto, hex: Hex, mysql: Mysql, ml: MlError
+) {}
+
 func main() {
 }

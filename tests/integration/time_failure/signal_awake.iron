@@ -1,6 +1,6 @@
--- A trapped signal that arrives while the main thread is awake is
--- recorded and cuts no later sleep (#2224): the sleep after it is a whole
--- one, on every system. The test sends the signal once the program has
+-- A trapped signal that arrives while the main thread is awake, and that
+-- the program has read, cuts no later sleep (#2224): the sleep after it is
+-- a whole one, on every system. The test sends the signal once the program has
 -- printed "ready"; the loop ends when the signal is recorded. The length
 -- of the sleep is only bounded from below.
 import io

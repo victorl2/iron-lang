@@ -1227,7 +1227,9 @@ static const char *type_match_arm_name(Iron_MatchCase *mc) {
     if (!mc || !mc->pattern) return NULL;
     if (mc->pattern->kind == IRON_NODE_PATTERN) {
         Iron_Pattern *p = (Iron_Pattern *)mc->pattern;
-        return p->enum_name ? NULL : p->variant_name;
+        /* After the resolver's error on Sh.Sq(c), still type c as Sq
+         * and count Sq for exhaustiveness (#1600). */
+        return p->enum_name && !p->interface_qualifier ? NULL : p->variant_name;
     }
     if (mc->pattern->kind == IRON_NODE_IDENT) return ((Iron_Ident *)mc->pattern)->name;
     return NULL;
@@ -2269,7 +2271,8 @@ static void report_private_enum(TypeCtx *ctx, Iron_EnumDecl *ed, Iron_Span use_s
 static void report_unknown_type(TypeCtx *ctx, const char *name, Iron_Span span) {
     char msg[256];
     snprintf(msg, sizeof(msg), "unknown type '%s'", name);
-    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, NULL);
+    const char *candidate = iron_best_type_candidate(ctx->global_scope, ctx->arena, name, span.filename);
+    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, iron_did_you_mean(ctx->arena, candidate));
 }
 
 /* A method that implements an interface method is as visible as the
@@ -4611,6 +4614,24 @@ static void narrowing_end_paths_for_write(TypeCtx *ctx, Iron_Node *target,
     arrfree(keys);
 }
 
+/* A library method on a number, Bool or String with only such arguments
+ * cannot run code of the caller (#2370). Its operands are checked for
+ * calls of their own. A patch from the program or a library can do
+ * anything, even on a primitive receiver. */
+static bool scalar_library_call(TypeCtx *ctx, Iron_MethodCallExpr *mc) {
+    if (!mc->object || !mc->method) return false;
+    const Iron_Type *recv = ((Iron_ExprNode *)mc->object)->resolved_type;
+    if (!iron_unseen_scalar(recv)) return false;
+    for (int i = 0; i < mc->arg_count; i++) {
+        Iron_Node *arg = mc->args[i];
+        if (!arg || !iron_unseen_scalar(((Iron_ExprNode *)arg)->resolved_type)) return false;
+    }
+    if (mc->is_builtin_to_string) return true;
+    Iron_MethodDecl *md = iron_method_index_find(tc_methods(ctx), iron_type_to_string(recv, ctx->arena),
+                                                 mc->method, NULL);
+    return md && iron_origin_is_standard(md->span.filename);
+}
+
 /* What a checked expression or statement runs besides itself, or NULL: the
  * reason the narrowing of a field path, or of a `var` parameter, does not
  * last across it. The classes are those of unseen_code.h; what is decided
@@ -4625,6 +4646,11 @@ static const char *node_runs_unseen_code(TypeCtx *ctx, Iron_Node *node) {
         case IRON_UNSEEN_NOTHING:
         case IRON_UNSEEN_AGAIN:      /* ended where the loop is entered */
             return NULL;
+        case IRON_UNSEEN_METHOD:
+            if (node->kind == IRON_NODE_CALL) {
+                if (((Iron_CallExpr *)node)->is_integer_method) return NULL;
+            } else if (scalar_library_call(ctx, (Iron_MethodCallExpr *)node)) return NULL;
+            return iron_unseen_code_name(node->kind);
         case IRON_UNSEEN_ALWAYS:
             return iron_unseen_code_name(node->kind);
         case IRON_UNSEEN_LATER:
@@ -4948,18 +4974,10 @@ static bool is_unit_variant(const Iron_Node *n) {
 }
 
 /* The part of t that has no `==`, or NULL when values of t compare.
- * An operand of `==` compares when it is a number, a Bool, a String, an
- * enum whose payloads compare, a pointer, a shared or weak handle, a
- * nullable pointer or handle, or a tuple whose elements compare as tuple
- * elements. Inside a tuple (tuple_elem) the emitter compares an element
- * with C `==` unless it is a String, so only numbers, Bool, String, enums
- * without payloads, unchecked pointers and shared or weak handles compare
- * there. Every other kind (objects, lists, views, function and interface
- * values, ...) has no `==`. A generic parameter compares here: the body is
- * checked again for each instance. */
-static const Iron_Type *type_unequatable_part(const Iron_Type *t, bool tuple_elem,
-                                              int depth) {
-    if (!t || depth > 16) return NULL;
+ * Tuple elements have the same equality as operands in their own right.
+ * A generic parameter is checked again for each instance. */
+static const Iron_Type *type_unequatable_part(const Iron_Type *t, bool tuple_elem) {
+    if (!t) return NULL;
     if (iron_type_is_numeric(t)) return NULL;
     switch ((int)t->kind) {
         case IRON_TYPE_ERROR:
@@ -4968,29 +4986,21 @@ static const Iron_Type *type_unequatable_part(const Iron_Type *t, bool tuple_ele
         case IRON_TYPE_STRING:
             return NULL;
         case IRON_TYPE_ENUM:
-            if (tuple_elem)
-                return (t->enu.decl && t->enu.decl->has_payloads) ? t : NULL;
             return iron_type_enum_has_equality(t) ? NULL : t;
         case IRON_TYPE_PTR:
-            /* #1667, undecided: whether a tuple holding a checked *T compares
-             * waits for the owner; until then it is rejected (its C did not
-             * compile). */
-            if (tuple_elem && !t->ptr.is_unchecked) return t;
-            return NULL;
         case IRON_TYPE_RC:
         case IRON_TYPE_WEAK_RC:
             return NULL;
         case IRON_TYPE_NULLABLE: {
             const Iron_Type *in = t->nullable.inner;
-            if (tuple_elem || !in) return t;
+            if (!in) return t;
             return (in->kind == IRON_TYPE_PTR || in->kind == IRON_TYPE_RC ||
                     in->kind == IRON_TYPE_WEAK_RC) ? NULL : t;
         }
         case IRON_TYPE_TUPLE:
-            if (tuple_elem) return t;
             for (int i = 0; i < t->tuple.elem_count; i++) {
                 const Iron_Type *bad =
-                    type_unequatable_part(t->tuple.elem_types[i], true, depth + 1);
+                    type_unequatable_part(t->tuple.elem_types[i], true);
                 if (bad) return bad;
             }
             return NULL;
@@ -6919,8 +6929,8 @@ static Iron_Type *array_ext_param_type(TypeCtx *ctx, Iron_Node *ann, Iron_Method
 
 /* The arguments of a list method (`map`, `filter`, `reduce`, `forEach`)
  * against its declaration, as for any call: T is the list's element type,
- * a method type parameter is what the arguments bind, in order (`reduce`'s
- * init binds U; `map`'s U comes from the function passed). A lambda that
+ * the function argument binds U before the initial value of `reduce`
+ * is checked. A lambda that
  * leaves out its types (`xs.filter(func(x) { return x > 1 })`) takes them
  * from the parameter first. A return type only the lambda could decide
  * (map's U) has to be written. */
@@ -6941,8 +6951,13 @@ static void check_array_ext_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             if (fn != (pass == 0)) continue;
             if (lambda_omits_types(mc->args[i]))
                 unify_lambda_written_types(ctx, ann, mc->args[i], ext->generic_params, ngp, bind);
-            else
-                unify_generic(ann, check_expr(ctx, mc->args[i]), ext->generic_params, ngp, bind);
+            else {
+                /* The first pass can give even an empty initial list
+                 * its element type. With no such binding, infer as usual. */
+                Iron_Type *pt = fn ? NULL : array_ext_sig_type(ctx, ann, ext, elem, bind);
+                Iron_Type *at = check_expected_value(ctx, mc->args[i], pt);
+                unify_generic(ann, at, ext->generic_params, ngp, bind);
+            }
         }
     }
     for (int i = 0; i < mc->arg_count; i++) {
@@ -10911,6 +10926,7 @@ static int rewrite_int_conversion(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
         widen->callee = (Iron_Node *)to;
         widen->args = wargs;
         widen->arg_count = 1;
+        widen->is_integer_method = true;
         args[0] = (Iron_Node *)widen;
         callee->recv_widened = true;
     }
@@ -10924,6 +10940,7 @@ static int rewrite_int_conversion(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
     ce->callee = (Iron_Node *)callee;
     ce->args = args;
     ce->arg_count = argc;
+    ce->is_integer_method = iron_origin_is_standard(sym->span.filename);
     return 1;
 }
 
@@ -12021,11 +12038,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             }
                         }
                         const Iron_Type *bad =
-                            i == lt->tuple.elem_count ? type_unequatable_part(lt, false, 0) : NULL;
+                            i == lt->tuple.elem_count ? type_unequatable_part(lt, false) : NULL;
                         if (bad) {
-                            /* The emitter compares tuple elements with C `==`
-                             * (iron_string_equals for a String); any other
-                             * element emitted C that did not compile. (#1667) */
                             char msg[512];
                             snprintf(msg, sizeof(msg),
                                      "values of type '%s' cannot be compared with '%s': "
@@ -12118,14 +12132,14 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     } else if ((op == IRON_TOK_EQUALS || op == IRON_TOK_NOT_EQUALS) &&
                                lt->kind != IRON_TYPE_NULL && rt->kind != IRON_TYPE_NULL &&
                                !is_unit_variant(be->left) && !is_unit_variant(be->right) &&
-                               (type_unequatable_part(lt, false, 0) ||
-                                type_unequatable_part(rt, false, 0))) {
+                               (type_unequatable_part(lt, false) ||
+                                type_unequatable_part(rt, false))) {
                         /* `==` compares numbers, booleans, strings, enum
                          * values, pointers and handles; anything else has no
                          * equality, and comparing it emitted C that does not
                          * compile. Both sides are tested: `S == A` with S an
                          * interface passed when only the left one was. */
-                        const Iron_Type *bad = type_unequatable_part(lt, false, 0)
+                        const Iron_Type *bad = type_unequatable_part(lt, false)
                                                    ? lt : rt;
                         char msg[512];
                         snprintf(msg, sizeof(msg),
@@ -19011,21 +19025,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
-            /* Phase 24 DROP-08 (Plan 24-02): nocopy type returned by value — E0286.
-             * Site (c): IRON_NODE_RETURN. Only fires when the return expr is an IDENT
-             * (copying an existing binding). Construction/call-returns are moves. */
-            if (ret_type && ret_type->kind == IRON_TYPE_OBJECT &&
-                ret_type->object.decl && ret_type->object.decl->is_nocopy &&
-                ctx->current_return_type && ctx->current_return_type->kind == IRON_TYPE_OBJECT &&
-                rs->value && rs->value->kind == IRON_NODE_IDENT && !iron_lent_parameter(rs->value) &&
-                /* An optional local that a null test narrowed moves to the
-                 * caller, as it does when it is returned whole from a
-                 * function whose result is optional (#2162). */
-                !iron_narrowed_optional_local(rs->value)) {
-                iron_report_nocopy(ctx->diags, ctx->arena, rs->value, rs->value->span, true, ret_type,
-                                   "return", "return a fresh value, or return a shared reference to share ownership");
-            }
-
+            /* Ownership of the result, including a nocopy object, is
+             * checked after capture analysis (list_ownership.c). */
             if (ctx->current_return_type && ret_type) {
                 if (ret_type->kind != IRON_TYPE_ERROR &&
                     ctx->current_return_type->kind != IRON_TYPE_ERROR) {
@@ -22761,12 +22762,16 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             for (ptrdiff_t a = 0; a < arrlen(names); a++) {
                 int same_n = 0;
                 iron_method_index_methods(tc_methods(&ctx), target, names[a].name, &same_n);
-                if (same_n < 2) continue;
+                /* (Blocks are not in the index by name.) */
+                if (same_n < 2 && !names[a].md->is_copy && !names[a].md->is_drop) continue;
                 for (ptrdiff_t b = a + 1; b < arrlen(names); b++) {
                     if (strcmp(names[a].name, names[b].name) != 0) continue;
                     /* A method and an initializer share the same name even
                      * across patches. The object scan reports E0201. */
                     if (names[a].md->is_init != names[b].md->is_init) continue;
+                    /* So do a `copy` block and a method `copy` (#3323). */
+                    if (names[a].md->is_copy != names[b].md->is_copy ||
+                        names[a].md->is_drop != names[b].md->is_drop) continue;
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "conflicting patch definitions for '%s.%s'",

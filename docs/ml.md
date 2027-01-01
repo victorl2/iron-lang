@@ -49,12 +49,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 27); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 28); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi27 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi28 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -235,7 +235,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 27, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi27; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 28, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi28; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -1175,6 +1175,10 @@ return an `InvalidArgument` error for a tensor that is already in a group
 of the optimizer, as PyTorch's `add_param_group` does; LibTorch's C++
 optimizers would step it once for each group.
 <!-- unreleased -->
+An LBFGS has one group, the one it was made with: `add_param_group` returns
+an `InvalidArgument` error for it, and it steps as before.
+LibTorch's C++ `add_param_group` takes the group, and no step works after it.
+
 A parameter added to an Adagrad starts with the state its constructor
 would give it, filled with the group's own `initial_accumulator_value`
 when the group has options; LibTorch's C++ `add_param_group` makes none,
@@ -1802,7 +1806,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->27<!-- /unreleased --><!-- released: 11 -->) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->28<!-- /unreleased --><!-- released: 11 -->) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
@@ -1825,6 +1829,16 @@ the pinned archive and installs a package, by default in `~/.iron/ml`:
 ```sh
 sh src/ml/build_backend.sh --flavor cpu --archive libtorch-shared-with-deps-2.15.0+cpu.zip --prefix DIR
 ```
+
+<!-- unreleased -->
+A package is found by its bridge ABI number, so a change of the bridge
+raises `IRON_ML_ABI_VERSION` in `src/stdlib/iron_ml_abi.h` and runs
+`sh scripts/ml/bridge_sources.sh . --record`. The manifest of a package names
+the digest of the sources it was built from (`bridge-sources`), and the ml
+tests fail on a package built from other sources than the tree's. A change
+that an installed package will do for, such as one of a comment, says so with
+`--same-abi "why"`.
+<!-- /unreleased -->
 
 Without `--archive` it downloads the archive itself. The release workflow
 builds the published bridges with `scripts/ml/release_bridge.sh`: the

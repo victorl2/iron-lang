@@ -19,7 +19,6 @@
 // line "fold <what>".
 import csv
 import io
-import os
 
 func hex(data: Bytes) -> String {
     val digits = "0123456789abcdef".bytes()

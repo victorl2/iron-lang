@@ -6417,7 +6417,7 @@ static const char *callee_label(const Iron_Node *d, char *buf, size_t n) {
 static bool is_task(const Iron_Node *n);
 static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
                                  bool block);
-static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, bool block,
+static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, const Iron_Node *block,
                         const char *who, const char *act, const char *name, const char *here);
 
 static void check_call_globals(Ctx *c, const Iron_Node *call) {
@@ -6557,7 +6557,7 @@ static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node 
     }
 
     if (c->turn) {
-        turn_callee(c, call, s, block, who, act, name, here);
+        turn_callee(c, call, s, block ? callee : NULL, who, act, name, here);
         return;
     }
 
@@ -6851,15 +6851,17 @@ static bool turn_open(const Ctx *c, unsigned open, bool is_write) {
 }
 
 /* The same for the global `g` of the summary `s` of a function that runs at
- * `call`: there, or at a time the body does not show (a `drop` or `copy`
- * block, a function that is only named, a lambda bound outside the loop). */
-static bool turn_callee_open(const Ctx *c, const Iron_Node *call, bool block, const Iron_BorrowSummary *s,
+ * `call`: there, or at a time the body does not show (a function that is
+ * only named, a lambda bound outside the loop). `block`: it is that `drop` or
+ * `copy` block, NULL for a call. */
+static bool turn_callee_open(const Ctx *c, const Iron_Node *call, const Iron_Node *block, const Iron_BorrowSummary *s,
                              const Iron_BorrowGlobal *g, bool is_write) {
     const Iron_LockPlaces *places = c->turn->places;
     if (!places) return true;
     unsigned bits = s->declared ? IRON_OPEN_ALL : g->open;
-    bool later = block || c->only_named > 0 || arrlen(c->bound_active) > 0;
+    bool later = c->only_named > 0 || arrlen(c->bound_active) > 0;
     return turn_open(c, later ? iron_lock_places_open_later(places, bits)
+                        : block ? iron_lock_places_open_block(places, call, c->block_reads, block, bits)
                               : iron_lock_places_open(places, call, bits), is_write);
 }
 
@@ -6895,7 +6897,7 @@ static void turn_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Span 
 
 /* The globals a function a turn runs writes under another name, where every
  * turn has the same object (#3788). */
-static void turn_callee_renamed(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, bool block,
+static void turn_callee_renamed(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, const Iron_Node *block,
                                 const char *who, const char *act, const char *name, const char *here) {
     char in[240], msg[800];
     Iron_Span none;
@@ -6918,7 +6920,7 @@ static void turn_callee_renamed(Ctx *c, const Iron_Node *call, const Iron_Borrow
 }
 
 /* A function a turn runs, by its summary. */
-static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, bool block,
+static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, const Iron_Node *block,
                         const char *who, const char *act, const char *name, const char *here) {
     TurnPass *t = c->turn;
     if (s->incomplete || s->runs_unknown || s->unfollowed_call || s->reads_globals || s->writes_globals)
@@ -7049,7 +7051,17 @@ static void turn_read(Ctx *c, Iron_Node *loop, TurnPass *tp) {
     c->turn = NULL;
 }
 
-/* Two turns that surely write one place of a global, found by following the
+/* E0208 has named what a statement of the body does. */
+static bool loop_refused(const Ctx *c, const Iron_Node *loop) {
+    for (int i = 0; i < c->diags->count; i++) {
+        const Iron_Diagnostic *d = &c->diags->items[i];
+        if (d->code == IRON_ERR_PARALLEL_MUTATION && d->span.line >= loop->span.line && d->span.line <= loop->span.end_line) return true;
+    }
+    return false;
+}
+
+/* Two turns that surely write one place of a global, or one writes what the
+ * other one reads, found by following the
  * first turns with the values they have (#3818, borrow_turn_run.c), and the
  * locks they hold (#3829): none orders what is found, so this is said of a
  * loop that is left to the checked modes as well. */
@@ -7064,11 +7076,27 @@ static void turn_clashes(Ctx *c, Iron_Node *loop) {
         if (hmgeti(c->turn_reported, key) >= 0) continue;
         hmput(c->turn_reported, key, 1);
         hmput(c->reported, key, 1);
-        if (x->callee->kind == IRON_NODE_LAMBDA) snprintf(act, sizeof(act), "calls a closure");
+        if (!x->call || (!x->callee && loop_refused(c, loop))) continue;
+        if (!x->callee) snprintf(act, sizeof(act), "has a statement");
+        else if (x->callee->kind == IRON_NODE_LAMBDA) snprintf(act, sizeof(act), "calls a closure");
         else snprintf(act, sizeof(act), "calls `%s`", callee_label(x->callee, name, sizeof(name)));
-        snprintf(msg, sizeof(msg), "%s %s, which writes the global `%s` without a lock: turns %lld and %lld%s both write `%s`",
+        bool reads = x->first_reads || x->second_reads;
+        const char *does = x->second_reads ? "reads" : "writes", *before = x->first_reads ? "reads" : "writes";
+        if (reads) snprintf(msg, sizeof(msg), "%s %s, which %s the global `%s` without a lock: turn %lld %s `%s` and turn %lld%s %s it",
+                            who, act, does, x->name, x->first, before, x->place, x->second,
+                            x->counted ? "" : " (when there are as many)", does);
+        else snprintf(msg, sizeof(msg), "%s %s, which writes the global `%s` without a lock: turns %lld and %lld%s both write `%s`",
                  who, act, x->name, x->first, x->second, x->counted ? "" : " (when there are as many)", x->place);
-        if (x->first_lock || x->second_lock) {
+        if (reads && (x->first_lock || x->second_lock)) {
+            char first[120] = "no lock that others take", second[120] = "no lock that others take";
+            if (x->first_lock) snprintf(first, sizeof(first), "`%s`", x->first_lock);
+            if (x->second_lock) snprintf(second, sizeof(second), "`%s`", x->second_lock);
+            snprintf(msg, sizeof(msg),
+                     "%s %s, which %s the global `%s`, and no one lock is held at every use: turn %lld %s `%s` while it holds "
+                     "%s and turn %lld%s %s it while it holds %s",
+                     who, act, does, x->name, x->first, before, x->place, first, x->second,
+                     x->counted ? "" : " (when there are as many)", does, second);
+        } else if (x->first_lock || x->second_lock) {
             char first[120] = "no lock that others take", second[120] = "no lock that others take";
             if (x->first_lock) snprintf(first, sizeof(first), "`%s`", x->first_lock);
             if (x->second_lock) snprintf(second, sizeof(second), "`%s`", x->second_lock);
@@ -7082,7 +7110,8 @@ static void turn_clashes(Ctx *c, Iron_Node *loop) {
         memset(&none, 0, sizeof(none));
         iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, x->call->span,
                                      iron_arena_strdup(c->arena, msg, strlen(msg)), "called here", none, NULL,
-                                     x->first_lock || x->second_lock ? "take one lock at every write of it, or keep it in a `Mutex` or an atomic"
+                                     reads ? "take one lock at every use of it, or send the turns objects of their own"
+                                     : x->first_lock || x->second_lock ? "take one lock at every write of it, or keep it in a `Mutex` or an atomic"
                                      : strcmp(x->place, x->name) == 0 ? "keep it in a `Mutex` or an atomic, or send the value on a `Channel`"
                                      : x->counted ? "give each turn an object of its own, or keep it in a `Mutex` or an atomic"
                                                 : "give each turn an object of its own (`i` itself chooses one, `i % 4` does not), "
