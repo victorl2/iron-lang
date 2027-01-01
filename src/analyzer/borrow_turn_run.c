@@ -5222,16 +5222,17 @@ static bool same_length(Run *r, int obj, const Iron_Type *elem) {
     return same_at_any_time(r, obj, elem ? "[0]" : "", elem);
 }
 
-/* `m.put(1, j)`, `m.remove(1)`: does it do something to one entry alone? `entry`: the one that
+/* `m.put(1, j)`, `m.remove(k)`: does it do something to one entry alone, and is it told which? `entry`: the one that
  * is there; NULL: none is. */
 static bool one_entry(Run *r, const Iron_MethodCallExpr *mc, Val of, const Slot **entry) {
     if (!is_table(behind(type_of(mc->object))) || (!is_method(mc, "put", 2) && !is_method(mc, "remove", 1)) || (of.kind != V_OBJ && of.kind != V_REF)) return false;
-    const Iron_NodeKind key = mc->args[0]->kind;
     const Obj *o = &r->objs[of.obj];
-    if ((key != IRON_NODE_INT_LIT && key != IRON_NODE_STRING_LIT && key != IRON_NODE_BOOL_LIT) || o->lost || o->jumbled || o->base >= 0) return false;
+    /* (it is calculated here and once more when the entry is looked up) */
+    if ((mc->args[0]->kind != IRON_NODE_STRING_LIT && !is_plain(mc->args[0], 0)) || o->lost || o->jumbled || o->base >= 0) return false;
     for (ptrdiff_t i = 0; i < arrlen(o->slots); i++)
         if (is_vague(o->slots[i].name)) return false;
-    const char *name = element_of(r, eval(r, mc->args[0]));
+    const Val key = eval(r, mc->args[0]);
+    const char *name = is_exact(key) ? element_of(r, key) : NULL;
     if (name && !r->left) *entry = slot_in(r, of.obj, name);
     return name && !r->left;
 }
@@ -11202,8 +11203,8 @@ static bool readings_in(Run *r, uint64_t of, const Iron_TurnPinned *pinned, uint
         if (p && p->as && depth < 4) told &= readings_in(r, p->as, pinned, all, depth + 1);
         if (p) continue;
         const bool reading = t.path && (t.part == IRON_PART_OUTSIDE || t.part == IRON_PART_ANY);
-        if (!reading) {
-            other |= t.part != IRON_PART_OUTSIDE && t.part != IRON_PART_ANY;
+        if (!reading) {   /* (without a `main`, who calls the function may give it any number) */
+            other |= t.part != IRON_PART_OUTSIDE && t.part != IRON_PART_ANY && main_of(r);
             continue;
         }
         if (is_clock(t.path) && iron_turn_term_only_rest(r->terms, of, in[k])) continue;
@@ -11233,12 +11234,21 @@ static Iron_ClaimsMeet as_related(Run *r, const Claims *claims, const Iron_TurnP
             Iron_TurnTerm a = hmget(r->terms, x), b = hmget(r->terms, y);
             const bool early = a.part == IRON_PART_ANY, late = b.part == IRON_PART_ANY;   /* (`main` read it) */
             if (is_clock(a.path) && is_clock(b.path)) {
-                /* (two that `main` read are put in their order on its way: in_their_order) */
-                if ((early && late) || strcmp(a.path, "unix_ms") == 0 || strcmp(b.path, "unix_ms") == 0) continue;
+                /* (two that `main` read of one are put in their order on its way: in_their_order) */
+                const bool one = strcmp(a.path, b.path) == 0;
+                if ((early && late && one) || strcmp(a.path, "unix_ms") == 0 || strcmp(b.path, "unix_ms") == 0) continue;
                 if (!early && !late && a.n != b.n && a.n != ANY_READING && b.n != ANY_READING) continue;
-                told &= strcmp(a.path, b.path) == 0 && (early || late || (a.n == b.n && a.n != ANY_READING));
-                const bool turned = late || (!early && a.c > b.c);
-                const uint64_t first = turned ? y : x, second = turned ? x : y, key = name_of(100 + IRON_TOK_LESS, second, first);
+                told &= early || late || (a.n == b.n && a.n != ANY_READING);
+                const bool turned = early && late ? a.n > b.n : late || (!early && a.c > b.c);
+                uint64_t first = turned ? y : x;
+                const uint64_t second = turned ? x : y;
+                if (!one) {   /* (`now_ms` and `now_ns` read the same one: a million of these are one of those) */
+                    const int op = strcmp(turned ? b.path : a.path, "now_ms") == 0 ? IRON_TOK_STAR : IRON_TOK_SLASH;
+                    const uint64_t many = term_number(r, 1000000), as = name_of(100 + (uint64_t)op, first, many);
+                    term_sum(r, as, op, first, many, a.type);
+                    first = as;
+                }
+                const uint64_t key = name_of(100 + IRON_TOK_LESS, second, first);
                 term_sum(r, key, IRON_TOK_LESS, second, first, NULL);
                 claim(&c, key, IRON_TOK_EOF, 0, false, false);
                 more = true;
