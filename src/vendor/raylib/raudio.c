@@ -1048,6 +1048,14 @@ Sound LoadSoundFromWave(Wave wave)
             return sound;
         }
 
+        // Iron: each frame of a wave with one frame a second becomes a second of sound, so a small
+        // damaged file would ask for gigabytes; no wave is recorded below 1000 Hz
+        if (wave.sampleRate < 1000)
+        {
+            TRACELOG(LOG_WARNING, "SOUND: Sample rate is too low: %u Hz", wave.sampleRate);
+            return sound;
+        }
+
         ma_uint32 frameCount = (ma_uint32)frameCountOut;
         if (frameCount == 0) TRACELOG(LOG_WARNING, "SOUND: Failed to get frame count for format conversion");
 

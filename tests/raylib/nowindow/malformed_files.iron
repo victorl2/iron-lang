@@ -105,6 +105,15 @@ func main() -> Int32 {
                  "bad/table_past_the_end.ogg"] {
         sound(name)
     }
+    for name in ["good/sixteen_bits.wav", "bad/rate_of_1_hz.wav"] {
+        match Sound.load("tests/raylib/assets/{name}") {
+            Result.Ok(sound) -> {
+                println("{name}: a sound")
+                sound.unload()
+            }
+            Result.Err(e) -> println("{name}: {e}")
+        }
+    }
     for name in ["good/song.mod", "good/starts_again.mod", "bad/one_byte.mod", "bad/pattern_200.mod",
                  "good/linear.xm", "good/amiga.xm", "bad/sixty_bytes.xm", "bad/no_channels.xm",
                  "bad/pattern_missing.xm", "bad/many_positions.xm"] {

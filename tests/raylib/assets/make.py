@@ -520,6 +520,8 @@ FILES["bad/vendor_of_2_gb.ogg"] = vorbis(vendor_size=0x7FFFFFF0)
 FILES["bad/vendor_of_minus_one.ogg"] = vorbis(vendor_size=0xFFFFFFFF)
 FILES["bad/many_comments.ogg"] = vorbis(comment_count=0x20000001)
 FILES["bad/rate_of_4_ghz.wav"] = wav(16, 1, bytes(64), rate=4000000000)
+# Loads as a wave and not as a sound.
+FILES["bad/rate_of_1_hz.wav"] = wav(16, 1, bytes(64), rate=1)
 # Loads as a wave and not as music.
 FILES["bad/rate_of_4_ghz.ogg"] = vorbis(rate=4000000000)
 FILES["bad/comments_missing.ogg"] = vorbis(comment_count=100)

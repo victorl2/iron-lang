@@ -22,7 +22,7 @@ static int wrong;
 /* Damaged so that part of it can be used: these may load. */
 static const char *const partly[] = {
     "claims_more.wav", "claims_more.qoa", "glyphs_missing.fnt", "one_point_off_the_curve.ttf",
-    "offsets_leave_int.otf", "prediction_leaves_int.wav", "rate_of_4_ghz.ogg",
+    "offsets_leave_int.otf", "prediction_leaves_int.wav", "rate_of_4_ghz.ogg", "rate_of_1_hz.wav",
     "division_99.mod", "loop_after_sample.mod", "loop_of_four_bytes.mod", "turns_round.mod",
     "no_tempo.xm", "starts_again_at_200.xm", "notes_after_the_last.xm", "notes_past_the_end.xm", "row_99.xm",
     "envelope_of_200_points.xm", "envelope_loops_at_250.xm", "loop_past_the_sample.xm", "loop_after_the_sample.xm",
@@ -40,8 +40,9 @@ static const char *const partly[] = {
 /* The largest single request of a decoder, as the macros of raylib.h ask for
  * it: linked with --wrap. A request that cannot be met ends the program, so
  * what a damaged file says it holds is compared with the file first (#4061).
- * A file here has less than 16 KB. */
-enum { MOST_BYTES = 4 << 20 };
+ * A file here has less than 16 KB. The most is asked for the buffer of a music
+ * stream with 255 channels, 26 MB whatever the length of the file. */
+enum { MOST_BYTES = 32 << 20 };
 static struct { size_t bytes; char where[64]; } largest;
 
 static void request(size_t count, size_t size, const char *where) {

@@ -6333,7 +6333,12 @@ struct Iron_Sound Iron_sound__load(Iron_String file_name) {
         return (struct Iron_Sound){0};
     }
     Sound sound = LoadSoundFromWave(wave);
+    bool slow = wave.sampleRate < 1000;   /* refused, LoadSoundFromWave */
     UnloadWave(wave);
+    if (slow && !sound.stream.buffer) {
+        fail_load(file, extension_of(file));
+        return (struct Iron_Sound){0};
+    }
     return made_sound(sound);
 }
 

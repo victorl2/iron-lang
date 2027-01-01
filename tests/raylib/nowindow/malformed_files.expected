@@ -37,6 +37,8 @@ bad/rate_of_4_ghz.ogg: 400 Decode
 bad/rate_of_4_ghz.wav: Decode Decode
 bad/sixteen_million_codes.ogg: Decode Decode
 bad/table_past_the_end.ogg: Decode Decode
+good/sixteen_bits.wav: a sound
+bad/rate_of_1_hz.wav: Decode
 good/song.mod: 30227 30227
 good/starts_again.mod: 2887 2887
 bad/one_byte.mod: Decode Decode

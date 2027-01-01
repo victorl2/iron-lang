@@ -3768,8 +3768,9 @@ static int start_decoder(vorb *f)
       c->sparse = ordered ? 0 : get_bits(f,1);
 
       if (c->dimensions == 0 && c->entries != 0)    return error(f, VORBIS_invalid_setup);
-      // Iron: the tables below have a float for each of these, counted in an int
-      if (c->dimensions != 0 && c->entries > (1 << 26) / c->dimensions) return error(f, VORBIS_invalid_setup);
+      // Iron: the tables below have a float for each of these, and a few bytes can name millions of
+      // entries; the largest books of an encoder have some ten thousand values
+      if (c->entries > (1 << 20) / (c->dimensions ? c->dimensions : 1)) return error(f, VORBIS_invalid_setup);
 
       // Iron: and unless a run of them is given by its length, each entry is a bit of the file, or five
       if (!ordered && !fits_in_stream(f, c->entries / 8 * (c->sparse ? 1 : 5), 1)) return error(f, VORBIS_invalid_setup);
