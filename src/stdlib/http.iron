@@ -250,7 +250,10 @@ patch object HttpServer {
 patch object HttpConnection {
     -- One request. A client that closed the connection without sending
     -- another request is HttpError.Truncated(0, 0); a head or a body cut
-    -- short is Truncated with the bytes received.
+    -- short is Truncated with the bytes received. After TimedOut or
+    -- Cancelled the connection is as it was: another read_request gives
+    -- the same request once the rest of it has come. After any other
+    -- failure the connection has no next request: answer, and close it.
     static func read_request(connection: HttpConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> Result[HttpRequest, HttpError] {
         val request = HttpConnection._read_request(connection, max_header_bytes, max_body_bytes, timeout)
         if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
@@ -405,7 +408,11 @@ patch object HttpClient {
     }
     -- One request on a connection of the pool. Waiting for a free
     -- connection counts against `timeout` (HttpError.TimedOut with the
-    -- phase "pool"); a client that was closed is HttpError.Closed.
+    -- phase "pool"); a client that was closed is HttpError.Closed. A
+    -- connection the server has closed since its last answer is replaced
+    -- before anything is sent. When the server closes it just as the
+    -- request goes out, a GET or HEAD without a body is sent once more; any
+    -- other request fails, and whether the server acted on it is not known.
     static func request(client: HttpClient, method: String, target: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> Result[HttpResponse, HttpError] {
         val response = HttpClient._request(client, method, target, headers, body, max_body_bytes, timeout)
         if Http._error_kind() != 0 { return Result.Err(Http._failure(target)) }

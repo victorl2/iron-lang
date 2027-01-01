@@ -227,7 +227,49 @@ struct Iron_PoolWait {
  * intact, unless one of the other tasks is running: such a task is
  * stopped with the program, and the program does not wait for it. */
 static _Atomic uint64_t s_tasks_other;
-static _Atomic uint64_t s_tasks_pool_jobs;
+
+/* Starting and finishing a pool job can happen on different workers, or
+ * on a thread that is waiting for the result. Account at the same two
+ * points as before, independently of the lifetime of a queue entry.
+ * Spread writers across cache lines. Reusing one is safe, even if its
+ * previous writer is still running. */
+enum { TASK_LINES = 64 };
+typedef struct {
+    _Alignas(IRON_CACHELINE) _Atomic uint64_t started;
+    _Atomic uint64_t finished;
+} TaskLine;
+static TaskLine s_pool_tasks[TASK_LINES];
+static _Atomic unsigned s_next_line;
+
+static inline TaskLine *task_line(void) {
+    static _Thread_local TaskLine *line;
+    if (!line) {
+        unsigned i = atomic_fetch_add_explicit(&s_next_line, 1, memory_order_relaxed);
+        line = &s_pool_tasks[i % TASK_LINES];
+    }
+    return line;
+}
+
+uint64_t iron_pool_test_starts(void) {
+    return atomic_load(&task_line()->started);
+}
+
+/* Sample the other tasks between finishes and starts. At that instant
+ * the number of starts is at most the sum we read and the number of
+ * finishes at least the sum we read. Equality proves no job was live
+ * then. A task counts its children before it ends, including a pool
+ * job that starts an ordinary task or the other way around. */
+typedef enum { TASKS_NONE, TASKS_POOL, TASKS_OTHER } TaskState;
+static TaskState exit_task_state(void) {
+    uint64_t finished = 0, started = 0;
+    for (int i = 0; i < TASK_LINES; i++)
+        finished += atomic_load(&s_pool_tasks[i].finished);
+    if (atomic_load(&s_tasks_other)) return TASKS_OTHER;
+    for (int i = 0; i < TASK_LINES; i++)
+        started += atomic_load(&s_pool_tasks[i].started);
+    return finished == started ? TASKS_NONE : TASKS_POOL;
+}
+
 static _Atomic bool s_exit_waiting;
 static iron_mutex_t s_exit_lock;
 static iron_cond_t  s_exit_cond;
@@ -248,7 +290,7 @@ static void exit_waiter_wake(void) {
 /* `own_pool`: a job of one of the program's own pools. */
 static inline void task_begin(bool own_pool) {
     if (own_pool) {
-        atomic_fetch_add(&s_tasks_pool_jobs, 1);
+        atomic_fetch_add(&task_line()->started, 1);
     } else {
         atomic_fetch_add(&s_tasks_other, 1);
         exit_waiter_wake();
@@ -256,7 +298,7 @@ static inline void task_begin(bool own_pool) {
 }
 static inline void task_end(bool own_pool) {
     if (own_pool) {
-        atomic_fetch_sub(&s_tasks_pool_jobs, 1);
+        atomic_fetch_add(&task_line()->finished, 1);
         exit_waiter_wake();
     } else {
         atomic_fetch_sub(&s_tasks_other, 1);
@@ -273,17 +315,18 @@ static inline bool pool_item_counted(const Iron_Pool *pool, void (*fn)(void *)) 
 }
 
 bool iron_runtime_tasks_running(void) {
-    if (atomic_load(&s_tasks_other) == 0 && atomic_load(&s_tasks_pool_jobs) != 0) {
+    TaskState state = exit_task_state();
+    if (state == TASKS_POOL) {
         IRON_MUTEX_LOCK(s_exit_lock);
         atomic_store(&s_exit_waiting, true);
-        while (atomic_load(&s_tasks_pool_jobs) != 0 && atomic_load(&s_tasks_other) == 0) {
+        while ((state = exit_task_state()) == TASKS_POOL) {
             iron_sched_why("the jobs of a pool that is a global", NULL);
             IRON_COND_WAIT(s_exit_cond, s_exit_lock);
         }
         atomic_store(&s_exit_waiting, false);
         IRON_MUTEX_UNLOCK(s_exit_lock);
     }
-    if (atomic_load(&s_tasks_other) == 0 && atomic_load(&s_tasks_pool_jobs) == 0) return false;
+    if (state == TASKS_NONE) return false;
     s_exit_with_tasks = true;
     return true;
 }
@@ -1670,10 +1713,14 @@ static void *handle_thread_fn(void *arg) {
 }
 
 uint8_t *IronWorkerPoolOpen(const char *name, int64_t workers) {
-    if (workers < 1 || workers > INT_MAX ||
-        (uint64_t)workers > SIZE_MAX / sizeof(iron_thread_t)) {
-        fputs("panic: Pool worker count out of range\n", stderr);
-        abort();
+    int64_t most = INT_MAX;
+    if ((uint64_t)most > SIZE_MAX / sizeof(iron_thread_t)) most = (int64_t)(SIZE_MAX / sizeof(iron_thread_t));
+    if (workers < 1 || workers > most) {
+        /* (the pool is named: the call stands in the library's init, so the
+         * line of the program is not known here) */
+        char call[160];
+        snprintf(call, sizeof(call), "Pool(\"%s\")", name);
+        iron_panic_argument_range(call, "workers", workers, 1, most);
     }
     size_t bytes = strlen(name) + 1;
     char *owned_name = malloc(bytes);
@@ -1844,7 +1891,8 @@ Iron_IronTaskTicket *iron_task_ticket_create(Iron_Handle *handle) {
 static Iron_Handle *claim_ticket(Iron_IronTaskTicket *ticket) {
     Iron_Handle *h = ticket ? atomic_exchange(&ticket->handle, NULL) : NULL;
     if (!h) {
-        fputs("panic: task has already been moved or awaited\n", stderr);
+        fflush(stdout);  /* the program's earlier output comes first */
+        fputs("iron: panic: task has already been moved or awaited\n", stderr);
         iron_borrow_audit_note(NULL, 0, "B2");
         fflush(stderr);
         abort();
@@ -2245,7 +2293,9 @@ bool Iron_channel_recv_timeout(Iron_Channel *ch, void *out, int64_t ms) {
         if (rc == IRON_TIMEDWAIT_EXPIRED && left <= INT_MAX) break;
         if (rc == IRON_TIMEDWAIT_ERROR) {
             IRON_MUTEX_UNLOCK(ch->lock);
+            fflush(stdout);  /* the program's earlier output comes first */
             fprintf(stderr, "iron: panic: recv_timeout could not wait on the channel\n");
+            fflush(stderr);
             abort();
         }
     }
@@ -2659,7 +2709,7 @@ void iron_threads_shutdown(void) {
      * web; the alternative is a guaranteed crash. */
     /* iron_runtime_shutdown has asked already; a caller that has not is
      * answered here without waiting for the jobs of the program's pools. */
-    if (atomic_load(&s_tasks_other) != 0 || atomic_load(&s_tasks_pool_jobs) != 0) return;
+    if (exit_task_state() != TASKS_NONE) return;
 #ifdef IRON_TASKS_VIRTUAL
     iron_tasks_shutdown();
 #endif

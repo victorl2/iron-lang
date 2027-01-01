@@ -1,0 +1,467 @@
+// node_hooks.iron -- what the hooks on autograd nodes, the hooks after a
+// gradient is accumulated and queued callbacks do around the numbers
+// (#2815): their errors end the backward with their own kind; a
+// replacement of another count, size, element type or definedness is
+// refused; a hook removes itself or adds another while it runs; what a
+// hook captured is let go with the graph; ids, leaves and calls outside a
+// backward that are errors; a
+// backward inside a post-accumulate hook, which runs the hook again.
+// frontend/nodes.iron compares the numbers with native C++.
+import ml
+
+object T {
+    static func ok(r: MlResult[Tensor]) -> Tensor {
+        match r {
+            MlResult.Ok(t) -> return t
+            MlResult.Err(e) -> assert(false, e.to_string())
+        }
+        return T.ok(r)
+    }
+
+    static func id(r: MlResult[Int]) -> Int {
+        match r {
+            MlResult.Ok(i) -> return i
+            MlResult.Err(e) -> assert(false, e.to_string())
+        }
+        return -1
+    }
+
+    static func leaf(xs: [Float]) -> Tensor {
+        return T.ok(T.ok(Ml.from_floats(xs, [xs.len()], MlDevice.cpu())).requires_grad_())
+    }
+
+    static func grad_fn(t: Tensor) -> MlNode? {
+        match t.grad_fn() {
+            MlResult.Ok(n) -> return n
+            MlResult.Err(e) -> assert(false, e.to_string())
+        }
+        return null
+    }
+
+    static func node(t: Tensor) -> MlNode {
+        val n = T.grad_fn(t)
+        if n != null {
+            return n
+        }
+        assert(false, "no grad_fn")
+        return T.node(t)
+    }
+
+    static func double(t: Tensor) -> Tensor {
+        return T.ok(t.mul_scalar(MlScalar.int(2)))
+    }
+
+    static func error(label: String, e: MlError?) {
+        if e == null {
+            println("{label}: no error")
+            return
+        }
+        println("{label}: {e.to_string()}")
+    }
+
+    static func error_of(label: String, r: MlResult[Int]) {
+        match r {
+            MlResult.Ok(i) -> println("{label}: id {i}")
+            MlResult.Err(e) -> println("{label}: {e.to_string()}")
+        }
+    }
+
+    static func values(t: Tensor?) -> String {
+        if t == null {
+            return "null"
+        }
+        match t.to_floats() {
+            MlResult.Ok(vs) -> {
+                var parts: [String] = []
+                for v in vs {
+                    parts.push("{v}")
+                }
+                return "[{", ".join(parts)}]"
+            }
+            MlResult.Err(e) -> return e.to_string()
+        }
+    }
+
+    static func total(t: Tensor) -> Tensor {
+        return T.ok(t.sum())
+    }
+}
+
+object R {
+    static func keep() -> MlResult[[Tensor?]?] {
+        val r: MlResult[[Tensor?]?] = MlResult.Ok(null)
+        return r
+    }
+
+    static func give(gs: [Tensor?]) -> MlResult[[Tensor?]?] {
+        val r: MlResult[[Tensor?]?] = MlResult.Ok(gs.copy())
+        return r
+    }
+
+    static func fail(kind: MlErrorKind, message: String) -> MlResult[[Tensor?]?] {
+        val r: MlResult[[Tensor?]?] = MlResult.Err(MlError(kind, "the hook", message))
+        return r
+    }
+}
+
+func errors() {
+    val a = T.leaf([1.0, 2.0])
+    var y = T.double(a)
+    T.id(T.node(y).register_hook(func(gis: [Tensor?], gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+        return R.fail(MlErrorKind.Value, "no")
+    }))
+    T.error("post hook fails", T.total(y).backward())
+    y = T.double(a)
+    T.id(T.node(y).register_prehook(func(gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+        return R.fail(MlErrorKind.Index, "no")
+    }))
+    T.error("pre hook fails", T.total(y).backward())
+    println("grad after both: {T.values(a.grad())}")
+    // The backward's error is of the hook's kind.
+    val again = T.double(a)
+    T.id(T.node(again).register_prehook(func(gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+        return R.fail(MlErrorKind.Index, "no")
+    }))
+    val e = T.total(again).backward()
+    if e != null {
+        println("kind Index: {e.kind == MlErrorKind.Index}")
+    }
+}
+
+// A replacement of kind k for the gradient of a.
+func wrong(k: Int, a: Tensor) -> MlResult[[Tensor?]?] {
+    if k == 0 {
+        return R.give([])
+    }
+    if k == 1 {
+        return R.give([null])
+    }
+    if k == 2 {
+        return R.give([T.leaf([1.0])])
+    }
+    if k == 3 {
+        return R.give([T.ok(T.ok(a.detach()).to_dtype(MlDtype.Float32))])
+    }
+    return R.give([a, a])
+}
+
+func replacements() {
+    val a = T.leaf([1.0, 2.0])
+    val labels = ["count 0", "null", "sizes", "element type", "count 2"]
+    for i in range(labels.len()) {
+        val before = T.double(a)
+        T.id(T.node(before).register_prehook(func(gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+            return wrong(i, a)
+        }))
+        T.error("pre {labels[i]}", T.total(before).backward())
+        val after = T.double(a)
+        T.id(T.node(after).register_hook(func(gis: [Tensor?], gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+            return wrong(i, a)
+        }))
+        T.error("post {labels[i]}", T.total(after).backward())
+    }
+    val y = T.ok(a.mul_tensor(T.ok(Ml.from_floats([1.0, 1.0], [2], MlDevice.cpu()))))
+    T.id(T.node(y).register_hook(func(gis: [Tensor?], gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+        return R.give([gis[0], gis[0]])
+    }))
+    T.error("post a value for null", T.total(y).backward())
+    println("grad after all: {T.values(a.grad())}")
+}
+
+func changing_while_running() {
+    val a = T.leaf([1.0])
+    val y = T.double(a)
+    val n = T.node(y)
+    val runs = shared Mutex[String]("")
+    val self_id = shared Mutex[Int](-1)
+    val first = T.id(n.register_hook(func(gis: [Tensor?], gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+        with_push(runs, "first")
+        val id = self_id.lock().get()
+        T.error("removes itself", n.remove_hook(id))
+        T.id(n.register_hook(func(g: [Tensor?], h: [Tensor?]) -> MlResult[[Tensor?]?] {
+            with_push(runs, "added")
+            return R.keep()
+        }))
+        return R.keep()
+    }))
+    self_id.lock().set(first)
+    val second = T.id(n.register_hook(func(gis: [Tensor?], gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+        with_push(runs, "second")
+        return R.keep()
+    }))
+    println("ids {first} {second}")
+    val z = T.total(y)
+    val again = MlBackwardOptions(null, true, false, [])
+    T.error("one", z.backward_with(again))
+    T.error("two", z.backward_with(again))
+    println("runs{runs.lock().get()}")
+    T.error("remove twice", n.remove_hook(first))
+    T.error("an id never given", n.remove_hook(17))
+    T.error("a prehook id never given", n.remove_prehook(0))
+    // The node, held by its own hook, is released with the hook.
+    T.error("remove second", n.remove_hook(second))
+    T.error("remove added", n.remove_hook(2))
+}
+
+func with_push(runs: shared Mutex[String], s: String) {
+    val g = runs.lock()
+    g.set("{g.get()} {s}")
+}
+
+func with_one(count: shared Mutex[Int]) {
+    val g = count.lock()
+    g.set(g.get() + 1)
+}
+
+func not_nodes() {
+    val a = T.leaf([1.0])
+    if T.grad_fn(a) == null {
+        println("a leaf has no node")
+    }
+    T.error_of("not a leaf", T.double(a).register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
+        return null
+    }))
+    val plain = T.ok(Ml.from_floats([1.0], [1], MlDevice.cpu()))
+    T.error_of("no gradient", plain.register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
+        return null
+    }))
+    T.error("no hook to remove", plain.remove_post_accumulate_grad_hook(0))
+    T.error("queued outside", Ml.queue_callback(func() -> MlError? {
+        return null
+    }))
+}
+
+func accumulating() {
+    val a = T.leaf([1.0, 3.0])
+    val other = T.leaf([5.0])
+    val count = shared Mutex[Int](0)
+    val id = T.id(a.register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
+        with_one(count)
+        if count.lock().get() == 1 {
+            val on = MlGradModeGuard.new(true)
+            T.error("inside, another leaf", T.total(T.double(other)).backward())
+            T.error("inside, the same leaf", T.total(T.double(t)).backward())
+            println("inside {T.values(t.grad())}")
+            return null
+        }
+        // The gradient is the hook's to free.
+        return t.set_grad(null)
+    }))
+    T.error("outer", T.total(T.double(a)).backward())
+    println("ran {count.lock().get()}, grad {T.values(a.grad())}, other {T.values(other.grad())}")
+    T.error("removed", a.remove_post_accumulate_grad_hook(id))
+    T.error("outer", T.total(T.double(a)).backward())
+    println("ran {count.lock().get()}, grad {T.values(a.grad())}")
+    T.id(a.register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
+        return MlError(MlErrorKind.Type, "the hook", "no")
+    }))
+    T.error("hook fails", T.total(T.double(a)).backward())
+}
+
+func queued() {
+    val a = T.leaf([1.0])
+    val y = T.double(a)
+    T.id(T.node(y).register_prehook(func(gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+        T.error("queued inside", Ml.queue_callback(func() -> MlError? {
+            println("callback sees {T.values(a.grad())}")
+            return MlError(MlErrorKind.Value, "the callback", "no")
+        }))
+        return R.keep()
+    }))
+    T.error("callback fails", T.total(y).backward())
+    println("grad {T.values(a.grad())}")
+}
+
+// The nodes behind a node, down to the leaf's own.
+func walk() {
+    val a = T.leaf([1.0])
+    val y = T.total(T.double(a))
+    var n = T.grad_fn(y)
+    while n != null {
+        println("node {n.name()}")
+        val behind = n.next_functions()
+        if behind.len() == 0 {
+            val leaf_node = n
+            T.id(leaf_node.register_hook(func(gis: [Tensor?], gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+                println("the leaf's node: {gis.len()} computed, given {T.values(gos[0])}")
+                return R.keep()
+            }))
+            T.error("walked", y.backward())
+            return
+        }
+        n = behind[0]
+    }
+}
+
+// A view made with grad mode off, whose base is then changed in place:
+// autograd cannot tell what made it, which is an error and not a leaf.
+func no_node_to_give() {
+    val b = T.double(T.leaf([1.0, 2.0]))
+    var v = b
+    {
+        val off = MlNoGradGuard.new()
+        v = T.ok(b.view([2, 1]))
+    }
+    T.ok(b.mul_scalar_(MlScalar.int(3)))
+    match v.grad_fn() {
+        MlResult.Ok(n) -> println("a view of no history: a node or null")
+        MlResult.Err(e) -> println("a view of no history: {e.kind} {e.op} {e.message.contains("no_grad mode")}")
+    }
+}
+
+// A parameter frozen after its hook was registered still lets it go.
+func frozen_since() {
+    val a = T.leaf([1.0])
+    val id = T.id(a.register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
+        println("a removed hook ran")
+        return null
+    }))
+    T.ok(a.requires_grad_with_(MlRequiresGradOpOptions(false)))
+    T.error("removed while frozen", a.remove_post_accumulate_grad_hook(id))
+    T.error("removed again", a.remove_post_accumulate_grad_hook(id))
+    T.ok(a.requires_grad_())
+    T.error("backward", T.double(a).backward())
+    val plain = T.ok(Ml.from_floats([1.0], [1], MlDevice.cpu()))
+    T.error("a tensor that never had one", plain.remove_post_accumulate_grad_hook(0))
+}
+
+// Waits until both tasks have come to turn i, so that they reach the same
+// node together.
+func meet(mine: shared Mutex[Int], other: shared Mutex[Int], i: Int) {
+    {
+        val g = mine.lock()
+        g.set(i)
+    }
+    var there = false
+    while not there {
+        there = other.lock().get() >= i
+    }
+}
+
+func add_all(leaves: [Tensor], nodes: [MlNode], ran: shared Mutex[Int], mine: shared Mutex[Int], other: shared Mutex[Int]) -> Int {
+    var i = 0
+    while i < nodes.len() {
+        meet(mine, other, i)
+        T.id(leaves[i].register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
+            with_one(ran)
+            return null
+        }))
+        T.id(nodes[i].register_prehook(func(gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+            with_one(ran)
+            return R.keep()
+        }))
+        T.id(nodes[i].register_hook(func(gis: [Tensor?], gos: [Tensor?]) -> MlResult[[Tensor?]?] {
+            with_one(ran)
+            return R.keep()
+        }))
+        i += 1
+    }
+    return i
+}
+
+// Two tasks give the same nodes and leaves their first hooks: none is lost.
+func registered_by_two_tasks() {
+    val n = 400
+    var leaves: [Tensor] = []
+    var nodes: [MlNode] = []
+    var made: [Tensor] = []
+    var i = 0
+    while i < n {
+        val a = T.leaf([1.0])
+        val y = T.double(a)
+        leaves.push(a)
+        nodes.push(T.node(y))
+        made.push(y)
+        i += 1
+    }
+    val ran = shared Mutex[Int](0)
+    val first = shared Mutex[Int](-1)
+    val second = shared Mutex[Int](-1)
+    val same_leaves = leaves.copy()
+    val same_nodes = nodes.copy()
+    val other = spawn("other") {
+        return add_all(same_leaves, same_nodes, ran, second, first)
+    }
+    add_all(leaves, nodes, ran, first, second)
+    await other
+    for y in made {
+        val e = y.backward()
+        if e != null {
+            println(e.to_string())
+            return
+        }
+    }
+    println("registered by two tasks: {ran.lock().get()} of {6 * n} hooks ran")
+}
+
+// Takes a lock when it is let go.
+nocopy object Closing {
+    val gate: shared Mutex[Int]
+
+    drop {
+        val g = self.gate.lock()
+        g.set(g.get() + 1)
+    }
+}
+
+// Registers and removes hooks of t with gate held all along.
+func busy_with(t: Tensor, gate: shared Mutex[Int], held: shared Mutex[Int]) -> Int {
+    val g = gate.lock()
+    with_one(held)
+    var i = 0
+    while i < 2000 {
+        val id = T.id(t.register_hook(func(grad: Tensor) -> MlResult[Tensor?] {
+            return MlResult.Ok(null)
+        }))
+        val e = t.remove_hook(id)
+        i += 1
+    }
+    return i
+}
+
+// Removes a hook whose capture takes the lock gate when it is let go, while
+// another task registers hooks with gate held: neither waits for the other
+// for ever.
+func let_go_outside_the_registration() {
+    val a = T.leaf([1.0])
+    val b = T.leaf([1.0])
+    var let_go = 0
+    var i = 0
+    while i < 10 {
+        val gate = shared Mutex[Int](0)
+        val held = shared Mutex[Int](0)
+        var id = -1
+        {
+            val closing = shared Closing(gate)
+            id = T.id(a.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+                val kept = closing.gate
+                return MlResult.Ok(null)
+            }))
+        }
+        val other = spawn("other") {
+            return busy_with(b, gate, held)
+        }
+        while held.lock().get() == 0 {
+        }
+        val e = a.remove_hook(id)
+        await other
+        let_go += gate.lock().get()
+        i += 1
+    }
+    println("removed beside registrations: let go {let_go} of {i}")
+}
+
+func main() {
+    errors()
+    replacements()
+    changing_while_running()
+    not_nodes()
+    accumulating()
+    queued()
+    walk()
+    no_node_to_give()
+    frozen_since()
+    registered_by_two_tasks()
+    let_go_outside_the_registration()
+    println("live tensors at exit: {Ml.live_tensors()}")
+}

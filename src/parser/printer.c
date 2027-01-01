@@ -5,6 +5,7 @@
 #include "analyzer/caps.h"      /* iron_caps_text */
 #include "analyzer/types.h"     /* the type of a global with none written */
 #include "analyzer/typecheck.h" /* iron_constant_int_value */
+#include "analyzer/resolve.h"
 #include "hir/stdlib_origin.h"  /* IRON_STUB_LIBRARY_INIT */
 #include "fmt/options.h"   /* IronFmtOptions */
 #include "lexer/lexer.h"   /* Iron_TokenKind for operator names */
@@ -2310,6 +2311,12 @@ static const char *g_stub_package;
 
 static int stub_print(Iron_Program *prog, FILE *out, const char ***globals);
 
+/* Declared by the standard library or by another library's stub. */
+static bool stub_of_another(const Iron_Node *d) {
+    return iron_origin_is_library_stub(d->span.filename) ||
+           iron_stdlib_origin_classify(d->span.filename) == 1;
+}
+
 static int stub_write(Iron_Program *prog, FILE *out, const char *pkg_name,
                       const char *pkg_version, const Iron_StubBorrow *borrow,
                       const char ***globals) {
@@ -2324,16 +2331,34 @@ static int stub_write(Iron_Program *prog, FILE *out, const char *pkg_name,
     /* Analysis and lowering need the imported stubs. The output stub
      * describes this archive only. Filter both lists before collecting
      * public declarations, their private dependencies and methods, so
-     * naming a type from another stub cannot pull it back in (#3074). */
+     * naming a type from another stub cannot pull it back in (#3074).
+     * The program that reads the stub has the standard library too (#2540). */
     Iron_Program own = { .kind = IRON_NODE_PROGRAM };
     for (int i = 0; prog && i < prog->decl_count; i++) {
         Iron_Node *d = prog->decls[i];
-        if (d && !iron_origin_is_library_stub(d->span.filename)) arrput(own.decls, d);
+        if (d && !stub_of_another(d)) arrput(own.decls, d);
     }
     for (int i = 0; prog && i < prog->generic_template_count; i++) {
         Iron_Node *d = prog->generic_templates[i];
-        if (d && !iron_origin_is_library_stub(d->span.filename)) arrput(own.generic_templates, d);
+        if (d && !stub_of_another(d)) arrput(own.generic_templates, d);
     }
+    /* A type of an imported module can stand in a signature, and the native
+     * part of the module has to be linked: the program that reads the stub
+     * imports what the library imports (#2540). */
+    const char **modules = NULL;
+    for (int i = 0; prog && i < prog->decl_count; i++) {
+        const Iron_ImportDecl *d = (const Iron_ImportDecl *)prog->decls[i];
+        if (!d || d->kind != IRON_NODE_IMPORT_DECL || !d->path || !iron_is_stdlib_module(d->path) ||
+            stub_of_another((const Iron_Node *)d)) continue;
+        bool written = false;
+        for (ptrdiff_t k = 0; k < arrlen(modules) && !written; k++)
+            written = strcmp(modules[k], d->path) == 0;
+        if (written) continue;
+        arrput(modules, d->path);
+        fprintf(out, "import %s\n", d->path);
+    }
+    if (arrlen(modules)) fprintf(out, "\n");
+    arrfree(modules);
     own.decl_count = (int)arrlen(own.decls);
     own.generic_template_count = (int)arrlen(own.generic_templates);
     int emitted = stub_print(&own, out, globals);
