@@ -4352,7 +4352,26 @@ and after them `ORDERS_OTHER` orders by chance, for programs with more. These wa
 *The clock of the day (#4223).* `unix_ms` may be set back, so two readings of it may be in any
 order, also beside one of `now_ms`.
 
-What is not told (#4251): a race for which more steps are needed than the limits above allow, or for which
+*What a turn only reads (#4251).* After the readings above found nothing, the turns are followed once more
+with what each one reads (`Write.read`, `Run.reads`): a number, a string or a handle where it lies, `#` for what
+says how much there is in a list or a table, each element that a sum, a search or a loop comes to, and every field
+of a value that is copied. A read meets the writes of the other turns, by the same questions about locks and
+answers as two writes, and never another read. So does a turn that is run against another one (`Pair.reads`) and
+one whose steps are put in every order (`read_in_order`). The pass says nothing of the loop: what it
+found out besides a race is put back. Where two names may be of one page, or two locks may be two
+(`Run.two_names`), the turns are run from what `main` left there.
+
+*Rounds that are passed over, and long turns (#4251).* A round that only sets a name that it declares itself
+leaves nothing behind (`Run.round_born`), and one side of `z > 0 and k == 99` may say what the condition is
+(`told_in_round`). Rounds that only set or add to locks and atomics are passed over to the last one
+(`pass_syncs`), as if nobody came between them. When a turn still had more than `STEPS_TURN` steps, it is
+followed once more with `STEPS_LONG`. All of this only adds findings.
+
+*Handles of tasks in a field or out of a list (#4251).* A handle in a field of an object that a name has is waited
+for where that name ends (`own_part_of`). `hs.pop()` and `hs.remove(0)` take one handle out, and the other
+tasks wait on (`takes_handle`).
+
+What is not told (#LEFT): a race for which more steps are needed than the limits above allow, or for which
 the turns of an earlier loop have to be interrupted; what
 is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
 neither a number of the program nor a condition on the number of the turn leads to (`if
@@ -4382,6 +4401,8 @@ day. `turn_late_fuzz.py` runs every round of such loops, and every order of the 
 tasks, to know which race; `--more` has functions that are called twice and lists of handles, and
 `--orders` has tasks that wait for each other and are interrupted. `turn_orders_matrix.py` has such
 tasks, late rounds that a changing value leads to, and loops that a lock or an atomic keeps apart.
+`turn_reads_fuzz.py` has turns that only read what others write, with the locks that each
+holds, and `turn_reads_matrix.py` such reads, long loops before a write, and handles in fields and lists.
 
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
 followed to its end, or that asked more than whether a value holds anything
