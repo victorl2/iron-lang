@@ -2606,14 +2606,19 @@ with the tensors behind it; `iron_tensors_infer` finds it.
 A function value that is not in view counts as one that reads the tensors it is
 given.
 
-Not followed, each a `gap` or an `over` of the matrix: a hook that a method
-leaves on a field of its own object; what a lambda does with two locks when a
-callee runs it; a closure that runs two closures that store; a channel behind a
-value of an interface; two locks of a global that one callee fills and another
-uses in two threads; one tensor given for two parameters that end up in two
-locks of an object the function makes. Refused and correct: two locks made from
-two elements of `m.parameters()` or from two fields of what a callee made, and
-an element of a list of locks that a callee replaces.
+Not followed, each a `gap` or an `over` of the matrix. Accepted and wrong: a
+hook that a method leaves on a field of its own object, or that a callee leaves
+on each element of a list; what a lambda does with two locks when a callee runs
+it; a closure that runs two closures that store; a channel behind a value of an
+interface; two locks of a global that one callee fills and another uses in two
+threads; one tensor given for two parameters that end up in two locks of an
+object the function makes; a function value that returns a function value; what a
+given function returns, put in the lock of a global; a `grad()` read beside a
+`backward` that was sent. Refused and correct: two locks made from two elements
+of `m.parameters()` or from two fields of what a callee made; an element of a
+list of locks that a callee replaces; `func() -> Tensor { return f(w) }` with an
+`f` that only computes from `w`; a name that gets a second name's tensor after
+the send.
 
 `tests/integration/ml/tensor_threads.py` and the five `tensor_threads_*.txt`
 beside it have the cells (`gap`: accepted and

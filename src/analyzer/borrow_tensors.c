@@ -841,6 +841,8 @@ static void read_left(Iron_Tensors *t, const Iron_Node *n, const Call *c, ptrdif
                                 : p->caught_hands & bit ? GIVEN_CAUGHT
                                 : p->caught_hands_locked & bit ? GIVEN_CAUGHT_LOCKED : GIVEN_ITSELF;
                 if (how != GIVEN_ITSELF) arrput(t->sends, ((Send){ channel, x, n, NULL, how, NULL, NULL, false, NULL, NULL, false }));
+                /* (..and what it gives when it is run) */
+                if (p->gives_hands & bit) arrput(t->sends, ((Send){ channel, x, n, NULL, GIVEN_GIVES, NULL, NULL, false, NULL, NULL, false }));
                 continue;
             }
             if (p && (p->run_hands & slot_bit(c->args[to].slot))) give_how(t, into, c->args[from].expr, false, GIVEN_RUN);
@@ -3802,6 +3804,7 @@ static bool sent_twice_of(Iron_Tensors *t, const From *a, const From *b, bool ea
                     if ((a->way.run || a->way.caught) && !changes_it(t, &x, &xs[p], a->way.run)) continue;
                     if ((b->way.run || b->way.caught) && !changes_it(t, &y, &ys[q], b->way.run)) continue;
                     if (sent_again(t, &xs[p], loop, each)) return true;
+                    if (i != k && x.at == y.at && x.value == y.value && x.how != y.how) continue;   /* (said twice of one) */
                     if (i == k) {
                         /* (the callee sends each element of it) */
                         if (x.each && (each || !is_param_list(t, x.value)) && !elements_apart(t, x.value, 0)) return true;
@@ -4846,6 +4849,12 @@ static void tell_stores(Found *f, const Param *q) {
         }
         if (g.how != GIVEN_ITSELF) continue;
         if (may_hide(type_of(g.expr))) tell_values(f, g.expr, to, &f->own->params[q->slot].behind);
+        else if (g.locked || q->hides) {
+            From *graph = graph_from(f->t, g.expr, NULL, NULL);
+            for (ptrdiff_t k = 0; k < arrlen(graph); k++)
+                if (graph[k].way.run && !graph[k].way.caught) (void)tell_run(f, &graph[k], to);
+            arrfree(graph);
+        }
         if (!q->hides) continue;
         From *from = origins_side(f->t, g.expr, NULL, false, g.locked ? SIDE_ANY : SIDE_IN);
         for (ptrdiff_t k = 0; k < arrlen(from); k++) {
@@ -5062,6 +5071,12 @@ bool iron_tensors_infer(Iron_Tensors *t, Iron_BorrowSummary *own, Iron_Arena *ar
         if (q >= 0 && t->sends[i].how == GIVEN_ITSELF && may_hide(type_of(t->sends[i].value))) {
             uint32_t gains = 0;
             tell_values(&f, t->sends[i].value, slot_bit(f.params[q].slot), &gains);
+        }
+        /* (a hook that a callee left on what the loss was computed from) */
+        if (q >= 0 && t->sends[i].how == GIVEN_ITSELF && !may_hide(type_of(t->sends[i].value))) {
+            const From *graph = sent_from(t, i, true);
+            for (ptrdiff_t k = 0; k < arrlen(graph); k++)
+                if (graph[k].way.run && !graph[k].way.caught) (void)tell_run(&f, &graph[k], slot_bit(f.params[q].slot));
         }
         const bool itself = t->sends[i].how == GIVEN_ITSELF || t->sends[i].how == GIVEN_GLOBAL;
         for (ptrdiff_t k = 0; q >= 0 && itself && k < arrlen(t->sends[i].from); k++) {
