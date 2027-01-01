@@ -11058,6 +11058,12 @@ body. It is not a proof about the program, for these reasons:
     variable for the round (6.9.7, "The loop variable kept in compiled
     code"): it reads no freed memory.
     <!-- unreleased -->
+    Under a `for` loop a value of these kinds is held to each function the
+    code shows it may be (6.9.7). What is left is one that no code shows: a
+    function another call kept, one read from a global `var`, one a library
+    returns, and a lambda given to a function value that the caller chose.
+    <!-- /unreleased -->
+    <!-- unreleased -->
     A view that is read after such a value ran is `E0377` when it is a
     view of a global, of something behind a `shared` handle or of a local
     that a closure captured (6.9.7), and such a value that is given a
