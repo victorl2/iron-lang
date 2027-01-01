@@ -2,6 +2,7 @@
 -- a copy of the element (#2218). Replacing the `nocopy` object of the
 -- round's own element, in the list, stops the program; replacing that of
 -- another element goes on.
+-- (With the checker the loop is E0377, #2392.)
 nocopy object Token {
     var n: Int
     init(n: Int) { self.n = n }
