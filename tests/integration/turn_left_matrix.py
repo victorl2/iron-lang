@@ -1388,6 +1388,36 @@ func run(q: shared Hold) {
     }
 }
 func main() { run(shared Hold(W(shared Page()))) }
+== race a group that was made before the guard waits after it
+func run(q: shared Hold) {
+    val m: Mutex[Int] = Mutex(0)
+    for i in range(2) parallel {
+        val w = TaskGroup()
+        val g = m.lock()
+        spawn("a", w) { val d = q.b }
+    }
+}
+func main() { run(shared Hold(W(shared Page()))) }
+== right a group that was made after the guard waits before it
+func run(q: shared Hold) {
+    val m: Mutex[Int] = Mutex(0)
+    for i in range(2) parallel {
+        val g = m.lock()
+        val w = TaskGroup()
+        spawn("a", w) { val d = q.b }
+    }
+}
+func main() { run(shared Hold(W(shared Page()))) }
+== race a pool that was made before the guard waits after it
+func run(q: shared Hold) {
+    val m: Mutex[Int] = Mutex(0)
+    for i in range(2) parallel {
+        val w = Pool("x", 3)
+        val g = m.lock()
+        spawn("a", w) { val d = q.b }
+    }
+}
+func main() { run(shared Hold(W(shared Page()))) }
 '''
 
 

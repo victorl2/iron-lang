@@ -6421,7 +6421,8 @@ static ptrdiff_t ends_with(Run *r, ptrdiff_t at, int depth) {
 }
 
 /* `var h: Task[Void]? = null`, `val g = m.lock()` and then `h = t.take()`: the names of a block end
- * from the last one on, so the guard is gone before `h` is waited for. What was deferred is done. */
+ * from the last one on, so the guard is gone before `h` is waited for, or a group that was made before
+ * it. What was deferred is done. */
 static void names_end_in_order(Run *r, int depth) {
     while (!r->left) {
         ptrdiff_t at = -1, name = -1;
@@ -6429,6 +6430,13 @@ static void names_end_in_order(Run *r, int depth) {
             if (r->waiting[i].depth < depth || r->waiting[i].around != arrlast(r->frames).id || has_owner(r, i, depth)) continue;
             const ptrdiff_t with = ends_with(r, i, depth);
             if (with > name) at = i, name = with;
+        }
+        for (ptrdiff_t i = arrlen(r->bindings) - 1; arrlen(r->waiting) && i > name && i >= arrlast(r->frames).first && !r->left; i--) {
+            const Binding *b = &r->bindings[i];
+            int count;
+            if (b->is_place || b->over || b->depth < depth || b->v.kind != V_OBJ || !r->objs[b->v.obj].crew) continue;
+            const ptrdiff_t job = first_job(r, b->v.obj, INT_MAX, &count);
+            if (job >= 0) at = job, name = i;
         }
         const bool ends = arrlen(r->ends) && arrlast(r->ends).depth >= depth;
         if (r->left || (at < 0 && !ends)) return;

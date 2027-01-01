@@ -4450,7 +4450,7 @@ atomic: where one answer is for all turns, nothing was told of `t`, and the seco
 *Floats in lists and in text (#4284).* A list of a turn holds Floats as it holds Ints (`Iron_ListNumber.real`), and a Float is
 printed and read as the runtime does it (`iron_turn_real_text`, `iron_turn_to_real`).
 
-What is not told (#4263, #4284): a wait that gives up after many rounds (`if tries > 100000 { break }`);
+What is not told (#4306): a wait that gives up after many rounds (`if tries > 100000 { break }`);
 `sort()` and `sum()` of Floats late in a long loop; an entry of a map of task handles that is taken out with a
 key that only the clock or a caller gives; a captured number that is changed between the start of a task and where it is waited
 for, or a lock that is taken again in between; a loop that waits and writes, in a second run of the same loop; a race for which more steps are needed than the limits above allow, or for which
