@@ -1,0 +1,68 @@
+-- B7: a helper that starts a task on its parameter and waits for it before
+-- it returns is, for its caller, a use of the handle for the length of the
+-- call (#1840, manual 6.9.8).
+object Stats {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+}
+
+//iron:borrow
+func total(xs: shared [Int]) -> Int {
+    var t = 0
+    for x in xs {
+        t += x
+    }
+    return t
+}
+
+//iron:borrow
+func total_in_task(xs: shared [Int]) -> Int {
+    val h = spawn("total") {
+        return total(xs)
+    }
+    return await h
+}
+
+//iron:borrow
+func count_in_task(s: shared Stats) -> Int {
+    val h = spawn("count") {
+        for i in range(1000) {
+            s.n += 1
+        }
+        return s.n
+    }
+    return await h
+}
+
+//iron:borrow
+func turns(xs: shared [Int]) {
+    for i in range(3) parallel {
+        if xs[i] < 0 {
+            println("negative")
+        }
+    }
+}
+
+//iron:borrow
+func main() {
+    val prices: shared [Int] = shared [1, 2, 3]
+    println("{total_in_task(prices)}")
+    turns(prices)
+    prices.push(4)
+    println("{total_in_task(prices)}")
+
+    -- Two threads that only read through it, one by such a helper.
+    val h = spawn("reader") {
+        return total_in_task(prices)
+    }
+    val again = prices
+    println("{total_in_task(again)} {await h}")
+
+    val stats = shared Stats()
+    stats.n = 5
+    println("{count_in_task(stats)}")
+    stats.n += 1
+    println("{count_in_task(stats)}")
+}

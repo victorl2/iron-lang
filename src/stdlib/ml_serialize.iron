@@ -200,20 +200,31 @@ object MlSerializeSupport {
 
 patch object MlNative {
     static func output_archive_new() -> (Int, Int, String) {}
+    //iron:summary none
     static func output_archive_release(a: Int) {}
+    //iron:summary writes-within(a), hands-part(t>a)
     static func output_archive_write_tensor(a: Int, key: String, t: Int, is_buffer: Bool) -> (Int, String) {}
+    //iron:summary writes-within(a), hands-part(child>a)
     static func output_archive_write_archive(a: Int, key: String, child: Int) -> (Int, String) {}
+    //iron:summary writes-within(a)
     static func output_archive_write_value(a: Int, key: String, kind: Int, i: Int, f: Float, s: String) -> (Int, String) {}
     //iron:caps io
+    //iron:summary none
     static func output_archive_save_to(a: Int, path: String) -> (Int, String) {}
     //iron:caps io
     static func input_archive_load(path: String, device_type: Int, device_index: Int) -> (Int, Int, String) {}
+    //iron:summary none
     static func input_archive_release(a: Int) {}
+    //iron:summary none
     static func input_archive_keys(a: Int) -> (String, Int, String) {}
+    //iron:summary hands-part(a>result)
     static func input_archive_read_tensor(a: Int, key: String, is_buffer: Bool, try_: Bool) -> (Int, Int, String) {}
+    //iron:summary hands-part(a>result)
     static func input_archive_read_archive(a: Int, key: String) -> (Int, Int, String) {}
+    //iron:summary none
     static func input_archive_read_value(a: Int, key: String, kind: Int) -> (Int, Float, String, Int, String) {}
     //iron:caps io
+    //iron:summary none
     static func save_tensors(handles: [Int], path: String) -> (Int, String) {}
     //iron:caps io
     static func load_tensors(path: String) -> ([Int], Int, String) {}

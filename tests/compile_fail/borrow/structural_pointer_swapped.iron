@@ -1,0 +1,29 @@
+-- B3 (#2341): a function that calls itself with its two pointers the other way round
+-- may return either.
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Square {
+    var k: Cell
+    var z: Cell
+    init() {
+        self.k = Cell(1, [1, 2])
+        self.z = Cell(2, [3, 4])
+    }
+    func grow() { self.k = Cell(7, [7]) }
+}
+
+func pick(p: *Cell, q: *Cell, n: Int) -> *Cell {
+    if n == 0 { return p }
+    return pick(q, p, n - 1)
+}
+
+//iron:borrow
+func main() {
+    var s = Square()
+    for m in pick(s.z, s.k, 1).marks {
+        s.grow()
+        println("{m}")
+    }
+}

@@ -1,0 +1,39 @@
+// A method called on the matched place grows a list the value owns (#2411).
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+interface Job {
+    readonly func id() -> Int
+    func extend(n: Int)
+}
+object Running impl Job {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func id() -> Int { return self.tok.n }
+    func extend(n: Int) { self.tok.n = n }
+}
+object Batch impl Job {
+    var steps: [Int]
+    var label: Int
+    init(i: Int) {
+        self.steps = [i]
+        self.label = i
+    }
+    readonly func id() -> Int { return self.label }
+    func extend(n: Int) { for i in range(n) { self.steps.push(i) } }
+}
+object Slot {
+    var job: Job
+    init() { self.job = Batch(1) }
+    func more() {
+        match self.job {
+            Running(r) -> { self.job.extend(2) }
+            Batch(b) -> { self.job.extend(50) }
+        }
+    }
+}
+func main() {
+    var s = Slot()
+    s.more()
+}

@@ -80,13 +80,13 @@ enum NetError {
 -- A value written by hand takes stamp 0: it owns nothing, and an
 -- operation on it acts on whatever descriptor has the number `fd`.
 //iron:caps net
-object TcpSocket {
+threadsafe object TcpSocket {
     val fd: Int
     val stamp: Int
 }
 
 //iron:caps net
-object TcpListener {
+threadsafe object TcpListener {
     val fd: Int
     val stamp: Int
 }
@@ -120,10 +120,11 @@ patch object Net {
         return NetError.Other(endpoint, Net._error_errno(), Net._error_message())
     }
 
-    -- Connects to host:port. The host is an address or a name; every
-    -- address the name has is tried in turn within the one budget, and
-    -- when none connects the error is that of the last one tried, with
-    -- its address. Name resolution itself is not bounded by `timeout`.
+    -- Connects to host:port. The host is an address or a name; looking
+    -- the name up and trying each of its addresses in turn share the one
+    -- budget. When none connects the error is that of the last one tried,
+    -- with its address. A lookup that is not over in time is
+    -- NetError.TimedOut with the host and port as they were given.
     static func tcp_dial(host: String, port: Int, timeout: Int) -> Result[TcpSocket, NetError] {
         val socket = Net._tcp_dial(host, port, timeout)
         if Net._error_kind() != 0 { return Result.Err(Net._error(host, "{host}:{port}", timeout)) }
@@ -157,6 +158,15 @@ patch object Net {
 }
 
 patch object TcpListener {
+    -- The local port, including the one the system chose for port 0.
+    static func port(l: TcpListener) -> Result[Int, NetError] {
+        val port = TcpListener._port(l)
+        if Net._error_kind() != 0 { return Result.Err(Net._error("", "", 0)) }
+        return Result.Ok(port)
+    }
+
+    static func _port(l: TcpListener) -> Int {}
+
     -- The next connection. No client within the budget is
     -- NetError.TimedOut; a listener another task closed meanwhile is
     -- NetError.Closed, which is how an accept loop is told to stop.
@@ -206,7 +216,7 @@ patch object TcpSocket {
 
 -- A UDP socket; `fd` and `stamp` are as for TcpSocket.
 //iron:caps net
-object UdpSocket {
+threadsafe object UdpSocket {
     val fd: Int
     val stamp: Int
 }
@@ -281,6 +291,15 @@ patch object Net {
 }
 
 patch object UdpSocket {
+    -- The local port, including the one the system chose for port 0.
+    static func port(s: UdpSocket) -> Result[Int, NetError] {
+        val port = UdpSocket._port(s)
+        if Net._error_kind() != 0 { return Result.Err(Net._error("", "", 0)) }
+        return Result.Ok(port)
+    }
+
+    static func _port(s: UdpSocket) -> Int {}
+
     -- Receives one datagram. `max_bytes` must be positive. No datagram
     -- within the budget is NetError.TimedOut; a datagram of length zero
     -- is a packet whose `data` is "".
@@ -426,7 +445,7 @@ patch object UdpSocket impl NetPollable {
     readonly func _poll_stamp() -> Int { return self.stamp }
 }
 
-object NetPollerCore {
+threadsafe object NetPollerCore {
     val handle: Int
 
     drop {

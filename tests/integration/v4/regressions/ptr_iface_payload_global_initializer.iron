@@ -1,9 +1,8 @@
 // @expect-panic: stale pointer dereference
 // #2340 (left over from #2124): the operands are those of
-// payload_operand_callee, written in the initializer of a global. The
-// loan rules run on the bodies of functions, not on an initializer at the
-// top level. The borrow checker accepts the program; the run-time check
-// of #2105 stops it.
+// payload_operand_callee, written in the initializer of a global, which
+// the pointer rules read as the body of a function: E0376 with the borrow
+// checker. Without it the run-time check of #2105 stops the program.
 interface Shape {
     func cell() -> *Cell
     func grow(n: Int)

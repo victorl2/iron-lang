@@ -1,9 +1,8 @@
 // @expect-panic: stale pointer dereference
 // #2339 (found with #2124): a task holds the pointer and reads it after
-// the function gave the place another value. The thread rule rejects it
-// (#3494, E0379): the function writes, beside the task, what the task
-// reads through its pointer. Without the borrow checker the run-time
-// check of #2105 stops it.
+// the function gave the place another value. B1 rejects it (E0376): a task
+// uses what its pointers point into until it is awaited. Without the
+// borrow checker the run-time check of #2105 stops it.
 interface Shape {
     func cell() -> *Cell
     func grow(n: Int)

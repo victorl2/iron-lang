@@ -718,4 +718,7 @@ reader needs.
 - `LOAD DATA LOCAL INFILE` is refused (`MysqlError.LocalInfile`),
   compression is not negotiated, connections are TCP only (no Unix socket
   or named pipe), and MariaDB's `client_ed25519` plugin is not supported.
-- A connection is for one task at a time; share a pool across tasks.
+- A connection is for one task at a time; share a pool across tasks.<!-- unreleased -->
+  A prepared statement works on its connection: when one task runs the
+  statement and another uses the connection, one waits for the other, and
+  `close` waits for the command in progress.<!-- /unreleased -->

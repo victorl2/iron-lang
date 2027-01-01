@@ -1,0 +1,1 @@
+error[E0377]: cannot remove from list `bag.items` while `Bag.each` iterates it

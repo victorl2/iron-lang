@@ -176,30 +176,30 @@ int    iron_cstr_cmp(const char *a, const char *b)        { return strcmp(a, b);
 void   iron_sort(void *base, size_t count, size_t size,
                  int (*cmp)(const void *, const void *))  { qsort(base, count, size, cmp); }
 
-/* Stable merge of indices, then a cycle at a time with one scratch row.
- * Moving the bytes transfers ownership. No element is copied or dropped
- * and the callback has finished before the first move. */
-void iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
-                  const void *keys, int64_t key_count, size_t width,
-                  int (*compare)(const void *, const void *)) {
+/* sort_by() in two steps, between which the caller asks for the views of
+ * what is about to move (#4113). The first is a stable merge of indices: the
+ * callback has finished before anything moves. It gives NULL when every
+ * element stays, else 2 * count indices for iron_mem_free: the value at
+ * from[i] goes to i, and room for the second. */
+size_t *iron_sort_by_order(int64_t count, const void *tracked,
+                           const void *keys, int64_t key_count, size_t width,
+                           int (*compare)(const void *, const void *)) {
     if (count != key_count) {
+        fflush(stdout);  /* the program's earlier output comes first */
         fprintf(stderr, "iron: panic: the list changed while sort_by computed its keys\n");
+        fflush(stderr);
         abort();
     }
-    if (count < 2) return;
+    if (count < 2) return NULL;
     const unsigned char *key = keys;
     size_t n = (size_t)count;
     size_t first = 1;
     while (first < n && compare(key + (first - 1) * width, key + first * width) <= 0)
         first++;
-    if (first == n) return;
+    if (first == n) return NULL;
 
-    IRON_LIST_ROW_CHECK(tracked, count, false);
-    if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))
-        iron_view_rows_check(rows, count, stride, 0, stride, 0);
-
-    if (n > (SIZE_MAX - stride) / (2 * sizeof(size_t))) iron_oom_abort("sort_by");
-    size_t *buf = iron_mem_alloc(2 * n * sizeof(size_t) + stride);
+    if (n > SIZE_MAX / (2 * sizeof(size_t))) iron_oom_abort("sort_by");
+    size_t *buf = iron_mem_alloc(2 * n * sizeof(size_t));
     if (!buf) iron_oom_abort("sort_by");
     size_t *order = buf, *out = buf + n;
     for (size_t i = 0; i < n; i++) order[i] = i;
@@ -209,30 +209,50 @@ void iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
             size_t hi = mid + run < n ? mid + run : n;
             size_t a = lo, b = mid;
             for (size_t i = lo; i < hi; i++) {
-                bool left = b == hi || (a < mid &&
+                bool take_a = b == hi || (a < mid &&
                     compare(key + order[a] * width, key + order[b] * width) <= 0);
-                out[i] = left ? order[a++] : order[b++];
+                out[i] = take_a ? order[a++] : order[b++];
             }
         }
         size_t *swap = order;
         order = out;
         out = swap;
     }
-    unsigned char *base = rows, *tmp = (unsigned char *)(buf + 2 * n);
+
+    if (order != buf) memcpy(buf, order, n * sizeof(size_t));
+    if (tracked && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) &&
+        iron_list_row_leaves(tracked, n, buf))
+        iron_list_pinned_panic(tracked);
+    return buf;
+}
+
+/* Puts the values of one array in that order, a cycle at a time with one
+ * scratch value, and takes along what holds them: the rows of a list, or
+ * each column of one kept in columns. Moving the bytes transfers ownership:
+ * no element is copied or dropped. */
+void iron_sort_by_move(size_t *from, void *rows, int64_t count, size_t stride) {
+    size_t n = (size_t)count, *left = from + n;
+    if (!stride) return;
+    IRON_VIEW_REORDER_CHECK(rows, count, stride, false);
+    iron_list_permuting(rows, n, stride, from);
+    unsigned char few[256], *base = rows;
+    unsigned char *tmp = stride <= sizeof few ? few : iron_mem_alloc(stride);
+    if (!tmp) iron_oom_abort("sort_by");
+    memcpy(left, from, n * sizeof(size_t));
     for (size_t i = 0; i < n; i++) {
-        if (order[i] == i) continue;
+        if (left[i] == i) continue;
         memcpy(tmp, base + i * stride, stride);
         size_t at = i;
-        while (order[at] != i) {
-            size_t next = order[at];
+        while (left[at] != i) {
+            size_t next = left[at];
             memcpy(base + at * stride, base + next * stride, stride);
-            order[at] = at;
+            left[at] = at;
             at = next;
         }
         memcpy(base + at * stride, tmp, stride);
-        order[at] = at;
+        left[at] = at;
     }
-    iron_mem_free(buf);
+    if (tmp != few) iron_mem_free(tmp);
 }
 
 void iron_allocator_init(void) {
@@ -2388,12 +2408,27 @@ void *iron_mem_realloc_aligned(void *p, size_t old_size, size_t new_size, size_t
  *   Windows: a console control handler runs in a thread of its own and
  *     interrupts nothing, so the handler sets an event and the sleep of
  *     the main thread waits on that event with the time as its limit
- *     (iron_os_sleep_ns). */
+ *     (iron_os_sleep_ns).
+ *
+ * A signal that arrived while the main thread was awake, and that the
+ * program has not read yet, ends its next sleep as that sleep begins
+ * (#2531): a loop that polls and then sleeps does not sleep through a
+ * signal that came between the two. One sleep at most: the sleep that a
+ * signal ended has noticed it, as OS.shutdown_signal() has. */
 /* Written by a handler in any thread and read by any thread: only through
  * the atomic builtins, which are safe in a signal handler. */
 static int os_shutdown_signo = 0;
 #define OS_SIGNO_LOAD()   __atomic_load_n(&os_shutdown_signo, __ATOMIC_SEQ_CST)
 #define OS_SIGNO_STORE(v) __atomic_store_n(&os_shutdown_signo, (v), __ATOMIC_SEQ_CST)
+/* The recorded signal was read, or has ended a sleep of the main thread. */
+static int os_signal_noticed = 0;
+static void os_notice_signal(void) {
+    if (OS_SIGNO_LOAD() != 0) __atomic_store_n(&os_signal_noticed, 1, __ATOMIC_SEQ_CST);
+}
+/* Whether a signal is recorded that nothing has noticed; it is now. */
+static bool os_take_unnoticed_signal(void) {
+    return OS_SIGNO_LOAD() != 0 && __atomic_exchange_n(&os_signal_noticed, 1, __ATOMIC_SEQ_CST) == 0;
+}
 
 #ifdef _WIN32
 static volatile LONG os_main_thread_id = 0;
@@ -2440,8 +2475,10 @@ static BOOL WINAPI os_console_handler(DWORD kind) {
 
 /* Time.sleep and Time.sleep_ns on Windows, ns > 0. A sleep of the main thread ends when the
  * console handler records a signal during it; every other sleep is whole.
- * As on POSIX, a signal that was recorded while the main thread was awake
- * cuts no later sleep: the event is cleared when the sleep begins.
+ * A signal that was recorded while the main thread was awake ends the
+ * sleep at its beginning when nothing has noticed it yet, and otherwise
+ * cuts no later sleep: the event is cleared when the sleep begins. The
+ * lock makes that exact, a signal is before the sleep or in it.
  *
  * The sleep waits on a high-resolution timer (Windows 10 1803 and later).
  * Sleep and a wait with a limit count in ticks of the system timer, 15.6 ms
@@ -2472,11 +2509,14 @@ static bool os_sleep_by_timer(void) {
 }
 void iron_os_sleep_ns(int64_t ns) {
     HANDLE ev = (HANDLE)InterlockedCompareExchangePointer(&os_wake_event, NULL, NULL);
-    if (ev && (LONG)GetCurrentThreadId() != os_main_thread_id) ev = NULL;
-    if (ev) {
+    if ((LONG)GetCurrentThreadId() != os_main_thread_id) {
+        ev = NULL;
+    } else {
         AcquireSRWLockExclusive(&os_wake_lock);
-        ResetEvent(ev);
+        bool unnoticed = os_take_unnoticed_signal();
+        if (ev) ResetEvent(ev);
         ReleaseSRWLockExclusive(&os_wake_lock);
+        if (unnoticed) return;
     }
     /* A timer of this sleep alone: nothing is kept for the thread, so a
      * thread the program did not start leaves nothing behind. */
@@ -2509,7 +2549,10 @@ void iron_os_sleep_ns(int64_t ns) {
             if (SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) {
                 DWORD woke = WaitForMultipleObjects(ev ? 2 : 1, both, FALSE, INFINITE);
                 if (woke == WAIT_OBJECT_0) continue;       /* the timer */
-                if (woke == WAIT_OBJECT_0 + 1) break;      /* a signal */
+                if (woke == WAIT_OBJECT_0 + 1) {           /* a signal */
+                    os_notice_signal();
+                    break;
+                }
             }
             /* The timer cannot be set or waited on: sleep the old way. */
             CloseHandle(timer);
@@ -2523,6 +2566,7 @@ void iron_os_sleep_ns(int64_t ns) {
             /* WAIT_OBJECT_0: a signal. WAIT_FAILED cannot happen with a
              * handle that is never closed; it must not become a loop that
              * does not sleep, so it ends the sleep too. */
+            os_notice_signal();
             break;
         }
     }
@@ -2555,15 +2599,36 @@ void iron_os_note_main_thread(void) {
     os_main_thread_known = 1;
 }
 
+static bool os_on_main_thread(void) {
+#ifdef __EMSCRIPTEN__
+    return true;
+#else
+    return !os_main_thread_known || pthread_equal(pthread_self(), os_main_thread);
+#endif
+}
+
+/* Time.sleep and Time.sleep_ns, ns > 0. The result of nanosleep is ignored
+ * but for the signal: with a positive time its only failure is EINTR. A
+ * signal that arrives between the check and the system call is not seen
+ * by this sleep: a few instructions, which only a sleep that swaps the
+ * signal mask would close. */
+void iron_os_sleep_ns(int64_t ns) {
+    bool on_main = os_on_main_thread();
+    if (on_main && os_take_unnoticed_signal()) return;
+    struct timespec ts;
+    ts.tv_sec  = (time_t)(ns / 1000000000);
+    ts.tv_nsec = (long)(ns % 1000000000);
+    if (nanosleep(&ts, NULL) != 0 && on_main) os_notice_signal();
+}
+
 /* Set by a thread that sent the signal on to the main thread, cleared by
  * the main thread's handler when that copy arrives. */
 static int os_wake_forwarded = 0;
 
 static void os_shutdown_handler(int signo) {
     int saved_errno = errno;
-    bool on_main = true;
+    bool on_main = os_on_main_thread();
 #ifndef __EMSCRIPTEN__
-    on_main = !os_main_thread_known || pthread_equal(pthread_self(), os_main_thread);
     /* The copy another thread sent on: it has done its work by running
      * here, and is not a second signal. */
     if (on_main && __atomic_exchange_n(&os_wake_forwarded, 0, __ATOMIC_SEQ_CST) != 0) {
@@ -2617,7 +2682,11 @@ void Iron_os_trap_shutdown_signals(void) {
 #endif
 
 /* The first signal, or 0 for none; os.iron turns the 0 into null. */
-int64_t Iron_os__shutdown_signal(void) { return (int64_t)OS_SIGNO_LOAD(); }
+int64_t Iron_os__shutdown_signal(void) {
+    int signo = OS_SIGNO_LOAD();
+    if (signo != 0) os_notice_signal();
+    return (int64_t)signo;
+}
 
 int64_t Iron_os_pid(void) {
 #ifdef _WIN32
