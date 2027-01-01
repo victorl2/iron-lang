@@ -610,6 +610,11 @@ struct IronLIR_Instr {
              * never makes a pointer from that parameter or passes it on to
              * a callee that does (set by iron_lir_prune_stack_scopes). */
             uint64_t        var_nogen_mask;
+            /* Bit i: var argument i is in an element of a growable list
+             * that the callee cannot release, replace, grow or reorder
+             * (iron_lir_rows_change_compute). With its bit of
+             * var_nogen_mask the list is not pinned for the call (#3648). */
+            uint64_t        var_list_stays_mask;
             /* List element borrows (#543): the receiver is an element of a
              * growable list and the callee might change lists (or needs
              * the receiver's generation): pin the list for the call. */

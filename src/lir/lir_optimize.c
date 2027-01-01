@@ -8460,13 +8460,50 @@ static bool place_in_list_elem(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
     return false;
 }
 
-/* List element borrows (#543): a method called on a list element pins the
- * list unless the callee provably changes no list (no allocation or free,
- * no unknown or indirect call) and keeps no pointer to its receiver. */
+/* The objects of the growable list whose buffer place `v` lies in, when `v` is
+ * an element of it that is an object, or an object held in place in one. NULL
+ * otherwise: an element behind a handle or a pointer, or an interface value. */
+static const Iron_ObjectDecl *place_rows(IronLIR_Func *fn, IronLIR_ValueId v) {
+    for (int depth = 0; depth <= 32 && v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table);
+         depth++) {
+        IronLIR_Instr *d = fn->value_table[v];
+        const Iron_Type *t = gencheck_value_type(fn, v);
+        if (!d || !t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return NULL;
+        if (d->kind == IRON_LIR_GET_FIELD) {
+            v = d->field.object;
+            continue;
+        }
+        if (d->kind != IRON_LIR_GET_INDEX) return NULL;
+        const Iron_Type *at = gencheck_value_type(fn, d->index.array);
+        if (!at || at->kind != IRON_TYPE_ARRAY || at->array.size >= 0 || at->array.is_bounded) return NULL;
+        return t->object.decl;
+    }
+    return NULL;
+}
+
+/* One table of iron_lir_rows_change_compute for each object asked about. */
+typedef struct { const Iron_ObjectDecl *rows; IronLIR_SharedChangeEntry *changes; } RowsTable;
+
+/* Whether the function `name` leaves every growable list of `rows` as it is. */
+static bool rows_stay(IronLIR_Module *module, RowsTable **tables, const Iron_ObjectDecl *rows, const char *name) {
+    if (!rows || !name) return false;
+    for (ptrdiff_t i = 0; i < arrlen(*tables); i++)
+        if (strcmp((*tables)[i].rows->name, rows->name) == 0)
+            return !iron_lir_shared_change_lookup((*tables)[i].changes, name);
+    RowsTable made = { rows, iron_lir_rows_change_compute(module, rows) };
+    arrput(*tables, made);
+    return !iron_lir_shared_change_lookup(made.changes, name);
+}
+
+/* List element borrows (#543): a method called on a list element, and a call
+ * that is given one for a `var` parameter, pins the list unless the callee
+ * provably changes no list (no allocation or free, no unknown or indirect call)
+ * or none of these elements (#3648), and keeps no pointer to the element. */
 static bool esc_private_slot(IronLIR_Func *fn, IronLIR_ValueId slot);
 
 static void mark_pinned_receivers(IronLIR_Module *module) {
     IronLIR_FuncSummaryEntry *summaries = NULL;
+    RowsTable *tables = NULL;
     bool have = false;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
@@ -8475,10 +8512,17 @@ static void mark_pinned_receivers(IronLIR_Module *module) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
-                if (in->kind != IRON_LIR_CALL || !in->call.self_by_addr || in->call.arg_count < 1)
-                    continue;
+                if (in->kind != IRON_LIR_CALL) continue;
                 const char *cname = call_callee_name(fn, in);
                 IronLIR_Func *cf = gencheck_find_func(module, cname);
+                bool body = cf && !cf->is_extern && cf->block_count > 0;
+                in->call.var_list_stays_mask = 0;
+                for (int i = 0; body && in->call.var_scopes && i < in->call.arg_count && i < 64; i++) {
+                    if (in->call.var_scopes[i] >= 0 && !(i == 0 && in->call.self_by_addr) &&
+                        rows_stay(module, &tables, place_rows(fn, in->call.args[i]), cname))
+                        in->call.var_list_stays_mask |= 1ULL << i;
+                }
+                if (!in->call.self_by_addr || in->call.arg_count < 1) continue;
                 bool may = true;
                 if (cf && !cf->is_extern) {
                     if (!have) { summaries = iron_lir_compute_func_summaries(module); have = true; }
@@ -8497,10 +8541,18 @@ static void mark_pinned_receivers(IronLIR_Module *module) {
                 }
                 if (!place_in_list_elem(fn, in->call.args[0], 0)) continue;
                 in->call.pin_recv = may || (cf && cf->needs_self_gen);
+                if (may && body && !cf->needs_self_gen &&
+                    rows_stay(module, &tables, place_rows(fn, in->call.args[0]), cname)) {
+                    /* (The receiver is in the buffer: nothing else holds it.) */
+                    in->call.pin_recv = false;
+                    in->call.pin_gen_recv = false;
+                }
             }
         }
     }
     if (have) iron_lir_func_summaries_free(summaries);
+    for (ptrdiff_t i = 0; i < arrlen(tables); i++) iron_lir_shared_change_free(tables[i].changes);
+    arrfree(tables);
 }
 
 /* Optional pins (#2336): a call given the address of the value of an

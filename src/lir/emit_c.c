@@ -3591,6 +3591,12 @@ static int emit_pin_place_storage(Iron_StrBuf *sb, int ind, IronLIR_Func *fn, Em
 
 static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                            IronLIR_ValueId vid, int depth);
+/* A `var` argument in an element of a growable list the callee leaves as it
+ * is, and makes no pointer from: nothing for the call to hold (#3648). */
+static bool emit_var_list_stays(const IronLIR_Instr *instr, int i) {
+    return i < 64 && ((instr->call.var_list_stays_mask & instr->call.var_nogen_mask) >> i) & 1;
+}
+
 /* Whether a call hands generations to its callee's var parameters: some
  * var argument whose callee may read it (var_nogen_mask). A call that hands
  * none leaves iron_stk.var_gens NULL, which every callee prologue clears. */
@@ -15659,6 +15665,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0) ||
                                (may_keep && emit_elem_in_view(fn, av, 0));
             } else if (instr->call.var_scopes && instr->call.var_scopes[i] >= 0) {
+                if (emit_var_list_stays(instr, i) && !(iface_refs && iface_refs[i])) continue;
                 lv = emit_elem_list(ctx, fn, av, 0);
                 narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0);
                 if (lv == IRON_LIR_VALUE_INVALID && may_keep && emit_elem_in_view(fn, av, 0))
@@ -15757,7 +15764,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * is in keeps its generation pinned, and the rc object is retained
          * for the call, so the callee cannot move or end the storage it mutates. */
         for (int i = 0; instr->call.args_by_addr && i < instr->call.arg_count; i++) {
-            if (!instr->call.args_by_addr[i] || lpinned[i]) continue;
+            if (!instr->call.args_by_addr[i] || lpinned[i] || emit_var_list_stays(instr, i)) continue;
             IronLIR_ValueId av = instr->call.args[i];
             IronLIR_Instr *ad = emit_def_instr(fn, av);
             if (!ad || ad->kind == IRON_LIR_ALLOCA) continue;
