@@ -4359,7 +4359,9 @@ of a value that is copied. Who uses a part also reads the slot that the whole li
 block that puts another list into `b.p.xs`. A read meets the writes of the other turns, by the same questions about locks and
 answers as two writes, and never another read. So does a turn that is run against another one (`Pair.reads`) and
 one whose steps are put in every order (`read_in_order`). The pass says nothing of the loop: what it
-found out besides a race is put back. Where two names may be of one page, or two locks may be two
+found out besides a race is put back. From each way (`from_each_way`)
+the two writes are looked for first and alone, and the reads after it with steps of their own: in one pass they used up
+the values that the writes need. Where two names may be of one page, or two locks may be two
 (`Run.two_names`), or how many elements are read is not told, the turns are run from what `main` left there.
 
 *Methods that only look (#4251).* `b.p.xs.len()` and the like are reads for the scan of what each turn holds
@@ -4384,7 +4386,7 @@ followed once more with `STEPS_LONG`. All of this only adds findings.
 for where that name ends (`own_part_of`). `hs.pop()` and `hs.remove(0)` take one handle out, and the other
 tasks wait on (`takes_handle`).
 
-What is not told (#LEFT): a race for which more steps are needed than the limits above allow, or for which
+What is not told (#4263): a race for which more steps are needed than the limits above allow, or for which
 the turns of an earlier loop have to be interrupted; what
 is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
 neither a number of the program nor a condition on the number of the turn leads to (`if
