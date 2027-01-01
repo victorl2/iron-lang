@@ -486,6 +486,16 @@ static void cond_mark(const Loans *c, void *state, int row, int col, bool was) {
     }
 }
 
+/* Both a condition and its opposite hold: no run comes this way.
+ *
+ *     defer { if not keep { h.a = mk(3) } }
+ *     if keep { return h.a.cell() }        -- the `defer` changes nothing */
+static bool cond_impossible(const Loans *c, void *state) {
+    if (!c->cond_count) return false;
+    uint64_t known = cond_known(c, state)[0];
+    return (known & (known >> 1) & UINT64_C(0x5555555555555555)) != 0;
+}
+
 static void cond_copy(const Loans *c, void *state, int to, int from) {
     for (int lit = 0; lit < 2 * c->cond_count; lit++) {
         uint64_t *rows = cond_rows(c, state, lit);
@@ -2081,17 +2091,21 @@ static void report_deferred_return(Loans *c, void *state) {
     const char *callee = d->by.callee ? decl_name(c, d->by.callee) : NULL;
     bool drop = d->by.callee && d->by.callee->kind == IRON_NODE_METHOD_DECL &&
                 ((const Iron_MethodDecl *)d->by.callee)->is_drop;
+    bool unknown = !callee && (d->payload == (int)IRON_PAYLOAD_FUNCTION_VALUE ||
+                               d->payload == (int)IRON_PAYLOAD_CALLEE);
     char msg[400], label[200];
     switch (d->why) {
         case IRON_LOAN_END_PAYLOAD:
             snprintf(msg, sizeof(msg),
                      "the returned value points into the value `%s` held before it %s replaced: %s "
                      "before the caller reads the result", o,
-                     sure && !callee && !d->other ? "was" : "may have been",
+                     sure && !callee && !d->other && !unknown ? "was" : "may have been",
                      drop ? "the function's locals are dropped"
                           : "the function's `defer` blocks run");
             if (callee)
                 snprintf(label, sizeof(label), "`%s` may replace the value of `%s` here", callee, o);
+            else if (unknown)
+                snprintf(label, sizeof(label), "the function called here may replace the value of `%s`", o);
             else if (d->other)
                 snprintf(label, sizeof(label), "what is assigned here may be `%s` under another name", o);
             else
@@ -2167,6 +2181,7 @@ static void end_named_origin(Loans *c, void *state, int col, Iron_Span where, Ir
 
 static void end_in_row(Loans *c, void *state, int row, int col, Iron_Span where, Iron_LoanEnd why,
                        const char *name) {
+    if (cond_impossible(c, state)) return;
     /* An end under a condition, or of a borrow made under one, is a
      * fact of the paths where the condition held. */
     cond_mark(c, state, row, col,
@@ -3803,7 +3818,8 @@ static void foreign_restore(Loans *c, Iron_Flow *f, void *state, int arena, int 
 
 static void ls_expr_inner(Iron_Flow *f, void *state, Iron_Node *e);
 static void end_payloads(Loans *c, void *state, Iron_Node *n);
-static void end_dropped(Loans *c, void *state, const Iron_Node *decl);
+static void end_dropped(Loans *c, void *state, const Iron_Node *scope, const Iron_Node *decl,
+                        Iron_FlowExitKind kind);
 static void stale_operands(Loans *c, Iron_Flow *f, void *state, Iron_Node *e);
 
 /* How the result of the call `n` is consumed, read from the nodes around
@@ -5191,7 +5207,7 @@ static void ls_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
             has_drop(c, idx) && cells_ended_by_scope(c, state, row_loans(c, state, idx)))
             cells_stale(c, f, state, row_loans(c, state, idx), locals[k].decl->span,
                         "the closure its `drop` block can call", NULL);
-        end_dropped(c, state, locals[k].decl);
+        end_dropped(c, state, scope, locals[k].decl, kind);
         int released = iron_rc_bind(c->rc_locals, rc_sets(c, state), locals[k].decl, NULL);
         int rc_col = released >= 0 ? c->rc_first + released : c->rc_col[idx];
         if (rc_col >= 0) {
@@ -6069,9 +6085,96 @@ static void end_payloads(Loans *c, void *state, Iron_Node *n) {
     iron_payload_watch_node(c->watch, n, payload_lambda_followed, payload_ended, &x);
 }
 
-/* The block of the local `decl` ends, and its `drop` block runs. */
-static void end_dropped(Loans *c, void *state, const Iron_Node *decl) {
-    if (!c->watch || c->infer || decl == c->root) return;
+/* `e.take()` of the local `decl`. */
+static bool takes(const Iron_Node *e, const Iron_Node *decl) {
+    if (!e || e->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+    return mc->method && strcmp(mc->method, "take") == 0 && mc->arg_count == 0 &&
+           mc->object && mc->object->kind == IRON_NODE_IDENT &&
+           iron_flow_ident_binding(mc->object).decl == decl;
+}
+
+/* The value `e` is, or is made of, what the local `decl` held. */
+static bool made_of_taken(const Iron_Node *e, const Iron_Node *decl) {
+    if (!e) return false;
+    if (e->kind == IRON_NODE_ARRAY_LIT) {
+        const Iron_ArrayLit *al = (const Iron_ArrayLit *)e;
+        for (int i = 0; i < al->element_count; i++)
+            if (takes(al->elements[i], decl)) return true;
+        return false;
+    }
+    return takes(e, decl);
+}
+
+/* The statement `st` leaves nothing in the local `decl`: the object is
+ * freed (and its `drop` block has run there), leaked, or moved into a place
+ * that is read by its own type. */
+static bool gives_away(const Iron_Node *st, const Iron_Node *decl) {
+    const Iron_Node *x = NULL;
+    switch ((int)st->kind) {
+        case IRON_NODE_FREE: x = ((const Iron_FreeStmt *)st)->expr; break;
+        case IRON_NODE_LEAK: x = ((const Iron_LeakStmt *)st)->expr; break;
+        case IRON_NODE_ASSIGN:
+            return ((const Iron_AssignStmt *)st)->op == IRON_TOK_ASSIGN &&
+                   made_of_taken(((const Iron_AssignStmt *)st)->value, decl);
+        case IRON_NODE_VAL_DECL: return made_of_taken(((const Iron_ValDecl *)st)->init, decl);
+        case IRON_NODE_VAR_DECL: return made_of_taken(((const Iron_VarDecl *)st)->init, decl);
+        case IRON_NODE_METHOD_CALL: {
+            /* `xs.push(e.take())` */
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)st;
+            const Iron_Type *t = mc->object ? strip(expr_type(mc->object)) : NULL;
+            return t && t->kind == IRON_TYPE_ARRAY && mc->method && strcmp(mc->method, "push") == 0 &&
+                   mc->arg_count == 1 && takes(mc->args[0], decl);
+        }
+        default: return false;
+    }
+    return x && x->kind == IRON_NODE_IDENT && iron_flow_ident_binding(x).decl == decl;
+}
+
+static bool try_visit(Iron_Visitor *v, Iron_Node *n) {
+    bool *found = v->ctx;
+    if (n->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_TOK_TRY)
+        *found = true;
+    return !*found;
+}
+
+/* Is the `val` `decl` surely empty where its block `scope` is left this
+ * way? Only what the block itself does, in a statement of its own before
+ * the one that leaves it, is counted: that ran on every path. */
+static bool surely_empty(const Loans *c, const Iron_Node *scope, const Iron_Node *decl,
+                         Iron_FlowExitKind kind) {
+    if (decl->kind != IRON_NODE_VAL_DECL) return false;
+    const Iron_Node *init = ((const Iron_ValDecl *)decl)->init;
+    if (init && (init->kind == IRON_NODE_NULL_LIT ||
+                 (init->kind == IRON_NODE_ARRAY_LIT && !((const Iron_ArrayLit *)init)->size &&
+                  ((const Iron_ArrayLit *)init)->element_count == 0)))
+        return true;
+    if (scope->kind != IRON_NODE_BLOCK || c->inside_known_lambda) return false;
+    const Iron_Block *b = (const Iron_Block *)scope;
+    int end = b->stmt_count;
+    if (kind == IRON_FLOW_EXIT_RETURN) {
+        /* (A `try` leaves the block from a place that is not known here.) */
+        bool tries = false;
+        Iron_Visitor v = { &tries, try_visit, NULL };
+        iron_ast_walk((Iron_Node *)scope, &v);
+        if (tries || !c->cur_return || !inside(c->cur_return, scope)) return false;
+        if (made_of_taken(((const Iron_ReturnStmt *)c->cur_return)->value, decl)) return true;
+        for (end = 0; end < b->stmt_count && !inside(c->cur_return, b->stmts[end]);) end++;
+    } else if (kind != IRON_FLOW_EXIT_FALL) {
+        return false;
+    }
+    bool seen = false;
+    for (int i = 0; i < end; i++) {
+        if (b->stmts[i] == decl) seen = true;
+        else if (seen && gives_away(b->stmts[i], decl)) return true;
+    }
+    return false;
+}
+
+/* The block `scope` of the local `decl` ends, and its `drop` block runs. */
+static void end_dropped(Loans *c, void *state, const Iron_Node *scope, const Iron_Node *decl,
+                        Iron_FlowExitKind kind) {
+    if (!c->watch || c->infer || decl == c->root || surely_empty(c, scope, decl, kind)) return;
     PayloadEnds x = { c, state };
     iron_payload_watch_dropped(c->watch, decl, payload_ended, &x);
 }

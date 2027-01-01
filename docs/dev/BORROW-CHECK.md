@@ -17450,12 +17450,22 @@ it has a `defer` it is read once more in a run of its own.
 **Drop blocks.** The end of a local runs its `drop` block, which may assign the
 place too. `iron_payload_watch_dropped` ends the watched places a `drop` block
 of the local's type may replace, where its block ends: for the returned value
-and for a pointer kept in an outer local. It says "may", since a value that was
-moved out is not dropped there.
+and for a pointer kept in an outer local. It goes by the type and says "may". A
+`val` that is surely empty there drops nothing (`surely_empty`): one declared
+with `null` or an empty list, or one that a statement of the same block freed,
+leaked, or moved into a place or a list before the statement that leaves the
+block (that place is read by its own type). One given to a callee, or emptied on
+some paths only, still counts.
 
-`deferred_return_matrix.py` runs 232 programs: 17 ways to return the pointer by
-what runs in between, each built with the checker off to see whether it is
-stale.
+**Conditions.** `defer { if not keep { h.a = mk(3) } }` changes nothing for
+`if keep { return h.a.cell() }`. On the branch of the `defer` both `keep` and its
+opposite are known, so no run comes that way, and an end there is no end
+(`cond_impossible`, asked by every end of a loan). A `var` that a `defer` reads
+is not a followed condition.
+
+`deferred_return_matrix.py` runs 256 programs: 17 ways to return the pointer by
+what runs in between, and 24 bodies for the two paragraphs above, each built with
+the checker off to see whether it is stale.
 
 ### The initializer of a global is read by the pointer rules (#2340)
 
@@ -17466,12 +17476,11 @@ binding of that flow whose storage never ends (`kind_of`). What its initializer
 leaves in it is a store into a global (`report_long` from `ls_declare`): a
 pointer to an element of a list, lent to one call, is E0376 there.
 
-A lambda in an initializer is read as a lambda that is kept is in a function.
-For B2 this showed a refusal of a correct program that was there for every kept
-lambda: whether a closure still runs after a `free` was asked of the liveness of
-the whole function, where everything a lambda mentions counts as used. It is
-asked of the body of the innermost lambda that declares the closure
-(`live_after` in `borrow_consume.c`).
+A lambda in an initializer is read as a lambda that is kept is in a function,
+with what that refuses: `free h` in such a lambda, after the last call of a local
+closure that captured `h`, is E0375, since the liveness of the whole function
+counts everything a lambda mentions as used. (Asking the body of the lambda
+instead accepts a closure that has a second name, or is one of two.)
 
 **Not followed.** What a lambda or a task inside a lambda of an initializer
 captures: the capture analysis does not walk an initializer (#2685), and most

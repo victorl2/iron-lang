@@ -14,7 +14,8 @@ Each cell says whether the pointer is stale for the caller. A stale one must
 stop the program built with the checker off, and be rejected with E0376 in
 the modes `on` and `strict`; any other program must be accepted and run to
 its end. The rows of STOPPED are stopped at run time although the pointer is
-good (#2125): there a stop is counted, not failed.
+good (#2125): there a stop is counted, not failed. The cells of REFUSED are
+good on the path that runs, and the checker sees only that they may not be.
 """
 import concurrent.futures
 import os
@@ -162,6 +163,43 @@ def programs():
         yield (f"a lambda in the defer / {name}", stale,
                f"{HEADER}func f(var h: Holder) -> *Cell {{\n    defer {{\n        {late}\n    }}\n    return h.a.cell()\n}}\n"
                f"func main() {{\n    {LOCAL}\n    val p = f(h)\n    println(\"{{p.v}}\")\n}}\n")
+    for name, (body, stale) in BODIES.items():
+        yield (f"a body / {name}", stale, f"{HEADER}{NOCOPY}func f() -> *Cell {{\n    {body}\n}}\n"
+               "func main() {\n    val p = f()\n    seen = p.v\n    println(\"{seen}\")\n}\n")
+
+
+# What a local with a `drop` block holds when its block ends, and a `defer`
+# under a condition. `h` is not used: the place is the global's.
+NOCOPY = ("nocopy object Once {\n    val n: Int\n    drop { G.a = mk(3) }\n}\nvar KEEP: Once? = null\n"
+          "object Bag {\n    var es: [Once]\n    init() { self.es = [] }\n}\nvar BAG: Bag = Bag()\n"
+          "func eat(x: Once) -> Int { return x.n }\n")
+REFUSED = None
+BODIES = {
+    "moved into a global": ("val e = Once(1)\n    KEEP = e.take()\n    return G.a.cell()", False),
+    "pushed to a global": ("val e = Once(1)\n    BAG.es.push(e.take())\n    return G.a.cell()", False),
+    "moved into a local": ("val e = Once(1)\n    val z = e.take()\n    return G.a.cell()", True),
+    "pushed to a local": ("val e = Once(1)\n    var l: [Once] = []\n    l.push(e.take())\n    return G.a.cell()", True),
+    "pushed to a field of a local": ("val e = Once(1)\n    var l = Bag()\n    l.es.push(e.take())\n    return G.a.cell()", True),
+    "moved into a local tuple": ("val e = Once(1)\n    val t = (e.take(), 1)\n    return G.a.cell()", True),
+    "moved to a callee before": ("val e = Once(1)\n    seen = eat(e.take())\n    return G.a.cell()", REFUSED),
+    "moved to a callee after": ("val e = Once(1)\n    val p = G.a.cell()\n    seen = eat(e.take())\n    return p", True),
+    "moved and discarded": ("val e = Once(1)\n    val p = G.a.cell()\n    e.take()\n    return p", True),
+    "moved after another return": ("val e = Once(1)\n    if seen < 99 { return G.a.cell() }\n    KEEP = e.take()\n    return G.a.cell()", True),
+    "another one moved": ("val e = Once(1)\n    val d = Once(2)\n    KEEP = d.take()\n    return G.a.cell()", True),
+    "one of the same name moved": ("val e = Once(1)\n    if seen < 99 {\n        val e = Once(2)\n        KEEP = e.take()\n    }\n    return G.a.cell()", True),
+    "freed before": ("val e = heap Once(1)\n    free e\n    return G.a.cell()", False),
+    "freed after": ("val e = heap Once(1)\n    val p = G.a.cell()\n    free e\n    return p", True),
+    "freed by a defer": ("val e = heap Once(1)\n    defer free e\n    return G.a.cell()", True),
+    "leaked": ("val e = heap Once(1)\n    leak e\n    return G.a.cell()", False),
+    "leaked on some path": ("val e = heap Once(1)\n    if seen > 99 { seen = 1 }\n    else { leak e }\n    return G.a.cell()", REFUSED),
+    "null": ("val e: Once? = null\n    return G.a.cell()", False),
+    "an empty list": ("val e: [Once] = []\n    return G.a.cell()", False),
+    "a condition that excludes the defer": ("val k = seen < 50\n    defer { if not k { G.a = mk(3) } }\n    if k { return G.a.cell() }\n    return G.b.cell()", False),
+    "a condition that selects the defer": ("val k = seen < 50\n    defer { if k { G.a = mk(3) } }\n    if k { return G.a.cell() }\n    return G.b.cell()", True),
+    "a condition, the other branch": ("val k = seen < 50\n    defer { if not k { seen = 3 } else { G.a = mk(3) } }\n    if k { return G.a.cell() }\n    return G.b.cell()", True),
+    "a variable the defer reads": ("var k = true\n    defer { if k { G.a = mk(3) } }\n    k = false\n    return G.a.cell()", REFUSED),
+    "a condition that changed": ("var k = seen > 50\n    defer { if k { G.a = mk(3) } }\n    if not k {\n        k = true\n        return G.a.cell()\n    }\n    return G.b.cell()", True),
+}
 
 
 STOPPED = ("getter", "a method", "a lambda in the defer")
@@ -193,10 +231,11 @@ def cell(ironc, tmp, k, name, stale, source):
         rejected = got.returncode != 0
         if rejected and "E0376" not in text:
             return name, f"{mode}: rejected for another reason: {text[:400]}"
-        if rejected != stale:
-            what = "accepted, and the pointer is stale" if stale else "rejected, and the pointer is good"
+        if rejected != (stale is REFUSED or stale):
+            what = "accepted, and it is listed as refused" if stale is REFUSED else \
+                "accepted, and the pointer is stale" if stale else "rejected, and the pointer is good"
             return name, f"{mode}: {what}\n{text[:700]}"
-    return name, "stale" if stale else "stopped" if stopped else "good"
+    return name, "refused" if stale is REFUSED else "stale" if stale else "stopped" if stopped else "good"
 
 
 def main():
@@ -204,7 +243,7 @@ def main():
     part = sys.argv[2] if len(sys.argv) > 2 else ""
     cells = [p for p in programs() if part in p[0]]
     bad = 0
-    count = {"stale": 0, "good": 0, "stopped": 0}
+    count = {"refused": 0, "stale": 0, "good": 0, "stopped": 0}
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(
             int(os.environ.get("IRON_TEST_JOBS", "4"))) as pool:
         for job in [pool.submit(cell, ironc, tmp, k, *p) for k, p in enumerate(cells)]:
@@ -215,7 +254,7 @@ def main():
                 bad += 1
                 print(f"FAIL {name}: {verdict}")
     print(f"{len(cells)} programs: {count['stale']} stale and rejected, {count['good']} good and accepted, "
-          f"{count['stopped']} good, accepted and stopped at run time (#2125), {bad} wrong")
+          f"{count['refused']} good and refused, {count['stopped']} good, accepted and stopped at run time (#2125), {bad} wrong")
     return 1 if bad or not cells else 0
 
 
