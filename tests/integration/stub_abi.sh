@@ -527,8 +527,8 @@ func main() {
 }
 IRON
 
-# A library omits the prelude's code, but its types will be in every
-# consumer. Report the collision here, even for an unused template (#1718).
+# A library is compiled with the prelude, as every consumer is (#2540): a
+# type of its name is refused here, even an unused template (#1718).
 cd "${WORK}/lib"
 for decl in \
     'pub object Box[T] { val v: T
@@ -544,7 +544,7 @@ for decl in \
 do
     printf '%s\n' "${decl}" 'pub func one() -> Int { return 1 }' > src/lib.iron
     if iron build > build.log 2>&1; then fail "library accepted ${decl}"; fi
-    grep -q 'error\[E0201\]' build.log && grep -q 'standard library already declares' build.log ||
+    grep -q 'error\[E0201\]' build.log && grep -qE 'by the standard library|standard library already declares|duplicate interface' build.log ||
         { cat build.log; fail "wrong error for ${decl}"; }
 done
 # IO is only declared with an import. The bare program gets no such name.
