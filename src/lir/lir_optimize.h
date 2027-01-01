@@ -294,4 +294,7 @@ bool iron_lir_hold_yields(const IronLIR_Func *fn, const IronLIR_Instr *hold);
 IronLIR_ValueId iron_lir_hold_yield_key(const IronLIR_Func *fn, const IronLIR_Instr *hold);
 void iron_lir_hold_yield_place(IronLIR_Func *fn, IronLIR_Instr *hold);
 
+/* Whether IRON_LIR_SKIP names `name` (the list is in lir_optimize.c). */
+bool iron_lir_skip_names(const char *name);
+
 #endif /* IRON_LIR_OPTIMIZE_H */

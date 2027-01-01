@@ -435,6 +435,10 @@ bool iron_type_enum_has_boxed_payload(const Iron_Type *t);
  * (iron_type_enum_has_boxed_payload). */
 bool iron_type_pattern_views_payload(const Iron_Type *t);
 const Iron_Type *iron_type_lent_part(const Iron_Type *t);
+/* Whether a value of type `t` is or keeps a checked pointer: in a field, a
+ * tuple part, an optional, an element of an array, a list, a map or a set,
+ * or an enum payload. */
+bool iron_type_holds_pointer(const Iron_Type *t);
 /* The optional of an object declared `nocopy`: a by-value parameter of
  * this type is also lent a place of the object itself (#3180). */
 bool iron_type_lends_plain(const Iron_Type *t);
