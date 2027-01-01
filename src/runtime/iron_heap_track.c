@@ -173,6 +173,41 @@ uint64_t iron_gen_new(bool arena) {
     }
 }
 
+/* The sources of the generations of interface descriptors, in chunks that
+ * mirror the table's and are allocated when a slot of theirs first has one.
+ * An entry names the generation it was written for, which never comes back
+ * (I2 of POINTER-SAFETY.md), so one left by an earlier owner of the slot
+ * answers nothing and none is cleared. */
+typedef struct { iron_atomic_u64 gen, source; } GenSource;
+static _Atomic(GenSource *) s_gen_sources[IRON_GEN_CHUNKS];
+
+void iron_gen_set_source(uint64_t gen, uint64_t source) {
+    uint32_t s = IRON_GEN_SLOT_OF(gen);
+    _Atomic(GenSource *) *cp = &s_gen_sources[s >> IRON_GEN_CHUNK_BITS];
+    GenSource *c = atomic_load_explicit(cp, memory_order_acquire);
+    if (!c) {
+        GenSource *nc = (GenSource *)calloc((size_t)1 << IRON_GEN_CHUNK_BITS, sizeof(GenSource));
+        if (!nc) iron_oom_abort("generation table");
+        if (atomic_compare_exchange_strong_explicit(cp, &c, nc, memory_order_acq_rel, memory_order_acquire))
+            c = nc;
+        else
+            free(nc);
+    }
+    GenSource *e = &c[s & ((1u << IRON_GEN_CHUNK_BITS) - 1)];
+    atomic_store_explicit(&e->source, source, memory_order_relaxed);
+    atomic_store_explicit(&e->gen, gen, memory_order_release);
+}
+
+uint64_t iron_gen_source(uint64_t gen) {
+    if (!(gen & IRON_GEN_SLOT_TAG) || (gen & IRON_STACK_TAG)) return gen;
+    uint32_t s = IRON_GEN_SLOT_OF(gen);
+    GenSource *c = atomic_load_explicit(&s_gen_sources[s >> IRON_GEN_CHUNK_BITS], memory_order_acquire);
+    if (!c) return gen;
+    GenSource *e = &c[s & ((1u << IRON_GEN_CHUNK_BITS) - 1)];
+    if (atomic_load_explicit(&e->gen, memory_order_acquire) != gen) return gen;
+    return atomic_load_explicit(&e->source, memory_order_relaxed);
+}
+
 /* Receiver pins (iron_runtime.h): few at a time, in an array under a
  * spin lock; iron_gen_pin_count is read without it on every end. */
 _Atomic uint64_t iron_gen_pin_count;
@@ -1019,6 +1054,16 @@ void *iron_list_grow_slow(void *p, size_t old_bytes, size_t bytes, size_t align,
     return q;
 }
 
+/* The block of a list kept in columns is at `to` now. */
+void iron_list_columns_grown(const void *from, const void *to) {
+    if (!from || from == to) return;
+    pin_lock();
+    for (size_t i = 0; i < s_nepins; i++)
+        if (s_epins[i].buf == from) s_epins[i].buf = to;
+    guards_home_moved(from, to);
+    pin_unlock();
+}
+
 /* IRON_LIST_HANDOUT_CHECK, when something is pinned. */
 void iron_list_handout_slow(const void *buf, const void *place, size_t size, const char *op) {
     if (addr_is_pinned(buf, 0)) iron_list_pinned_panic(buf);
@@ -1256,11 +1301,20 @@ static struct {
      * value is parked the hold is known by `home` alone. `psize` is the
      * size of the value held there. */
     bool round; const void *home; size_t psize;
+    /* Once the value is parked, where the value that took its place is:
+     * `home` at first, and it follows that value when the list moves it
+     * (#4266), as `place` and the guards follow the values the round
+     * reads. 0 before, and when that value has left the list. */
+    uintptr_t next;
     /* The hold of a round of a loop over a view (iron_match_hold_round_view,
      * #2759): nothing pins the bytes the view covers, so the address may
      * come to hold another value. Such a hold parks only a release of the
      * value the round read (`same(place, key)`), and stops nothing. */
     bool (*same)(const void *place, const void *key);
+    /* The hold of a list stage over an array (iron_match_hold_stage,
+     * #2670): a value handed out takes the hold off its place, which is
+     * NULL from then on. */
+    bool lets_go;
 } *s_holds;
 static size_t s_nholds, s_holdcap;
 
@@ -1965,8 +2019,9 @@ static bool guard_round_holds(size_t g, uintptr_t lo, size_t size, bool parks) {
         if (!s_holds[i].round || (uintptr_t)s_holds[i].key - s_guards[g].slot >= s_guards[g].slot_size)
             continue;
         if (s_holds[i].parked) {
-            uintptr_t home = (uintptr_t)s_holds[i].home;
-            if (lo >= home && lo - home < s_holds[i].psize && size <= s_holds[i].psize - (lo - home))
+            uintptr_t next = s_holds[i].next;
+            if (next && lo >= next && lo - next < s_holds[i].psize &&
+                size <= s_holds[i].psize - (lo - next))
                 return true;
         } else if (parks && (uintptr_t)s_holds[i].place == lo) {
             return true;
@@ -2670,24 +2725,13 @@ void iron_lent_guard_to_element(const void *key) {
     iron_lent_guard_to_round(key, NULL, SIZE_MAX, NULL);
 }
 
-/* Elements of a list kept in columns move in one of them (`to` NULL: they
- * leave it), and the list moves to another block. Only the tracks follow:
- * a guard of a running call has stopped the operation, or stops the free of
- * the old block. */
-void iron_lent_track_moved(const void *from, const void *to, size_t size) {
+/* IRON_LENT_TRACK_LEFT. */
+void iron_lent_track_left(const void *from, size_t size) {
     uintptr_t lo = (uintptr_t)from;
     if (!from || size == 0) return;
     pin_lock();
-    if (!to) lent_handed_out(lo, size);
-    tracks_split(lo, size, !to);
-    for (size_t g = 0; to && g < s_nguards; g++)
-        if (s_guards[g].track && s_guards[g].at - lo < size) s_guards[g].at += (uintptr_t)to - lo;
-    pin_unlock();
-}
-void iron_lent_track_home(const void *from, const void *to) {
-    pin_lock();
-    for (size_t g = 0; from && g < s_nguards; g++)
-        if (s_guards[g].track && s_guards[g].home == (uintptr_t)from) s_guards[g].home = (uintptr_t)to;
+    lent_handed_out(lo, size);
+    tracks_split(lo, size, true);
     pin_unlock();
 }
 
@@ -3575,7 +3619,7 @@ void iron_lent_guard_moved_slow(const void *from, const void *to, size_t size) {
 static void match_hold_add(const void *place, const void *key, void **view,
                            const void *base, size_t size, uint64_t *gen,
                            void *rcopy, size_t rsize, bool round, size_t psize,
-                           bool (*same)(const void *, const void *)) {
+                           bool (*same)(const void *, const void *), bool lets_go) {
     pin_lock_no_guards();
     if (s_nholds == s_holdcap) {
         size_t cap = s_holdcap ? s_holdcap * 2 : 16;
@@ -3595,29 +3639,35 @@ static void match_hold_add(const void *place, const void *key, void **view,
     s_holds[s_nholds].rsize = rsize;
     s_holds[s_nholds].round = round;
     s_holds[s_nholds].home = place;
+    s_holds[s_nholds].next = 0;
     s_holds[s_nholds].psize = psize;
     s_holds[s_nholds].same = same;
+    s_holds[s_nholds].lets_go = lets_go;
     s_nholds++;
     atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     pin_unlock();
 }
 
 void iron_match_hold(const void *place, const void *key) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, false, 0, NULL);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, false, 0, NULL, false);
 }
 
 void iron_match_hold_round(const void *place, const void *key, size_t size) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, NULL);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, NULL, false);
+}
+
+void iron_match_hold_stage(const void *place, const void *key, size_t size) {
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, NULL, true);
 }
 
 void iron_match_hold_round_view(const void *place, const void *key, size_t size,
                                 bool (*same)(const void *place, const void *key)) {
     if (!same) return;
-    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, same);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, same, false);
 }
 
 void iron_round_hold(const void *place, const void *key, void *copy, size_t size) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL, copy, copy ? size : 0, false, 0, NULL);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, copy, copy ? size : 0, false, 0, NULL, false);
 }
 
 /* A method that changes its receiver has ended on the element whose entry
@@ -3635,7 +3685,7 @@ void iron_round_refresh_slow(const void *place, const void *element) {
 
 void iron_match_hold_view(const void *place, void **view, const void *base, size_t size,
                           uint64_t *gen) {
-    match_hold_add(place, view, view, base, size, gen, NULL, 0, false, 0, NULL);
+    match_hold_add(place, view, view, base, size, gen, NULL, 0, false, 0, NULL, false);
 }
 
 /* The generation of the pointers made from a view while it is at its
@@ -3829,8 +3879,16 @@ void iron_match_shifted_slow(const void *from, const void *to, size_t size) {
         if (s_guards[g].at - lo < size) s_guards[g].at += by;
     for (size_t i = 0; i < s_nholds; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
-        /* A parked entry reads its own block and waits for no release. */
-        if (s_holds[i].parked || at < lo || at - lo >= size) continue;
+        /* A parked entry reads its own block and waits for no release. The
+         * value that took its place moves with the others, or is gone when
+         * one of them comes to lie where it was. */
+        if (s_holds[i].parked) {
+            uintptr_t next = s_holds[i].next;
+            if (next - lo < size) s_holds[i].next = next + by;
+            else if (next - (uintptr_t)to < size) s_holds[i].next = 0;
+            continue;
+        }
+        if (at < lo || at - lo >= size) continue;
         s_holds[i].place = (const void *)(at + by);
         s_holds[i].home = s_holds[i].place;
         if (!s_holds[i].view) continue;
@@ -3888,11 +3946,15 @@ static void match_permuted(const void *base, size_t count, size_t size, const si
     }
     for (size_t i = 0; i < s_nholds; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
-        /* A parked entry reads its own block and waits for no release. */
-        if (s_holds[i].parked || at < lo || at - lo >= span) continue;
+        /* A parked entry reads its own block and waits for no release;
+         * the value that took its place moves with the others. */
+        bool parked = s_holds[i].parked != NULL;
+        if (parked) at = s_holds[i].next;
+        if (at < lo || at - lo >= span) continue;
         size_t    from = (at - lo) / size;
         ptrdiff_t by = ((ptrdiff_t)(to ? to[from] : count - 1 - from) - (ptrdiff_t)from) * (ptrdiff_t)size;
         if (by == 0) continue;
+        if (parked) { s_holds[i].next = at + (uintptr_t)by; continue; }
         s_holds[i].place = (const void *)(at + (uintptr_t)by);
         s_holds[i].home = s_holds[i].place;
         if (!s_holds[i].view) continue;
@@ -3964,12 +4026,18 @@ void iron_list_reversing_slow(const void *base, size_t count, size_t size) {
         iron_match_reversed_slow(base, count, size);
 }
 
-/* Does an armed hold lie in the `size` bytes at `place` (IRON_TAKE_CHECK)? */
+/* Does an armed hold lie in the `size` bytes at `place` (IRON_TAKE_CHECK)?
+ * They are about to be handed out: a hold that stops no such move ends. */
 bool iron_match_held_in(const void *place, size_t size) {
     bool held = false;
     pin_lock();
     for (size_t i = 0; i < s_nholds && !held; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
+        if (s_holds[i].lets_go) {
+            if (!s_holds[i].parked && at >= (uintptr_t)place && at - (uintptr_t)place < size)
+                s_holds[i].place = NULL;
+            continue;
+        }
         /* The hold of a round over a view stops nothing: what the round
          * reads is kept by its pins, wherever the value goes. */
         held = !s_holds[i].parked && !s_holds[i].same &&
@@ -4044,6 +4112,7 @@ static bool match_park(void *place, const void *value, size_t size, size_t align
     for (size_t i = first; i < s_nholds; i++) {
         if (!hold_waits_for(i, place, value, released)) continue;
         s_holds[i].parked = p;
+        s_holds[i].next = (uintptr_t)s_holds[i].home;
         atomic_fetch_add_explicit(&s_parked_holds, 1, memory_order_relaxed);
         if (s_holds[i].view) *s_holds[i].view = bytes;
         if (s_holds[i].gen && *s_holds[i].gen) {

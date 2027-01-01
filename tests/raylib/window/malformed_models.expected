@@ -8,6 +8,7 @@ bad/corner_9.obj: Decode, Unsupported
 bad/no_face.obj: Decode, Unsupported
 bad/index_9.glb: Decode, 0 animations
 bad/buffer_missing.gltf: File, File
+bad/text_is_short.gltf: Decode, Decode
 bad/node_of_itself.glb: Decode, Decode
 bad/index_9.iqm: Decode, 1 animations
 bad/magic_only.iqm: Decode, Decode

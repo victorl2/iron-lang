@@ -27,6 +27,8 @@
 #                            standard input ends when xinject finishes.
 #   -- exit: N               the exit status the program must end with
 #   -- stderr: TEXT          text the program's standard error must contain
+#   -- memory: N             run with N KB of address space and no more, on
+#                            Linux (skipped elsewhere)
 #   -- audio: null           play to a device that discards the sound
 #                            (IRON_RAYLIB_AUDIO=null), so that the test runs
 #                            on a machine without a sound card
@@ -136,6 +138,11 @@ run_program() {  # run_program MODE SRC
         echo "SKIP ${name}: ${need} is not on this machine"
         SKIP=$((SKIP + 1)); return
     fi
+    local memory; memory="$(directive "${src}" memory)"
+    if [ -n "${memory}" ] && [ "$(uname -s)" != "Linux" ]; then
+        echo "SKIP ${name}: only Linux limits the address space"
+        SKIP=$((SKIP + 1)); return
+    fi
     unset IRON_RAYLIB_AUDIO
     if [ "$(directive "${src}" audio)" = "null" ]; then
         export IRON_RAYLIB_AUDIO=null
@@ -189,7 +196,8 @@ EOF
             (cd "${ROOT}" && timeout "${TIMEOUT_S}" xvfb-run -a -s "${SCREEN}" "${bin}" >"${out}" 2>"${err}") || status=$?
         fi
     else
-        (cd "${ROOT}" && env -u DISPLAY -u WAYLAND_DISPLAY timeout "${TIMEOUT_S}" "${bin}" >"${out}" 2>"${err}") || status=$?
+        (cd "${ROOT}" && { [ -z "${memory}" ] || ulimit -v "${memory}"; } && env -u DISPLAY -u WAYLAND_DISPLAY \
+            timeout "${TIMEOUT_S}" "${bin}" >"${out}" 2>"${err}") 2>/dev/null || status=$?
     fi
     if [ "${status}" != "${want_exit}" ]; then
         echo "FAIL ${name}: exit status ${status}, expected ${want_exit}$(hung_note "${status}")"
