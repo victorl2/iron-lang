@@ -200,6 +200,33 @@ static inline bool iron_columns_kept(const char *type) {
     }
 
 extern _Atomic uint64_t iron_list_pin_count;
+/* A `for (k, v) in m` whose keys are copied by code of the program (a
+ * `copy` block) cannot look a value up with the copied key, which may equal
+ * another one or none (#4081). It walks the table by entry instead: a walk
+ * holds the slot of every entry in the order of `keys()`. A table that
+ * moves its entries takes the slots along, an entry that leaves the table
+ * leaves the walk, and a walk whose table is no longer the one at hand has
+ * no entry. `slots` of iron_table_walk is as long as `count`. */
+typedef struct Iron_TableWalk {
+    struct Iron_TableWalk *next, *prev;
+    const uint8_t *st;      /* the slot states of the table: which one it is */
+    int64_t        count;   /* the entries there were at the start */
+    int64_t        at;      /* the next one */
+    int64_t        slots[]; /* -1: the entry has left */
+} Iron_TableWalk;
+extern _Atomic uint64_t iron_table_walk_count;
+uint8_t *iron_table_walk(const uint8_t *st, int64_t cap, int64_t count);
+void     iron_table_unwalk(const void *walk);
+int64_t  iron_table_walk_next(const void *walk, const uint8_t *st, int64_t cap);
+bool     iron_table_is_walked(const uint8_t *st);
+void     iron_table_walks_moved(const uint8_t *from, const uint8_t *to, const int64_t *slots);
+void     iron_table_walks_left(const uint8_t *st, int64_t slot);
+/* Is some loop walking a table, and is it this one? */
+#define IRON_TABLE_WALKED(st) \
+    ((st) && atomic_load_explicit(&iron_table_walk_count, memory_order_relaxed) && iron_table_is_walked(st))
+/* The entry at `slot` leaves its table; every one of them for -1. */
+#define IRON_TABLE_LEAVES(st, slot) \
+    do { if (IRON_TABLE_WALKED(st)) iron_table_walks_left((st), (slot)); } while (0)
 uint64_t iron_list_pin(const void *buf);
 void     iron_list_unpin(const void *buf, uint64_t gen);
 /* The same pin for an element that a call is given where it is, as a `var`
@@ -1557,7 +1584,6 @@ IRON_NORETURN void iron_oom_abort(const char *where);
 void   iron_out_write(const char *bytes, size_t n);
 void   iron_err_write(const char *bytes, size_t n);
 void   iron_out_flush(void);
-IRON_NORETURN void iron_exit(int code);
 IRON_NORETURN void iron_abort(void);
 /* printf-style formatting into a freshly allocated C string (iron_fmt.c);
  * the caller frees it with iron_mem_free. */
@@ -4665,6 +4691,9 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
  * owns its default. lend is get for a value
  * that holds a nocopy part: the table keeps it, and the caller reads it in
  * place for the rest of the expression (#1313).
+ * walk, walk_get and walk_lend are the loop over a map whose keys are copied
+ * by code of the program (iron_table_walk): get and lend of the entry the
+ * turn is at.
  *
  * A table that is lent by value is pinned by `st` (emit_lent_value, and
  * `_pin` for a map whose value a getter lends). Every operation that
@@ -4755,13 +4784,16 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         V *nv = (V *)iron_mem_alloc((size_t)ncap * sizeof(V)); \
         uint8_t *ns = (uint8_t *)iron_mem_calloc((size_t)ncap, 1); \
         if (!nk || !nv || !ns) iron_oom_abort(#NAME "_rehash"); \
+        int64_t *to = IRON_TABLE_WALKED(m->st) ? (int64_t *)iron_mem_alloc((size_t)m->cap * sizeof(int64_t)) : NULL; \
         uint64_t mask = (uint64_t)ncap - 1; \
         for (int64_t i = 0; i < m->cap; i++) { \
             if (m->st[i] != IRON_HSLOT_FULL) continue; \
             uint64_t j = NAME##_khash(&m->keys[i]) & mask; \
             while (ns[j] == IRON_HSLOT_FULL) j = (j + 1) & mask; \
             nk[j] = m->keys[i]; nv[j] = m->vals[i]; ns[j] = IRON_HSLOT_FULL; \
+            if (to) to[i] = (int64_t)j; \
         } \
+        if (to) { iron_table_walks_moved(m->st, ns, to); iron_mem_free(to); } \
         iron_mem_free(m->keys); iron_mem_free(m->vals); iron_mem_free(m->st); \
         m->keys = nk; m->vals = nv; m->st = ns; m->cap = ncap; m->used = m->count; \
     } \
@@ -4789,6 +4821,15 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         if (at < 0) iron_panic_key_missing(site_file, site_line); \
         return m->vals[at]; \
     } \
+    IRON_HT_FN uint8_t *NAME##_walk(const NAME *m) { return iron_table_walk(m->st, m->cap, m->count); } \
+    IRON_HT_CHECK_FN V NAME##_walk_lend_at(const NAME *m, const void *walk, const char *site_file, int site_line) { \
+        int64_t at = iron_table_walk_next(walk, m->st, m->cap); \
+        if (at < 0) iron_panic_key_missing(site_file, site_line); \
+        return m->vals[at]; \
+    } \
+    IRON_HT_CHECK_FN V NAME##_walk_get_at(const NAME *m, const void *walk, const char *site_file, int site_line) { \
+        V out = NAME##_walk_lend_at(m, walk, site_file, site_line); NAME##_vcopy(&out); return out; \
+    } \
     IRON_HT_FN V NAME##_get_or(const NAME *m, K key, V dflt) { \
         int64_t at = NAME##_find(m, &key); \
         if (at < 0) return dflt; \
@@ -4800,12 +4841,14 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         int64_t at = NAME##_find(m, &key); \
         if (at < 0) return false; \
         K k = m->keys[at]; V v = m->vals[at]; \
+        IRON_TABLE_LEAVES(m->st, at); \
         m->st[at] = IRON_HSLOT_DELETED; m->count--; \
         NAME##_kdrop(&k); NAME##_vdrop(&v); return true; \
     } \
     IRON_HT_FN int64_t NAME##_len(const NAME *m) { return m->count; } \
     IRON_HT_FN void NAME##_clear(NAME *m) { \
         IRON_LIST_PIN_CHECK(m->st); \
+        IRON_TABLE_LEAVES(m->st, -1); \
         NAME w = *m; iron_mem_set(m, 0, sizeof *m); \
         for (int64_t i = 0; i < w.cap; i++) { \
             if (w.st[i] != IRON_HSLOT_FULL) continue; \

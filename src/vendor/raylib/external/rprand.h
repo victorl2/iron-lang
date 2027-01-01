@@ -181,7 +181,10 @@ void rprand_set_seed(unsigned long long seed)
 // Get random value within a range, min and max included
 int rprand_get_value(int min, int max)
 {
-    int value = rprand_xoshiro()%(abs(max - min) + 1) + min;
+    // Iron: counted in 64 bits, max - min may leave int
+    int64_t between = (int64_t)max - min;
+    uint64_t span = (uint64_t)((between < 0)? -between : between) + 1;
+    int value = (int)(min + (int64_t)(rprand_xoshiro()%span));
 
     return value;
 }
@@ -204,30 +207,37 @@ int *rprand_load_sequence(unsigned int count, int min, int max)
 
     sequence = (int *)RPRAND_CALLOC(count, sizeof(int));
 
+    // Iron: the values already in the sequence are found in a table of their places, counted from 1;
+    // comparing with each of them takes hours for a long sequence
+    int bits = 1;
+    while (((uint64_t)1 << bits) < 2*(uint64_t)count) bits++;
+    uint64_t mask = ((uint64_t)1 << bits) - 1;
+    uint32_t *places = (sequence != NULL)? (uint32_t *)RPRAND_CALLOC(mask + 1, sizeof(uint32_t)) : NULL;
+
+    if (places == NULL)
+    {
+        RPRAND_FREE(sequence);
+        return NULL;
+    }
+
     int value = 0;
-    bool value_is_dup = false;
 
     for (unsigned int i = 0; i < count;)
     {
         value = (int)(min + (int64_t)(rprand_xoshiro()%span));
 
-        for (unsigned int j = 0; j < i; j++)
-        {
-            if (sequence[j] == value)
-            {
-                value_is_dup = true;
-                break;
-            }
-        }
+        uint64_t slot = ((uint64_t)(uint32_t)value*0x9e3779b97f4a7c15u) >> (64 - bits);
+        while ((places[slot] != 0) && (sequence[places[slot] - 1] != value)) slot = (slot + 1) & mask;
 
-        if (!value_is_dup)
+        if (places[slot] == 0)
         {
             sequence[i] = value;
             i++;
+            places[slot] = i;
         }
-
-        value_is_dup = false;
     }
+
+    RPRAND_FREE(places);
 
     return sequence;
 }

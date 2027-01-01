@@ -320,6 +320,8 @@ static inline void Iron_UdpSocket_close(Iron_UdpSocket s) {
  * list on a failure) and leaves the cause in the thread's last error. */
 Iron_TcpSocket   Iron_net__tcp_dial(Iron_String host, int64_t port, int64_t timeout);
 Iron_TcpListener Iron_net__tcp_listen(Iron_String host, int64_t port);
+int64_t          Iron_tcplistener__port(Iron_TcpListener l);
+int64_t          Iron_udpsocket__port(Iron_UdpSocket s);
 Iron_TcpSocket   Iron_tcplistener__accept(Iron_TcpListener l, int64_t timeout);
 Iron_String      Iron_tcpsocket__read(Iron_TcpSocket s, int64_t max_bytes, int64_t timeout);
 int64_t          Iron_tcpsocket__write(Iron_TcpSocket s, Iron_String buf, int64_t timeout);
