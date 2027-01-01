@@ -6910,8 +6910,8 @@ and what the `return`s of the function that made it give. `each(hook)` is
 `E0377` when `hook` is a global `val` bound to `wipe`, and so is
 `each(pick())` when `pick` returns it. Only a change of the list itself
 counts there, which stops the program when it runs; an element that is given
-another value does not.<!-- /unreleased --> Any other function value is not
-followed here (6.9.12).
+another value does not.<!-- /unreleased --> Any other function
+value is not followed here (6.9.12).
 
 A `val` that copies a handle is a second name of the object the handle
 names: after `val k = h`, a loop over `k.items` whose body changes
