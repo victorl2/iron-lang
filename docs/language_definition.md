@@ -12957,6 +12957,24 @@ failure having been looked at: there is no record with a `data` field next
 to an `error` field. A fallback is asked for by name, `s.to_int_or(0)`,
 `r.value_or(0)`, so that it shows where the program reads.
 
+<!-- unreleased -->
+The module that reports an error also has the text of it:
+`describe(error) -> String` gives one line for a log or a message to a
+person, `IO.describe(e)` for an `IOError` and `Http.describe(e)` for an
+`HttpError`. `"{e}"` prints the name of the variant alone.
+
+| Error | Text |
+|---|---|
+| `IOError`, `ReplaceError` | `IO.describe`, `IO.describe_replace` |
+| `NetError`, `TlsError`, `HttpError`, `WebSocketError` | `Net.describe`, `Tls.describe`, `Http.describe`, `WebSocket.describe` |
+| `UrlError`, `TimeError`, `CryptoError`, `BinaryError`, `DecimalError` | `Url.describe`, `Time.describe`, `Crypto.describe`, `Binary.describe`, `Decimal.describe` |
+| `DecodeError` | `Hex.describe`, `Base64.describe` |
+| `CholeskyError`, `RandomStateError` | `Math.describe_cholesky`, `Math.describe_random_state` |
+| `MysqlError`, `MysqlReadError` | `Mysql.describe`, `Mysql.describe_read` |
+| `JsonError`, `JsonDecodeError` | `Json.describe`, `Json.describe_decode` |
+| `CsvError`, `DbError`, `CompressError`, `RegexError`, `ImageError`, `RaylibError` | `Csv.describe`, `Database.describe`, `Compress.describe`, `Regex.describe`, `Bitmap.describe`, `Raylib.describe` |
+<!-- /unreleased -->
+
 `Result` is declared for every program, without an import:
 
 ```text

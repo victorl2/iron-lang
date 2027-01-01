@@ -624,20 +624,11 @@ enum are in the [Shader reference](https://ironlang.dev/raylib/reference/shader.
 What raylib, the file system, the graphics driver or the sound device can
 refuse returns a `Result` whose error is a `RaylibError`: opening the window
 and the sound device, every loader, every writer, `play()` of a sound or a
-music. A value in `Result.Ok` is good to use.
+music. A value in `Result.Ok` is good to use, and `Raylib.describe(e)` is the
+error as one line of text.
 
 ```iron
 import raylib
-
-func why(e: RaylibError) -> String {
-    return match e {
-        RaylibError.File(cause) -> "the file: {cause}"
-        RaylibError.Unsupported(path, kind) -> "{path}: no reader for {kind}"
-        RaylibError.Decode(path, what) -> "{path} is damaged: {what}"
-        RaylibError.ShaderCompile(stage, log) -> "the {stage} shader: {log}"
-        else -> "{e}"
-    }
-}
 
 func main() {
     match Image.load("hero.png") {
@@ -645,7 +636,7 @@ func main() {
             println("{hero.width} x {hero.height}")
             hero.unload()
         }
-        Result.Err(e) -> { println(why(e)) }
+        Result.Err(e) -> { println(Raylib.describe(e)) }
     }
 }
 ```
