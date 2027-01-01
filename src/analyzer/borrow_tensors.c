@@ -2061,7 +2061,10 @@ static Gives gives_of(Iron_Tensors *t, const Iron_Node *e, int giving) {
     const bool field = e->kind == IRON_NODE_FIELD_ACCESS;
     GivesKey key;
     memset(&key, 0, sizeof(key));
-    key.of = field ? ((const Iron_FieldAccess *)e)->object : e;
+    const Iron_Node *of = field ? ((const Iron_FieldAccess *)e)->object : e;
+    /* (a name is the same wherever it is written) */
+    const Iron_Node *d = of && of->kind == IRON_NODE_IDENT ? decl_of(of) : NULL;
+    key.of = d ? d : of;
     key.field = field ? text_hash(((const Iron_FieldAccess *)e)->field) : 0;
     key.giving = (uint64_t)giving;
     const ptrdiff_t at = hmgeti(t->gives, key);
@@ -2505,11 +2508,18 @@ typedef struct { Iron_Tensors *t; Iron_TensorUse **uses; const Iron_Node *at; in
 
 static void uses_of(Iron_Tensors *t, const Iron_Node *n, const Iron_Node *at, int depth, Iron_TensorUse **uses);
 
+static bool is_send(const Iron_Node *n) {
+    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    return mc && mc->method && iron_channel_sends(mc->method) && is_sync(type_of(mc->object), "Channel");
+}
+
 static bool body_visit(Iron_Visitor *v, Iron_Node *n) {
     Body *b = v->ctx;
     /* What a lambda does it does where it is run. */
     if (n->kind == IRON_NODE_LAMBDA) return false;
+    const ptrdiff_t before = arrlen(*b->uses);
     uses_of(b->t, n, b->at ? b->at : n, b->depth, b->uses);
+    for (ptrdiff_t i = before; i < arrlen(*b->uses) && is_send(n); i++) (*b->uses)[i].sends = true;
     return true;
 }
 
@@ -3257,9 +3267,13 @@ static bool in_swap(Iron_Tensors *t, const Iron_Node *put) {
 static void fill_named(Fill *f, const Iron_Node *d) {
     if (is_global(d) && !iron_borrow_decl_is_foreign(d)) fill_of(f, init_of(d), false);
     ptrdiff_t at = hmgeti(f->t->given, d);
+    /* (where something else is put in them, a swap moves that, too) */
+    bool swaps = true;
+    for (ptrdiff_t i = 0; at >= 0 && swaps && i < arrlen(hmget(f->t->given, d)); i++)
+        swaps = !hmget(f->t->given, d)[i].locked || in_swap(f->t, hmget(f->t->given, d)[i].expr);
     for (ptrdiff_t i = 0; at >= 0 && i < arrlen(hmget(f->t->given, d)); i++) {
         const Given g = hmget(f->t->given, d)[i];
-        if (g.how != GIVEN_ITSELF || (g.locked && in_swap(f->t, g.expr))) continue;
+        if (g.how != GIVEN_ITSELF || (g.locked && swaps)) continue;
         /* (put there again and again: more than one lock, when it is a list) */
         const Iron_Node *loop = loop_around(f->t, g.expr);
         const bool many = g.kept && loop && !is_within(f->t, d, loop);
@@ -3474,6 +3488,9 @@ static bool jumps_visit(Iron_Visitor *v, Iron_Node *n) {
 static bool returns_before(Iron_Tensors *t, const Iron_Node *n, const Iron_Node *to) {
     for (const Iron_Node *b = hmget(t->parent, n); b && !is_within(t, to, b); b = hmget(t->parent, b)) {
         if (b->kind == IRON_NODE_LAMBDA || b->kind == IRON_NODE_SPAWN || b->kind == IRON_NODE_DEFER) return false;
+        /* (the code goes on after a lambda, or beside a task, that returns) */
+        const Iron_Node *of = hmget(t->parent, b);
+        if (of && (of->kind == IRON_NODE_LAMBDA || of->kind == IRON_NODE_SPAWN)) return false;
         const Iron_Block *block = b->kind == IRON_NODE_BLOCK ? (const Iron_Block *)b : NULL;
         if (!block || !block->stmt_count || !block->stmts[block->stmt_count - 1] ||
             block->stmts[block->stmt_count - 1]->kind != IRON_NODE_RETURN)
@@ -3488,6 +3505,13 @@ static bool returns_before(Iron_Tensors *t, const Iron_Node *n, const Iron_Node 
 
 /* Does `at` run after `handed`, in one run of the code around them? */
 static bool follows(Iron_Tensors *t, const Iron_Node *at, const Iron_Node *handed) {
+    /* (what is deferred runs when its block is left) */
+    const Iron_Node *late = at;
+    while (late && late->kind != IRON_NODE_DEFER) late = hmget(t->parent, late);
+    if (late && !is_within(t, handed, late)) {
+        const Iron_Node *block = hmget(t->parent, late);
+        if (block && is_within(t, handed, block)) return true;
+    }
     return hmget(t->order, at) > hmget(t->order, handed) && !is_within(t, at, handed) && !either_or(t, at, handed) &&
            !returns_before(t, handed, at);
 }
@@ -3496,19 +3520,25 @@ static bool follows(Iron_Tensors *t, const Iron_Node *at, const Iron_Node *hande
 static bool ends_every_turn(Iron_Tensors *t, const Iron_Node *n, const Iron_Node *handed, const Iron_Node *at) {
     const Iron_Node *loop = loop_around(t, n), *block = hmget(t->parent, n);
     if (!loop || loop_around(t, handed) != loop || loop_around(t, at) != loop || hmget(t->parent, block) != loop) return false;
+    /* (a `break` may leave it for the next turn of the loop around) */
     for (ptrdiff_t i = 0; i < hmlen(t->order); i++)
-        if (t->order[i].key->kind == IRON_NODE_CONTINUE && is_within(t, t->order[i].key, loop)) return false;
+        if ((t->order[i].key->kind == IRON_NODE_CONTINUE || (t->order[i].key->kind == IRON_NODE_BREAK && loop_around(t, loop))) &&
+            is_within(t, t->order[i].key, loop))
+            return false;
     return true;
 }
 
 /* `c.send(w)`, `w = zeros()`, `bump(w)`: between the send of the name `d` and the
  * use the name was given a tensor that is made there. */
 static bool is_renewed(Iron_Tensors *t, const Iron_Node *d, const Iron_Node *handed, const Iron_Node *at, const From *made) {
-    if (!d || d->kind != IRON_NODE_VAR_DECL || !at || !is_call(at) || at->kind == IRON_NODE_ENUM_CONSTRUCT || hmgeti(t->rebound, d) < 0)
+    if (!d || d->kind != IRON_NODE_VAR_DECL || made->kind != FROM_CALL || !at || !is_call(at) ||
+        at->kind == IRON_NODE_ENUM_CONSTRUCT || hmgeti(t->rebound, d) < 0)
         return false;
+    /* The use has it by that name, and in no other way: a function value may
+     * have captured it, and a callee may find it behind a global. */
     Call c;
     call_of(t, at, &c);
-    bool named = false, other = false;
+    bool named = false, other = c.by_value || c.runs || (c.s && (c.s->tensor_global_count || c.s->runs_unknown));
     for (ptrdiff_t i = 0; i < arrlen(c.args); i++) {
         if (root_decl(c.args[i].expr) == d) named = true;
         else if (holds(t, type_of(c.args[i].expr))) {
@@ -3520,23 +3550,35 @@ static bool is_renewed(Iron_Tensors *t, const Iron_Node *d, const Iron_Node *han
     arrfree(c.args);
     for (const Iron_Node *p = at; p; p = hmget(t->parent, p)) other = other || p->kind == IRON_NODE_DEFER;
     if (!named || other) return false;
+    bool between = false;
     for (ptrdiff_t i = 0; i < arrlen(t->renewals); i++) {
         const Iron_Node *n = t->renewals[i], *block = hmget(t->parent, n);
-        if (root_decl(((const Iron_AssignStmt *)n)->target) != d || ((const Iron_AssignStmt *)n)->op != IRON_TOK_ASSIGN) continue;
+        const Iron_AssignStmt *set = (const Iron_AssignStmt *)n;
+        if (root_decl(set->target) != d) continue;
+        /* (each of them makes it another one: `w = k` may give it back) */
+        From *from = set->op == IRON_TOK_ASSIGN ? origins_of(t, set->value) : NULL;
+        bool fresh = arrlen(from) > 0;
+        for (ptrdiff_t k = 0; k < arrlen(from); k++)
+            fresh = fresh && from[k].kind == FROM_CALL && !from[k].way.kept && is_within(t, from[k].node, n);
+        arrfree(from);
+        if (!fresh) return false;
         if (hmget(t->order, n) < hmget(t->order, handed) || is_within(t, at, n)) continue;
         if (!block || block->kind != IRON_NODE_BLOCK || !is_within(t, at, block)) continue;
         /* (the use stands before the send: it is of the next turn) */
         if (hmget(t->order, at) < hmget(t->order, n) &&
             (hmget(t->order, at) > hmget(t->order, handed) || !ends_every_turn(t, n, handed, at))) continue;
         if (code_around(t, n) != code_around(t, at) || code_around(t, n) != code_around(t, handed)) continue;
-        From *from = origins_of(t, ((const Iron_AssignStmt *)n)->value);
-        bool fresh = arrlen(from) > 0;
-        for (ptrdiff_t k = 0; k < arrlen(from); k++)
-            fresh = fresh && from[k].kind == FROM_CALL && !from[k].way.kept && is_within(t, from[k].node, n);
-        arrfree(from);
-        if (fresh) return true;
+        between = true;
     }
-    return false;
+    /* (nor was it put in a part of it, or given to it by a callee) */
+    for (ptrdiff_t i = 0; between && i < arrlen(hmget(t->given, d)); i++) {
+        const Given g = hmget(t->given, d)[i];
+        bool whole = g.how == GIVEN_ITSELF && g.expr == init_of(d);
+        for (ptrdiff_t k = 0; !whole && k < arrlen(t->renewals); k++)
+            whole = g.how == GIVEN_ITSELF && g.expr == ((const Iron_AssignStmt *)t->renewals[k])->value;
+        if (!whole) return false;
+    }
+    return between;
 }
 
 /* Does the use `at` of what `made` made come after the node that handed it on? */
@@ -3699,12 +3741,17 @@ static bool after_passing(Iron_Tensors *t, const From *got, const Iron_Node *at,
 static bool after_send(Iron_Tensors *t, const From *made, const From *channel, const Iron_Node *at) {
     const Feed f = feed_of(t, channel->node, channel->way.adds);
     for (ptrdiff_t i = 0; i < arrlen(f.sends); i++) {
+        if (channel->way.run || channel->way.caught) {
+            /* (what it runs `backward` of is not what it holds) */
+            const Send s = t->sends[f.sends[i]];
+            if (comes_after(t, at, s.at, made) && changes_it(t, &s, made, channel->way.run)) return true;
+            continue;
+        }
         const From *from = sent_as(t, f.sends[i], &channel->way);
         const Send s = t->sends[f.sends[i]];
         for (ptrdiff_t k = 0; k < arrlen(from); k++) {
             if (!same_from(&from[k], made) || !comes_after(t, at, s.at, made)) continue;
             if (!channel->way.adds && is_renewed(t, own_name(s.value), s.at, at, made)) continue;
-            if ((channel->way.run || channel->way.caught) && !changes_it(t, &s, made, channel->way.run)) continue;
             return true;
         }
     }
@@ -4871,8 +4918,7 @@ static void demands_of(Found *f);
  * and that the function uses without that lock: for the caller that is a use
  * of what is behind the lock, or was sent. */
 static void tell_kept_use(Found *f, const Iron_TensorUse *u, const From *from) {
-    const Iron_MethodCallExpr *mc = u->at->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)u->at : NULL;
-    if (mc && mc->method && iron_channel_sends(mc->method) && is_sync(type_of(mc->object), "Channel")) return;
+    if (u->sends) return;
     if (from->way.caught || (from->kind != FROM_CALL && from->kind != FROM_PARAM && from->kind != FROM_CHANNEL)) return;
     for (ptrdiff_t i = 0; i < arrlen(f->kept); i++) {
         const Kept *k = &f->kept[i];

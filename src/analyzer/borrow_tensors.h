@@ -16,6 +16,7 @@ typedef struct {
     bool             runs;    /* the function values and the layers in it are run */
     const Iron_Node *given_to; /* the function value that is run with it, when that is not in view */
     void            *gave;      /* stb_ds: the parameters of the function that gave it when they were run */
+    bool        sends;   /* it sends it, and does no more with it */
 } Iron_TensorUse;
 
 /* Does the program have tensors at all? */
