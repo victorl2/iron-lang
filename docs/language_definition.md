@@ -9138,6 +9138,11 @@ the end of an arm or by `return`, `break` or `continue`:
   match ends, with the panic described above for an arm that binds a
   view. Assigning the matched element where it is moves no buffer and is
   not stopped: the element it replaces is kept for the match.
+  <!-- unreleased -->The list may also grow, be reversed, and gain and lose
+  other elements; what stops is clearing, taking or replacing it, and
+  removing the matched element. A list kept in columns (`layout: soa`) and
+  a map that lends the value (`match m.get(k)`) may not change at all.
+  <!-- /unreleased -->
 - A buffer the value owns (a list, a map or a set in a field of the
   implementor) is pinned in the same way, so a method that grows or
   frees it where the value lies, called on the place while the match
@@ -9155,10 +9160,64 @@ the end of an arm or by `return`, `break` or `continue`:
   to a builder of another value are not stopped.
 <!-- /unreleased -->
 
+<!-- released:
 The checker reports none of these: the programs are accepted with and
 without borrow checking.
-
+-->
 <!-- unreleased -->
+Where borrow checking is on, a change that stops the program here is
+`E0377` at compile time, in every arm, whether or not it binds or reads the
+value. Without it the program is accepted and stops.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+nocopy object Lock {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+
+interface Job {
+    readonly func id() -> Int
+}
+
+object Running impl Job {
+    var lock: Lock
+    init(n: Int) { self.lock = Lock(n) }
+    readonly func id() -> Int { return self.lock.n }
+}
+
+object Done impl Job {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func id() -> Int { return self.n }
+}
+
+func main() {
+    var jobs: [Job] = [Running(1), Done(2)]
+    match jobs[1] {
+        Running(r) -> println("running {r.id()}")
+        Done(d) -> { val gone = jobs.remove(1) }
+    }
+}
+```
+
+Note in the arm what is to be done, and do it after the `match`.
+
+- Which element is removed is told by its index: a number, or a name that
+  is never assigned with a number added to it (`i + 1`), followed past what
+  the arm inserted or removed in front of it. An index that is not shown to
+  be another element's counts as the matched one's, and so does `pop()`,
+  but for an element the arm has just pushed. An arm that gave the place
+  another value first (`jobs[1] = Done(3)`) may remove it.
+- A method called on the place is the method of the implementor the arm
+  names. One that leaves the buffers of the value as they are is accepted.
+- A change that only may reach what the match holds is accepted: one by a
+  function value whose body is not known, one through another handle to an
+  object of the type, a method called on an element whose index is not shown
+  to be the matched one's, or a part of an interface type replaced, when one
+  of its implementors owns such a buffer. The function is then not fully verified, and `strict` reports
+  it (`E0381`).
+
 What the match is lent is the value as it was matched. A method that
 changes the value where it lies, called on the place while an arm runs, is
 not seen through the binding, and a `nocopy` object is one object: the

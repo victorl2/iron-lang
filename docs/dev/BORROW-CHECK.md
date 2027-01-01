@@ -10440,6 +10440,58 @@ subject the programs have. An implementor kept behind a pointer because it
 is large is read where it is, so its binding is not stale; which one is large
 is decided after the checker ran, and the program is refused as a local is.
 
+### What a type match keeps in place while an arm runs (#2411)
+
+The match of #2397 holds its subject until it is left, and the program stops
+where an arm changes what the hold cannot follow. `check_pinned_matches`
+(`borrow_operands.c`) reports that change, E0377, where the checker is on
+(decided on #2411, option A). It runs after `check_place_arms` (#2584) and
+says nothing where that rule or another one has reported the same place.
+
+It is a flow of its own, one `PinState` for each match, over the changes of
+the operand rule. An arm is known by its nodes and not by its binding, since
+the hold does not wait for a read: an `else` and an arm that binds nothing
+are held too.
+
+| What is changed in the arm | Verdict | At run time |
+|---|---|---|
+| A growable list on the way: cleared, taken, replaced, freed, or a value around it replaced | E0377 | stops |
+| The same list: added to, reversed | accepted | the hold follows (#2310) |
+| `remove`, `pop` of the matched element, or of one the subject lies in | E0377 | stops |
+| `remove`, `pop` of an element that is not shown to be another one | E0377 | stops when it is the one |
+| A `layout: soa` list, a map that lends the value: any change | E0377 | stops (a push within the capacity does not) |
+| A list, map, set or builder in the bytes of the value, changed by a method called on the place | E0377 | stops, when it has a buffer that moves |
+| The place, or a value around it without such a list between, assigned | accepted | the value is parked |
+| A part of the binding of an arm around it, or of what a map lends, replaced | E0377 when the implementor owns such a buffer, or the local is private | stops |
+| The value at an index that is not shown to be the matched one or another (`xs[i]` after `i += 1`, an index given to a callee), changed in place | accepted; E0381 with `strict` | stops when it is the one |
+| The value, by a callee that also gave the place another one; a part whose type is an interface or an enum that may own a buffer | accepted; E0381 with `strict` | may stop |
+| Anything by an unknown function value, another handle, a method not every implementor the arm allows does it in | accepted; E0381 with `strict` | may stop |
+
+*Which element.* `PinShift` is the distance of the matched element from the
+index it was matched with, between `lo` and `hi`: an `insert` in front of it
+adds one, a `remove` takes one. Two indexes are compared as a fixed name and
+a number, and a number with any index, since none is below 0. A distance
+past `PIN_NEAR` is unknown, which also ends the loops. An assignment or a
+`set` of the place gives it a value the match does not hold (`kept` is false), and
+what is then done to that value is not reported.
+
+*Bodies.* A match in a lambda or in a `spawn` runs when the body does, so each
+body that holds such a match is a flow of its own. A change a lambda makes
+counts where the lambda is called, and where it is given to a function.
+
+*Which method.* The list of changes of an interface method says what some
+implementor does. In the arm of `Big` the method is the one of `Big`
+(`arm_value`, `method_grows`), and one that changes a number is accepted. In
+`else` it is the methods of each implementor no other arm names, and the
+change is certain only when all of them make it.
+
+*Covered entries.* A callee that changes a value and replaces a part of it
+lists the part as covered by the value. This rule reads both
+(`g_pin_walk`): replacing the part is what stops a match on it.
+
+The matrix is `tests/integration/type_match_pin/matrix.py`: every cell states
+the verdict, is built without the checker, and stops or runs as stated.
+
 ### The view an arm of a type match has of its subject (#2019)
 
 The binding of an arm of a type match on a local binding is the binding
