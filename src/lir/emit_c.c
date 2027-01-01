@@ -6535,11 +6535,9 @@ const char *emit_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
         return "NULL";
     }
     char name[300];
-    /* `weak rc T` renders like `rc T` but releases with the weak count. */
-    snprintf(name, sizeof(name), "__cell_drop_%s%s",
-             t->kind == IRON_TYPE_WEAK_RC ? "weak_" : "", tc);
-    /* `rc T` renders as `Iron_T*`: keep the thunk name an identifier. */
-    for (char *q = name; *q; q++) if (*q == '*' || *q == ' ') *q = '_';
+    /* The C type does not tell `weak T` from `shared T`, nor one lock from
+     * another: the name is the one that does. */
+    snprintf(name, sizeof(name), "__cell_drop_%s", emit_elem_c_escaped(ctx, t));
     if (shgeti(ctx->cell_drop_fns, name) < 0) {
         char *key = iron_arena_strdup(ctx->arena, name, strlen(name));
         if (!key) iron_oom_abort("emit_c.c:emit_cell_drop_fn");
