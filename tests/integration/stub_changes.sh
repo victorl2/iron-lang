@@ -359,6 +359,25 @@ pub func first_size(v: View[Row]) -> Int { return size(v[0].tag) }
 -- itself and through another function (#2991): it names no list.
 pub func relay(a: func(func(View[Row], ViewMut[Row]) -> Int) -> Int, g: func(View[Row], ViewMut[Row]) -> Int) -> Int { return a(g) }
 pub func relay_far(g: func(View[Row], ViewMut[Row]) -> Int, a: func(func(View[Row], ViewMut[Row]) -> Int) -> Int) -> Int { return relay(a, g) + 1 }
+
+-- An object of numbers with a `drop` block, in an element (#2392). The
+-- block of the second is its own and its type's alone.
+pub nocopy object Ticket {
+    pub var n: Int
+    pub init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+pub object Desk {
+    pub var ticket: Ticket
+    pub init(n: Int) { self.ticket = Ticket(n) }
+    pub func renew(n: Int) { self.ticket = Ticket(n) }
+}
+pub func renew_first(var desks: [Desk]) { desks[0].ticket = Ticket(9) }
+pub func number(d: Desk, n: Int) -> Int { return d.ticket.n + n }
+pub func renewed(var d: Desk) -> Int {
+    d.renew(8)
+    return 1
+}
 IRON
 
 cd "${WORK}"
@@ -709,6 +728,33 @@ both lent_function_named E0377 pinned <<'IRON'
 IRON
 
 # What is not a change of the place that is held.
+# A part with a `drop` block replaced by the library under a loop that reads
+# the element, and after its last read (#2392).
+both ended_part E0377 not-run <<'IRON'
+    var desks: [Desk] = [Desk(1), Desk(2)]
+    for d in desks {
+        renew_first(desks)
+        println("{d.ticket.n}")
+    }
+IRON
+both ended_part_method E0377 not-run <<'IRON'
+    var desks: [Desk] = [Desk(1), Desk(2)]
+    for d in desks {
+        desks[0].renew(5)
+        println("{d.ticket.n}")
+    }
+IRON
+both ended_part_after ok <<'IRON'
+    var desks: [Desk] = [Desk(1), Desk(2)]
+    for d in desks {
+        println("{d.ticket.n}")
+        renew_first(desks)
+    }
+IRON
+both ended_part_operand ok <<'IRON'
+    var desks: [Desk] = [Desk(1), Desk(2)]
+    println("{number(desks[1], renewed(desks[0]))}")
+IRON
 both lent_another_field ok <<'IRON'
     val c = make_cell(name(1))
     val got = visit(c, func() -> Int {
