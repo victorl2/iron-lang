@@ -53,8 +53,7 @@ plain,"a,b","a""b","a
 b"," a","a	",
 ,﻿,é,',#,\,x
 ""
-"
-"
+""
 1,
 error: a record of 1 fields where the first has 2, line 2, column 1
 '#a';'it\'s';'a;b';'back\\slash'
