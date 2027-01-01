@@ -3575,7 +3575,9 @@ static void drop_made_by_runs(Iron_Tensors *t, From **from) {
 static const From *sent_as(Iron_Tensors *t, ptrdiff_t i, const Way *way) {
     /* (a tensor that comes out of a channel of functions, by way of another
      * channel, is what one of them gave: not what it holds) */
-    const Iron_Type *type = t->sends[i].how == GIVEN_ITSELF ? type_of(t->sends[i].value) : NULL;
+    const Send *sent = &t->sends[i];
+    /* (`f = make(c)` is where `make` sent something, too: read_kept) */
+    const Iron_Type *type = sent->how == GIVEN_ITSELF && sent->value != sent->at ? type_of(sent->value) : NULL;
     const bool gave = type && type->kind == IRON_TYPE_FUNC && !way->run && !way->caught && !way->adds;
     if (!way->gives && !gave) return sent_from(t, i, way->adds);
     if (!t->sends[i].ran) {
