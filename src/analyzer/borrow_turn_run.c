@@ -57,6 +57,7 @@
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_receiver.h"
+#include "analyzer/borrow_runs.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_turn_facts.h"
 #include "analyzer/borrow_turn_locks.h"

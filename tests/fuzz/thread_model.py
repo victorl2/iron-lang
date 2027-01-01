@@ -2035,7 +2035,73 @@ def _as_receivers(src):
     return head + text + RECEIVERS
 
 
+def boxed():
+    return os.environ.get('THREAD_FUZZ_BOXED') == '1'
+
+
+# A lock behind a handle (#3700): `LockBox` for a lock of a cell, `DeepBox`
+# for one of an object that holds a cell.
+BOXED = '''object LockBox {
+    val m: Mutex[shared Cell]
+    init(c: shared Cell) { self.m = Mutex(c) }
+    readonly func poke() {
+        val g = self.m.lock()
+        val q: shared Cell = g.get()
+        q.v = q.v + 1
+    }
+}
+object DeepBox {
+    val m: Mutex[Holder]
+    init(h: Holder) { self.m = Mutex(h) }
+}
+func guarded(g: MutexGuard[shared Cell]) {
+    val q: shared Cell = g.get()
+    q.v = q.v + 1
+}
+'''
+
+
+def hidden():
+    return os.environ.get('THREAD_FUZZ_HIDDEN') == '1'
+
+
+def _as_hidden(src):
+    """The boxed program with the lock out of sight (#3702): `locked` is given a
+    `threadsafe func` that captured the handle, written where it is given, held
+    by a `val` or by a field of an object made there."""
+    forms = ('locked(func() {{ {0}.poke() }})', 'if true {{ val hf: threadsafe func() -> Void = func() {{ {0}.poke() }} locked(hf) }}',
+             'if true {{ val hh = LockHook(func() {{ {0}.poke() }}) hh.f() }}')
+    src = re.sub(r'(?<!func )\blocked\((\w+)\)', lambda m: forms[(m.start() + sum(map(ord, m[1]))) % 3].format(m[1]), src)
+    src = src.replace('func locked(m: shared LockBox) {\n    m.poke()\n', 'func locked(f: threadsafe func() -> Void) {\n    f()\n')
+    return src + 'object LockHook { val f: threadsafe func() -> Void }\n'
+
+
+def _as_boxed(src):
+    """The program with each lock of a cell the field of an object behind a
+    `shared` handle, line for line: `m.lock()` is `m.m.lock()`, and the
+    function that is given the lock is given the handle and calls its
+    method, or is given a guard of it. Who holds which lock is what it was."""
+    names = {}
+    for name, arg in re.findall(r'\bval (\w+) = (?:shared )?Mutex\((shared Cell\(\w+\)|cell\w*|Holder\(.+\))\)$', src, re.M):
+        names[name] = 'DeepBox' if arg.startswith('Holder(') else 'LockBox'
+    for name, box in names.items():
+        src = re.sub(rf'\bval {name} = (?:shared )?Mutex\(', f'val {name} = shared {box}(', src)
+        src = re.sub(rf'\b{name}\.lock\(\)', f'{name}.m.lock()', src)
+        if sum(map(ord, name)) % 3 == 0 and not hidden():
+            src = re.sub(rf'\blocked\({name}\)', f'guarded({name}.m.lock())', src)
+    if not names:
+        return src
+    src = re.sub(r'\(m: (?:shared )?Mutex\[shared Cell\]\)', '(m: shared LockBox)', src)
+    src = src.replace('func locked(m: shared LockBox) {\n    val g = m.lock()\n    val q: shared Cell = g.get()\n'
+                      '    q.v = q.v + 1\n', 'func locked(m: shared LockBox) {\n    m.poke()\n\n\n')
+    src = re.sub(r'(func slip\(m: shared LockBox\) \{\n.*)\bm\.lock\(\)', r'\1m.m.lock()', src) + BOXED
+    return _as_hidden(src) if hidden() else src
+
+
 def render(prog):
+    if boxed():
+        src, lines = _render(prog)
+        return _as_boxed(src), lines
     if receivers():
         src, lines = _render(prog.like(split=False))
         return _as_receivers(src), lines
@@ -3315,6 +3381,18 @@ def verdict(prog, lines=None):
         return (d is not None and d['named'] == 1 and d['at'] == at
                 and (d['how'] == 'new' or (d['how'] == 'alias' and moved(d['of'], at))))
 
+    def one_lock_each():
+        """Is every cell that a lock of the program holds in that lock alone
+        and named nowhere else (#3700)? Then two accesses that are each made
+        under the lock of their object are ordered, whichever lock it is."""
+        for s in _walk(prog.body):
+            if s[0] == 'decl' and s[1] in ('mutexof', 'mutexh') and not moved(s[3], decls[s[2]]['at']):
+                return False
+            if s[0] == 'gstore':
+                return False
+        return True
+    alone = one_lock_each()
+
     def same(a, b, named=True):
         # The same binding on both sides: the checker does not ask what
         # either does with it.
@@ -3324,6 +3402,8 @@ def verdict(prog, lines=None):
             return False
         if a.lock is not None and b.lock is not None and a.lock[0] == b.lock[0] \
                 and 'w' in (a.lock[1], b.lock[1]):
+            return False
+        if alone and a.lock is not None and b.lock is not None:
             return False
         if a.kind == 'var':
             return a.key == b.key

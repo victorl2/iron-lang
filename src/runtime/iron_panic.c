@@ -1991,9 +1991,8 @@ void iron_list_lent_panic(void) {
         fputs("  a call that was given an element of the list by value, or a value kept in\n"
               "  one of its elements, or a `match` on the type of one, is still running;\n"
               "  the list can grow, and other elements can be inserted and removed, but\n"
-              "  it cannot be cleared, replaced or freed until that is done, and a list\n"
-              "  kept in columns (`layout: soa`) cannot change at all (give the call a\n"
-              "  copy, `f(xs[i].copy())`, to change the list freely under it)\n", stderr);
+              "  it cannot be cleared, replaced or freed until that is done (give the call\n"
+              "  a copy, `f(xs[i].copy())`, to change the list freely under it)\n", stderr);
     }
     iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
                            iron_list_call_line, "B3");
@@ -2085,7 +2084,8 @@ void iron_lent_guarded_panic(void) {
               "  that reads it is still running; the element, or a part of it, has a drop\n"
               "  block and cannot be replaced, dropped or moved out until the round is\n"
               "  done (change it after the loop, or loop over indices and read the\n"
-              "  element where it is)\n", stderr);
+              "  element where it is; a forEach, map, filter or reduce over an array of\n"
+              "  fixed size or a bounded vector is such a loop)\n", stderr);
     } else {
         fputs("iron: a part of a value that is in use was released\n", stderr);
         fputs("  a call that was given the value, or a for loop that reads it, is still\n"
