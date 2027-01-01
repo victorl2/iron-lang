@@ -40,6 +40,7 @@
 
 #include "lir/keep_move.h"
 #include "lir/lir_optimize.h"
+#include "lir/shared_change.h"
 #include "analyzer/types.h"
 #include "vendor/stb_ds.h"
 
@@ -81,6 +82,7 @@ typedef struct {
     KmNames              *made;           /* the owning forms the pass made */
     KmNames              *denied;         /* passings-on refused to end a cycle */
     KmForward            *forwards;       /* stb_ds */
+    IronLIR_CalleeHolds   holds;          /* which copies made for a callee stay */
 } Km;
 
 /* ── Small helpers ───────────────────────────────────────────────────────── */
@@ -996,6 +998,36 @@ static KmParam *km_param(Km *c, IronLIR_Func *fn, int k) {
     return &ps[k];
 }
 
+/* ── A copy the caller made for the callee ───────────────────────────────── */
+
+/* The `$copy` into `slot` that the caller made only because the callee may
+ * change the place the argument was read from (call.hold_for, #2050), or
+ * NULL. iron_lir_hold_lent_params takes it out again, with the `$drop` of
+ * the slot, where the callee changes no such place: the slot then has the
+ * bytes of the place and owns nothing. */
+static const IronLIR_Instr *km_callee_hold(const IronLIR_Func *fn, IronLIR_ValueId slot) {
+    for (int b = 0; b < fn->block_count; b++)
+        for (int i = 0; i < fn->blocks[b]->instr_count; i++) {
+            const IronLIR_Instr *in = fn->blocks[b]->instrs[i];
+            if (in->kind == IRON_LIR_CALL && in->call.hold_for && in->call.arg_count == 1 &&
+                in->call.args[0] == slot && km_is_glue(fn, in, "$copy"))
+                return in;
+        }
+    return NULL;
+}
+
+/* The value in `slot` is handed over: the copy that made the caller its
+ * owner stays, whatever the callee changes (#4253). */
+static void km_own_callee_hold(IronLIR_Func *fn, IronLIR_ValueId slot) {
+    for (int b = 0; b < fn->block_count; b++)
+        for (int i = 0; i < fn->blocks[b]->instr_count; i++) {
+            IronLIR_Instr *in = fn->blocks[b]->instrs[i];
+            if (in->kind == IRON_LIR_CALL && in->call.hold_for && in->call.arg_count == 1 &&
+                in->call.args[0] == slot)
+                in->call.hold_for = NULL;
+        }
+}
+
 /* ── The caller ──────────────────────────────────────────────────────────── */
 
 /* The slot of the caller that owns argument `a` of the call at blk b,
@@ -1063,6 +1095,15 @@ static IronLIR_ValueId km_arg_slot(Km *c, IronLIR_Func *fn, int b, int i, int a,
         *why = "the caller uses the argument after the call, or does not drop it";
     }
     free(r.in);
+    /* A copy made for the callee that will be taken out: the value is the
+     * place's, and the callee makes the one copy there is (#4253). */
+    if (ok && c->module->has_callee_holds) {
+        const IronLIR_Instr *hold = km_callee_hold(fn, slot);
+        if (hold && !iron_lir_callee_hold_stays(c->module, fn, hold, &c->holds)) {
+            ok = false;
+            *why = "the argument is read where it is kept, which the callee does not change";
+        }
+    }
     return ok ? slot : IRON_LIR_VALUE_INVALID;
 }
 
@@ -1353,6 +1394,7 @@ static int km_visit_call(Km *c, IronLIR_Func *fn, int b, int i) {
     int at = i + 1;
     for (int k = 0; k < callee->param_count && k < KM_MAX_PARAMS; k++) {
         if (!(mask & (1u << k))) continue;
+        km_own_callee_hold(fn, slots[k]);
         at = km_clear_slot(fn, blk, at, slots[k], call->span);
         c->stats.calls++;
         if (c->report)
@@ -1534,4 +1576,5 @@ void iron_lir_move_kept_copies(IronLIR_Module *module, Iron_Program *program,
     shfree(c.made);
     shfree(c.denied);
     arrfree(c.forwards);
+    iron_lir_callee_holds_free(&c.holds);
 }

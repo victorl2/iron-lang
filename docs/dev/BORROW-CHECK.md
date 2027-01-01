@@ -7242,6 +7242,12 @@ is changed (14,643 programs), and the two never differ: the program
 stops, or the variable reads the element (a list of interface values,
 the element of another round of a list). With the compiler before #2891,
 7,827 of them show the object as it was.
+`own_method_matrix.py` (#2504) starts the loop inside a method of the
+interface value in one of the elements, so that what the round reads is the
+receiver of a running method: six ways the value lies in the element by what
+the method replaces, what is looped over, how the part is replaced and the
+three layouts (8,640 programs, every 37th in the suite), each refused with
+the checker on and held to the model with it off.
 
 *Parts held by their place (#2326).* An element kept by what it owns may
 hold, in its own bytes (a field, an element of a tuple, the value of an
@@ -7417,6 +7423,28 @@ array, next paragraph. An
 interface value out of a list of interface values is not kept here: the
 loop holds it by its entry in the order of the list (#2218,
 `$round_hold`; `for_element_iface`).
+
+*A part the list no longer has (#2361).* A call or a match in the round
+that is given a part of the variable holds the place of that part in the
+list, and reads the place again to name it: `__for_list[at].shapes[1]` for
+`x.shapes[1]`. The round may have made the bounded vector shorter there (an
+assignment, `clear()`, the element replaced whole), and the check of the
+index against the length there stopped a program whose variable has the
+element. `for_element_place` (`hir_to_lir.c`) gives each element of a
+bounded vector on that path the part of the variable it was copied to
+(`index.gone`): where the vector does not have the element any more, the
+element read, and its address, are those of a slot with the bytes of the
+variable (`emit_bvec_elem_or_gone`). A hold, a guard or a record on it is
+then on bytes nothing releases, and what the part owns is kept by the round.
+So this is done only for a variable whose round keeps what it owns, not for
+one that has a guard alone; `iron_lir_prune_round_keeps` takes it out with
+the keep of the round, since nothing changes the vector then. What such a
+hold pins are the buffers of the round's own value, so the round may not end
+before the hold does: `iron_lir_settle_round_ends` counts the end of the
+hold as a read of the variable. An index that is computed is evaluated once:
+the place is named with the value the operand was read with
+(`for_part_indexes_bound`; `f(x.rows[next()])` ran `next()` twice).
+`tests/integration/for_round_gone/matrix.py` has the shapes.
 
 **The copy a loop over an array owns (#2136, second half of decision
 A).** A loop over an array of fixed size or a bounded vector reads every
@@ -7819,6 +7847,48 @@ on; and the twenty fixtures of #2344 and #2414 whose element holds a
 builder (`for_element_*builder*`, `for_element_by_interface_view_slice_inner`),
 which `borrow_for_element_memcheck.sh` listed as reading freed memory
 when built without the rule and now holds to the stop.
+
+*A part with a `drop` block that owns no memory (#2392).* An object of
+numbers with a `drop` block frees nothing when it is replaced, so
+`owns_memory()` and `gives_back()` say no for it, and the checker said
+nothing of `xs[0].renew(2)` under `for s in xs`, in any mode, while the
+guard of the round stops the program there. An assignment whose place holds
+such a value (`drops_alone`: no memory, no builder, and a `drop` block of its
+own, of a part, or stated by the stub of its library) is now a change with
+the mark `drops` (`Path.drops`, `Iron_OperandWrite.drops`, `~` after the
+place in a stub). `emit_place` and `emit_through` show such a change to the
+lists of the functions and to the rule for the variable of a loop and to no
+other reader: no operand, no `match` and no view has anything to lose by it,
+and the lists of the structural rule skip it. They are counted apart in a
+list (`DROPS_MAX`), so that no list becomes "anything" for them.
+
+`note_loop` holds a loop whose element has such a part, and `view_sink`
+reports the change when the variable is read after it. This is the rule that
+waits for the read, so what the run accepts is accepted: a part replaced
+after the last read or before a `break`. Three things differ from a change
+that frees memory. A change written in the body is not an error of every
+build, because the run stops it. In a loop over an array of fixed size or a
+bounded vector the rounds still to come are not asked about: the program
+stops only when the element is one of those, which an index does not say, and
+`arr[i].tok = Token(9)` after the read is correct. And the inner loop of a nest
+(`for r in rows { for s in r.items {`) and a loop whose element owns no memory
+are held against these changes alone (`Hold.ends_only`): a function value
+that is run may make one, and a loop that runs one is not refused for that
+(#4240). What frees memory in the inner loop is #2856.
+
+Of the 8,770 `.iron` files of the repository two are newly refused, in `on`
+and `strict`, both fixtures of a program that stops
+(`operand_kept/released_interface_for_variable`, `released_lent_for_variable`).
+`tests/integration/for_round/ended_part_matrix.py` holds the verdict to what
+the run does, over seven places, nine elements, five routes and four places of
+the change in the round; `compile_fail/borrow/for_element_by_ended_part_*` and
+`borrow_accept/for_round_ended_part.iron` are the fixtures.
+
+Not followed, accepted and stopped at run time (#4240): a list a function
+holds under one name and changes under another, a function given to a callee
+that loops over the list, the function of a list stage, a function value read
+out of storage, and an element of an array that a later round of the loop
+reads.
 
 `tests/integration/for_round/matrix.py` has the kinds `boxed`, `token`,
 `named`, `res`, `ifbox`, `boxshape` and `slot` for it: 1928 programs, of
@@ -11070,6 +11140,29 @@ forms, by whether the element has an address:
   library put there as the matched type and ended with a segmentation
   fault).
 
+  An operation that is lent the variable, or a part of it, takes its hold
+  and its guards on the element as well, and made the same assumption
+  (#2517): after the round had replaced its element they stood on the new
+  value. Changing a `nocopy` part of that one under the call stopped the
+  program, and replacing it parked it until the call was done, so its
+  `drop` block ran late. The hold or the guard now names the slot the
+  holds of the round have their keys in (`call.round_slot`), and the
+  emitter writes `iron_lent_of_round(key, slot, size)` after them. Where
+  the round has parked the value of the place, the hold of the operation
+  shares what is parked, and its guards count no longer; an operation
+  that has only guards (an object lent as a whole) loses them on the bytes
+  the parked part lay in. A part behind a `shared` handle, a pointer or a
+  list is no part of the parked value: other code reaches it where it is,
+  and its guard stays. Where the round has parked nothing, the guards
+  stay: the change is of what the operation reads. The keep takes the
+  bytes of the variable then, and not those of the element
+  (`iron_lent_left_round`). The record a loop over an array of fixed size
+  or a bounded vector hands to the round of an element stays tied to the
+  hold it was taken with (`held` in `s_guards`). Tests:
+  `lent_after_replace_matrix.py`, with what is left in its `KNOWN`: an
+  element that owns nothing, whose round has no hold (#4259). A list that
+  is reversed under the round is #4250.
+
 The read of the element that names the place is not emitted
 (`emit_note_view_places`): it would copy the element, and for an array of
 fixed size the whole array, on every round.
@@ -11933,14 +12026,81 @@ cell. Main has the first of these for a large implementor (#2576). So:
   has the same record, taken on the place the object was read from
   (#2572, below). An element of a list of
   interface values bound to a `var` parameter and lent on from there is
-  covered since #2585 (below). And one stop too many: an
-  interface that releases nothing whose whole value is assigned under the
-  call and then changed stops, although the callee reads its own copy,
-  because nothing parks the value there and the record stays; the same
-  when the lent holder or element is removed and its neighbour, now at
-  the address, is changed (#2577). A
+  covered since #2585 (below). A
   field cannot be assigned through the binding of a type match (E0234), so
   a method is the only way to change the object where it is.
+
+- **Where a record ends before the call does (#2577).** The callee goes on
+  with the value it was given, so a value that is replaced, cleared or thrown
+  away where the caller keeps it takes its record along: nobody can change it
+  any more, and what lies in those bytes next is another value. An interface
+  that releases something got that from the hold (a parked value is not
+  watched); one that releases nothing has no hold, a value lent inside a
+  holder has a guard of the holder and no hold either, and there the record
+  stayed and stopped a change of the next value. The record of an interface
+  value that lies in the bytes ends
+  - with an assignment, when the old value has been released
+    (`IRON_REPLACED_END`): a `drop` block may take a part out of the value
+    and store it in the same place again, so until then the entry only says
+    in which slot its value waits (`left`), and it stays when the thread
+    handed anything out in between (the block may have moved the parts about
+    before it took one);
+  - with the element an assignment of an element moves out
+    (`IRON_MATCH_MOVED`), as it did;
+  - with a list that is emptied or freed (`IRON_LENT_BYTES_GONE`), and by
+    `IRON_LENT_VALUE_ENDS` in the `set`, `clear` and `free` of a list of
+    interface values and the `clear` of a bounded vector, for values whose
+    release runs no code.
+
+  The record of an object declared `nocopy` itself
+  (`iron_lent_copy_guard_object`) does not end there: the assignment that
+  replaces it stops (#2420).
+  The record of an interface value knows the objects in it and goes with the
+  value an assignment moves out to be released, so what a `drop` block does
+  with a part of it there is seen (#4254).
+- **An object that is handed out (#4254).** `pop()`, `remove(i)`, `take()` and a
+  `drop` block that passes a part on give the object to a new owner, which may
+  change it anywhere. A record that stayed at the address missed that, and
+  stopped the change of what was stored there next. So
+  `iron_lent_copy_guard_in` is given a walk over the value (`<T>_lent_parts`,
+  `emit_lent_parts_fn`): every object in the recorded bytes whose methods ask
+  before they change it, that is each one declared `nocopy` and each one that
+  holds one, also in an interface value that keeps its implementor inline. When
+  the bytes are handed out the record at the address ends and each of those
+  objects gets an entry in `s_gone`, as an element that leaves the array of a
+  loop does (#3104): it is known by its type and its value, and its first
+  change stops the program wherever it lies.
+  - `<T>_lent_like` compares the objects declared `nocopy` inside as well, and
+    what lies in an enum and in an interface value, which `<T>_lent_same` leaves
+    out: the entry belongs to a running call, so no such part of the object
+    changes before the program stops.
+  - Replacing it, moving it on or keeping it stops nothing.
+  - Where the statement is the `pop()` or the `remove(i)` and nothing else the
+    object ends (`note_handed_out_ends` in `hir_to_lir.c`, `$lent_changed_out`,
+    `IRON_LENT_OUT_WAITS` before the element is released and
+    `IRON_LENT_OUT_ENDS` after it), and its entry with it, unless something was
+    handed out in between. That speaks for the last value the thread was
+    handed, so every `pop()` and `remove(i)` such a statement can be says which
+    one it hands out (`iron_lent_value_out`, NULL for one with no record).
+  - Left: an object of the same type that is equal in every field to the one
+    that was handed out, and is not the one, is taken for it until the call
+    ends. Changing it stops a program that is right. An object that owns memory
+    never gets that far: it may not leave its list under the call.
+  - Left: a plain part of an implementor that is not itself declared `nocopy`
+    may be written by its name (`if t is P { t.m.bump() }`), which asks nobody,
+    in place or not. The implementor is not known by its value after that, and
+    a later change of its own plain fields does not stop. The objects declared
+    `nocopy` in it have entries of their own and are found.
+  - `lent_parts/handed_out_matrix.py` has the ways out by the ways on.
+- **The head asks about the value as it is.** A method of a type that holds
+  a `nocopy` object only in some of its values (behind an optional, an enum,
+  an interface value) asks when the receiver holds one in its bytes now
+  (`<T>_holds_single`, `emit_ensure_holds_single`). One whose
+  interface value keeps its implementor in a cell changes no such object in
+  the recorded bytes; a method that changes the one in the cell asks at its
+  own head, for the cell (#2577).
+  `lent_parts/value_replaced_matrix.py` has the places, the ways and the
+  objects that do come back.
 
 - Only an object declared `nocopy` is one of a kind in this sense. A lock,
   a channel, a file and an object with a `drop` block that is not
