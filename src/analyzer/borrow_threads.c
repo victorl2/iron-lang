@@ -6941,7 +6941,7 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
             (!lock || same_place(u->lock, lock)) && !u->from == !from &&
             (!from || same_place(u->from, from)) &&
             u->sym == sym && u->shut == shut && u->alone == alone && u->through == through &&
-            !iron_borrow_run_block(u->at) == !iron_borrow_run_block(at))   /* (check_turns leaves those of a block alone) */
+            (!hs->c->looks_write || !iron_borrow_run_block(u->at) == !iron_borrow_run_block(at)))   /* (check_turns leaves those of a block alone) */
             have = u;
     }
     if (!have) {
