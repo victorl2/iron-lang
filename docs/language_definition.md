@@ -11061,10 +11061,11 @@ body. It is not a proof about the program, for these reasons:
     call, or held by a `val` or by a `var` that is never assigned again
     and only called, is followed, and of what it does only arena
     resets and restores, and the assignment of an interface variable.
-  - A pointer into a narrowed variable that a direct setter left in an
+  - <!-- unreleased -->A pointer into a narrowed variable that a direct setter left in an
     object, where it is read by another way than that field: the object is
     given whole to a function or to its own method, copied, or captured by
-    a lambda.
+    a lambda.<!-- /unreleased --><!-- released: A call-scoped pointer into a narrowed variable stored through an unknown
+    setter or a destination alias. -->
   - A pointer to a captured `val` taken inside a lambda and kept in a local
     of the function around it, and a pointer to a captured `var` used
     after its cell is gone when a closure that shares the cell is kept
