@@ -140,6 +140,8 @@ void   iron_mem_free(void *ptr) {
     free(ptr);
 }
 
+#include "runtime/iron_cells_impl.h"
+
 const Iron_UnitCell iron_unit_cells[IRON_UNIT_CELL_TAGS] = {
     { .tag = 0 }, { .tag = 1 }, { .tag = 2 }, { .tag = 3 }, { .tag = 4 }, { .tag = 5 }, { .tag = 6 }, { .tag = 7 },
     { .tag = 8 }, { .tag = 9 }, { .tag = 10 }, { .tag = 11 }, { .tag = 12 }, { .tag = 13 }, { .tag = 14 }, { .tag = 15 },
