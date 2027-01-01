@@ -5577,6 +5577,9 @@ static const char *view_text(EmitCtx *ctx, const char *fmt, ...) {
     return out;
 }
 
+/* `how` of the rows of a sort_by, whose order is in `_from` (#4113). */
+#define VIEW_ROWS_SORTED 4
+
 /* The places in the bytes of a value of type `t` that a view may be left with
  * when another value is written there: the String, whose short text lies in
  * itself, and the bounded vector whose elements own memory. Writes, with
@@ -5665,8 +5668,11 @@ bool emit_view_rows_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const char *ba
     }
     if (sb && (text || any)) {
         emit_indent(sb, ind);
-        iron_strbuf_appendf(sb, "IRON_VIEW_ROWS_CHECK(%s, %s, %s, %d);\n", base, count, lv,
-                            how | (any ? 1 : 0));
+        if (how == VIEW_ROWS_SORTED)
+            iron_strbuf_appendf(sb, "IRON_VIEW_ROWS_SORT_CHECK(%s, %s, %s, %d, _from);\n", base, count, lv, any ? 1 : 0);
+        else
+            iron_strbuf_appendf(sb, "IRON_VIEW_ROWS_CHECK(%s, %s, %s, %d);\n", base, count, lv,
+                                how | (any ? 1 : 0));
     }
     return text || any;
 }
@@ -5759,6 +5765,59 @@ bool emit_view_left_rows(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Type
     return true;
 }
 
+/* `_ls->sort_by(key)` with the keys in `_keys` (#4113). What moves is the
+ * rows, or each column of a list kept in columns, or the order of a list of
+ * interface values, whose values stay where they are. The views of
+ * bytes that move are asked for first, in every column; a view of more
+ * elements than the bounded vector that came has, after the move
+ * (emit_view_left_rows). */
+static void emit_sort_by(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Type *lt, const char *key_c) {
+    const Iron_Type *et = lt->array.elem;
+    bool split = et->kind == IRON_TYPE_INTERFACE;
+    const char *count = split ? "_ls->_order_count" : "_ls->count";
+    emit_indent(sb, ind);
+    iron_strbuf_appendf(sb,
+        "size_t *_from = iron_sort_by_order(%s, _ls->%s, _keys.items, _keys.count, "
+        "sizeof(*_keys.items), iron_sort_cmp_%s);\n", count, split ? "_tracked" : "items", key_c);
+    emit_indent(sb, ind);
+    iron_strbuf_appendf(sb, "if (_from) {\n");
+    int columns = emit_list_has_columns(ctx, lt) ? emit_soa_column_count(ctx, et->object.decl) : 0;
+    for (int soa = columns > 0; soa >= 0; soa--) {
+        int in = ind + 1 + (columns > 0), parts = soa ? columns : 1;
+        if (columns > 0) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, soa ? "if (_ls->soa) {\n" : "} else {\n");
+        }
+        for (int step = 0; step < 3; step++)
+            for (int f = 0; f < parts; f++) {
+                const Iron_Type *t = soa ? emit_soa_column_type(ctx, et->object.decl, f) : et;
+                const char *base = soa ? view_text(ctx, "_c%d", f) : split ? "_ls->_order" : "_ls->items";
+                if (step == 0 && soa) {
+                    emit_indent(sb, in);
+                    iron_strbuf_appendf(sb, "__auto_type _c%d = %s_col%d(_ls);\n", f,
+                                        emit_type_to_c(lt, ctx), f);
+                }
+                if (step == 0 && !split)
+                    emit_view_rows_check(sb, in, ctx, base, count, t, view_text(ctx, "%s[0]", base),
+                                         VIEW_ROWS_SORTED, 0);
+                if (step == 1) {
+                    emit_indent(sb, in);
+                    iron_strbuf_appendf(sb, "iron_sort_by_move(_from, %s, %s, sizeof(*%s));\n", base, count, base);
+                }
+                if (step == 2 && !split && t && emit_may_run_under_view_pin(ctx))
+                    emit_view_left_rows(sb, in, ctx, t, base, count);
+            }
+    }
+    if (columns > 0) {
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "}\n");
+    }
+    emit_indent(sb, ind + 1);
+    iron_strbuf_appendf(sb, "iron_mem_free(_from);\n");
+    emit_indent(sb, ind);
+    iron_strbuf_appendf(sb, "}\n");
+}
+
 /* Emit `list.contains(v)` / `list.sort()` inline when `instr` is a call to
  * Iron_List_<T>_contains / _sort on a dynamic list. Returns false when the
  * call is something else. */
@@ -5799,18 +5858,11 @@ static bool emit_list_contains_or_sort(Iron_StrBuf *sb, IronLIR_Instr *instr,
     if (is_sort && instr->call.arg_count == 2) {
         IronLIR_ValueId keys = instr->call.args[1];
         Iron_Type *kt = emit_get_value_type(fn, keys);
-        bool split = et->kind == IRON_TYPE_INTERFACE;
-        const char *rows = split ? "_order" : "items";
-        const char *count = split ? "_order_count" : "count";
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "%s _keys = ", emit_type_to_c(kt, ctx));
         emit_expr_to_buf(sb, keys, fn, ctx, ctx->current_block_id, 0);
         iron_strbuf_appendf(sb, ";\n");
-        emit_indent(sb, ind + 1);
-        iron_strbuf_appendf(sb,
-            "iron_sort_by(_ls->%s, _ls->%s, sizeof(*_ls->%s), _ls->%s, "
-            "_keys.items, _keys.count, sizeof(*_keys.items), iron_sort_cmp_%s);\n",
-            rows, count, rows, split ? "_tracked" : "items", emit_type_to_c(kt->array.elem, ctx));
+        emit_sort_by(sb, ind + 1, ctx, lt, emit_type_to_c(kt->array.elem, ctx));
     } else if (is_sort) {
         if (is_str) {
             emit_indent(sb, ind + 1);

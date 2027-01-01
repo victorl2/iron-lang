@@ -572,6 +572,21 @@ static SoaMember *soa_members(EmitCtx *ctx, Iron_ObjectDecl *od, const char *bar
     return ms;
 }
 
+/* The number of columns a list of `od` has when it is kept in columns. */
+int emit_soa_column_count(EmitCtx *ctx, Iron_ObjectDecl *od) {
+    SoaMember *ms = soa_members(ctx, od, od->name);
+    int n = (int)arrlen(ms);
+    arrfree(ms);
+    return n;
+}
+
+const Iron_Type *emit_soa_column_type(EmitCtx *ctx, Iron_ObjectDecl *od, int at) {
+    SoaMember *ms = soa_members(ctx, od, od->name);
+    const Iron_Type *t = ms[at].type;
+    arrfree(ms);
+    return t;
+}
+
 /* Appends `text` with @ replaced by the list type and $ by the element. */
 static void soa_template(Iron_StrBuf *sb, const char *text, const char *elem) {
     for (const char *p = text; *p; p++) {
