@@ -2034,7 +2034,7 @@ static bool is_place(const Iron_Node *e) {
 static void mark_copied(const Iron_Node *e, Iron_BlockReads **set) {
     if (!is_place(e)) return;
     const Iron_Type *t = ((const Iron_ExprNode *)e)->resolved_type;
-    if (iron_borrow_copy_block_in(t) && !only_lent(t)) hmput(*set, e, BLOCK_COPIED);
+    if (arrlen(iron_borrow_operand_blocks_of(t)) && !only_lent(t)) hmput(*set, e, BLOCK_COPIED);
 }
 
 /* The values that `n` keeps. */
@@ -2335,6 +2335,19 @@ static bool copies_elements(const Iron_MethodCallExpr *mc) {
     return (strcmp(mc->method, "copy") == 0 && is_place(mc->object)) || strcmp(mc->method, "get") == 0;
 }
 
+bool iron_borrow_copied_at(const Iron_Node *n, const Iron_BlockReads *set) {
+    if (!is_expression(n)) return false;
+    const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
+    if (n->kind == IRON_NODE_SLICE) return t && t->kind == IRON_TYPE_ARRAY;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        return copies_elements(mc) || (mc->is_builtin_copy && is_place(mc->object));
+    }
+    Iron_BlockReads *marks = (Iron_BlockReads *)set;   /* (a lookup may store in the map) */
+    ptrdiff_t at = marks ? hmgeti(marks, n) : -1;
+    return at >= 0 && marks[at].value == BLOCK_COPIED;
+}
+
 Iron_CopyTime iron_borrow_copy_time(const Iron_Node *n, const Iron_BlockReads *set,
                                     const Iron_Node *block) {
     if (block->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)block)->is_copy)
@@ -2353,19 +2366,11 @@ Iron_CopyTime iron_borrow_copy_time(const Iron_Node *n, const Iron_BlockReads *s
         }
         return when;
     }
-    if (!is_expression(n)) return IRON_COPY_NOT_SHOWN;
+    if (!iron_borrow_copied_at(n, set)) return IRON_COPY_NOT_SHOWN;
     const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
     if (!iron_borrow_copy_block_in(t)) return IRON_COPY_NOT_SHOWN;
-    if (n->kind == IRON_NODE_SLICE) return t->kind == IRON_TYPE_ARRAY ? IRON_COPY_MAYBE_HERE : IRON_COPY_NOT_SHOWN;
-    if (n->kind == IRON_NODE_METHOD_CALL) {
-        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
-        if (copies_elements(mc)) return IRON_COPY_MAYBE_HERE;
-        if (!mc->is_builtin_copy || !is_place(mc->object)) return IRON_COPY_NOT_SHOWN;
-    } else {
-        Iron_BlockReads *marks = (Iron_BlockReads *)set;   /* (a lookup may store in the map) */
-        ptrdiff_t at = marks ? hmgeti(marks, n) : -1;
-        if (at < 0 || marks[at].value != BLOCK_COPIED) return IRON_COPY_NOT_SHOWN;
-    }
+    if (n->kind == IRON_NODE_SLICE || (n->kind == IRON_NODE_METHOD_CALL && copies_elements((const Iron_MethodCallExpr *)n)))
+        return IRON_COPY_MAYBE_HERE;
     return always_holds(t, block, 0) ? IRON_COPY_HERE : IRON_COPY_MAYBE_HERE;
 }
 

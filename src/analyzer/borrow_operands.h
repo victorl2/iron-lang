@@ -249,6 +249,10 @@ void iron_borrow_shown_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const
 typedef enum { IRON_COPY_NOT_SHOWN, IRON_COPY_MAYBE_HERE, IRON_COPY_HERE } Iron_CopyTime;
 Iron_CopyTime iron_borrow_copy_time(const Iron_Node *n, const Iron_BlockReads *set,
                                     const Iron_Node *block);
+/* Is a value with a block copied where `n` is written: a name or a part of a
+ * value that is kept, a slice, or what `copy()` or `get` read out? `set` as
+ * there. */
+bool iron_borrow_copied_at(const Iron_Node *n, const Iron_BlockReads *set);
 /* The `drop` blocks that run where something ends that no expression and
  * no assignment stands for (#3130), each a stb_ds array of the caller's in
  * which a block may be there twice. `owned`: those of what ends there for
