@@ -4535,6 +4535,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Short, damaged and misleading fonts, pictures, sounds and 3D models (#1972, #3495).
     add_executable(test_raylib_assets tests/unit/test_raylib_assets.c)
     target_link_libraries(test_raylib_assets PRIVATE raylib_headless)
+    target_link_options(test_raylib_assets PRIVATE -Wl,--wrap=iron_raylib_malloc
+        -Wl,--wrap=iron_raylib_calloc -Wl,--wrap=iron_raylib_realloc)
     add_test(NAME test_stdlib_raylib_assets COMMAND test_raylib_assets ${CMAKE_SOURCE_DIR}/tests/raylib/assets)
     foreach(_way short damaged)
         add_test(NAME test_stdlib_raylib_assets_${_way}
