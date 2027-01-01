@@ -9,7 +9,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef __linux__
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -172,8 +174,58 @@ void test_cells_exchanged_between_threads(void) {
     assert_grew_less(before, 32 * 1024);
 }
 
+/* While a call reads a view, what it starts in may not be freed, and what
+ * lies beside it may: a cell has no header that says how large it is. */
+#define BESIDE 200
+#define VIEWED 120
+#ifndef _WIN32
+static void *s_beside[BESIDE];
+static void free_the_viewed(void) { iron_small_free(s_beside[VIEWED], 48); }
+static void free_the_others(void) {
+    for (int i = 0; i < BESIDE; i++)
+        if (i != VIEWED) iron_small_free(s_beside[i], 48);
+}
+/* The signal that ended a process that ran `f`, 0 when it came to its end. */
+static int signal_of(void (*f)(void)) {
+    fflush(NULL);
+    pid_t child = fork();
+    if (child == 0) {
+        if (!freopen("/dev/null", "w", stderr)) _exit(3);
+        f();
+        _exit(0);
+    }
+    int status = -1;
+    if (child < 0 || waitpid(child, &status, 0) != child) return -1;
+    return WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status) ? -1 : 0;
+}
+#endif
+void test_a_cell_under_a_view(void) {
+#ifdef _WIN32
+    TEST_IGNORE_MESSAGE("asks for fork()");
+#else
+    static const unsigned char fills[] = { 0x00, 0x5b, 0xff };
+    for (size_t k = 0; k < sizeof fills; k++) {
+        for (int i = 0; i < BESIDE; i++) {
+            s_beside[i] = iron_small_alloc(48);
+            TEST_ASSERT_NOT_NULL(s_beside[i]);
+            memset(s_beside[i], fills[k], 48);
+        }
+        for (int at = 0; at < 48; at += 16) {
+            int64_t slot = 0;
+            iron_view_pin(&slot, (char *)s_beside[VIEWED] + at, 2, 8);
+            TEST_ASSERT_EQUAL_INT(SIGABRT, signal_of(free_the_viewed));
+            TEST_ASSERT_EQUAL_INT(0, signal_of(free_the_others));
+            iron_view_unpin(&slot);
+            TEST_ASSERT_EQUAL_INT(0, signal_of(free_the_viewed));
+        }
+        for (int i = 0; i < BESIDE; i++) iron_small_free(s_beside[i], 48);
+    }
+#endif
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_a_cell_under_a_view);
     RUN_TEST(test_every_size);
     RUN_TEST(test_memory_is_used_again);
     RUN_TEST(test_threads_that_end);

@@ -326,8 +326,10 @@ static __attribute__((noinline)) void cell_free_slow(void *cell, size_t size) {
         iron_mem_free(cell);
         return;
     }
-    IRON_LIST_PIN_CHECK(cell);      /* the checks of iron_mem_free */
-    IRON_VIEW_FREE_CHECK(cell);
+    /* The checks of iron_mem_free, which asks the C library how large the
+     * block is. It does not know a cell: its size is given here. */
+    IRON_LIST_PIN_CHECK(cell);
+    if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) iron_view_cell_check(cell, size);
     IRON_LENT_BYTES_GONE(cell, size);
     CellHeap *h = t_cells;
     CellPage *p = cell_page_of(cell);

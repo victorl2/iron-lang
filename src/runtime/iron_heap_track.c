@@ -930,15 +930,9 @@ static size_t block_size(const void *block) {
 }
 
 void iron_view_free_check(const void *block) {
-    if (!block) return;
-    size_t size = block_size(block);
-    bool pinned = false;
-    pin_lock();
-    for (size_t i = 0; i < s_npins && !pinned; i++)
-        pinned = PIN_IS_VIEW(s_pins[i].kind) && (uintptr_t)s_pins[i].buf - (uintptr_t)block < size;
-    pin_unlock();
-    if (pinned) iron_view_pinned_panic();
+    if (block) iron_view_range_starts(block, block_size(block));
 }
+void iron_view_cell_check(const void *cell, size_t size) { iron_view_range_starts(cell, size); }
 
 /* The buffer `p` of a list is about to be given to its allocator to grow.
  * True when it is pinned for an element lent by value and by nothing
