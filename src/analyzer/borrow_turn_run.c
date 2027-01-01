@@ -2365,6 +2365,17 @@ static bool draw_values(Run *r, const Path *w) {
     return true;
 }
 
+/* Where the turns are run from what one way left, both answers are only taken
+ * when it is told what the value is calculated from. `"abcdef".substring(0, 3).len()
+ * == 3` has one answer, and no place that could have another value is in it. */
+static bool may_be_any(const Run *r, uint64_t about, About place) {
+    if (!r->way || place.raw) return true;
+    uint64_t *in = NULL;   /* stb_ds */
+    const bool told = iron_turn_term_places(r->terms, about, &in);
+    arrfree(in);
+    return told;
+}
+
 /* A question about a value that is not known: the answer that this way of
  * the turn assumes. `of` and `n`: the value and the constant it is held
  * against, for one that is no ASK_YES. */
@@ -2411,7 +2422,7 @@ static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long 
     r->unsaid |= !r->content;
     ptrdiff_t k = r->worlds ? arrlen(r->world) : arrlen(r->assumed);
     int bits = r->worlds && r->way && r->drawn ? ASSUMED_MAX : r->worlds ? WORLD_BITS : r->bits;
-    if (r->worlds && (k >= bits || (drawn < 0 && !is_free(r, place)))) {
+    if (r->worlds && (k >= bits || (drawn < 0 && !(is_free(r, place) && may_be_any(r, ask == ASK_YES || ends ? key : of, place))))) {
         (void)stop(r);
         return false;
     }

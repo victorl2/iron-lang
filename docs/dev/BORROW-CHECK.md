@@ -4229,6 +4229,9 @@ there. `if i == 7 { on.set(2) }` and `if on.get() > i { val c = b }`:
   then the first 2, 4, 8 .. turns of the loop.
 - What the turns ask is answered both ways while there are few questions (`next_world`), and then
   by values that are drawn for the clocks on the way (`draw_values`).
+  A question about something calculated is only asked when it is told what of
+  (`may_be_any`). `"abcdef".substring(0, 3).len() == 3` has one answer, which is not
+  known here, so the turn is left there.
 - A race is only said when `so_on_way` finds values for which the program comes that way, gets
   these answers, and has as many turns as ran. The drawn values choose what is looked at. They
   prove nothing.

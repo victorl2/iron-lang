@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The matrix of #3835, #3849, #3868, #3879, #3901, #3937, #3996 and #4164: what a turn of a parallel `for` writes is up to a
+"""The matrix of #3835, #3849, #3868, #3879, #3901, #3937, #3996, #4164 and #4203: what a turn of a parallel `for` writes is up to a
 value that it reads: from a lock, an atomic, a channel, a global or an
 object behind an interface.
 
@@ -679,6 +679,22 @@ RACES["an element chosen by what a lock holds"] = ("val NONE = Mutex(0)\nfunc ta
     "        g.set(g.get() - 1)\n        return 1\n    }\n    return 0\n}", "val at = take(NONE)\nput(pages[(at / 1) % 3])",
     "for i in range(3) parallel { if i / 2 > 0 { val v = ONE.recv() } }")   # (main is not followed past this)
 SAYS = {"an element chosen by what a lock holds": "both write `pages[0].n`"}
+
+# What is calculated of constants has one value, also where it is not told which (#4203).
+CUT = "val s = \"abcdefgh\".substring(0, 3)\n"
+CONSTANT = {
+    "the length of a part of a text": (CUT, "s.len() == 3"),
+    "the length of a part of a text, held against another": (CUT, "s.len() < 4"),
+    "a part of a text": (CUT, 's == "abc"'),
+    "what a part of a text contains": (CUT, 's.contains("b")'),
+    "a text in capitals": ('val s = "ab".upper()\n', 's == "AB"'),
+    "how a text starts": ("", '"abc".starts_with("a")'),
+    "where a text has another": ('val at = "abc".index_of("c")\n', "at != null"),
+    "a number cut from a fraction": ("val n = Int(2.5 * 2.0)\n", "n == 5"),
+}
+for name, (before, asks) in CONSTANT.items():
+    OWN["an element chosen by " + name] = ("", before + "if %s { put(pages[i]) } else { put(pages[i / 4]) }" % asks, 8)
+    RACES["an element chosen by %s, and one for two turns" % name] = ("", before + "if %s { put(pages[i]) } else { put(pages[i / 4]) }\nput(pages[i / 2])" % asks)
 
 
 def program(decls, body, before="", inline=False):
