@@ -35,6 +35,7 @@ module ml.iron verified=147 vouched=0 foreign=65
 module ml_autograd.iron verified=52 vouched=0 foreign=28
 module ml_cuda.iron verified=6 vouched=0 foreign=3
 module ml_data.iron verified=42 vouched=0 foreign=10
+module ml_jit.iron verified=77 vouched=0 foreign=27
 module ml_nn.iron verified=1297 vouched=0 foreign=27
 module ml_ops.iron verified=4612 vouched=0 foreign=2250
 module ml_optim.iron verified=78 vouched=0 foreign=27

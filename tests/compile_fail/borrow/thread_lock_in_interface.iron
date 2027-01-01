@@ -1,0 +1,29 @@
+-- B7: the lock is inside an interface value (#3702). The type does not show it:
+-- the implementor does. The task reads the object by a name outside the lock.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+func rd(c: shared Cell) -> Int {
+    var a = 0
+    for i in range(200000) { a += c.v }
+    return a
+}
+
+threadsafe interface Sink { readonly func put() }
+
+object Slot impl Sink {
+    val m: Mutex[shared Cell]
+    init(c: shared Cell) { self.m = Mutex(c) }
+    readonly func put() { self.m.lock().get().v += 1 }
+}
+
+//iron:borrow
+func main() {
+    val c = shared Cell(0)
+    val b: Sink = Slot(c)
+    val t = spawn("t") { return rd(c) }
+    b.put()
+    println("{await t}")
+}
