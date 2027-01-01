@@ -2,7 +2,7 @@
 """What the follow up of turns did not reach before (#4284).
 
 A wait that counts its rounds, Floats in lists and in text, a task that outlives the lock
-it was started under, two clocks in one condition, a map of task handles with a key that
+it was started under, two clocks in one condition, a reading that is asked about twice, a map of task handles with a key that
 a name has, and a loop that `main` comes to more than once. Each program is checked with
 the borrow checker off:
 
@@ -12,7 +12,8 @@ the borrow checker off:
                        Take the word `gap` off with the fix.
 
 A spawn copies what the task uses, so the `copy` block of `W` runs where the task is
-started, under the locks that are held there.
+started, under the locks that are held there. A task that uses `q.b` of a `shared Hold`
+copies it where it runs.
 
 Usage: turn_left_matrix.py IRONC
 """
@@ -44,6 +45,10 @@ object D {
     val p: shared Page
     init(p: shared Page) { self.p = p }
     drop { self.p.n += 1 }
+}
+object Hold {
+    val b: W
+    init(b: W) { self.b = b }
 }
 '''
 PROGRAMS = r'''
@@ -1149,6 +1154,223 @@ func run(k: Int) {
     work(AtomicInt.new(0), W(shared Page()), n)
 }
 func main() { run(Int(Time.now_ms() % 3) + 1) }
+== race two bounds of one reading, and atomic
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    for i in range(3) parallel {
+        val z = f.add(1)
+        val t = Time.now_ms()
+        if t > 2 and t < 1000 { val c = b }
+    }
+}
+func main() { run(W(shared Page())) }
+== right two bounds that no number is between, and atomic
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    for i in range(3) parallel {
+        val z = f.add(1)
+        val t = Time.now_ms()
+        if t > 1000 and t < 900 { val c = b }
+    }
+}
+func main() { run(W(shared Page())) }
+== gap right the later reading is not lower, and atomic
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    for i in range(3) parallel {
+        val z = f.add(1)
+        val t = Time.now_ms()
+        val u = Time.now_ms()
+        if u < t { val c = b }
+    }
+}
+func main() { run(W(shared Page())) }
+== gap race two clocks that the turns read in another order, and atomic
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    for i in range(3) parallel {
+        var t = 0
+        var u = 0
+        if i % 2 == 0 {
+            t = Time.now_ms()
+            u = Time.now_ns()
+        } else {
+            u = Time.now_ns()
+            t = Time.now_ms()
+        }
+        val z = f.add(1)
+        if u > 5000 and t > 7 and t < 1000 { val c = b }
+    }
+}
+func main() { run(W(shared Page())) }
+== race a remainder and a bound, and atomic
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    for i in range(3) parallel {
+        val z = f.add(1)
+        val t = Time.now_ms()
+        if t > 2 { if t % 2 == 0 { val c = b } }
+    }
+}
+func main() { run(W(shared Page())) }
+== right a remainder and the same remainder, and atomic
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    for i in range(3) parallel {
+        val z = f.add(1)
+        val t = Time.now_ms()
+        if t % 2 == 1 { if t % 2 == 0 { val c = b } }
+    }
+}
+func main() { run(W(shared Page())) }
+== right of two turns one is before the other, and atomic
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    for i in range(2) parallel {
+        val z = f.add(1)
+        val t = Time.now_ms()
+        if t > 2 and t < 1000 and z == 1 { val c = b }
+    }
+}
+func main() { run(W(shared Page())) }
+== right a task past one lock takes another
+func run(q: shared Hold) {
+    val m: Mutex[Int] = Mutex(0)
+    val k: Mutex[Int] = Mutex(0)
+    for i in range(2) parallel {
+        var h: Task[Void]? = null
+        {
+            val g = m.lock()
+            val t = spawn("a") {
+                val l = k.lock()
+                val c = q.b
+            }
+            h = t.take()
+        }
+    }
+}
+func main() { run(shared Hold(W(shared Page()))) }
+== right tasks in a list past one lock take another
+func run(q: shared Hold) {
+    val m: Mutex[Int] = Mutex(0)
+    val k: Mutex[Int] = Mutex(0)
+    for i in range(2) parallel {
+        var hs: [Task[Void]] = []
+        {
+            val g = m.lock()
+            val t = spawn("a") {
+                {
+                    val l = k.lock()
+                    val c = q.b
+                }
+                {
+                    val l = k.lock()
+                    val d = q.b
+                }
+            }
+            hs.push(t.take())
+            val u = spawn("a") {
+                val l = k.lock()
+                val c = q.b
+            }
+            hs.push(u.take())
+        }
+    }
+}
+func main() { run(shared Hold(W(shared Page()))) }
+== right a task that ends under the guard, before one that does not
+func run(q: shared Hold) {
+    val m: Mutex[Int] = Mutex(0)
+    val f = AtomicInt.new(0)
+    for i in range(2) parallel {
+        var h: Task[Void]? = null
+        val g = m.lock()
+        val t = spawn("a") { val c = q.b }
+        val u = spawn("a") { val z = f.add(1) }
+        h = u.take()
+    }
+}
+func main() { run(shared Hold(W(shared Page()))) }
+== race the other one of two tasks is past the guard
+func run(q: shared Hold) {
+    val m: Mutex[Int] = Mutex(0)
+    val f = AtomicInt.new(0)
+    for i in range(2) parallel {
+        var h: Task[Void]? = null
+        val g = m.lock()
+        val u = spawn("a") { val z = f.add(1) }
+        val t = spawn("a") { val c = q.b }
+        h = t.take()
+    }
+}
+func main() { run(shared Hold(W(shared Page()))) }
+== race a name that had another task before
+func run(q: shared Hold) {
+    val m: Mutex[Int] = Mutex(0)
+    val k: Mutex[Int] = Mutex(0)
+    for i in range(2) parallel {
+        var h: Task[Void]? = null
+        {
+            val g = m.lock()
+            val t = spawn("a") {
+                val l = k.lock()
+                val x = 1
+            }
+            h = t.take()
+            h = null
+            val u = spawn("a") { val c = q.b }
+            h = u.take()
+        }
+    }
+}
+func main() { run(shared Hold(W(shared Page()))) }
+== right a wait that does its part in the first round
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    for i in range(3) parallel {
+        var n = 0
+        while f.get() < 3 {
+            if n == 0 { val z = f.add(1) }
+            n += 1
+        }
+        if n == 0 { val c = b }
+    }
+}
+func main() { run(W(shared Page())) }
+== right a wait that says something in each round
+func wait(f: AtomicInt, h: AtomicInt) -> Int {
+    var n = 0
+    while h.get() == 0 {
+        f.set(1)
+        n += 1
+    }
+    return n
+}
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    val h = AtomicInt.new(0)
+    for i in range(2) parallel {
+        if i == 0 {
+            if wait(f, h) == 0 { val c = b }
+        } else {
+            while f.get() == 0 { }
+            h.set(1)
+            val c = b
+        }
+    }
+}
+func main() { run(W(shared Page())) }
+== race turns that waited at all
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    for i in range(3) parallel {
+        var n = 0
+        val z = f.add(1)
+        while f.get() < 3 { n += 1 }
+        if n > 0 { val c = b }
+    }
+}
+func main() { run(W(shared Page())) }
 '''
 
 

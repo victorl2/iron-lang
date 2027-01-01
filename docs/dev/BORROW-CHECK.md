@@ -4426,17 +4426,22 @@ it is written (`body_in_turn`). As above, this counts only where `all_is_told` s
 
 *A wait that counts (#4284).* A number of the turn that only counts rounds is left out of what two states are
 compared by: always where nothing else reads it (`is_unread`), and else in a further pass (`Run.folds`) that only
-looks for races and proves nothing, since a wait that reads its counter may do something else with it.
+looks for races and proves nothing, since a wait that reads its counter may do something else with it. Only a later round is
+left out, which changed nothing but such numbers: `if n == 0 { f.add(1) }` in the first one is no round like the others.
 
 *A task past the lock it was started under (#4284).* `Run.in_lock` says that a turn started a task with a lock held. The
 loop is then followed again (`tasks_outlive`) with such tasks as late as they can be: after the guards that
-end before the handle does, at the end of the turn or of the block that has the handle (`starts_at_end`, `starts_rest`). What
+end before the handle does, at the end of the turn or of the block that has the handle (`names_end_in_order`, `starts_rest`). What
 the task uses was copied where it was started, and so under the locks that were held there (`takes_along`).
 
 *The same loop again (#4284).* The proof (`never_together`) is given for a loop that `main` comes to more
 than once where each run but the last one leaves one and the same state whatever the order of its
 steps was, and asked nothing that is not told: then what `main` was followed with is all that the
 next run may start with. Another loop in between, or a first run that leaves something else in another order, has no proof.
+
+*A reading that is asked about twice (#4284).* `val t = Time.now_ms()` and then `t > 2 and t < 1000`, in a turn that uses an
+atomic: where one answer is for all turns, nothing was told of `t`, and the second question ended the turn. In a further pass
+(`two_questions`) each turn reads the same number there, and the two are asked together.
 
 *What the clock says (#4284).* `now_ms` and `now_ns` are one clock, and the conditions are asked again with that
 (`as_related`); `unix_ms` is another one. A reading is not below zero, and `% k` and `/ k` keep that, with the remainder below `k`
@@ -4447,7 +4452,8 @@ printed and read as the runtime does it (`iron_turn_real_text`, `iron_turn_to_re
 
 What is not told (#4263, #4284): a wait that gives up after many rounds (`if tries > 100000 { break }`);
 `sort()` and `sum()` of Floats late in a long loop; an entry of a map of task handles that is taken out with a
-key that only the clock or a caller gives; a race for which more steps are needed than the limits above allow, or for which
+key that only the clock or a caller gives; a captured number that is changed between the start of a task and where it is waited
+for, or a lock that is taken again in between; a loop that waits and writes, in a second run of the same loop; a race for which more steps are needed than the limits above allow, or for which
 the turns of an earlier loop have to be interrupted; what
 is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
 neither a number of the program nor a condition on the number of the turn leads to (`if
@@ -4480,6 +4486,7 @@ tasks, late rounds that a changing value leads to, and loops that a lock or an a
 holds, and `turn_reads_matrix.py` such reads, long loops before a write, and handles in fields and lists.
 `turn_library_matrix.py`, `turn_owner_matrix.py`, `turn_late_values_matrix.py`, `turn_barrier_matrix.py` and
 `turn_only_reads_matrix.py` have the shapes of #4263, each beside a correct one, and `turn_left_matrix.py` those of #4284.
+`turn_task_fuzz.py` has random turns that start tasks under a lock, and follows every order of their steps.
 
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
 followed to its end, or that asked more than whether a value holds anything
