@@ -41,7 +41,7 @@ void iron_tensors_left(Iron_Tensors *t, const Iron_Node *n, int what, bool write
 
 /* Does the task reach it behind a lock (`*locked`: only under it) or on a
  * channel that the function was given? */
-bool iron_tensors_behind_param(const Iron_TensorUse *u, bool *locked);
+bool iron_tensors_behind_param(Iron_Tensors *t, const Iron_TensorUse *u, bool *locked);
 
 /* May the two be of one storage, one of them a write? `a`
  * and `b` are uses of two tasks that `start`, a node of a loop, started: what
@@ -64,7 +64,7 @@ bool iron_tensors_ends_here(Iron_Tensors *t, const Iron_Node *start);
 /* May the storage be one that the caller of the function holds? */
 bool iron_tensors_from_outside(const Iron_TensorUse *u);
 /* Is it what a global has, in a lock or in a channel too? */
-bool iron_tensors_of_global(const Iron_TensorUse *u);
+bool iron_tensors_of_global(Iron_Tensors *t, const Iron_TensorUse *u);
 /* Did the function make it, and hand it to its caller? */
 bool iron_tensors_handed_out(Iron_Tensors *t, const Iron_TensorUse *u);
 /* The use of what the call `n` gives back by a task it leaves. */

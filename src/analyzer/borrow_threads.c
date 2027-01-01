@@ -5293,10 +5293,32 @@ static bool check_tensor_uses(Ctx *c, Iron_Node *start, const char *who, Iron_Te
 
 /* A call whose callee runs two things at once: are they two, with these
  * arguments? */
+static bool is_call_node(const Iron_Node *n) {
+    return n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT;
+}
+
+/* Is there something the caller must see to in what the call runs: its callee,
+ * or a function that is run as a value, or given as one? */
+static bool tensors_ask(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    if (!is_call_node(n)) return false;
+    const Iron_Node *d = iron_borrow_call_target(table, n), *held = NULL;
+    if (d && iron_tensors_demands(iron_borrow_summary_of(table, d))) return true;
+    if (!d) (void)iron_borrow_value_call(table, n, &held);
+    Iron_Node *const *args = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->args
+                             : n->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)n)->args
+                                                                : ((const Iron_ConstructExpr *)n)->args;
+    const int count = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->arg_count
+                      : n->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)n)->arg_count
+                                                         : ((const Iron_ConstructExpr *)n)->arg_count;
+    for (int i = -1; i < count; i++) {
+        const Iron_Node *g = i < 0 ? held : args[i] ? iron_borrow_function_value(args[i]) : NULL;
+        if (g && g->kind == IRON_NODE_FUNC_DECL && iron_tensors_demands(iron_borrow_summary_of(table, g))) return true;
+    }
+    return false;
+}
+
 static void check_tensor_demands(Ctx *c, const Iron_Node *n) {
-    const Iron_Node *d = n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT
-                             ? iron_borrow_call_target(c->summaries, n) : NULL;
-    if (!d || !iron_tensors_demands(iron_borrow_summary_of(c->summaries, d)) || !tensors_of(c)) return;
+    if (!tensors_ask(c->summaries, n) || !tensors_of(c)) return;
     Iron_TensorDemand x;
     if (!iron_tensors_demand(c->tensors, n, &x) || !report_once(c, n)) return;
     char label[200], msg[640], what[160] = "a tensor";
@@ -5762,9 +5784,9 @@ static void tensor_facts(Objects *o, const Iron_Node *start, const Iron_TensorUs
         const bool outside = iron_tensors_from_outside(&uses[i]);
         if (outside && uses[i].runs) object_fact(o, TENSOR_MORE[0].name, &u, result, at);
         if (outside && uses[i].adds) object_fact(o, TENSOR_MORE[1].name, &u, result, at);
-        if (iron_tensors_of_global(&uses[i])) object_fact(o, TENSOR_MORE[2].name, &u, result, at);
+        if (iron_tensors_of_global(o->c->tensors, &uses[i])) object_fact(o, TENSOR_MORE[2].name, &u, result, at);
         bool locked = false;
-        if (iron_tensors_behind_param(&uses[i], &locked)) object_fact(o, TENSOR_MORE[locked ? 3 : 4].name, &u, result, at);
+        if (iron_tensors_behind_param(o->c->tensors, &uses[i], &locked)) object_fact(o, TENSOR_MORE[locked ? 3 : 4].name, &u, result, at);
     }
 }
 
@@ -8143,10 +8165,7 @@ static bool relevant_visit(Iron_Visitor *v, Iron_Node *node) {
     if (*found) return false;
     if (is_task(node)) *found = true;
     if (task_facts_of(r->summaries, node)) *found = true;
-    if (!*found && (node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_METHOD_CALL || node->kind == IRON_NODE_CONSTRUCT)) {
-        const Iron_Node *d = iron_borrow_call_target(r->summaries, node);
-        if (d && iron_tensors_demands(iron_borrow_summary_of(r->summaries, d))) *found = true;
-    }
+    if (!*found && tensors_ask(r->summaries, node)) *found = true;
     if (node->kind == IRON_NODE_METHOD_CALL) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
         if (mc->method && iron_channel_sends(mc->method)) *found = true;
