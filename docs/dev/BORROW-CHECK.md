@@ -5926,16 +5926,62 @@ now E0377 (`for_iface_list_nested_cleared`, `for_iface_list_get_cleared`,
 (`for_iface_list_pin_ok.iron`) was the only program of the corpus that the
 rule newly rejected and that is correct. Accepted since #3283, below.
 
-**Not closed.** A loop over a list or a map that `Map.get` lends
-(`for s in m.get(k) { m.remove(k) }`, with values that are lent and not
-copied): a map's `put` replaces a value and is no change in B3's sense, so
-the hold would need a fact of its own (#1775).
+A loop over what `Map.get` lends was left open here and is closed below
+(#1627).
 
 **With the rule for two names of one list (#1765).** A clash carries the
 change as an effect, with the same paths and the `shrinks` fact, so a
 function that loops over `p.ins[0].list` and pops `go.ins` is reported at
 `drain(go)` (`structural_element_path_clash`), and one that only grows
 `go.ins` is not.
+
+### A map that lends to a loop (#1627)
+
+`for s in m.get("k") { m.remove("k") }` was accepted and stopped at the pin
+of the table: `m.get("k")` had no place, so the loop held nothing. And a
+`put` is no change of a map in B3's sense, so `for (k, t) in ms[0] {
+ms[0].put(..) }` was accepted where `remove` was not.
+
+**Which maps.** One whose values are lent where they lie
+(`iron_type_map_value_lends`: they hold an interface value or a `nocopy`
+part; `table_lends` here). Any other map hands out a copy, and its table is
+free to change under a loop over that copy.
+
+**The place.** For what a loop reads, and for nothing else (`loop_place`,
+`g_map_values`), `m.get(k)` is an element step of `m`, in the buffer of the
+table. The place a statement changes is never reached through a `get` of a
+map (E0235), and a value lent to a call or to a `match` is the rule of the
+operands' (`map_get_lends`, `borrow_operands.c`), which had both already.
+The key is no part of the place: the pin is of the table, so a change of
+any entry stops the program.
+
+**The change.** `put` of such a map is a change like `remove` (`changes`),
+whether the key is there or not: both stop at the pin. A change of a map
+is a hit on what the loop reads through an element of it, whatever the
+method; a list on the way has to lose an element for that. No new fact is
+carried: an effect of a callee, a clash and a line of a stub say it with the
+path and `is_table`, as for `remove`.
+
+**Every build or not.** An array in a value that is lent
+(`m.get(k).cells`) is held also when its elements own nothing, and is an
+error of the checker alone, since the pin stops the program without it
+(`Hold.pinned`).
+
+**Two maps of a list** with constant indices (`ms[0]`, `ms[1]`) are told
+apart as two lists are (next section), when the list is a local.
+
+**Tests.** `map_lends_loop_matrix.py`: five kinds of value, five places of
+the map, nine statements, six ways to make them, with what must happen
+derived from the four and each program run without the checker.
+`compile_fail/borrow/structural_map_lends_*` (10) and
+`borrow_accept/structural_map_lends_near_misses`. Four fixtures of the trap
+corpus are E0377 now.
+
+**Not closed.** What was open for a list in a list is open here: a method
+that runs the function it is given in a loop under its receiver, called
+through a `shared` handle (`under_place`); a map behind a handle in a field;
+a map of a generic function whose value is a type parameter. Each stops at
+the pin.
 
 ### Two elements of one list with constant indices (#3283)
 
@@ -6022,6 +6068,47 @@ read: a positional construction, a list, tuple and enum literal, and what
 has no element, optional or handle step is not affected either
 (`p.bump(f(p))`, `xs.push(f(xs))`): the callee sees the place as the later
 operand left it.
+
+**What is known to be two places, and what is only possible (#1540).** The
+rule compared every pair of references by type and rejected correct
+programs. Five facts narrow it, each in `borrow_operands.c`:
+
+- *A possible change of a kept operand* (`possible_only`, asked by
+  `later_sink` alone). `change_meets` says whether the two places met by
+  containment of types (`remote`: the replaced value may hold the operand)
+  or are two `var` parameters; an unknown function value is possible for a
+  place that is no global and no shared local. The operand must be one that
+  generated code keeps by a retain (`kept_by_retain`, the kinds `HOLD_COPY` and
+  `HOLD_RC` below): the program then prints what its twin with `val t = operand` prints,
+  also when the two are one place. It is not asked for a value that is pinned
+  (the change stops the program), for a handle to a list, a map or a set (a
+  built-in works on what is behind it), for a view, a loop variable or a
+  place a callee lends, nor where the call may return a view of the operand
+  (`operand_lends_source`: the view is read after the retain has ended), nor
+  for a compound assignment whose place can move (it stores there too). A
+  change of the same steps of one type behind a handle (`width(c.s,
+  wipe(c))`) is still reported: there the code shows one object.
+- *A place nothing changes* (`is_fixed_place`): a `val`, or a parameter
+  passed by value, with no handle crossed. E0234, E0235 and E0266 refuse
+  every write to it, also through a pointer.
+- *Two new objects* (`in_two_objects`): each place starts at a local `val`
+  whose initializer is `shared` of a value that is no handle, and crosses no
+  other handle.
+- *Two elements* (`elements_apart`): of a `var` local that is not shared, by
+  literal indices, for the change the called function makes through one
+  operand while it holds the other. The call names the local twice and no
+  more, so nothing it runs can move the elements. A list under `self`, a
+  `var` parameter or a global may have another name through which the
+  callee moves them, and is not told apart; nor are variable indices, also
+  when a test shows that they differ
+  (`tests/conventional/accept/collections/merge_accounts.iron`).
+- *Given to a function value* is no change (`value_call_arguments`), but for
+  the address of a place and a writable view.
+
+Tests: `tests/integration/operand_possible_change/matrix.py` (every kind of
+value by every way a second name reaches it, the pinned kinds rejected in
+the same cells) and `exact.py` (the other facts, each with a wrong twin).
+The fuzz area `parts` counts the first fact's programs as correct.
 
 **A place lent while a given function runs (#1534).** The callee check
 above compares what a call's own callee changes with the operands the call
