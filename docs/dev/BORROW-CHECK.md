@@ -4261,11 +4261,17 @@ all turns from each of them, with every answer. The error is taken back only whe
 are ever about to write one place. It stays where anything is not followed to its end: a
 turn that is lost, a budget that is used up, more than `WAY_TURNS` turns or a number of them
 that is not told, a lock of which it is not told whether it is another one, a task (also one
-before the loop, which may still run), or a place that one turn reads and another one writes
-where the reading turn does not write it in the same step.
+before the loop, which may still run), a parallel loop inside a turn, which is run in one order
+of many, or a place that one turn reads and another one writes
+where the reading turn does not write it in the same step. What a turn reads is told where a slot
+is looked at (`read_there`). Three things are read without that, and so the error stays for
+them too: an object that is copied as a whole, or that lies in another one or in a list
+(`behind_handles`); what a `copy` or `drop` block reads that changes nothing outside, since it is
+not run (`all_blocks_run`); and what a round of a long loop reads that is calculated and not
+followed, unless each round reads the same places (`reads_told`).
 
 *Two readings of one clock (#4215).* A clock never says less than before. `in_their_order` says
-so of `Time.now_ms()` read twice, and of `now_ns`. (`unix_ms` may be set back.) So `if u > t` may be so for
+so of `Time.now_ms()` read twice by `main` itself, and of `now_ns`. (`unix_ms` may be set back.) So `if u > t` may be so for
 a `u` that was read after `t`, and `if t > u` never is. Of two different clocks nothing is told.
 
 *Late turns by what they ask (#4215).* No number of the program is near the first turn of `if i
@@ -4275,14 +4281,14 @@ and looks at the first two turns for each way in which they come out.
 *Other orders before the loop (#4215).* Where turns or tasks before the loop use a lock or an
 atomic, `main` is followed `TURNED_MAX` more times: the turns of those loops run backwards, from
 the middle, and the last one first (`turned_round`), and a task waits until a lock or an atomic
-was used once, twice, or until it is awaited (`starts_later`). These ways only add findings. So
+was used once, twice, or until it is awaited or its handle ends (`starts_later`). These ways only add findings. So
 a function that asks an atomic twice before its loop is looked at from `main` too, also when
 its own ways say that no turns race (`asked_again`).
 
 *Initializers that copy (#4215).* `val Z = Y` runs the `copy` block of what `Y` has. When that
 may change a global, the initializers are run as for `val Z = bump()`.
 
-What is not told: a race for which more steps are needed than the limits above allow, or for which
+What is not told (#4223): a race for which more steps are needed than the limits above allow, or for which
 the turns of an earlier loop have to be interrupted or to run in an order that is not among
 those; what is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
 neither a number of the program nor a condition on the number of the turn leads to (`if

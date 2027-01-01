@@ -17,8 +17,11 @@ loop that asks more than is followed, and changes something that the turns ask a
 readings of a clock that are held against each other. or_: turns that race only when they are
 interrupted more than once, or after turns of an earlier call (numbers of turn_shared_fuzz.py).
 nv_: two turns ask for a value that `on` never has, beside something else that races or not.
+rd_: the same beside a turn that reads what another one writes. rl_: it does so in a late
+round of a loop. np_: beside a parallel loop inside a turn. te_: a task before the loop
+that is still running there, or that ended with its handle.
 
-GAPS are correct loops that are refused (#4215). Take a line off with the fix.
+GAPS are correct loops that are refused (#4223). Take a line off with the fix.
 
 Usage: turn_shared_matrix.py IRONC [--jobs N]
 """
