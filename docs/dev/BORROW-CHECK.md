@@ -11678,18 +11678,43 @@ cell. Main has the first of these for a large implementor (#2576). So:
   The record of an object declared `nocopy` itself
   (`iron_lent_copy_guard_object`) does not end there: the assignment that
   replaces it stops (#2420).
-  An object that is **handed out** (`pop()`, `remove(i)`, `take()`) goes on
-  elsewhere and can be stored at the same place again, so its record stays
-  where it is, marked (`out`), and no later assignment of the place ends it.
-  Only where the statement is the `pop()` or the `remove(i)` and nothing
-  else does the object end (`note_handed_out_ends` in `hir_to_lir.c`,
-  `$lent_changed_out`, `IRON_LENT_OUT_WAITS` before the element is released
-  and `IRON_LENT_OUT_ENDS` after it, which keeps the record when something
-  was handed out in between). That speaks for the last value
-  the thread was handed, so every `pop()` and `remove(i)` such a statement
-  can be says which one it hands out (`iron_lent_value_out`, NULL for one
-  with no record). `val t = hs.pop()` and then a change of what is
-  stored there next stops, needed or not: nobody knows whether it is `t`.
+  The record of an interface value knows the objects in it and goes with the
+  value an assignment moves out to be released, so what a `drop` block does
+  with a part of it there is seen (#4254).
+- **An object that is handed out (#4254).** `pop()`, `remove(i)`, `take()` and a
+  `drop` block that passes a part on give the object to a new owner, which may
+  change it anywhere. A record that stayed at the address missed that, and
+  stopped the change of what was stored there next. So
+  `iron_lent_copy_guard_in` is given a walk over the value (`<T>_lent_parts`,
+  `emit_lent_parts_fn`): every object in the recorded bytes whose methods ask
+  before they change it, that is each one declared `nocopy` and each one that
+  holds one, also in an interface value that keeps its implementor inline. When
+  the bytes are handed out the record at the address ends and each of those
+  objects gets an entry in `s_gone`, as an element that leaves the array of a
+  loop does (#3104): it is known by its type and its value, and its first
+  change stops the program wherever it lies.
+  - `<T>_lent_like` compares the objects declared `nocopy` inside as well, and
+    what lies in an enum and in an interface value, which `<T>_lent_same` leaves
+    out: the entry belongs to a running call, so no such part of the object
+    changes before the program stops.
+  - Replacing it, moving it on or keeping it stops nothing.
+  - Where the statement is the `pop()` or the `remove(i)` and nothing else the
+    object ends (`note_handed_out_ends` in `hir_to_lir.c`, `$lent_changed_out`,
+    `IRON_LENT_OUT_WAITS` before the element is released and
+    `IRON_LENT_OUT_ENDS` after it), and its entry with it, unless something was
+    handed out in between. That speaks for the last value the thread was
+    handed, so every `pop()` and `remove(i)` such a statement can be says which
+    one it hands out (`iron_lent_value_out`, NULL for one with no record).
+  - Left: an object of the same type that is equal in every field to the one
+    that was handed out, and is not the one, is taken for it until the call
+    ends. Changing it stops a program that is right. An object that owns memory
+    never gets that far: it may not leave its list under the call.
+  - Left: a plain part of an implementor that is not itself declared `nocopy`
+    may be written by its name (`if t is P { t.m.bump() }`), which asks nobody,
+    in place or not. The implementor is not known by its value after that, and
+    a later change of its own plain fields does not stop. The objects declared
+    `nocopy` in it have entries of their own and are found.
+  - `lent_parts/handed_out_matrix.py` has the ways out by the ways on.
 - **The head asks about the value as it is.** A method of a type that holds
   a `nocopy` object only in some of its values (behind an optional, an enum,
   an interface value) asks when the receiver holds one in its bytes now
