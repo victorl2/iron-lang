@@ -1325,6 +1325,51 @@ static bool holds_interface(const Iron_Type *t, Iron_TypeSeen *seen,
     return false;
 }
 
+static bool holds_pointer(const Iron_Type *t, Iron_TypeSeen *seen) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t) return false;
+    if (t->kind == IRON_TYPE_PTR) return !t->ptr.is_unchecked;
+    if (!iron_type_enter(seen, t)) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_ARRAY:
+            return holds_pointer(t->array.elem, seen);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (holds_pointer(t->tuple.elem_types[i], seen)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            if (!t->enu.decl || !t->enu.variant_payload_types) return false;
+            for (int v = 0; v < t->enu.decl->variant_count; v++) {
+                Iron_EnumVariant *ev = (Iron_EnumVariant *)t->enu.decl->variants[v];
+                if (!ev || !t->enu.variant_payload_types[v]) continue;
+                for (int k = 0; k < ev->payload_count; k++)
+                    if (holds_pointer(t->enu.variant_payload_types[v][k], seen)) return true;
+            }
+            return false;
+        case IRON_TYPE_OBJECT: {
+            if (!t->object.decl) return false;
+            if (t->object.elem && (holds_pointer(t->object.elem, seen) ||
+                                   holds_pointer(t->object.elem2, seen))) return true;
+            const Iron_ObjectDecl *od = t->object.decl;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+                if (holds_pointer(ft, seen)) return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+bool iron_type_holds_pointer(const Iron_Type *t) {
+    Iron_TypeSeen seen = {0};
+    bool r = holds_pointer(t, &seen);
+    iron_seen_free(&seen);
+    return r;
+}
+
 /* Whether the bytes of a value of type `t` include an interface value: the
  * type is one, or keeps one in a field, a tuple part, an optional, an
  * element of a fixed or bounded array or an enum payload. A list, a map, a
@@ -1530,6 +1575,41 @@ bool iron_type_stores_emptied(const Iron_Type *t) {
 
 bool iron_type_stores_bounded(const Iron_Type *t) {
     return stores_emptied(t, false, NULL);
+}
+
+static bool stores_inline_array(const Iron_Type *t, const Iron_Type **path, int depth) {
+    if (!t || depth >= 32) return false;
+    for (int i = 0; i < depth; i++)
+        if (path[i] == t) return false;
+    path[depth] = t;
+    switch ((int)t->kind) {
+        case IRON_TYPE_ARRAY:
+            return t->array.is_bounded || t->array.size >= 0;
+        case IRON_TYPE_NULLABLE:
+            return stores_inline_array(t->nullable.inner, path, depth + 1);
+        case IRON_TYPE_TUPLE:
+            if (!t->tuple.elem_types) return false;
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (stores_inline_array(t->tuple.elem_types[i], path, depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT: {
+            Iron_ObjectDecl *od = t->object.decl;
+            if (!od || !od->name) return false;
+            for (int i = 0; i < od->field_count; i++) {
+                Iron_Field *f = (Iron_Field *)od->fields[i];
+                Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+                if (stores_inline_array(ft, path, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+bool iron_type_stores_inline_array(const Iron_Type *t) {
+    const Iron_Type *path[64];
+    return stores_inline_array(t, path, 0);
 }
 
 bool iron_type_stores_held_place(const Iron_Type *t) {
