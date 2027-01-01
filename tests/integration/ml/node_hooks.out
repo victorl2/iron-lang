@@ -1,0 +1,57 @@
+post hook fails: Tensor.backward: the hook: no
+pre hook fails: Tensor.backward: the hook: no
+grad after both: null
+kind Index: true
+pre count 0: Tensor.backward: the node's hook returned 0 gradients for 1
+post count 0: Tensor.backward: the node's hook returned 0 gradients for 1
+pre null: Tensor.backward: the node's hook returned gradient 0 as null for a defined one
+post null: Tensor.backward: the node's hook returned gradient 0 as null for a defined one
+pre sizes: Tensor.backward: the node's hook returned gradient 0 of sizes [1] for [2]
+post sizes: Tensor.backward: the node's hook returned gradient 0 of sizes [1] for [2]
+pre element type: Tensor.backward: the node's hook returned gradient 0 of Float for Double
+post element type: Tensor.backward: the node's hook returned gradient 0 of Float for Double
+pre count 2: Tensor.backward: the node's hook returned 2 gradients for 1
+post count 2: Tensor.backward: the node's hook returned 2 gradients for 1
+post a value for null: Tensor.backward: the node's hook returned gradient 1 for a null one
+grad after all: null
+ids 0 1
+removes itself: no error
+one: no error
+two: no error
+runs first second second added
+remove twice: no error
+an id never given: MlNode.remove_hook: no hook 17
+a prehook id never given: MlNode.remove_prehook: no hook 0
+remove second: no error
+remove added: no error
+a leaf has no node
+not a leaf: Tensor.register_post_accumulate_grad_hook: post accumulate grad hooks cannot be registered on non-leaf tensors
+no gradient: Tensor.register_post_accumulate_grad_hook: cannot register a hook on a tensor that doesn't require gradient
+no hook to remove: Tensor.remove_post_accumulate_grad_hook: no hook 0
+queued outside: Ml.queue_callback: Final callbacks can only be installed during backward pass.
+inside, another leaf: no error
+inside, the same leaf: no error
+inside null
+outer: no error
+ran 2, grad null, other [2]
+removed: no error
+outer: no error
+ran 2, grad [2, 2]
+hook fails: Tensor.backward: the hook: no
+queued inside: no error
+callback sees [2]
+callback fails: Tensor.backward: the callback: no
+grad [2]
+node SumBackward0
+node MulBackward1
+node torch::autograd::AccumulateGrad
+the leaf's node: 0 computed, given [2]
+walked: no error
+a view of no history: Torch Tensor.grad_fn true
+removed while frozen: no error
+removed again: no error
+backward: no error
+a tensor that never had one: Tensor.remove_post_accumulate_grad_hook: no hook 0
+registered by two tasks: 2400 of 2400 hooks ran
+removed beside registrations: let go 10 of 10
+live tensors at exit: 0
