@@ -789,9 +789,9 @@ An array whose elements are or own lists, maps or sets (`[[Int]; 4]`,
 an assignment, a `return` or a store. A call is no copy: the array, and an
 object, a tuple or an optional that holds it, is lent to a parameter that is
 not `var` with those lists, as an object with a list field is, wherever the
-argument is read from (5.2). The lists are pinned for the call, and a write
-inside one where the array is kept stops the program while the call runs
-(6.9.7).
+argument is read from (5.2). A change that would move or free one of those
+lists where the array is kept stops the program while the call runs, and so
+does a write inside one of an object that was given to the call (6.9.7).
 <!-- /unreleased -->
 One kind is not copied by naming it: a fixed array or a bounded vector
 whose elements are or hold an interface value (`[Shape; 2]`,

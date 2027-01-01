@@ -167,6 +167,60 @@ func say(o: B) {{ println("{{o.ls{at}[0]}} {{o.ls{at}.len()}} {{o.n}}") }}
     return ''.join(out), cells
 
 
+# The array itself as the argument, and a copy of a parameter that is
+# returned: what the callee reads after a write inside a list (the change,
+# wherever the array was read from), a list that grows or is replaced (the
+# program stops), and a copy that is the caller's own (it shared the buffers
+# of the parameter, and both were freed).
+DIRECT = ('[[Int]; 2]', '[[Int]; <=4]')
+PLACES = {'field': 'g.ls', 'element': 'gs[0].ls', 'get': 'gs.get(0).ls', 'inner': 'gh.b.ls', 'global': 'ga'}
+
+
+def direct(ironc, work, i):
+    out = [f"""import os
+object B {{
+    var ls: {DIRECT[i]}
+    init() {{ self.ls = [[1, 2], [1, 2]] }}
+}}
+object H {{
+    var b: B
+    init() {{ self.b = B() }}
+}}
+var g = B()
+var gh = H()
+var gs = [B(), B()]
+var ga: {DIRECT[i]} = [[1, 2], [1, 2]]
+func again(o: {DIRECT[i]}) -> {DIRECT[i]} {{ return o.copy() }}
+func whole(o: B) -> B {{ return o.copy() }}
+"""]
+    arms, want = [], {}
+    for n, place in PLACES.items():
+        at = place.replace('.get(0)', '[0]')
+        for c, t, w in (('inside', f'{at}[0][0] = 777', '777 2'),
+                        ('grow', f'for k in range(64) {{ {at}[0].push(k) }}', 'stopped'),
+                        ('replace', f'{at}[0] = [7, 8, 9]', 'stopped')):
+            out.append(f'func {n}_{c}(o: {DIRECT[i]}) {{\n    {t}\n    println("{{o[0][0]}} {{o[0].len()}}")\n}}\n')
+            arms.append(f'    if w == "{n}_{c}" {{ {n}_{c}({place}) }}\n')
+            want[f'{n}_{c}'] = w
+        arms.append(f'    if w == "{n}_copy" {{\n        var r = again({place})\n        r[0][0] = 9\n'
+                    f'        println("{{r[0][0]}} {{{at}[0][0]}}")\n    }}\n')
+        want[f'{n}_copy'] = '9 1'
+    arms.append('    if w == "object_copy" {\n        var r = whole(g)\n        r.ls[0][0] = 9\n'
+                '        println("{r.ls[0][0]} {g.ls[0][0]}")\n    }\n')
+    want['object_copy'] = '9 1'
+    d = os.path.join(work, f'direct{i}')
+    os.mkdir(d)
+    with open(os.path.join(d, 'p.iron'), 'w') as f:
+        f.write(''.join(out) + 'func main() {\n    val e0 = OS.env("CELL")\n    if e0 == null { return }\n'
+                '    val w = e0\n' + ''.join(arms) + '}\n')
+    r = subprocess.run([ironc, 'build', 'p.iron', '-o', 'p', '--borrow-check=off'], cwd=d,
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return [f'{DIRECT[i]} given itself does not build: {(r.stdout + r.stderr)[:2000]}']
+    got = {c: run(work, f'direct{i}', c, '--valgrind' in sys.argv) for c in want}
+    return [f'{DIRECT[i]} given itself, {c}: {got[c]!r} and not {want[c]!r}' for c in want if got[c] != want[c]]
+
+
 def build(ironc, work, kind):
     d = os.path.join(work, kind)
     os.mkdir(d)
@@ -216,6 +270,10 @@ def main(argv):
             if not refused:
                 print(f'a view under {VIEWS[i]} is not E0377')
                 bad += 1
+        for wrong in pool.map(lambda i: direct(ironc, work, i), range(len(DIRECT))):
+            bad += len(wrong)
+            for line in wrong:
+                print(line)
     for c in names:
         want = got['list', c]
         if want == '' or want.startswith('FAILED'):
