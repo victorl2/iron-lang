@@ -1360,3 +1360,313 @@ hook2(u)
 val t = spawn("w") { return fire() }
 val s = total(w)
 val r = await t
+
+:: l5i
+object Sp {
+    val m1: shared Mutex[Tensor]
+    val m2: shared Mutex[Tensor]
+    readonly func one() -> Int { val g = self.m1.lock()
+        return bump_t(g.get()) }
+    readonly func two() -> Int { val g = self.m2.lock()
+        return bump_t(g.get()) }
+    readonly func cross() { self.m2.lock().set(self.m1.lock().get()) }
+    readonly func both() -> Int { val t = spawn("w") { return self.one() }
+        val n = self.two()
+        return await t }
+}
+object Rw {
+    val m1: shared RWLock[Tensor]
+    val m2: shared RWLock[Tensor]
+}
+func rone(s: shared Rw) -> Int { val g = s.m1.write()
+    return bump_t(g.get()) }
+func rtwo(s: shared Rw) -> Int { val g = s.m2.write()
+    return bump_t(g.get()) }
+func rlook(s: shared Rw) -> Float { val g = s.m2.read()
+    return total(g.get()) }
+func rlook1(s: shared Rw) -> Float { val g = s.m1.read()
+    return total(g.get()) }
+interface Work {
+    readonly func go() -> Int
+}
+object W1 impl Work {
+    val s: shared Sp
+    readonly func go() -> Int { return self.s.one() }
+}
+object W2 impl Work {
+    val s: shared Sp
+    readonly func go() -> Int { return self.s.two() }
+}
+func mksp() -> shared Sp { return shared Sp(shared Mutex(zeros()), shared Mutex(zeros())) }
+func opt(w: Tensor, on: Bool) -> shared Sp {
+    if on { return shared Sp(shared Mutex(w), shared Mutex(w)) }
+    return mksp()
+}
+val GSP: shared Sp = mksp()
+func gcross() { GSP.cross() }
+func g1() -> Int { return GSP.one() }
+func g2() -> Int { return GSP.two() }
+
+== race methods, crossed by a method @l5i
+--
+val s = mksp()
+s.cross()
+val t = spawn("w") { return s.one() }
+val n = s.two()
+val r = await t
+
+== ok methods, own @l5i
+--
+val s = mksp()
+val t = spawn("w") { return s.one() }
+val n = s.two()
+val r = await t
+
+== race method starts both, one tensor @l5i
+--
+val w = zeros()
+val s = shared Sp(shared Mutex(w), shared Mutex(w))
+val n = s.both()
+
+== ok method starts both, own @l5i
+--
+val s = mksp()
+val n = s.both()
+
+== race factory with a condition @l5i
+--
+val s = opt(zeros(), true)
+val t = spawn("w") { return s.one() }
+val n = s.two()
+val r = await t
+
+== race global crossed by a callee @l5i
+--
+gcross()
+val t = spawn("w") { return g1() }
+val n = g2()
+val r = await t
+
+== ok global, own @l5i
+--
+val t = spawn("w") { return g1() }
+val n = g2()
+val r = await t
+
+== race global crossed by its method @l5i
+--
+GSP.cross()
+val t = spawn("w") { return g1() }
+val n = g2()
+val r = await t
+
+== race RWLock twins @l5i
+--
+val w = zeros()
+val s = shared Rw(shared RWLock(w), shared RWLock(w))
+val t = spawn("w") { return rone(s) }
+val n = rlook(s)
+val r = await t
+
+== ok RWLock twins that only read @l5i
+--
+val w = zeros()
+val s = shared Rw(shared RWLock(w), shared RWLock(w))
+val t = spawn("w") { return rlook1(s) }
+val n = rlook(s)
+val r = await t
+
+== ok RWLock, own @l5i
+--
+val s = shared Rw(shared RWLock(zeros()), shared RWLock(zeros()))
+val t = spawn("w") { return rone(s) }
+val n = rtwo(s)
+val r = await t
+
+== race two objects over two locks of one tensor @l5i
+--
+val w = zeros()
+val a = shared Mutex(w)
+val b = shared Mutex(w)
+val s = shared Sp(a, shared Mutex(zeros()))
+val p = shared Sp(shared Mutex(zeros()), b)
+val t = spawn("w") { return s.one() }
+val n = p.two()
+val r = await t
+
+== race a task of a loop for each lock @l5i
+--
+val w = zeros()
+val s = shared Sp(shared Mutex(w), shared Mutex(w))
+var ts: [Task[Int]] = []
+for i in range(2) {
+    val t = spawn("w") { if i == 0 { return s.one() }
+        return s.two() }
+    ts.push(t.take())
+}
+for t in ts { val r = await t }
+
+== ok a task of a loop for each lock, own @l5i
+--
+val s = mksp()
+var ts: [Task[Int]] = []
+for i in range(2) {
+    val t = spawn("w") { if i == 0 { return s.one() }
+        return s.two() }
+    ts.push(t.take())
+}
+for t in ts { val r = await t }
+
+== race turns of a parallel for over two locks @l5i
+--
+val w = zeros()
+val s = shared Sp(shared Mutex(w), shared Mutex(w))
+for i in range(4) parallel {
+    if i % 2 == 0 { s.one() } else { s.two() }
+}
+
+== ok turns of a parallel for over two locks, own @l5i
+--
+val s = mksp()
+for i in range(4) parallel {
+    if i % 2 == 0 { s.one() } else { s.two() }
+}
+
+== ok gradients added under one lock, EMA under the other @l5i
+--
+val s = mksp()
+for i in range(3) {
+    val t = spawn("w") { return s.one() + s.one() }
+    val n = s.two() + s.one()
+    val r = await t
+}
+
+== ok average copied from one lock to the other @l5i
+--
+val s = mksp()
+if true {
+    val c = ok(s.m1.lock().get().clone())
+    s.m2.lock().set(c)
+}
+val t = spawn("w") { return s.one() }
+val n = s.two()
+val r = await t
+
+== ok replaced by a new one under the lock @l5i
+--
+val s = mksp()
+if true {
+    val g = s.m1.lock()
+    g.set(scaled(g.get()))
+}
+val t = spawn("w") { return s.one() }
+val n = s.two()
+val r = await t
+
+== ok put back in its own lock @l5i
+--
+val s = mksp()
+if true {
+    val g = s.m1.lock()
+    val w = g.get()
+    bump_t(w)
+    g.set(w)
+}
+val t = spawn("w") { return s.one() }
+val n = s.two()
+val r = await t
+
+== ok put back in its own lock, made here @l5i
+--
+val s = shared Sp(shared Mutex(zeros()), shared Mutex(zeros()))
+if true {
+    val g = s.m1.lock()
+    val w = g.get()
+    bump_t(w)
+    g.set(w)
+}
+val t = spawn("w") { return s.one() }
+val n = s.two()
+val r = await t
+
+:: l5j
+object Sp {
+    val m1: shared Mutex[Tensor]
+    val m2: shared Mutex[Tensor]
+}
+func one(s: shared Sp) -> Int { val g = s.m1.lock()
+    return bump_t(g.get()) }
+func two(s: shared Sp) -> Int { val g = s.m2.lock()
+    return bump_t(g.get()) }
+func touch(s: shared Sp) { val g = s.m1.lock()
+    val w = g.get()
+    bump_t(w)
+    g.set(w) }
+func renewed(s: shared Sp) { val g = s.m1.lock()
+    g.set(scaled(g.get())) }
+func putboth(s: shared Sp, w: Tensor) { s.m1.lock().set(w)
+    s.m2.lock().set(w) }
+func puttwo(s: shared Sp, w: Tensor, u: Tensor) { s.m1.lock().set(w)
+    s.m2.lock().set(u) }
+func putone(m: shared Mutex[Tensor], w: Tensor) { m.lock().set(w) }
+
+== ok callee puts it back in its own lock @l5j
+--
+val s = shared Sp(shared Mutex(zeros()), shared Mutex(zeros()))
+touch(s)
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== ok callee puts a new one in the lock @l5j
+--
+val s = shared Sp(shared Mutex(zeros()), shared Mutex(zeros()))
+renewed(s)
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== race callee puts one in both locks @l5j
+--
+val s = shared Sp(shared Mutex(zeros()), shared Mutex(zeros()))
+putboth(s, zeros())
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== race callee puts two in both locks, one tensor @l5j
+--
+val s = shared Sp(shared Mutex(zeros()), shared Mutex(zeros()))
+val w = zeros()
+puttwo(s, w, w)
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== ok callee puts two in both locks, two tensors @l5j
+--
+val s = shared Sp(shared Mutex(zeros()), shared Mutex(zeros()))
+puttwo(s, zeros(), zeros())
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== race callee puts it in each lock by its name @l5j
+--
+val s = shared Sp(shared Mutex(zeros()), shared Mutex(zeros()))
+val w = zeros()
+putone(s.m1, w)
+putone(s.m2, w)
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== ok callee puts it in one lock twice @l5j
+--
+val s = shared Sp(shared Mutex(zeros()), shared Mutex(zeros()))
+val w = zeros()
+putone(s.m1, w)
+putone(s.m1, w)
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
