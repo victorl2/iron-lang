@@ -1665,6 +1665,7 @@ static bool reported_in(const Lent *c, Iron_Span at) {
     const Iron_BorrowFunc *fn = c->fn;
     return iron_borrow_violation_at(fn, IRON_ERR_BORROW_NOT_SENDABLE, at) ||
            iron_borrow_violation_at(fn, IRON_ERR_BORROW_GLOBAL_RACE, at) ||
+           iron_borrow_violation_at(fn, IRON_ERR_BORROW_OUTLIVES, at) ||
            iron_borrow_violation_at(fn, IRON_ERR_BORROW_STRUCTURAL, at);
 }
 

@@ -54,6 +54,11 @@
  * handle kept in a field can also be released by a callee
  * (iron_borrow_call_releases).
  *
+ * A task holds what its body uses of the locals until it is awaited (#2339):
+ * its handle carries those borrows, as a closure does, and the `await`, or
+ * whatever else is done with the handle, is a use of them. The report is at
+ * what ended the storage (report_task).
+ *
  * A handle that may escape the locals has no provable end. A use of a field that cannot hold a borrow
  * (`slot.count`) is not a use of the borrow, and a store into a field
  * forgets that the aggregate was dangling: both lose reports rather than
@@ -356,6 +361,7 @@ static void *rc_sets(const Loans *c, void *state) {
 
 static bool can_carry(const Iron_Type *t, int depth);
 static bool is_frow(const Loans *c, int row);
+static bool is_task_type(const Iron_Type *t);
 static int *minus_ones(Iron_Arena *arena, int count);
 
 static uint64_t *cond_known(const Loans *c, void *state) {
@@ -392,6 +398,14 @@ static bool cond_row_varies(const Loans *c, int row) {
            (d->kind == IRON_NODE_PARAM && ((const Iron_Param *)d)->is_var);
 }
 
+/* The `spawn` the handle in `row` is declared with, or NULL. */
+static const Iron_SpawnStmt *spawned_by(const Loans *c, int row) {
+    const Iron_Node *d = row >= 0 && row < c->n ? iron_flow_binding_at(c->table, row).decl : NULL;
+    const Iron_Node *init = !d ? NULL : d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init
+                            : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
+    return init && init->kind == IRON_NODE_SPAWN ? (const Iron_SpawnStmt *)init : NULL;
+}
+
 /* Chooses the conditions to follow and lays them out behind the state. */
 static void cond_plan(Loans *c) {
     if (c->infer) return;
@@ -405,9 +419,12 @@ static void cond_plan(Loans *c) {
             IRON_LOAN_COND_WORDS / (2 * (size_t)c->conds.count) / (size_t)c->col_words)
         c->conds.count = c->conds.unassigned;
     c->cond_count = c->conds.count;
-    size_t lits = 2 * (size_t)c->cond_count;
-    if ((size_t)c->cond_row_count > IRON_LOAN_COND_WORDS / lits / (size_t)c->col_words)
-        c->cond_row_count = 0;
+    size_t lits = 2 * (size_t)c->cond_count, room = IRON_LOAN_COND_WORDS / lits / (size_t)c->col_words;
+    if ((size_t)c->cond_row_count > room) c->cond_row_count = 0;
+    /* The handle of a task, in the room that is left: what its body reads
+     * under a condition only (task_conditions). */
+    for (int row = 0; c->conds.unassigned && row < c->n && (size_t)c->cond_row_count < room; row++)
+        if (c->cond_row[row] < 0 && is_task_type(c->type[row])) c->cond_row[row] = c->cond_row_count++;
     size_t words = 1 + lits * (size_t)c->row_words +
                    lits * (size_t)c->cond_row_count * (size_t)c->col_words;
     if (c->state_bytes > SIZE_MAX - 8 - words * sizeof(uint64_t)) iron_oom_abort("borrow path conditions");
@@ -551,8 +568,27 @@ static bool same_lock(const Iron_Node *a, const Iron_Node *b) {
     return x.decl && iron_flow_binding_eq(x, iron_flow_ident_binding(b));
 }
 
+/* A last-handle loan of a task that one side of a join does not have,
+ * because the task reads the object only where a literal holds and that side
+ * is where it does not: still definite where the literal holds. Called after
+ * cond_join, before the loans of `d` change; `*_known`: as it was before. */
+static uint64_t task_loans_kept(const Loans *c, void *d_state, int row, int word, uint64_t d, uint64_t s,
+                                uint64_t d_known, uint64_t s_known) {
+    uint64_t kept = 0;
+    if (d == s || !c->cond_row_count || row >= c->n || !is_task_type(c->type[row])) return 0;
+    for (int lit = 0; lit < 2 * c->cond_count; lit++) {
+        const uint64_t *only = cond_loans(c, d_state, lit, row);
+        if (!only) return 0;
+        uint64_t lacks = ((d_known >> (lit ^ 1)) & 1 ? ~d : 0) | ((s_known >> (lit ^ 1)) & 1 ? ~s : 0);
+        kept |= only[word] & lacks;
+    }
+    return kept;
+}
+
 static bool ls_join(Iron_Flow *f, void *dst, const void *src) {
     Loans *c = (Loans *)iron_flow_ctx(f);
+    uint64_t d_known = c->cond_count ? cond_known(c, dst)[0] : 0;
+    uint64_t s_known = c->cond_count ? cond_known(c, (void *)src)[0] : 0;
     uint64_t *d = (uint64_t *)dst;
     const uint64_t *s = (const uint64_t *)src;
     size_t all_from = (size_t)c->rows * (size_t)c->col_words + (size_t)c->row_words;
@@ -569,7 +605,8 @@ static bool ls_join(Iron_Flow *f, void *dst, const void *src) {
             int word = (int)(i % c->col_words);
             uint64_t mask = word < first ? 0 : word == first ? UINT64_MAX << (c->rc_first % 64)
                                                              : UINT64_MAX;
-            next &= ~mask | (d[i] & s[i]);
+            next &= ~mask | (d[i] & s[i]) |
+                    task_loans_kept(c, dst, (int)(i / (size_t)c->col_words), word, d[i], s[i], d_known, s_known);
         }
         if (next != d[i]) { d[i] = next; changed = true; }
     }
@@ -602,6 +639,13 @@ static const Iron_Type *expr_type(const Iron_Node *e) {
     }
 }
 
+/* The handle of a task. It holds what the task uses (#2339). */
+static bool is_task_type(const Iron_Type *t) {
+    t = strip(t);
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+           strcmp(t->object.decl->name, "IronTaskHandle") == 0;
+}
+
 /* Can a value of this type hold a pointer, a view or a closure? Unknown
  * types cannot: a borrow that is not followed is never reported. */
 static bool can_carry(const Iron_Type *t, int depth) {
@@ -620,6 +664,7 @@ static bool can_carry(const Iron_Type *t, int depth) {
                 if (can_carry(t->tuple.elem_types[i], depth)) return true;
             return false;
         case IRON_TYPE_OBJECT: {
+            if (is_task_type(t)) return true;
             if (can_carry(t->object.elem, depth) || can_carry(t->object.elem2, depth)) return true;
             const Iron_ObjectDecl *od = t->object.decl;
             if (!od) return false;
@@ -974,7 +1019,7 @@ static Iron_LoanCallEffect call_effect(Loans *c, const Iron_Node *call, int arg)
             e.to_result = e.plain = arg != IRON_LOAN_RECEIVER;
             return e;
         }
-        if (mc->moves_binding || mc->take_rejected || mc->moves_place) {
+        if (mc->moves_binding || mc->take_rejected || mc->moves_place || mc->is_task_take) {
             /* `x.take()` (#1473): the result is the value x held, with
              * everything it borrows. */
             e.to_result = e.plain = arg == IRON_LOAN_RECEIVER;
@@ -1408,6 +1453,105 @@ static bool capture_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+/* The row whose borrow is read where `at` names the binding `idx`, or -1:
+ * a field with a row of its own is read by itself, and what cannot hold a
+ * borrow (`slot.count`) reads none. */
+static int read_row(Loans *c, int idx, const Iron_Node *at) {
+    if (idx < 0) return -1;
+    bool value = idx < c->n && (c->kind[idx] == KIND_ARENA_VALUE || c->kind[idx] == KIND_MARK);
+    ptrdiff_t field = idx < c->n && !value ? hmgeti(c->field_of, at) : -1;
+    if (field >= 0) idx = c->field_of[field].value;
+    if (idx < 0 || (c->kind[idx] != KIND_ARENA_VALUE && hmgeti(c->nonuse, at) >= 0)) return -1;
+    return idx;
+}
+
+/* What a task borrows: what each use of a local in its body does. */
+static bool task_visit(Iron_Visitor *v, Iron_Node *n) {
+    CaptureCtx *x = (CaptureCtx *)v->ctx;
+    if (n->kind != IRON_NODE_IDENT) return true;
+    int idx = binding_of(x->c, n);
+    if (idx < 0 || inside(iron_flow_ident_binding(n).decl, x->closure)) return true;
+    int row = read_row(x->c, idx, n);
+    if (row >= 0) or_into(x->c, x->out, row_loans(x->c, x->state, row));
+    return true;
+}
+
+typedef struct { CaptureCtx x; uint32_t holds; int lit; } TaskCond;
+
+/* `if flag { return 0 }`: what follows runs where `flag` is false. */
+static bool leaves_task(const Iron_Node *body) {
+    const Iron_Block *b = body && body->kind == IRON_NODE_BLOCK ? (const Iron_Block *)body : NULL;
+    return b && b->stmt_count > 0 && b->stmts[b->stmt_count - 1]->kind == IRON_NODE_RETURN;
+}
+
+/* What the body of a task reads on the paths where the literal `lit` is not
+ * known to hold. */
+static bool task_cond_visit(Iron_Visitor *v, Iron_Node *n) {
+    TaskCond *t = (TaskCond *)v->ctx;
+    const Iron_PathConditions *p = &t->x.c->conds;
+    uint32_t before = t->holds;
+    if ((before >> t->lit) & 1) return false;
+    if (n->kind == IRON_NODE_BLOCK) {
+        const Iron_Block *b = (const Iron_Block *)n;
+        for (int i = 0; i < b->stmt_count; i++) {
+            iron_ast_walk(b->stmts[i], v);
+            const Iron_IfStmt *is = b->stmts[i]->kind == IRON_NODE_IF ? (const Iron_IfStmt *)b->stmts[i] : NULL;
+            if (is && !is->elif_count && !is->else_body && leaves_task(is->body))
+                t->holds |= iron_path_conditions_decided(p, is->condition, false);
+        }
+        t->holds = before;
+        return false;
+    }
+    if (n->kind == IRON_NODE_IF) {
+        const Iron_IfStmt *is = (const Iron_IfStmt *)n;
+        for (int i = -1; i < is->elif_count; i++) {
+            Iron_Node *cond = i < 0 ? is->condition : is->elif_conds[i];
+            uint32_t here = t->holds;
+            iron_ast_walk(cond, v);
+            t->holds = here | iron_path_conditions_decided(p, cond, true);
+            iron_ast_walk(i < 0 ? is->body : is->elif_bodies[i], v);
+            t->holds = here | iron_path_conditions_decided(p, cond, false);
+        }
+        if (is->else_body) iron_ast_walk(is->else_body, v);
+        t->holds = before;
+        return false;
+    }
+    return task_visit(v, n);
+}
+
+/* The local a `t.take()` takes the handle out of, or NULL. */
+static const Iron_Node *taken_from(const Iron_Node *e) {
+    const Iron_MethodCallExpr *mc = e && e->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)e : NULL;
+    return mc && mc->is_task_take && mc->object && mc->object->kind == IRON_NODE_IDENT ? mc->object : NULL;
+}
+
+/* The handle in `row` was declared with a task: the task borrows what its
+ * body reads only under a condition on the paths where the condition
+ * holds. Only a condition over no `var`: the task tests it later. */
+static void task_conditions(Loans *c, void *state, int row, const Iron_Node *init) {
+    const Iron_SpawnStmt *task = spawned_by(c, row);
+    if (!task) {
+        /* `val u = t.take()`: what `t` borrowed, where `t` did. */
+        const Iron_Node *from = is_task_type(row < c->n ? c->type[row] : NULL) ? taken_from(init) : NULL;
+        int src = from ? binding_of(c, from) : -1;
+        for (int lit = 0; src >= 0 && src != row && lit < 2 * c->cond_count; lit++) {
+            uint64_t *only = cond_loans(c, state, lit, row), *was = cond_loans(c, state, lit, src);
+            for (int w = 0; only && was && w < c->col_words; w++) only[w] = was[w] & row_loans(c, state, row)[w];
+        }
+        return;
+    }
+    if (!task->body) return;
+    for (int lit = 0; lit < 2 * c->conds.unassigned && lit < 2 * c->cond_count; lit++) {
+        uint64_t *only = cond_loans(c, state, lit, row), *other = scratch(c);
+        if (!only || !other) return;
+        TaskCond t = { { c, state, other, (const Iron_Node *)task }, 0, lit };
+        Iron_Visitor v = { &t, task_cond_visit, NULL };
+        iron_ast_walk(task->body, &v);
+        const uint64_t *all = row_loans(c, state, row);
+        for (int w = 0; w < c->col_words; w++) only[w] = all[w] & ~other[w];
+    }
+}
+
 static int capture_binding(const Loans *c, const Iron_CaptureEntry *entry) {
     if (!entry->sym || !entry->sym->decl_node) return -1;
     Iron_FlowBinding b = { entry->sym->decl_node, entry->sym->name };
@@ -1556,6 +1700,12 @@ static void loans_of(Loans *c, void *state, const Iron_Node *e, uint64_t *out, i
             }
             break;
         }
+        case IRON_NODE_SPAWN: {
+            CaptureCtx x = { c, state, out, e };
+            Iron_Visitor v = { &x, task_visit, NULL };
+            if (((const Iron_SpawnStmt *)e)->body) iron_ast_walk(((const Iron_SpawnStmt *)e)->body, &v);
+            break;
+        }
         default:
             break;
     }
@@ -1643,6 +1793,7 @@ static Place place_of(Loans *c, int row) {
     /* A binding with field rows is read field by field: its own row is
      * only what they hold between them. */
     if (!t || (row < c->n && c->frow_first && c->frow_first[row] >= 0)) return p;
+    if (is_task_type(t)) return p;
     char buf[256];
     snprintf(buf, sizeof(buf), "%s", p.name ? p.name : "?");
     size_t base = strlen(buf);
@@ -1764,8 +1915,89 @@ static void note_path(Loans *c, int row, const Dangle *d) {
     }
 }
 
+typedef struct { Loans *c; const Dangle *d; const Iron_Node *task, *use; } TaskUse;
+
+/* The first use in a task's body of a local that lost the same storage. */
+static bool task_use_visit(Iron_Visitor *v, Iron_Node *n) {
+    TaskUse *x = (TaskUse *)v->ctx;
+    if (x->use || n->kind != IRON_NODE_IDENT) return !x->use;
+    int idx = binding_of(x->c, n);
+    if (idx < 0 || inside(iron_flow_ident_binding(n).decl, x->task)) return true;
+    int row = read_row(x->c, idx, n);
+    if (row >= 0 && x->c->dangle[row].col1 == x->d->col1 && x->c->dangle[row].where.line == x->d->where.line &&
+        x->c->dangle[row].where.col == x->d->where.col)
+        x->use = n;
+    return true;
+}
+
+/* The handle in `row` is used, and the storage its task reads ended before:
+ * the task may have been running then. Said where the storage ended, once
+ * for all the tasks that read it, and not where another rule said it. */
+static void report_task(Loans *c, void *state, int row) {
+    const Dangle *d = &c->dangle[row];
+    static const int said[] = { IRON_ERR_BORROW_CONSUMED, IRON_ERR_BORROW_OUTLIVES };
+    if (!claim(c, row)) return;
+    for (size_t i = 0; !c->infer && i < sizeof(said) / sizeof(said[0]); i++)
+        if (iron_borrow_violation_at(c->fn, said[i], d->where)) return;
+    const char *o = d->origin ? d->origin : "?", *name = row_name(c, row);
+    const char *callee = d->by.callee ? decl_name(c, d->by.callee) : NULL;
+    char what[200], msg[480], hint[320], by[160] = "";
+    if (callee) snprintf(by, sizeof(by), " by `%s`", callee);
+    snprintf(hint, sizeof(hint), "do it after the `await` of `%s`, or give the task a copy of the value", name);
+    switch (d->why) {
+        case IRON_LOAN_END_FREE:
+            snprintf(what, sizeof(what), "`%s` is freed", o);
+            snprintf(hint, sizeof(hint), "free `%s` after the `await` of `%s`", o, name);
+            break;
+        case IRON_LOAN_END_RESET:
+            snprintf(what, sizeof(what), "the arena `%s` is reset%s", o, by);
+            snprintf(hint, sizeof(hint), "reset `%s` after the `await` of `%s`", o, name);
+            break;
+        case IRON_LOAN_END_RESTORE:
+            snprintf(what, sizeof(what), "the arena is restored to `%s`%s", o, by);
+            snprintf(hint, sizeof(hint), "restore the arena after the `await` of `%s`", name);
+            break;
+        case IRON_LOAN_END_HANDLE:
+            snprintf(what, sizeof(what), "the only handle to a `shared` object, `%s`, is replaced%s", o, by);
+            snprintf(hint, sizeof(hint),
+                     "replace it after the `await` of `%s`, or keep another handle to the object", name);
+            break;
+        case IRON_LOAN_END_REPLACED:
+            snprintf(what, sizeof(what), "`%s` is assigned%s", o, by);
+            break;
+        case IRON_LOAN_END_PAYLOAD:
+            snprintf(what, sizeof(what), "the value of `%s` is %s%s", o,
+                     d->payload == IRON_PAYLOAD_FREED ? "freed" : "replaced", by);
+            break;
+        case IRON_LOAN_END_SCOPE: case IRON_LOAN_END_CALL: case IRON_LOAN_END_LEFT: case IRON_LOAN_END_CAPTURE:
+        default:
+            snprintf(what, sizeof(what), "`%s` ends", o);
+            snprintf(hint, sizeof(hint), "declare `%s` in the block where `%s` is awaited, or before it", o, name);
+            break;
+    }
+    const Iron_Node *decl = iron_flow_binding_at(c->table, row).decl;
+    const Iron_Node *init = decl->kind == IRON_NODE_VAL_DECL   ? ((const Iron_ValDecl *)decl)->init
+                            : decl->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)decl)->init : NULL;
+    TaskUse u = { c, d, init, NULL };
+    Iron_Visitor v = { &u, task_use_visit, NULL };
+    if (init && init->kind == IRON_NODE_SPAWN) iron_ast_walk(((Iron_SpawnStmt *)init)->body, &v);
+    char uses[160] = "a pointer into it", label[200] = "the handle of the task is bound here";
+    if (u.use) {
+        snprintf(uses, sizeof(uses), "`%s`", iron_flow_ident_binding(u.use).name);
+        snprintf(label, sizeof(label), "%s is used by the task here", uses);
+    }
+    /* (A `var` may hold another task by now.) */
+    const char *task = init && init->kind == IRON_NODE_SPAWN && (u.use || decl->kind == IRON_NODE_VAL_DECL)
+                           ? ((const Iron_SpawnStmt *)init)->name : NULL;
+    snprintf(msg, sizeof(msg), "%s while task `%s`, which %s %s, may be running", what, task ? task : name,
+             test(dang_all(c, state), row) ? "uses" : "may use", uses);
+    note_path(c, row, d);
+    emit(c, d->where, msg, NULL, u.use ? u.use->span : decl->span, label, hint);
+}
+
 static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_drop) {
     const Dangle *d = &c->dangle[row];
+    if (row < c->n && is_task_type(c->type[row])) { report_task(c, state, row); return; }
     /* A view that outlives the block of its source is E0369 / E0370. */
     const Iron_Type *own = row < c->n ? strip(c->type[row]) : NULL;
     if (own && own->kind == IRON_TYPE_VIEW && d->why == IRON_LOAN_END_SCOPE) return;
@@ -2346,12 +2578,9 @@ static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
     if (idx < 0 || !iron_flow_final(f)) return;
     /* `x.f`: what is read is the field, and another field's borrow that
      * ended says nothing about it. */
-    ptrdiff_t fa = idx < c->n ? hmgeti(c->field_of, at) : -1;
-    if (fa >= 0 && c->kind[idx] != KIND_ARENA_VALUE && c->kind[idx] != KIND_MARK)
-        idx = c->field_of[fa].value;
+    idx = read_row(c, idx, at);
     if (idx < 0) return;
     if (!test(dang_some(c, state), idx) && !test(dang_all(c, state), idx)) return;
-    if (c->kind[idx] != KIND_ARENA_VALUE && hmgeti(c->nonuse, at) >= 0) return;
     report_use(c, state, idx, at->span, false);
 }
 
@@ -2529,6 +2758,7 @@ static void ls_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron
     rebind(c, state, idx, loans);
     if (expired) set(expired_rows(c, state), idx);
     if (init) inherit_lent(c, state, idx, init);
+    task_conditions(c, state, idx, init);
     c->via[idx] = c->last_via;
     refine_fields(c, state, idx, from);
     forget_aggregate_rc(c, state);
@@ -3721,6 +3951,27 @@ static void ls_expr_inner(Iron_Flow *f, void *state, Iron_Node *e) {
         UseCtx x = { f, state, e };
         Iron_Visitor v = { &x, capture_use_visit, NULL };
         if (((const Iron_LambdaExpr *)e)->body) iron_ast_walk(((const Iron_LambdaExpr *)e)->body, &v);
+        return;
+    }
+    if (e->kind == IRON_NODE_AWAIT) {
+        /* The task is over, and holds nothing any more. */
+        const Iron_Node *h = ((const Iron_AwaitExpr *)e)->handle;
+        int idx = h ? plain_root(c, h) : -1;
+        uint64_t *none = scratch(c);
+        if (idx < 0 || !none || !is_task_type(expr_type(h))) return;
+        if (h->kind == IRON_NODE_IDENT) {
+            rebind(c, state, idx, none);
+        } else if (idx < c->n && h->kind == IRON_NODE_FIELD_ACCESS) {
+            int row = projected_row(c, h, idx);
+            const Iron_Node *object = ((const Iron_FieldAccess *)h)->object;
+            if (row >= 0 && is_frow(c, row)) {
+                rebind(c, state, row, none);
+                sum_fields(c, state, idx);
+            } else if (object->kind == IRON_NODE_IDENT && c->type[idx] && c->type[idx]->kind == IRON_TYPE_OBJECT &&
+                       !ambiguous_fields(c->type[idx])) {
+                rebind(c, state, idx, none);   /* nothing else in it holds a borrow */
+            }
+        }
         return;
     }
     if (e->kind == IRON_NODE_RC) {
@@ -6205,8 +6456,9 @@ static bool rc_aggregate(const Iron_Type *t, int depth) {
     t = strip(t);
     if (!t || depth >= 6) return true;
     if (t->kind == IRON_TYPE_PTR || !can_carry(t, depth)) return false;
-    /* A closure is read as a whole: when it runs, by what it captured. */
-    if (t->kind == IRON_TYPE_FUNC) return false;
+    /* A closure is read as a whole: when it runs, by what it captured. So
+     * is a task, which reads what it uses until it is awaited. */
+    if (t->kind == IRON_TYPE_FUNC || is_task_type(t)) return false;
     /* A tuple with one part that can hold a pointer, and an enum none of
      * whose variants has more than one such payload, hold one pointer at a
      * time: the row is that pointer's. */

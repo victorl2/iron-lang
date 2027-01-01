@@ -6417,6 +6417,29 @@ block, or a list of such values, may not be destroyed after a local it
 points to: declare that local first.
 
 <!-- unreleased -->
+A task that reads through a pointer, or a value allocated in an arena, may do
+so at any time until it is awaited. What the pointer points into is freed,
+reset, replaced or left behind after the `await`, and the error is reported
+where the storage ends. A message on a channel that says the task has read the
+value does not count: the `await` does. `take()` moves what the task uses to
+the new handle.
+
+<!-- doctest-expect-error: E0376 -->
+```iron
+object World {
+    val seed: Int
+}
+
+//iron:borrow
+func main() {
+    val world = heap World(42)
+    val p: *World = world
+    val t = spawn("report") { println("{p.seed}") }
+    free world                  -- E0376: the task may read `p` after this
+    await t
+}
+```
+
 A condition that is tested twice selects the same paths both times when
 nothing can change its value in between: a comparison or a `Bool` made of
 literals, local `val`s, parameters that are not `var` and loop variables. A
