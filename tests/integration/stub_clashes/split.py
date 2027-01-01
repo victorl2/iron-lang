@@ -38,8 +38,18 @@ KNOWN = {
     # Accepted against the stub, rejected with the source: a second global
     # that is a copy of a handle (`pub val k = h`), which a stub shows with no
     # initializer.
-    'structural_global_copy_lambda': 'on', 'structural_global_copy_walk': 'on',
     'structural_global_val_copy': 'on',
+    # The same for a copy made in a function of a global of the library.
+    'structural_global_copy_assigned_first': 'on',
+    'structural_global_copy_change_then_assign': 'on',
+    'structural_global_copy_function_parameter': 'on',
+    'structural_global_copy_given_change_then_assign': 'on',
+    'structural_global_copy_loop_over_global': 'on',
+    # A stub does not say which place the pointer a function returns leads to
+    # (#4230).
+    'structural_pointer_bound': 'on', 'structural_pointer_callee_both': 'on',
+    'structural_pointer_interface': 'on', 'structural_pointer_mutual': 'on',
+    'structural_pointer_swapped': 'on',
     # A function the callee keeps, reported where it is given to be kept.
     'view_read_by_function_value_given_places_kept_global': 'on',
     'view_read_by_function_value_given_places_kept_in_callee_generic_result': 'on',
@@ -51,11 +61,11 @@ KNOWN = {
     # Rejected against the stub alone: the rule on operands takes the receiver
     # of a method without a body as lent.
     'operand_deep_plain_type': 'on', 'structural_clash_near_misses': 'on',
-    'view_beside_near_misses': 'on',
     # The same for a method that runs a callback from a field (#3078).
     # These fixtures can be split now that the hook can be public (#1835).
     'for_loop_guard_near_misses': 'on', 'for_round_drop_parts': 'on',
-    'for_round_parked_under_arm': 'on', 'for_round_parked_whole': 'on',
+    'for_round_parked_parts': 'on', 'for_round_parked_under_arm': 'on',
+    'for_round_parked_whole': 'on',
     'function_value_field_list': 'on',
     # The same for a function value that is given a view beside a function (#3218).
     'view_given_near_misses': 'on',

@@ -2,13 +2,13 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--second] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--second] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden] [--joined]
     thread_fuzz.py suite IRONC OUTDIR [--part K/N]
                                              fixed seeds and the stored cases; with --part,
                                              part K of them (0 the stored cases, 1 to N the
                                              seeds of SUITE, at most PART_SEEDS each)
     thread_fuzz.py parts [N]                 list the parts; fails unless there are N
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--second] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--second] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden] [--joined] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -205,6 +205,13 @@ awaited at once (#2301). Neither changes the tree: the run, its races and
 the documented verdict are those of the same seed without the flag.
 `suite` runs `--made` plain and with `--parallel`, and `--wrapped` with
 `--parallel`.
+
+With `--joined` (#1840) the two functions a program gives a handle to, the
+one that writes the object and the one that reads it, do so in a task they
+wait for before they return. For the caller that is the same call: the same
+trees, the same races and the same documented verdict as the writing
+without it. Goes with any other flag. `suite` runs it plain, with
+`--handles`, with `--parallel` and in a default build.
 
 With `--started` (#2353) every task with no handle is started through a
 lambda: one bound to a `val` and called at once, handed by that name to a
@@ -2507,7 +2514,7 @@ def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=Fa
           objects=False, unfollowed=False, places=False, parallel=False):
     return ('n' if DEFAULT_BUILD() else '') + \
         ('q' if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') + \
-        ('r' if RENAMED() else '') + ('y' if os.environ.get('THREAD_FUZZ_OWNED') == '1' else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + ('l' if tm.started() else '') + \
+        ('r' if RENAMED() else '') + ('y' if os.environ.get('THREAD_FUZZ_OWNED') == '1' else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + ('l' if tm.started() else '') + ('j' if tm.joined() else '') + \
         ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
         ('e' if tm.lent() else '') + ('c' if tm.receivers() else '') + \
         ('s' if os.environ.get('THREAD_FUZZ_PROMISED') == '1' else '') + \
@@ -2588,6 +2595,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
           (', lists that a map holds' if tm.mapped() else '') +
           (', cells made by a function' if tm.made() else '') +
           (', tasks started by a lambda' if tm.started() else '') +
+          (', callees that wait for a task' if tm.joined() else '') +
           (', cells that are maps' if tm.receivers() else '') +
           (', no marker and --borrow-check=off' if DEFAULT_BUILD() else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
@@ -2748,13 +2756,18 @@ SUITE = [
     # #2575: a turn's own element of a list that is the value of a map.
     (('LENT', 'ELEMENTS', 'MAPPED'), {'parallel': True}, 300, 'plain'),
     (('LENT', 'ELEMENTS', 'MAPPED', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
+    # #1840: what is given a handle uses it in a task it waits for.
+    (('JOINED',), {}, 400, 'plain'),
+    (('JOINED',), {'handles': True}, 300, 'plain'),
+    (('JOINED',), {'parallel': True}, 300, 'plain'),
+    (('JOINED', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
 ]
 SUITE_ENV += ('RENAMED',)
 # A part of `suite` holds at most this many seeds: about 30 s on an
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
 # whose limit is 900 s (#2452).
 PART_SEEDS = 2000
-SUITE_ENV += ('MAPPED',)
+SUITE_ENV += ('MAPPED', 'JOINED')
 
 
 def group_name(group):
@@ -2889,6 +2902,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_MADE'] = '1'
     if '--wrapped' in argv:
         os.environ['THREAD_FUZZ_WRAPPED'] = '1'
+    if '--joined' in argv:
+        os.environ['THREAD_FUZZ_JOINED'] = '1'
     if '--started' in argv:
         os.environ['THREAD_FUZZ_STARTED'] = '1'
     handles = '--handles' in argv

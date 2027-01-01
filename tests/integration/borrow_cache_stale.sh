@@ -697,6 +697,49 @@ cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "relayed
 relayed_with "${quiet_inner}"
 "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "relayed: a warm cache rejected the first program"; }
 
+# ── A callee starts to give back the function it is given (#2148) ─────────
+# `run` lends a list while it runs what `pick` gives back, or what the
+# `init` of `Job` keeps: `main` names neither, and one of them is edited.
+kept_with() {   # $1: what `pick` returns; $2: what `Job` keeps
+    cat > src/main.iron <<IRON
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func nop() {}
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len()
+}
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1)] }
+}
+object Job {
+    val cb: func() -> Void
+    init(f: func() -> Void) { self.cb = $2 }
+}
+func pick(f: func() -> Void) -> func() -> Void { return $1 }
+func run(b: shared Bag, f: func() -> Void) -> Int {
+    val j = Job(f)
+    return after(b.items, pick(f)) + after(b.items, j.cb)
+}
+func main() {
+    val h = shared Bag()
+    println("{run(h, func() { h.items = [name(7)] })}")
+}
+IRON
+}
+for kept in "f nop" "nop f"; do
+    kept_with nop nop
+    "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "kept (${kept}): the first program was rejected"; }
+    # shellcheck disable=SC2086
+    kept_with ${kept}
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "kept (${kept}): uncached, accepted"
+    grep -q 'E0377' plain.txt || { cat plain.txt; fail "kept (${kept}): uncached, no E0377"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "kept (${kept}): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "kept (${kept}): warm and uncached differ"; }
+    kept_with nop nop
+    "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "kept (${kept}): a warm cache rejected the first program"; }
+done
+
 # ── An object starts implementing the interface of a replaced value (#2614) ─
 # `swap` ends the value of an interface place under a view. The `drop` block
 # of `D` counts once `D` is a `Step`, or once a `Step` holds one.

@@ -1,0 +1,27 @@
+-- B3 (#2581): the same part in a value that also owns a String, which is
+-- not touched.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    var s: String
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+        self.s = "a name too long to be kept inline, number {i}"
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n + h.s.len()
+}
+
+//iron:borrow
+func main() {
+    var h = Holder(1)
+    println("callee read {read(h, func() { h.r = Res(2) })}")
+}

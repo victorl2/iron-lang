@@ -1,0 +1,47 @@
+-- A mapped file, a reader and a writer of a compressed file keep what they
+-- change in the runtime, which locks it: two tasks may use one with no lock
+-- of their own (#4177).
+import io
+import filehandle
+import compress
+
+object Files {
+    val map: shared MappedFile
+    val reader: shared CompressReader
+    val writer: shared CompressWriter
+}
+
+func work(f: shared Files) -> (Int, Int) {
+    var seen = 0
+    var lines = 0
+    for i in range(300) {
+        seen += f.map.len()
+        f.map.preload(0, 10)
+        match f.map.check() {
+            Result.Ok(_) -> { seen += f.map.bytes().len() }
+            Result.Err(_) -> {}
+        }
+        f.writer.write("a line of text {i}\n").expect("write")
+        if f.reader.read_line().expect("read") != null { lines += 1 }
+    }
+    return (seen, lines)
+}
+
+func main() {
+    val dir = "native_files.tmp"
+    IO.make_dir(dir, true).expect("dir")
+    IO.write_file(dir + "/plain", "0123456789").expect("plain")
+    val first = Zstd.create(dir + "/in.zst", 3).expect("create")
+    for i in range(500) { first.write("line {i}\n").expect("fill") }
+    first.finish().expect("finish")
+    val files = shared Files(MappedFile.open(dir + "/plain").expect("map"), Zstd.open(dir + "/in.zst").expect("open"),
+        Zstd.create(dir + "/out.zst", 3).expect("out"))
+    val other = spawn("other") { return work(files) }
+    val (seen, lines) = work(files)
+    val (more, rest) = await other
+    files.writer.finish().expect("end")
+    files.map.close().expect("close")
+    val text = Zstd.decompress(IO.read_file(dir + "/out.zst").expect("back")).expect("whole")
+    println("{seen + more} {lines + rest} {text.split("\n").len() - 1}")
+    IO.remove_dir_all(dir).expect("clean")
+}
