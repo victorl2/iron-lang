@@ -8516,8 +8516,9 @@ keeps an operand that is in use by value, in every mode:
   out in columns (`layout: soa`) is guarded in its columns, and the guard
   follows the element when the list grows or other elements are inserted
   and removed, as in a list in rows. Such an element that holds a `nocopy`
-  object is lent to a call where it lies, and there the list may not grow
-  or lose an element until the call is done. Not guarded: a part read
+  object, a lock or a channel is lent to a call where it lies, and there
+  the list may not grow, or gain or lose an element, until the call is
+  done. Not guarded: a part read
   through a `shared` handle a call returns (`make().part`).
 - A value of these types whose only such part lies in an interface value
   it holds (it holds no object with a `drop` block, `nocopy` object, lock
