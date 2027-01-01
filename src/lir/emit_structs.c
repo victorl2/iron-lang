@@ -2282,7 +2282,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                     "    default: break;\n    }\n",
                     iron_strbuf_get(&units), mangled, mangled);
             iron_strbuf_appendf(&ctx->struct_bodies,
-                "    %s *cell = (%s *)iron_mem_alloc(sizeof(%s));\n"
+                "    %s *cell = (%s *)iron_small_alloc(sizeof(%s));\n"
                 "    if (!cell) iron_oom_abort(\"enum payload\");\n"
                 "    *cell = v;\n    return cell;\n}\n\n",
                 mangled, mangled, mangled);
@@ -2410,7 +2410,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                         emit_enum_tag(ctx, td->type, "(*v)"), iron_strbuf_get(&cell_body));
                 else
                     iron_strbuf_appendf(&ctx->struct_bodies, "    %s_free(v);\n", mangled);
-                iron_strbuf_appendf(&ctx->struct_bodies, "    iron_mem_free(v);\n}\n");
+                iron_strbuf_appendf(&ctx->struct_bodies, "    iron_small_free(v, sizeof(*v));\n}\n");
             }
             if (drop) {
                 bool noted = iron_lir_drop_runs_code(ctx->module, td->type);

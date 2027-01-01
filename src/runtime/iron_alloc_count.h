@@ -92,6 +92,9 @@ void iron_alloc_region_end(const char *name);
 #define iron_mem_alloc(n)      iron_alloc_mem((n), __FILE__, __func__)
 #define iron_mem_calloc(c, n)  iron_alloc_mem_calloc((c), (n), __FILE__, __func__)
 #define iron_mem_realloc(p, n) iron_alloc_mem_realloc((p), (n), __FILE__, __func__)
+/* (Cells are blocks of the C library here, and counted as such.) */
+#define iron_small_alloc(n)     iron_mem_alloc(n)
+#define iron_small_free(p, n)   ((void)(n), iron_mem_free(p))
 
 #else
 
