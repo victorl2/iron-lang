@@ -262,6 +262,7 @@ typedef struct {
     bool             is_place;   /* a `var` parameter: the place it was given */
     Place            place;
     int              depth;      /* the block that it is a name of (0: not told) */
+    int              born;       /* Run.born when it was declared the last time; 0: not told */
 } Binding;
 
 /* Its bindings; for a lambda, a task and a turn: the frame around it, else -1.
@@ -459,7 +460,8 @@ typedef struct {
     bool                        vague;      /* an element was named by a value that is not known */
     int                         task_objs;  /* a task runs: what is older is not its own; 0: none */
     int                         oldest;     /* the oldest object that was changed (-1: a binding, or what is shared) */
-    int                         round_names;   /* ... for a round of a loop, which declares the bindings from this one on; 0: none runs */
+    int                         round_names;   /* ... for a round of a loop: how many names there were before it, plus one; 0: none runs */
+    int                         round_born, born;   /* ... and Run.born then, which counts what was declared */
     int                         wrote;      /* how many writes there were */
     int                         events;     /* uses of a lock, an atomic or a channel */
     int                         events_before;   /* those before the turn */
@@ -2808,10 +2810,11 @@ static void bind(Run *r, const Iron_Node *decl, const char *name, Val v) {
         if (r->bindings[i].decl == decl && strcmp(r->bindings[i].name, name) == 0) {
             if (is_captured(r, decl, name)) (void)stop(r);
             r->bindings[i].v = r->bound = v;
+            r->bindings[i].born = ++r->born;
             r->bound_at = (int)i;
             return;
         }
-    arrput(r->bindings, ((Binding){ .decl = decl, .name = name, .v = v, .depth = r->depth }));
+    arrput(r->bindings, ((Binding){ .decl = decl, .name = name, .v = v, .depth = r->depth, .born = ++r->born }));
     r->bound = v;
     r->bound_at = (int)arrlen(r->bindings) - 1;
 }
@@ -3317,7 +3320,7 @@ static void write_place(Run *r, Place p, Val v, const Iron_Type *type) {
             return;
         }
         /* (a name that the round of a loop declared is gone when it is done: #4251) */
-        if (!same_value(old, v) && !(r->round_names && p.at < IN_ENV && p.at >= r->round_names)) r->oldest = -1;
+        if (!same_value(old, v) && !(r->round_names && p.at < IN_ENV && (p.at + 1 >= r->round_names || r->bindings[p.at].born > r->round_born))) r->oldest = -1;
         /* (one that the task, or what it calls, declared is its own) */
         const bool own = p.at < IN_ENV && p.at >= arrlast(r->frames).first;
         if (r->task_objs && !own && (v.kind > V_BOOL || old.kind > V_BOOL)) {
@@ -3885,12 +3888,13 @@ static bool stage_of_numbers(Run *r, const Iron_MethodCallExpr *mc, int obj, con
 }
 
 /* What a round of a loop may leave behind. */
-typedef struct { ptrdiff_t assumed, taken, ends; int objs, wrote, events, oldest, names; } Trace;
+typedef struct { ptrdiff_t assumed, taken, ends; int objs, wrote, events, oldest, names, born; } Trace;
 
 static Trace trace_round(Run *r) {
-    Trace t = { arrlen(r->assumed), arrlen(r->taken), arrlen(r->ends), (int)arrlen(r->objs), r->wrote, r->events, r->oldest, r->round_names };
+    Trace t = { arrlen(r->assumed), arrlen(r->taken), arrlen(r->ends), (int)arrlen(r->objs), r->wrote, r->events, r->oldest, r->round_names, r->round_born };
     r->oldest = INT_MAX;
-    r->round_names = (int)arrlen(r->bindings);
+    r->round_names = (int)arrlen(r->bindings) + 1;
+    r->round_born = r->born;
     return t;
 }
 
@@ -3900,7 +3904,7 @@ static bool left_nothing(Run *r, const Trace *t) {
     bool same = !r->left && r->oldest >= t->objs && r->wrote == t->wrote && r->events == t->events &&
                 arrlen(r->assumed) == t->assumed && arrlen(r->taken) == t->taken && arrlen(r->ends) == t->ends;
     if (t->oldest < r->oldest) r->oldest = t->oldest;
-    r->round_names = t->names;
+    r->round_names = t->names, r->round_born = t->born;
     return same;
 }
 
@@ -7479,11 +7483,14 @@ static bool told_in_round(const Kinds *a, const Iron_Node *e, long long k, long 
             const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
             long long x, y;
             const int op = (int)b->op;
-            if (!told_in_round(a, b->left, k, &x, depth + 1) || !told_in_round(a, b->right, k, &y, depth + 1)) return false;
             if (op == IRON_TOK_AND || op == IRON_TOK_OR) {
-                *n = op == IRON_TOK_AND ? x && y : x || y;
+                /* (one side may say it alone: `z > 0 and k == 99`, #4251) */
+                const bool all = op == IRON_TOK_AND, one = told_in_round(a, b->left, k, &x, depth + 1), two = told_in_round(a, b->right, k, &y, depth + 1);
+                if (!(one && two) && !(one && !x == all) && !(two && !y == all)) return false;
+                *n = one && two ? (all ? x && y : x || y) : !all;
                 return true;
             }
+            if (!told_in_round(a, b->left, k, &x, depth + 1) || !told_in_round(a, b->right, k, &y, depth + 1)) return false;
             if (op == IRON_TOK_EQUALS || op == IRON_TOK_NOT_EQUALS) {
                 const Iron_Type *t = type_of(b->left);
                 if (!is_int(t) && !(t && t->kind == IRON_TYPE_BOOL)) return false;
