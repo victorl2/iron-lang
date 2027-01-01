@@ -65,6 +65,7 @@
 #include "analyzer/borrow_turn_locks.h"
 #include "analyzer/borrow_turn_numbers.h"
 #include "analyzer/channel_methods.h"
+#include "analyzer/concurrency.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
@@ -141,6 +142,7 @@ enum {
     STEPS_ORDER = 60000,    /* ... for one way with one way to answer, ... */
     STEPS_ORDERS = 600000,  /* ... and for all of them */
     STEPS_PROOF = 1500000,  /* the same for never_together: only a loop that is refused else is looked at */
+    OUTLIVES_MAX = 4,       /* uses of locks and atomics by a turn before which a task of it may start (tasks_outlive) */
     TURNED_MAX = 3,         /* other orders of the turns of a loop on the way (turned_round) */
     ASKED_MAX = 12,         /* conditions of a turn that its number alone tells (turns_apart), ... */
     ASKED_ALL = 400000,     /* ... and how often they are looked at */
@@ -533,6 +535,8 @@ typedef struct {
     bool                        asked_twice;   /* a turn asked again about what it cannot be told of (is_free) */
     bool                        recalls;    /* ... and what it read of a clock is a number then (two_questions) */
     bool                        outlives;   /* a task that a turn starts runs as late as its handle ends (tasks_outlive) */
+    int                         outlives_uses;   /* ... or before the turn uses a lock or an atomic for this time; 0: not before that */
+    bool                        waited;     /* ... and one was still waiting then */
     bool                        in_turn;    /* ... and a turn started one */
     bool                        may_wait;   /* there is a task that could start later */
     int                         reads_now;  /* the lock or the atomic that is used next, when that reads what is in it; -1 */
@@ -722,6 +726,8 @@ static const char *ascii_of(Run *r, Val v) {
 }
 
 static bool in_proof(const Run *r);
+static void name_changes(Run *r, int at);
+static void tasks_start(Run *r, const Lock *want);
 
 static Val stop(Run *r) {
     r->left = true;
@@ -3498,6 +3504,7 @@ static void number_set(Run *r, int at, const Iron_Type *type) {
 }
 
 static void write_place(Run *r, Place p, Val v, const Iron_Type *type) {
+    if (p.local && arrlen(r->waiting) && !r->left) name_changes(r, p.at);
     if (r->left) return;
     const Slot *slot = p.local ? NULL : slot_in(r, p.at, p.name);
     bool first = !slot;
@@ -5815,7 +5822,7 @@ static bool starts_later(Run *r, const Iron_SpawnStmt *t, int crew, Val *handle)
         arrput(r->objs[obj].slots, has);
     }
     *handle = (Val){ .kind = V_OBJ, .obj = obj };
-    arrput(r->waiting, ((Waiting){ .task = t, .around = depth ? arrlast(r->frames).id : AT_STATEMENT, .depth = depth, .obj = obj, .uses = !outlives && r->turned < TURNED_MAX ? r->turned : INT_MAX, .names = names, .crew = crew, .own = own, .home = arrlast(r->frames).id }));
+    arrput(r->waiting, ((Waiting){ .task = t, .around = depth ? arrlast(r->frames).id : AT_STATEMENT, .depth = depth, .obj = obj, .uses = outlives ? (r->outlives_uses ? r->outlives_uses - 1 : INT_MAX) : r->turned < TURNED_MAX ? r->turned : INT_MAX, .names = names, .crew = crew, .own = own, .home = arrlast(r->frames).id }));
     r->one_order = true;
     return true;
 }
@@ -6474,6 +6481,17 @@ static bool starts_last(Run *r, int depth) {
     return false;
 }
 
+/* `k = 1` and then `k = 0`, where a task that waits has `k` (#4306): it may find either. */
+static void name_changes(Run *r, int at) {
+    bool has = false;
+    for (ptrdiff_t i = 0; r->outlives && i < arrlen(r->waiting) && !has; i++)
+        for (int k = 0; k < r->waiting[i].task->capture_count && !has; k++) {
+            const Iron_Symbol *of = r->waiting[i].task->captures[k].sym;
+            has = of && of->decl_node && binding_at(r, at)->decl == of->decl_node && !is_taken_along(r, &r->waiting[i].task->captures[k]);
+        }
+    if (has) tasks_start(r, NULL);
+}
+
 /* A lock or an atomic is about to be used. */
 static void tasks_start(Run *r, const Lock *want) {
     if (r->scheduled) {
@@ -6481,8 +6499,10 @@ static void tasks_start(Run *r, const Lock *want) {
         else if (!r->declaring && !r->apart.on) tasks_go_on(r, want, -1);
         return;
     }
+    r->waited |= arrlen(r->waiting) > 0;
     for (ptrdiff_t i = 0; i < arrlen(r->waiting) && !r->left;)
-        if (r->waiting[i].uses-- > 0 || !has_worker(r, r->waiting[i].crew, r->waiting[i].obj)) i++;
+        if (r->waiting[i].uses > 0) r->waiting[i].uses--, i++;
+        else if (!has_worker(r, r->waiting[i].crew, r->waiting[i].obj)) i++;
         else starts_now(r, i);
 }
 
@@ -14420,12 +14440,29 @@ static void two_questions(Run *r, long long *values, Iron_TurnClash **out) {
 
 /* `val g = m.lock()`, `val t = spawn("a") { val c = b }`, `return t.take()` (#4284): a task ran
  * where it was started until here, and with the locks of its turn. It may also run when they
- * are gone. This only adds findings. */
+ * are gone, and before each lock and each atomic that the turn uses until then (#4306): `{ val g = m.lock();
+ * h = t.take() }`, and then `{ val g = m.lock(); h = null }`. This only adds findings. */
 static void tasks_outlive(Run *r, long long *values, Iron_TurnClash **out) {
-    r->outlives = true;
-    for (int reads = 0; reads < 2 && !arrlen(*out); reads++) once_more(r, reads, values, out);
-    if (!arrlen(*out)) from_main(r, true, out);
+    r->outlives = r->waited = true;
+    for (int uses = 0; uses <= OUTLIVES_MAX && r->waited && !arrlen(*out); uses++) {
+        r->outlives_uses = uses;
+        r->waited = !uses;
+        for (int reads = 0; reads < 2 && !arrlen(*out); reads++) once_more(r, reads, values, out);
+        if (!arrlen(*out)) from_main(r, true, out);
+    }
+    r->outlives_uses = 0;
     r->outlives = false;
+}
+
+/* `val g = m.lock()` is the first thing that each turn does, so two turns meet nowhere. But a function
+ * that it calls may start a task that is still there when the lock is free again (#4306):
+ * `func go(q: shared Hold) { spawn("a") { val d = q.b } }`. */
+static void only_tasks(Run *r, long long *values, Iron_TurnClash **out) {
+    each_on_its_own(r, values, out);
+    if (!r->in_turn && r->leaves) from_main(r, true, out);   /* (which function a value is) */
+    arrsetlen(*out, 0);
+    r->withheld = false;
+    if (r->in_turn) tasks_outlive(r, values, out);
 }
 
 bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
@@ -14450,6 +14487,10 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     long long values[TURNS_DEEP];
     bool proved = false, looked = false;
     r.turns_max = TURNS_MAX;
+    if (iron_parallel_for_one_turn_at_a_time((const Iron_Node *)loop)) {
+        only_tasks(&r, values, out);
+        goto looked_at;
+    }
     each_on_its_own(&r, values, out);
     if (!arrlen(*out) && r.asks_more && (r.wrote || meets)) {
         read_deep(&r, true);
@@ -14492,8 +14533,9 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
         if (!arrlen(*out) && r.two_names) from_main(&r, !looked, out);
     }
     if (!arrlen(*out) && r.asked_twice && (r.wrote || meets)) two_questions(&r, values, out);
-    if (!arrlen(*out) && r.in_turn && (r.wrote || meets)) tasks_outlive(&r, values, out);
+    if (!arrlen(*out) && r.in_turn) tasks_outlive(&r, values, out);   /* (what a task writes may be up to when it runs) */
     if (!arrlen(*out) && r.withheld && !r.proved) report(&r, &r.aside[0], &r.aside[1], *value_of_turn(&r, values, r.aside[0].turn), *value_of_turn(&r, values, r.aside[1].turn), out);
+looked_at:
     /* (What a turn asks may be what no order leaves there: `if z > 0 { val q = b }`, where only that
      * copy would make the number that `z` is of `b.p` more than 0, #4251.) */
     if (arrlen(*out) && never_together(&r)) arrsetlen(*out, 0);

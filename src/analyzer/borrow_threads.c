@@ -7483,6 +7483,9 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
                 bool ended = compared && !told && turn_clashes(c, node, &quiet, looks ? &all : NULL);
                 if (compared && !ended && iron_borrow_violations_always(c->fn) == always) turn_outer_copies(c, node, quiet);
                 arrfree(quiet);
+                /* (a task that a turn leaves behind does not wait for the lock of the turn, #4306) */
+                if (!compared && !told && iron_parallel_for_one_turn_at_a_time(node) && !turn_write_reported(c, node))
+                    (void)turn_clashes(c, node, NULL, NULL);
                 if (compared && looks && !all && iron_borrow_violations_always(c->fn) == always) {
                     c->looks_write = true;
                     (void)check_turns(c, node);
