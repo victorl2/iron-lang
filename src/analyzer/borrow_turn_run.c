@@ -1974,6 +1974,7 @@ static bool stays(Run *r, int obj) {
 static void comes_between(Run *r, const Lock *want);
 static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle);
 static void starts_now(Run *r, ptrdiff_t at);
+static bool starts_last(Run *r, int depth);
 
 /* A lock, an atomic or a channel is used in a round of a loop without an
  * order, where the turns run in one state: which one is first is told to the
@@ -2193,6 +2194,7 @@ static bool write_made(Run *r, const Obj *o, const char *path, Write *w) {
 
 static bool counts_reads(const Run *r);
 static void not_followed(Run *r);
+static bool in_proof(const Run *r);
 
 /* A write of the slot, or of all of the object (NULL). */
 static void wrote(Run *r, int obj, const char *name) {
@@ -3703,6 +3705,7 @@ static bool stage_of_numbers(Run *r, const Iron_MethodCallExpr *mc, int obj, con
     if (!is_long(r, obj, type->array.elem) || r->declaring || (reduce && !is_scalar(result))) return false;
     Iron_TurnNumbers *t = iron_turn_numbers_stage(r->table, fn, reduce ? 2 : 1);
     if (!t) return false;
+    not_followed(r);   /* (as in reads_told) */
     Iron_ListNumber *in = NULL, *gives = NULL, *out = NULL, sum = as_number(so_far);
     const Iron_NumberSource source = numbers_source(r);
     Iron_NumbersEnd end = iron_turn_numbers_each(t, &source, obj, type, reduce ? &sum : NULL, &in, &gives, &r->numbers);
@@ -5154,6 +5157,17 @@ static void starts_now(Run *r, ptrdiff_t at) {
     arrput(r->objs[w.obj].slots, ((Slot){ TASK_RESULT, gave }));
 }
 
+/* The last one that waits and whose handle ends with the block. What it uses may start
+ * others that wait (tasks_start), so they are looked for again after each. */
+static bool starts_last(Run *r, int depth) {
+    for (ptrdiff_t i = arrlen(r->waiting) - 1; i >= 0; i--)
+        if (r->waiting[i].depth >= depth && r->waiting[i].around == arrlast(r->frames).id) {
+            starts_now(r, i);
+            return true;
+        }
+    return false;
+}
+
 /* A lock or an atomic is about to be used. */
 static void tasks_start(Run *r) {
     for (ptrdiff_t i = 0; i < arrlen(r->waiting) && !r->left;)
@@ -5639,8 +5653,11 @@ static Val eval(Run *r, const Iron_Node *e) {
         case IRON_NODE_SPAWN: return run_task(r, (const Iron_SpawnStmt *)e);
         case IRON_NODE_AWAIT: {
             Val v = eval(r, ((const Iron_AwaitExpr *)e)->handle);
-            for (ptrdiff_t i = arrlen(r->waiting) - 1; i >= 0 && !r->left; i--)
-                if (v.kind == V_OBJ && r->waiting[i].obj == v.obj) starts_now(r, i);
+            for (ptrdiff_t i = 0; i < arrlen(r->waiting) && !r->left && v.kind == V_OBJ; i++) {
+                if (r->waiting[i].obj != v.obj) continue;
+                starts_now(r, i);
+                break;
+            }
             Slot *s = r->left || v.kind != V_OBJ ? NULL : slot_in(r, v.obj, TASK_RESULT);
             if (!s) return stop(r);
             Val got = s->v;
@@ -6274,9 +6291,9 @@ static bool fills(Run *r, const Iron_ForStmt *f, long long from, long long to) {
  * turn's own is read and written by `main` alone, before the turns. */
 static bool number_in(Run *r, Place p, const Iron_Type *type, Val *v) {
     const Obj *o = &r->objs[p.at];
+    read_there(r, p.at, p.name);
     if (o->ended || o->either || (!r->in_main && (o->shared || o->given) && !r->outlasts)) return false;
     if (o->shared && r->outlasts && is_scalar(type)) {
-        read_there(r, p.at, p.name);
         *v = unknown(0);
         return true;
     }
@@ -6556,6 +6573,93 @@ static bool put_back(Run *r, const Iron_TurnNumbers *t, bool all) {
     return told;
 }
 
+typedef struct { bool outer, skips, lost; } LoopReads;   /* `outer`: it reads places of others; `skips`: it has a `continue` */
+
+/* `maybe`: a round may not come to it. */
+static void loop_reads(LoopReads *in, const Iron_Node *n, bool maybe) {
+    if (!n || in->lost) return;
+    switch ((int)n->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: case IRON_NODE_BREAK: return;
+        case IRON_NODE_CONTINUE: in->skips = true; return;
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+            in->lost |= !sym || (is_global(sym->decl_node) && maybe);
+            in->outer |= sym && is_global(sym->decl_node);
+            return;
+        }
+        case IRON_NODE_FIELD_ACCESS:
+            in->lost |= maybe;
+            in->outer = true;
+            loop_reads(in, ((const Iron_FieldAccess *)n)->object, maybe);
+            return;
+        case IRON_NODE_UNARY: loop_reads(in, ((const Iron_UnaryExpr *)n)->operand, maybe); return;
+        case IRON_NODE_BINARY: {
+            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)n;
+            loop_reads(in, b->left, maybe);
+            loop_reads(in, b->right, maybe || b->op == (Iron_OpKind)IRON_TOK_AND || b->op == (Iron_OpKind)IRON_TOK_OR);
+            return;
+        }
+        case IRON_NODE_CALL: {   /* (`range(n)`) */
+            const Iron_CallExpr *c = (const Iron_CallExpr *)n;
+            in->lost |= !builtin_range(n);
+            for (int i = 0; i < c->arg_count; i++) loop_reads(in, c->args[i], maybe);
+            return;
+        }
+        case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL: {
+            const Iron_Node *init = n->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)n)->init : ((const Iron_VarDecl *)n)->init;
+            in->lost |= !init || !is_scalar(type_of(init));
+            loop_reads(in, init, maybe);
+            return;
+        }
+        case IRON_NODE_ASSIGN:   /* (a handle that is given another object leads to other places in each round) */
+            in->lost |= !is_scalar(type_of(((const Iron_AssignStmt *)n)->target));
+            loop_reads(in, ((const Iron_AssignStmt *)n)->value, maybe);
+            loop_reads(in, ((const Iron_AssignStmt *)n)->target, maybe);
+            return;
+        case IRON_NODE_BLOCK:
+            for (int i = 0; i < ((const Iron_Block *)n)->stmt_count; i++) loop_reads(in, ((const Iron_Block *)n)->stmts[i], maybe);
+            return;
+        case IRON_NODE_IF: {
+            const Iron_IfStmt *f = (const Iron_IfStmt *)n;
+            loop_reads(in, f->condition, maybe);
+            loop_reads(in, f->body, true);
+            for (int i = 0; i < f->elif_count; i++) {
+                loop_reads(in, f->elif_conds[i], true);
+                loop_reads(in, f->elif_bodies[i], true);
+            }
+            loop_reads(in, f->else_body, true);
+            return;
+        }
+        case IRON_NODE_FOR:
+            in->lost |= ((const Iron_ForStmt *)n)->is_parallel || !builtin_range(((const Iron_ForStmt *)n)->iterable);
+            loop_reads(in, ((const Iron_ForStmt *)n)->iterable, maybe);
+            loop_reads(in, ((const Iron_ForStmt *)n)->body, true);
+            return;
+        case IRON_NODE_WHILE:
+            loop_reads(in, ((const Iron_WhileStmt *)n)->condition, maybe);
+            loop_reads(in, ((const Iron_WhileStmt *)n)->body, true);
+            return;
+        default: in->lost = true;
+    }
+}
+
+/* Is it told all that the loop reads, when it is calculated from here on? A place whose
+ * value is not known is not always asked for there, so the loop has nothing but names of
+ * the turn and numbers, or rounds were followed (`followed`) and each one reads the same
+ * places (`if k == 999 { t = self.p.n }` does not). */
+static bool reads_told(const Run *r, const Iron_Node *loop, bool followed) {
+    LoopReads in = { false, false, false };
+    if (!r->pair) return true;
+    if (loop->kind == IRON_NODE_FOR) {
+        in.lost = !builtin_range(((const Iron_ForStmt *)loop)->iterable);
+        loop_reads(&in, ((const Iron_ForStmt *)loop)->body, false);
+    } else {
+        loop_reads(&in, ((const Iron_WhileStmt *)loop)->condition, false);
+        loop_reads(&in, ((const Iron_WhileStmt *)loop)->body, false);
+    }
+    return !in.lost && (!in.outer || (followed && !in.skips));
+}
+
 /* The rest of a loop that only calculates with numbers: a `for` from the round
  * `from` on, or a `while`. `lasts`: it is too long to be followed node by node,
  * and so what it writes is better not known than the turn left. */
@@ -6565,6 +6669,7 @@ static bool calculates(Run *r, const Iron_Node *loop, long long from, long long 
     if (!t) return false;
     const Iron_NumberSource source = numbers_source(r);
     Iron_NumbersEnd end = iron_turn_numbers_run(t, &source, from, to, &r->numbers);
+    if (!reads_told(r, loop, true)) not_followed(r);
     bool done = !r->left && (end == IRON_NUMBERS_DONE || (end == IRON_NUMBERS_LOST && lasts)) && put_back(r, t, all);
     iron_turn_numbers_free(t);
     return done;
@@ -6587,6 +6692,7 @@ static bool passed_over(Run *r, const Iron_Node *loop, long long from, long long
     const Iron_NumberSource source = numbers_source(r);
     bool done = iron_turn_numbers_run(t, &source, from, to, &none) == IRON_NUMBERS_LOST && !r->left;
     r->outlasts = false;
+    if (!reads_told(r, loop, true)) not_followed(r);
     Iron_NumberLeft *numbers = NULL;
     Iron_ListLeft *lists = NULL;
     iron_turn_numbers_left(t, &numbers, &lists);
@@ -6788,8 +6894,7 @@ static Go run_block(Run *r, const Iron_Node *body) {
     int depth = ++r->depth;
     ptrdiff_t held = arrlen(r->held);
     for (int i = 0; i < b->stmt_count && go == GO_ON && !r->left; i++) go = run_statement(r, b->stmts[i]);
-    for (ptrdiff_t i = arrlen(r->waiting) - 1; i >= 0 && !r->left; i--)
-        if (r->waiting[i].depth >= depth && r->waiting[i].around == arrlast(r->frames).id) starts_now(r, i);
+    while (!r->left && starts_last(r, depth)) {}
     /* What was deferred runs first, the last one first, with the locals and
      * the guards of the block still there (manual 4.9, 6.2). */
     while (!r->left && arrlen(r->defers) && arrlast(r->defers).depth >= depth) {
@@ -7170,7 +7275,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
     ptrdiff_t held = arrlen(r->held), temps = arrlen(r->temps);
     const Iron_Type *table = over_table(f) ? bare(type_of(f->iterable)) : NULL;
     /* (A pair it reads is a copy, whose blocks the numbers do not run.) */
-    if (table && !runs_blocks(r, table) && !r->apart.on && calculates(r, s, 0, 0, false, false)) return GO_ON;
+    if (table && !runs_blocks(r, table) && !r->apart.on && (!in_proof(r) || reads_told(r, s, false)) && calculates(r, s, 0, 0, false, false)) return GO_ON;
     if (!rounds_of(r, f, &q)) {
         (void)stop(r);
         return GO_ON;
@@ -7205,7 +7310,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
     int first = jumbled && !r->apart.on && may_leave(f->body, false) ? first_of(r, r->objs[q.list.obj].order, r->objs[q.list.obj].len) : -1;
     if (first >= 0) jumbled = false;
     apart_begin(r, jumbled, f->body, &around);
-    if (counts && !r->closures && at_once(f->body, 0) && calculates(r, s, q.from.n, q.to.n, false, false)) {
+    if (counts && !r->closures && at_once(f->body, 0) && (!in_proof(r) || reads_told(r, s, false)) && calculates(r, s, q.from.n, q.to.n, false, false)) {
         apart_end(r, jumbled, &around);
         return GO_ON;
     }
@@ -7432,6 +7537,7 @@ static Go turns_in_order(Run *r, const Iron_ForStmt *f) {
     r->watched = (int)arrlen(r->objs);
     r->stirs = false;
     r->beside++;
+    not_followed(r);   /* (in one order of many) */
     const Go go = run_loop(r, f);
     r->beside--;
     r->one_order |= r->events != events && (r->stirs || r->left);
@@ -10538,6 +10644,9 @@ static void put_cells(Run *r, Orders *o, int cells) {
     o->putting = false;
     if (!there) (void)stop(r);
 }
+
+/* Is it asked that no order of the steps has a race? (never_together) */
+static bool in_proof(const Run *r) { return r->pair && r->pair->orders && r->pair->orders->proves; }
 
 static void not_followed(Run *r) {
     if (r->pair && r->pair->orders) r->pair->orders->open = true;

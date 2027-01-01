@@ -2141,6 +2141,161 @@ func main() {
     work(f, W(shared Page()))
 }
 '''),
+    'np_order': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 50 { val c = b } }
+        if i == 7 { if on.get() == 51 { on.set(50) } }
+        if i == 5 {
+            for j in range(2) parallel {
+                if j == 0 { if on.get() == 1 { on.set(2) } }
+                if j == 1 { on.set(1) }
+            }
+        }
+        if i == 3 or i == 4 { if on.get() == 2 { val c = b } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    'np_order_call': (True, '''func inner(on: AtomicInt) {
+    for j in range(2) parallel {
+        if j == 0 { if on.get() == 1 { on.set(2) } }
+        if j == 1 { on.set(1) }
+    }
+}
+func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 50 { val c = b } }
+        if i == 7 { if on.get() == 51 { on.set(50) } }
+        if i == 5 { inner(on) }
+        if i == 3 or i == 4 { if on.get() == 2 { val c = b } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    'np_in_line_not': (False, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 50 { val c = b } }
+        if i == 7 { if on.get() == 51 { on.set(50) } }
+        if i == 5 {
+            if on.get() == 1 { on.set(2) }
+            on.set(1)
+        }
+        if i == 3 or i == 4 { if on.get() == 2 { val c = b } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    'rl_for': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 50 { val c = b } }
+        if i == 7 { if on.get() == 51 { on.set(50) } }
+        if i == 3 { val c = b }
+        if i == 4 {
+            var t = 0
+            for k in range(1000) { if k == 999 { t = b.p.n } }
+            println("{t}")
+        }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    'rl_while': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 50 { val c = b } }
+        if i == 7 { if on.get() == 51 { on.set(50) } }
+        if i == 3 { val c = b }
+        if i == 4 {
+            var t = 0
+            var k = 0
+            while k < 1000 {
+                if k == 999 { t = b.p.n }
+                k += 1
+            }
+            println("{t}")
+        }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    'rl_list': (True, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 50 { val c = b } }
+        if i == 7 { if on.get() == 51 { on.set(50) } }
+        if i == 3 { val c = b }
+        if i == 4 {
+            var l: [Int] = []
+            for k in range(1000) { l.push(k) }
+            var t = 0
+            for x in l { if x == 999 { t = b.p.n } }
+            println("{t}")
+        }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    'rl_none_not': (False, '''func work(on: AtomicInt, b: W) {
+    for i in range(8) parallel {
+        if i < 2 { if on.get() == 50 { val c = b } }
+        if i == 7 { if on.get() == 51 { on.set(50) } }
+        if i == 3 { val c = b }
+        if i == 4 {
+            var t = 0
+            for k in range(1000) { if k == 999 { t = k } }
+            println("{t}")
+        }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    'te_two_not': (False, '''func work(on: AtomicInt, b: W, n: Int) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    {
+        val h = spawn("t") {
+            f.set(1)
+            return 1
+        }
+        val k = spawn("u") {
+            f.set(2)
+            f.set(3)
+            return 1
+        }
+    }
+    var n = 0
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    'te_two_call_not': (False, '''func start(f: AtomicInt) {
+    val h = spawn("t") {
+        f.set(1)
+        return 1
+    }
+    val k = spawn("u") {
+        f.set(2)
+        f.set(3)
+        return 1
+    }
+}
+func work(on: AtomicInt, b: W, n: Int) {
+    for i in range(4) parallel {
+        if n > i { val c = b }
+        val z = on.add(1)
+    }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    start(f)
+    var n = 0
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
     'rd_first': (True, '''func work(on: AtomicInt, b: W, m: Mutex[Int]) {
     for i in range(8) parallel {
         if i < 2 { if on.get() == 2 { val c = b } }
