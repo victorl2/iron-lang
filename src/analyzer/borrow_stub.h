@@ -112,7 +112,17 @@
  * with the same words and `gets>i`, `gets-run>i` and `gets-caught>i`; and the
  * task fact names `MlTensorOwner.run`, `.gradient`, `.global`, `.locked` and
  * `.unlocked`. In a stub of an older format nothing is said: the call is
- * accepted, as it was. */
+ * accepted, as it was.
+ *
+ * Format 26 adds what a function does with two locks, with a tensor it made
+ * and with what a function value of another function does (#4205). Of a
+ * parameter: `keeps-made(a)`, `sends-twice(a)`, `uses-sent(a)`,
+ * `writes-sent(a)`, `relocks(a)`, `locks-tangled(a)`, `hands-gives(a>b)`,
+ * `hands-gives-graph(a>b)`, `hands-adds(a>b)` and `hands-takes(a>b)`; what the
+ * caller must see to: `locks-apart(a)`; of the result:
+ * `result-locks-tangled`; of a global, the same words in `tensors(g: ..)`, and
+ * of two globals `tensors-move(g>h)`. In a stub of an older format nothing is
+ * said: the call is accepted, as it was. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -125,7 +135,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 25
+#define IRON_STUB_BORROW_VERSION 26
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot

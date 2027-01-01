@@ -125,13 +125,16 @@ void test_tensor_items_are_read_and_printed(void) {
         "adds-gradients(a), gradient(a), gains(a), apart(a), reads-given(a), runs-locked(a), adds-gradients-locked(a), "
         "gradient-locked(a), writes-now(a), uses-now(a), reads-given-each(a), hands-locked(a>result), hands-locked(a>b), "
         "hands-run(a>b), hands-run-locked(a>result), hands-caught(a>b), hands-caught-locked(a>b), beside(a>b), "
-        "hands-graph(a>result), "
-        "tensors(g: locked-writes runs adds-gradients-locked hands-locked>result beside>0 hands-graph>result gets>1 "
-        "gets-run>0 gets-caught>1), result-gains, result-tangled, result-writes-given";
-    char src[2048];
+        "hands-graph(a>result), keeps-made(a), sends-twice(a), uses-sent(a), writes-sent(a), locks-apart(a), relocks(a), "
+        "locks-tangled(a), hands-gives(a>result), hands-gives-graph(a>b), hands-adds(a>b), hands-takes(a>b), "
+        "tensors(g: locked-writes runs adds-gradients-locked keeps-made hands-locked>result beside>0 hands-graph>result hands-takes>1 gets>1 "
+        "gets-run>0 gets-caught>1), result-gains, result-tangled, result-locks-tangled, result-writes-given, "
+        "tensors-move(g>h)";
+    char src[4096];
     snprintf(src, sizeof(src),
              "object Cell { var v: Int\n init(v: Int) { self.v = v } }\n"
              "val g = shared Cell(1)\n"
+             "val h = shared Cell(2)\n"
              "//iron:summary %s\n"
              "extern func mix(a: shared Cell, b: shared Cell) -> shared Cell\n"
              "func main() {}\n", LINE);

@@ -1350,7 +1350,7 @@ object Holder {
     }
 }
 
-== gap one tensor in the locks of two globals @8a
+== race one tensor in the locks of two globals @8a
 --
 cross()
 val t = spawn("w") { return ina() }
@@ -1385,7 +1385,7 @@ val t = spawn("w") { return runh() }
 val n = total(w)
 val r = await t
 
-== gap backward by a function value @8a
+== race backward by a function value @8a
 --
 val m = linear()
 val x = ok(Ml.ones([1, 4]))

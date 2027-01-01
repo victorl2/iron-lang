@@ -788,17 +788,17 @@ the guard is alive, or send it on a `Channel` and do not use it after that.
 A function value counts as what it captured: running one that changes a
 tensor changes it, wherever the value was stored, returned or sent.
 
-The compiler does not see these, and the program must order them itself:
+The locks have to keep the tensor in one place. These are refused as well:
 
 - one tensor in two locks, when two tasks then use one lock each, and a lock
   that is replaced by another one while tasks use it;
-- a function value that another function made and that runs `backward`, returns
-  a tensor it captured or stores one it is given;
-- a loss that is sent on a channel, and a tensor that a task passes on from one
-  channel to another;
-- a function that makes a tensor and hands it to two places, such as a channel
-  and its result;
-- what a hook on a gradient does when `backward` runs it.
+- a loss sent on a channel whose receiver runs `backward` while the sender
+  clears the gradients, and a tensor that a task passes on from one channel to
+  another and then uses;
+- a function that makes a tensor, puts it in a lock or sends it, and hands it to
+  another place too, when both are then used at once.
+
+What a hook on a gradient changes is changed by the `backward` that runs it.
 
 It refuses some programs that are correct, because it does not see what keeps
 the two sides apart: tasks that each change their own part of one tensor

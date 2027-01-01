@@ -1,7 +1,7 @@
 # Programs for #4196 around what a function hands on: function values and the
 # functions that make them, channels, graphs of `backward`, lists and locks given
 # to a callee. The format is that of tensor_threads_shapes.txt. The cells marked
-# `gap` and `over` are listed in #4205.
+# `over` are listed in #4205.
 
 :: g1g
 func loss(m: MlLinear, x: Tensor) -> Tensor {
@@ -355,7 +355,7 @@ val t = spawn("w") { return back(acc) }
 m.zero_grad()
 val r = await t
 
-== gap accumulated through a view @g1g
+== race accumulated through a view @g1g
 --
 val m = linear()
 val acc = zeros()
@@ -375,7 +375,7 @@ val t = spawn("w") { return back(h) }
 m.zero_grad()
 val r = await t
 
-== gap accumulated through alias @g1g
+== race accumulated through alias @g1g
 --
 val m = linear()
 val acc = zeros()
@@ -1695,7 +1695,7 @@ j.put(w)
 val s = total(w)
 val r = await t
 
-== gap swap field @g6c
+== race swap field @g6c
 --
 val c: shared Channel[Tensor] = shared Channel(4)
 val w = zeros()
@@ -3801,7 +3801,7 @@ val t = spawn("w") { return fire0() }
 val s = fire0()
 val r = await t
 
-== gap h1o fire() raw @g10h
+== race h1o fire() raw @g10h
 --
 val w = zeros()
 h1o(w)
@@ -3809,7 +3809,7 @@ val t = spawn("w") { return fire() }
 val s = total(w)
 val r = await t
 
-== gap raw h1o fire() @g10h
+== race raw h1o fire() @g10h
 --
 val w = zeros()
 h1o(w)
@@ -3833,7 +3833,7 @@ val t = spawn("w") { return fire() }
 val s = fire()
 val r = await t
 
-== gap h1o fire0() raw @g10h
+== race h1o fire0() raw @g10h
 --
 val w = zeros()
 h1o(w)
@@ -3841,7 +3841,7 @@ val t = spawn("w") { return fire0() }
 val s = total(w)
 val r = await t
 
-== gap raw h1o fire0() @g10h
+== race raw h1o fire0() @g10h
 --
 val w = zeros()
 h1o(w)
@@ -4867,7 +4867,7 @@ val y = zeros()
 val l = [w, x]
 eachret(l, bump_t)
 
-== gap eachret named twice @g12e
+== race eachret named twice @g12e
 --
 val w = zeros()
 val x = zeros()
@@ -4875,7 +4875,7 @@ val y = zeros()
 val l = [w, w]
 eachret(l, bump_t)
 
-== gap eachret built twice later @g12e
+== race eachret built twice later @g12e
 --
 val w = zeros()
 val x = zeros()
@@ -4884,7 +4884,7 @@ var l = [w, x]
 l.push(w)
 eachret(l, bump_t)
 
-== gap eachret set twice @g12e
+== race eachret set twice @g12e
 --
 val w = zeros()
 val x = zeros()
@@ -4893,7 +4893,7 @@ var l = [w, x]
 l[1] = w
 eachret(l, bump_t)
 
-== gap eachret slices @g12e
+== race eachret slices @g12e
 --
 val w = zeros()
 val x = zeros()
@@ -5680,7 +5680,7 @@ val t = spawn("w") { return back(l) }
 m.zero_grad()
 val r = await t
 
-== gap via lambda @g15g
+== race via lambda @g15g
 --
 val m = linear()
 val k = linear()
@@ -5743,7 +5743,7 @@ val t = spawn("w") { return back(l) }
 m.zero_grad()
 val r = await t
 
-== gap lambda inside guard, run outside @g15g
+== race lambda inside guard, run outside @g15g
 --
 val m = linear()
 val k = linear()

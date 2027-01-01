@@ -77,7 +77,7 @@ object Ctr {
     }
 }
 
-== gap two locks of one object by functions @ab1L
+== race two locks of one object by functions @ab1L
 --
 val w = zeros()
 val s = shared Two(shared Mutex(w), shared Mutex(w))
@@ -96,7 +96,7 @@ val t = spawn("w") {
 val g = s.m2.lock()
 val n = bump_t(g.get())
 
-== gap two locks one in place @ab1L
+== race two locks one in place @ab1L
 --
 val w = zeros()
 val s = shared Two(shared Mutex(w), shared Mutex(w))
@@ -171,7 +171,7 @@ val t = spawn("w") { return f(m) }
 val n = total(w)
 val r = await t
 
-== gap function returns what it puts in lock @ab1L
+== race function returns what it puts in lock @ab1L
 --
 val m = shared Mutex(zeros())
 val w = keepboth(m)
@@ -188,7 +188,7 @@ val t = spawn("w") { return lockbump(k) }
 val n = total(w)
 val r = await t
 
-== gap lock list swapped between turns @ab1L
+== race lock list swapped between turns @ab1L
 --
 val w = zeros()
 var ms = [shared Mutex(w), shared Mutex(w)]
@@ -206,7 +206,7 @@ for t in ts {
     val r = await t
 }
 
-== gap lock list element removed @ab1L
+== race lock list element removed @ab1L
 --
 val w = zeros()
 var ms = [shared Mutex(w), shared Mutex(w)]
@@ -389,7 +389,7 @@ val t = spawn("w") { return runm(m) }
 val n = total(w)
 val r = await t
 
-== gap function returns what it puts in global lock @ab2C
+== race function returns what it puts in global lock @ab2C
 --
 val w = fresh()
 val t = spawn("w") { return work() }
@@ -467,7 +467,7 @@ val b = c.send_or_stop(w)
 val n = total(w)
 val r = await t
 
-== gap producer in a function reads after @ab2C
+== race producer in a function reads after @ab2C
 --
 val c: shared Channel[Tensor] = shared Channel(1)
 val t = spawn("w") { return producer(c) }
@@ -475,7 +475,7 @@ val x = c.recv()
 val n = bump_t(x)
 val r = await t
 
-== gap producer in a function writes after @ab2C
+== race producer in a function writes after @ab2C
 --
 val c: shared Channel[Tensor] = shared Channel(1)
 val t = spawn("w") { return pbump(c) }
@@ -541,7 +541,7 @@ c.send(w)
 val n = total(w)
 val r = await t
 
-== gap two channels chained by a relay task @ab2C
+== race two channels chained by a relay task @ab2C
 --
 val w = zeros()
 val a: shared Channel[Tensor] = shared Channel(1)
@@ -637,7 +637,7 @@ func gclear() {
     NET.zero_grad()
 }
 
-== gap loss by channel, zero_grad @ab3G
+== race loss by channel, zero_grad @ab3G
 --
 val m = linear()
 val c: shared Channel[Tensor] = shared Channel(1)
@@ -646,7 +646,7 @@ c.send(loss(m, xs()))
 m.zero_grad()
 val r = await t
 
-== gap loss by channel in place, zero_grad @ab3G
+== race loss by channel in place, zero_grad @ab3G
 --
 val m = linear()
 val c: shared Channel[Tensor] = shared Channel(1)
@@ -694,7 +694,7 @@ val t = spawn("w") { return backl(l) }
 m.zero_grad()
 val r = await t
 
-== gap loss of a factory closure
+== race loss of a factory closure
 func mkl(m: MlLinear) -> func() -> Tensor {
     return func() -> Tensor { return ok(ok(m.forward(ok(Ml.ones([1, 4])))).sum()) }
 }
@@ -901,7 +901,7 @@ val t = spawn("w") { return backl(l) }
 lin.zero_grad()
 val r = await t
 
-== gap hook writes on backward @ab3G
+== race hook writes on backward @ab3G
 --
 val w = ok(zeros().requires_grad_())
 val acc = zeros()
@@ -1056,13 +1056,13 @@ viaboth(mk(w))
 --
 both(mk(zeros()))
 
-== gap both of a value @ab4F
+== race both of a value @ab4F
 --
 val w = zeros()
 val b = both
 b(mk(w))
 
-== gap both given as a value
+== race both given as a value
 func mk(w: Tensor) -> threadsafe func() -> Int {
     return func() -> Int { return bump_t(w) }
 }
@@ -1464,7 +1464,7 @@ val m = detownlock()
 val x = m.lock().get()
 val k = total(x)
 
-== gap detstash locked @ab5T
+== race detstash locked @ab5T
 --
 detstash()
 val n = locked()
@@ -2045,14 +2045,14 @@ func cl2(w: Tensor) -> threadsafe func() -> Int {
 --
 val w = zeros()
 
-== gap two locks methods @ab7V
+== race two locks methods @ab7V
 --
 val s = mktwo()
 val t = spawn("w") { return s.one() }
 val n = s.two()
 val r = await t
 
-== gap two locks global @ab7V
+== race two locks global @ab7V
 --
 val t = spawn("w") { return gone() }
 val n = gtwo()
@@ -2082,7 +2082,7 @@ val t = spawn("w") { return slk(s) }
 val n = total(s.v)
 val r = await t
 
-== gap lock replaced by a callee @ab7V
+== race lock replaced by a callee @ab7V
 --
 val w = zeros()
 val s = shared Sw(w)
@@ -2092,7 +2092,7 @@ val t = spawn("w") { return lk(k) }
 val n = lk(s.m)
 val r = await t
 
-== gap lock replaced in place, alias @ab7V
+== race lock replaced in place, alias @ab7V
 --
 val w = zeros()
 val s = shared Sw(w)
@@ -2734,7 +2734,7 @@ val t = spawn("w") {
 val n = apply(gr, w)
 val r = await t
 
-== gap both in a value called through local
+== race both in a value called through local
 func both(f: threadsafe func() -> Int) {
     val t = spawn("w") { return f() }
     val s = f()
@@ -2941,7 +2941,7 @@ val t = spawn("w") {
 m.zero_grad()
 val r = await t
 
-== gap closure returns captured tensor
+== race closure returns captured tensor
 func gt(w: Tensor) -> threadsafe func() -> Tensor {
     return func() -> Tensor { return w }
 }
@@ -2953,7 +2953,7 @@ val t = spawn("w") { return bump_t(v) }
 val n = total(w)
 val r = await t
 
-== gap closure returns captured tensor, in the task
+== race closure returns captured tensor, in the task
 func gt(w: Tensor) -> threadsafe func() -> Tensor {
     return func() -> Tensor { return w }
 }
@@ -2972,7 +2972,7 @@ val t = spawn("w") { return bump_t(f()) }
 val n = total(w)
 val r = await t
 
-== gap closure returns tensor out of a lock
+== race closure returns tensor out of a lock
 func gt(m: shared Mutex[Tensor]) -> threadsafe func() -> Tensor {
     return func() -> Tensor {
         val g = m.lock()
@@ -3019,7 +3019,7 @@ val t = spawn("w") {
 val n = total(w)
 val r = await t
 
-== gap factory closure stores into captured lock
+== race factory closure stores into captured lock
 func mkput(m: shared Mutex[Tensor]) -> threadsafe func(Tensor) -> Int {
     return func(x: Tensor) -> Int {
         val g = m.lock()
@@ -3039,7 +3039,7 @@ val t = spawn("w") {
 val n = total(w)
 val r = await t
 
-== gap factory closure sends on captured channel
+== race factory closure sends on captured channel
 func mksend(c: shared Channel[Tensor]) -> threadsafe func(Tensor) -> Int {
     return func(x: Tensor) -> Int {
         c.send(x)
@@ -3266,7 +3266,7 @@ val t = spawn("w") { return s.run() }
 val n = total(w)
 val r = await t
 
-== gap lock in list swapped, minimal
+== race lock in list swapped, minimal
 --
 val w = zeros()
 var ms = [shared Mutex(w), shared Mutex(w)]
@@ -3378,7 +3378,7 @@ func bg(m: shared Mutex[Tensor], w: Tensor) {
 val w = zeros()
 bg(shared Mutex(w), w)
 
-== gap channel of closures changing args in callee
+== race channel of closures changing args in callee
 func wk(c: shared Channel[threadsafe func(Tensor) -> Int], x: Tensor) -> Int {
     val f = c.recv()
     return f(x)
