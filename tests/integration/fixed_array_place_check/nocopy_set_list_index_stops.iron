@@ -1,0 +1,24 @@
+-- The list index of the place is checked before the element that
+-- `set` replaces is read: an array of fixed size of objects that hold
+-- a `nocopy` object, in an element of a list, with an index past the
+-- end of the list.
+nocopy object Conn {
+    var v: Int
+    init(n: Int) { self.v = n }
+    drop { println("drop {self.v}") }
+}
+object H {
+    var c: Conn
+    var n: Int
+    init(n: Int) { self.c = Conn(n)  self.n = n }
+}
+object Shelf {
+    var xs: [H; 3]
+    init() { self.xs = [H(1), H(2), H(3)] }
+}
+func at(k: Int) -> Int { return k }
+func main() {
+    var shelves: [Shelf] = [Shelf(), Shelf()]
+    shelves[at(7000)].xs.set(at(2), H(6))
+    println("{shelves[1].xs[2].n}")
+}

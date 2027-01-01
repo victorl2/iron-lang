@@ -1,0 +1,49 @@
+-- More ways a method is given its receiver (#2125): through a generic object
+-- and function, a closure, and a recursion that lends one variable to a
+-- `var` parameter of an interface type many times. Each stopped the program
+-- at the read.
+interface Shape {
+    func cell() -> *Cell
+}
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Circle impl Shape {
+    var r: Int
+    var c: Cell
+    init(n: Int) {
+        self.r = 1
+        self.c = Cell(n)
+    }
+    func cell() -> *Cell { return self.c }
+}
+func iget(var s: Shape) -> *Cell { return s.cell() }
+func gget[T: Shape](var s: T) -> *Cell { return s.cell() }
+object Holder[T: Shape] {
+    var x: T
+    init(x: T) { self.x = x }
+    func one() -> *Cell { return self.x.cell() }
+    func two() -> *Cell { return gget(self.x) }
+}
+func rounds(var s: Shape, n: Int) -> *Cell {
+    if n == 0 { return s.cell() }
+    var other = Circle(100 + n)
+    val o = rounds(other, 0)
+    if o.v < 0 { return s.cell() }
+    return rounds(s, n - 1)
+}
+
+func main() {
+    var h = Holder[Circle](Circle(3))
+    val a = h.one()
+    val b = h.two()
+    println("{a.v} {b.v}")
+    var c = Circle(2)
+    val get: func() -> *Cell = func() -> *Cell { return iget(c) }
+    val p = get()
+    println("{p.v}")
+    var d = Circle(5)
+    val q = rounds(d, 200)
+    println("{q.v}")
+}

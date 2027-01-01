@@ -1,0 +1,7 @@
+-- A payload that has no equality also rules it out in a nested tuple.
+object P { val id: Int }
+enum Opt[T] { None, Some(T) }
+func main() {
+    val x: Opt[Opt[P]] = Opt.Some(Opt.Some(P(1)))
+    println("{((x, 2), 1) != ((x, 2), 1)}")
+}

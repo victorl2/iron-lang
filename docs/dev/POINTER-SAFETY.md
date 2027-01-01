@@ -21,6 +21,7 @@ Storage and its end:
 | Storage | Ends when |
 |---|---|
 | a local | it is destroyed: at the end of its block, after the block's defers, in reverse order of declaration |
+| a value made in an expression that owns something | it is dropped: at the end of the statement where the call it is given to returns a pointer or a value that holds one (#2125), else after the call. The head of a `for` that reads a list in place, and the subject of a `match`, keep it until the loop or the match is left |
 | a `var` captured by a closure (a cell) | the last share of the cell is released |
 | a global | never |
 | a heap value | `free` |
@@ -71,20 +72,54 @@ pointer was taken from has not ended".
 | Place | Generation |
 |---|---|
 | a local | the scope that owns it (I4) |
+| a temporary that owns something | one of its own, made with the first pointer into it and ended where it is dropped (`alloca.temp_gen`, #2125) |
 | a captured `var` | the cell's (`iron_cell_ptr_gen`), in the declaring frame and in the lambda |
 | a global | static (depth 0, always live) |
 | a field or inline element of a value | that of the value's own place |
 | an element of a bounded vector, or a place inside one (#2848) | the element's own: `iron_bvec_elem_gen(address of the length, slot, index, generation of the vector's place)`, see below. A pointer made for one argument of a call whose callee keeps no pointer, and the generation handed to such a callee for its receiver or a `var` argument, take the generation of the vector's place: the call pins the element (I7) |
 | reached through a checked pointer, a heap or arena handle | the pointer's or handle's own gen |
 | a field of a shared object | the object's (`iron_rc_ptr_gen`) |
-| `self` or a field of it in a pointer-receiver method | the receiver's, handed over by the caller in `iron_self_gen` (the method's own scope when no caller handed one over, which only ends the pointer early) |
+| `self` or a field of it in a pointer-receiver method | the receiver's, handed over by the caller in `iron_self_gen` (the method's own scope when no caller handed one over, which only ends the pointer early); see "The receiver's generation" below |
 | a growable list element (call argument only, E0330) | a generation made for the call and ended when it returns; the list is pinned meanwhile |
 | an element reached through a view, or a place inside one (call argument only, E0330; #2998) | where the function shows that the view is one of a fixed array or a bounded vector in a variable of its own, in `self` or in a field of one (`iron_lir_view_inline_source`): that of the element by the name of the array. For any other view (of a list, a parameter): a generation made for the call and ended when it returns, when the callee may keep the pointer. Nothing is pinned: a view has no list to pin, and a change under the call is E0377 on every build (#2821) |
 
 | the payload of a narrowed `T?` or interface `var` that is assigned again, closure-shared or global (call argument only, E0270) | a generation made for the call and ended when it returns |
 | the binding of a type match arm that reads its subject through a view (a `var` parameter, a variable a closure writes, a capture; #2019) | while the view is at the subject: a generation of the view's own, made for the first pointer, ended when the subject is replaced (the value is parked) and when the arm ends (#2024). Once the value was parked: the scope of the arm |
 
-| `self` or a field of it in a method dispatched on a place of interface type (a variable, a field, an element of a fixed array or a bounded vector, a `var` parameter; #2105) | the payload generation of the place: `iron_payload_gen(place, generation of the place)`, see below. A value that only refers to a concrete object (`IRON_IFACE_REF`, a `var` parameter given one) keeps the generation of the place, and an element of a list lent for the call keeps the call's |
+| `self` or a field of it in a method dispatched on a place of interface type (a variable, a field, an element of a fixed array or a bounded vector, a `var` parameter; #2105) | the payload generation of the place: `iron_payload_gen(place, generation of the place)`, see below. A value that only refers to a concrete object (`IRON_IFACE_REF`, a `var` parameter given one) gives the generation of that object (`iron_gen_source`, #2125), and an element of a list lent for the call keeps the call's |
+
+**The receiver's generation (#2125).** `mark_self_and_var_gens`
+(lir_optimize.c) decides which methods need the generation of their receiver
+and which calls hand it over. A method needs it when it takes the address of
+a place in `self`, and when it gives such a place to code that needs the
+generation of what it is given: as the receiver of a method that needs one,
+called by its name or through an interface, or for a `var` parameter whose
+generation the callee reads. The last asks the summaries of the `var`
+parameters, which ask in turn which calls hand a receiver's generation over,
+so both are computed together to one least fixpoint.
+
+- A receiver behind a handle or a pointer is the object, wherever the handle
+  was read from: it takes the generation of the object. An element of a list
+  that holds the handle is pinned for the call, and the generation of that pin
+  is not used (#3069).
+- A concrete object given to a `var` parameter of an interface type is lent by
+  a descriptor in the caller's frame. A pointer to the parameter is one to the
+  descriptor and ends with the call; a pointer into the object does not. The
+  call makes the generation of the descriptor and records the object's as its
+  source (`iron_gen_set_source`). A method dispatched on such a descriptor, and
+  a pointer into the object made after an `is` test, take
+  `iron_gen_source(generation of the descriptor)`. An element of a growable
+  list has no source: a pointer into it ends with the call.
+- Every method of an Iron library that takes `self` by address is handed the
+  generation, because the program does not know which of them use it (one may
+  keep the pointer in a global of the library, #2879). In the library's build a
+  method with no use for it clears `iron_self_gen` on entry, so that no later
+  call reads it.
+
+Tests: `tests/integration/receiver_gen_matrix.py`
+(`test_receiver_gen_matrix_one`, `test_receiver_gen_matrix_library`),
+`tests/integration/receiver_temporary.iron` and `pointer_in_temporary.iron`
+for values made in an expression.
 
 **An element of a bounded vector (#2848).** A bounded vector keeps its
 elements inline, in storage that outlives them: `pop()`, `remove(i)` and
@@ -462,9 +497,10 @@ list. A push that takes a first buffer for an implementor the list did not
 hold yet moves nothing and is allowed, like a push within the capacity.
 Assigning an element (`xs[i] = v`) is allowed as for any list, but one that
 changes the element's implementor appends to the new implementor's array
-and panics when that array or the order index has to grow, so
-`prune_iter_pins` keeps the pin of a loop whose body assigns an element of
-a list of interface values.
+and panics when that array has to grow (the element keeps its position, so
+its entry in the order index is written in place and that index never
+grows, #2270), so `prune_iter_pins` keeps the pin of a loop whose body
+assigns an element of a list of interface values.
 
 The new implementor's array must exist before anyone holds the pin
 (#2236). Whoever holds it reads the list through a value of it taken

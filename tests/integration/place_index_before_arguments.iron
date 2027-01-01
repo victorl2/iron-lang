@@ -1,0 +1,27 @@
+-- The index of a receiver is read where the receiver is written, before the
+-- arguments run (#4083).
+var at = [0, 1]
+
+func next() -> Int {
+    at[0] = 1
+    return 7
+}
+
+func add_to(var xs: [Int], k: Int) {
+    xs.push(k)
+}
+
+func main() {
+    var rows = [[0], [10]]
+    rows[at[0]].push(next())
+    println("{rows[0].len()} {rows[1].len()}")
+
+    at[0] = 0
+    val row = at[0]
+    rows[row].push(next())
+    println("{rows[0].len()} {rows[1].len()}")
+
+    at[0] = 0
+    add_to(rows[at[0]], next())
+    println("{rows[0].len()} {rows[1].len()}")
+}
