@@ -1,0 +1,33 @@
+-- B3 (#2341): two methods that return what the other one does may each return the
+-- pointer of either.
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Square {
+    var k: Cell
+    var z: Cell
+    init() {
+        self.k = Cell(1, [1, 2])
+        self.z = Cell(2, [3, 4])
+    }
+    func even(n: Int) -> *Cell {
+        if n > 0 { return self.odd(n - 1) }
+        return self.k
+    }
+    func odd(n: Int) -> *Cell {
+        if n > 0 { return self.even(n - 1) }
+        return self.z
+    }
+    func grow() { self.k = Cell(7, [7]) }
+}
+
+//iron:borrow
+func main() {
+    var s = Square()
+    for m in s.even(0).marks { println("{m}") }
+    for m in s.odd(1).marks {
+        s.grow()
+        println("{m}")
+    }
+}

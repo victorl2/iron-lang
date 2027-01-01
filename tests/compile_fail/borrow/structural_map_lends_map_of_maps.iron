@@ -1,0 +1,21 @@
+-- Each map on the way is pinned (#1627).
+nocopy object Tok {
+    val n: Int
+    val xs: [Int]
+}
+func toks(n: Int) -> [Tok] {
+    var l: [Tok] = []
+    l.push(Tok(n, [n, 2]))
+    return l.take()
+}
+//iron:borrow
+func main() {
+    var m: Map[Int, Map[Int, [Tok]]] = Map()
+    var one: Map[Int, [Tok]] = Map()
+    one.put(1, toks(1))
+    m.put(1, one.take())
+    for t in m.get(1).get(1) {
+        m.clear()
+        println("{t.xs[0]}")
+    }
+}

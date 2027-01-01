@@ -1,0 +1,15 @@
+-- B1 (#2339): a task that names a value allocated in an arena uses it until it is
+-- awaited, so the arena is not reset before.
+object World {
+    var seed: Int
+    init(seed: Int) { self.seed = seed }
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    val w = heap(in: a, allow_drop_skip: true) World(42)
+    val t = spawn("report") { println("{w.seed}") }
+    a.reset()
+    await t
+}

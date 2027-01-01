@@ -57,8 +57,9 @@
 #   type_match_lent/stops_*.iron    the arm removes the element its subject
 #       is, or clears the list an element of which holds its subject, after
 #       growing the list, or calls a function that replaces in place the
-#       part of a shared local it matched: the program stops, in every
-#       build, without a memory error. (An arm that only grows the list,
+#       part of a shared local it matched: the checker says E0377 (#2411),
+#       and built without it the program stops, in every build, without a
+#       memory error. (An arm that only grows the list,
 #       or inserts or removes other elements, runs: #2310,
 #       split_list_changes.iron and elem_list_changes.iron.)
 #   type_match_lent_quiet.iron      arms that release nothing: every mode
@@ -84,6 +85,15 @@ for f in "${TESTS}"/integration/type_match_lent/*.iron; do
     modes=("--borrow-check=off" "--borrow-check=on" "--borrow-check=strict")
     case "${name}" in default_*) modes=("") ;; esac
     for mode in "${modes[@]}"; do
+        # What stops is refused where the checker is on, and accepted
+        # without it (#2411).
+        case "${name}${mode}" in
+        stops_*=on | stops_*=strict)
+            out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
+            grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "not E0377 (${mode}): ${f}"; }
+            continue
+            ;;
+        esac
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" ||
             { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
     done
