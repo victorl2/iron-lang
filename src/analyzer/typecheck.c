@@ -22284,6 +22284,15 @@ static bool forget_waiting_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
         for (int i = 0; i < mc->arg_count; i++)
             if (mc->args[i]) ((Iron_ExprNode *)mc->args[i])->resolved_type = NULL;
     }
+    /* A type written as a value is reported once for its node, and the error
+     * type on the node says that it was (reject_type_as_value). The errors of
+     * a round that is done again are dropped, so a mark kept from it hid the
+     * error: with `id[Int](2)` anywhere in the program, `val a = Int` was
+     * accepted (#4272). */
+    if (n && n->kind == IRON_NODE_IDENT) {
+        Iron_Ident *id = (Iron_Ident *)n;
+        if (id->resolved_type && id->resolved_type->kind == IRON_TYPE_ERROR) id->resolved_type = NULL;
+    }
     return true;
 }
 
