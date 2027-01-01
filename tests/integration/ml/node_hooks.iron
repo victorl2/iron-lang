@@ -7,6 +7,9 @@
 // backward that are errors; a
 // backward inside a post-accumulate hook, which runs the hook again.
 // frontend/nodes.iron compares the numbers with native C++.
+//
+//   node_hooks [cuda]   on the CPU, or on cuda:0, where the hooks run on
+//                       LibTorch's device thread (gpu/node_hooks_cuda.out)
 import ml
 
 object T {
@@ -26,8 +29,8 @@ object T {
         return -1
     }
 
-    static func leaf(xs: [Float]) -> Tensor {
-        return T.ok(T.ok(Ml.from_floats(xs, [xs.len()], MlDevice.cpu())).requires_grad_())
+    static func leaf(xs: [Float], dev: MlDevice) -> Tensor {
+        return T.ok(T.ok(Ml.from_floats(xs, [xs.len()], dev)).requires_grad_())
     }
 
     static func grad_fn(t: Tensor) -> MlNode? {
@@ -104,8 +107,8 @@ object R {
     }
 }
 
-func errors() {
-    val a = T.leaf([1.0, 2.0])
+func errors(dev: MlDevice) {
+    val a = T.leaf([1.0, 2.0], dev)
     var y = T.double(a)
     T.id(T.node(y).register_hook(func(gis: [Tensor?], gos: [Tensor?]) -> MlResult[[Tensor?]?] {
         return R.fail(MlErrorKind.Value, "no")
@@ -137,17 +140,23 @@ func wrong(k: Int, a: Tensor) -> MlResult[[Tensor?]?] {
         return R.give([null])
     }
     if k == 2 {
-        return R.give([T.leaf([1.0])])
+        return R.give([T.leaf([1.0], a.device())])
     }
     if k == 3 {
         return R.give([T.ok(T.ok(a.detach()).to_dtype(MlDtype.Float32))])
     }
+    if k == 5 {
+        return R.give([T.ok(T.ok(a.detach()).to(MlDevice.cpu()))])
+    }
     return R.give([a, a])
 }
 
-func replacements() {
-    val a = T.leaf([1.0, 2.0])
-    val labels = ["count 0", "null", "sizes", "element type", "count 2"]
+func replacements(dev: MlDevice) {
+    val a = T.leaf([1.0, 2.0], dev)
+    var labels = ["count 0", "null", "sizes", "element type", "count 2"]
+    if dev.is_cuda() {
+        labels.push("device")
+    }
     for i in range(labels.len()) {
         val before = T.double(a)
         T.id(T.node(before).register_prehook(func(gos: [Tensor?]) -> MlResult[[Tensor?]?] {
@@ -160,7 +169,7 @@ func replacements() {
         }))
         T.error("post {labels[i]}", T.total(after).backward())
     }
-    val y = T.ok(a.mul_tensor(T.ok(Ml.from_floats([1.0, 1.0], [2], MlDevice.cpu()))))
+    val y = T.ok(a.mul_tensor(T.ok(Ml.from_floats([1.0, 1.0], [2], dev))))
     T.id(T.node(y).register_hook(func(gis: [Tensor?], gos: [Tensor?]) -> MlResult[[Tensor?]?] {
         return R.give([gis[0], gis[0]])
     }))
@@ -168,8 +177,8 @@ func replacements() {
     println("grad after all: {T.values(a.grad())}")
 }
 
-func changing_while_running() {
-    val a = T.leaf([1.0])
+func changing_while_running(dev: MlDevice) {
+    val a = T.leaf([1.0], dev)
     val y = T.double(a)
     val n = T.node(y)
     val runs = shared Mutex[String]("")
@@ -213,15 +222,15 @@ func with_one(count: shared Mutex[Int]) {
     g.set(g.get() + 1)
 }
 
-func not_nodes() {
-    val a = T.leaf([1.0])
+func not_nodes(dev: MlDevice) {
+    val a = T.leaf([1.0], dev)
     if T.grad_fn(a) == null {
         println("a leaf has no node")
     }
     T.error_of("not a leaf", T.double(a).register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
         return null
     }))
-    val plain = T.ok(Ml.from_floats([1.0], [1], MlDevice.cpu()))
+    val plain = T.ok(Ml.from_floats([1.0], [1], dev))
     T.error_of("no gradient", plain.register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
         return null
     }))
@@ -231,9 +240,9 @@ func not_nodes() {
     }))
 }
 
-func accumulating() {
-    val a = T.leaf([1.0, 3.0])
-    val other = T.leaf([5.0])
+func accumulating(dev: MlDevice) {
+    val a = T.leaf([1.0, 3.0], dev)
+    val other = T.leaf([5.0], dev)
     val count = shared Mutex[Int](0)
     val id = T.id(a.register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
         with_one(count)
@@ -258,8 +267,8 @@ func accumulating() {
     T.error("hook fails", T.total(T.double(a)).backward())
 }
 
-func queued() {
-    val a = T.leaf([1.0])
+func queued(dev: MlDevice) {
+    val a = T.leaf([1.0], dev)
     val y = T.double(a)
     T.id(T.node(y).register_prehook(func(gos: [Tensor?]) -> MlResult[[Tensor?]?] {
         T.error("queued inside", Ml.queue_callback(func() -> MlError? {
@@ -273,8 +282,8 @@ func queued() {
 }
 
 // The nodes behind a node, down to the leaf's own.
-func walk() {
-    val a = T.leaf([1.0])
+func walk(dev: MlDevice) {
+    val a = T.leaf([1.0], dev)
     val y = T.total(T.double(a))
     var n = T.grad_fn(y)
     while n != null {
@@ -295,8 +304,8 @@ func walk() {
 
 // A view made with grad mode off, whose base is then changed in place:
 // autograd cannot tell what made it, which is an error and not a leaf.
-func no_node_to_give() {
-    val b = T.double(T.leaf([1.0, 2.0]))
+func no_node_to_give(dev: MlDevice) {
+    val b = T.double(T.leaf([1.0, 2.0], dev))
     var v = b
     {
         val off = MlNoGradGuard.new()
@@ -310,8 +319,8 @@ func no_node_to_give() {
 }
 
 // A parameter frozen after its hook was registered still lets it go.
-func frozen_since() {
-    val a = T.leaf([1.0])
+func frozen_since(dev: MlDevice) {
+    val a = T.leaf([1.0], dev)
     val id = T.id(a.register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
         println("a removed hook ran")
         return null
@@ -321,7 +330,7 @@ func frozen_since() {
     T.error("removed again", a.remove_post_accumulate_grad_hook(id))
     T.ok(a.requires_grad_())
     T.error("backward", T.double(a).backward())
-    val plain = T.ok(Ml.from_floats([1.0], [1], MlDevice.cpu()))
+    val plain = T.ok(Ml.from_floats([1.0], [1], dev))
     T.error("a tensor that never had one", plain.remove_post_accumulate_grad_hook(0))
 }
 
@@ -360,14 +369,14 @@ func add_all(leaves: [Tensor], nodes: [MlNode], ran: shared Mutex[Int], mine: sh
 }
 
 // Two tasks give the same nodes and leaves their first hooks: none is lost.
-func registered_by_two_tasks() {
+func registered_by_two_tasks(dev: MlDevice) {
     val n = 400
     var leaves: [Tensor] = []
     var nodes: [MlNode] = []
     var made: [Tensor] = []
     var i = 0
     while i < n {
-        val a = T.leaf([1.0])
+        val a = T.leaf([1.0], dev)
         val y = T.double(a)
         leaves.push(a)
         nodes.push(T.node(y))
@@ -422,9 +431,9 @@ func busy_with(t: Tensor, gate: shared Mutex[Int], held: shared Mutex[Int]) -> I
 // Removes a hook whose capture takes the lock gate when it is let go, while
 // another task registers hooks with gate held: neither waits for the other
 // for ever.
-func let_go_outside_the_registration() {
-    val a = T.leaf([1.0])
-    val b = T.leaf([1.0])
+func let_go_outside_the_registration(dev: MlDevice) {
+    val a = T.leaf([1.0], dev)
+    val b = T.leaf([1.0], dev)
     var let_go = 0
     var i = 0
     while i < 10 {
@@ -451,17 +460,23 @@ func let_go_outside_the_registration() {
     println("removed beside registrations: let go {let_go} of {i}")
 }
 
-func main() {
-    errors()
-    replacements()
-    changing_while_running()
-    not_nodes()
-    accumulating()
-    queued()
-    walk()
-    no_node_to_give()
-    frozen_since()
-    registered_by_two_tasks()
-    let_go_outside_the_registration()
+// The threads hooks run on: on a CUDA device LibTorch's own, which is not
+// the one that calls backward.
+func main(args: [String]) {
+    var dev = MlDevice.cpu()
+    if args.len() > 0 and args[0] == "cuda" {
+        dev = MlDevice.cuda(0)
+    }
+    errors(dev)
+    replacements(dev)
+    changing_while_running(dev)
+    not_nodes(dev)
+    accumulating(dev)
+    queued(dev)
+    walk(dev)
+    no_node_to_give(dev)
+    frozen_since(dev)
+    registered_by_two_tasks(dev)
+    let_go_outside_the_registration(dev)
     println("live tensors at exit: {Ml.live_tensors()}")
 }

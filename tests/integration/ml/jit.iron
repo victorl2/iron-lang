@@ -301,7 +301,7 @@ func errors(dir: String, device: MlDevice, work: String) {
     refused("a torch.save state_dict", MlScriptModule.load(IO.join_path(dir, "state_dict_2_15.pt")), "constants.pkl")
     refused("a damaged archive", MlScriptModule.load(IO.join_path(work, "damaged.pt")), "is damaged: the record")
     refused("an empty path", MlScriptModule.load(""), "the path is empty")
-    if not device.is_cuda() {
+    if Ml.backend_kind() == "cpu" {
         refused("load_to cuda:0 with the CPU package", MlScriptModule.load_to(IO.join_path(dir, "jit_model_2_15.pt"), MlDevice.cuda(0)), "CUDA is not available")
     }
     refused("load_to cuda:7", MlScriptModule.load_to(IO.join_path(dir, "jit_model_2_15.pt"), MlDevice.cuda(7)), "CUDA")
@@ -600,6 +600,62 @@ func dtypes(dir: String, device: MlDevice) {
     refused_status("to_dtype of an integer type", m.to_dtype(MlDtype.Int64), "floating point")
 }
 
+// A module moved to device after a backward on the CPU: its gradients move
+// with its parameters, a step of an optimizer made before the move or after
+// it gives the numbers the same step gives on the CPU, and the module trains
+// on. Every number is exact (dyadic values, lr 0.5).
+func moved(dir: String, device: MlDevice) {
+    val x = input(dyadic(2, 4, 3, 4.0), [2, 4], MlDevice.cpu())
+    val stay = ok(MlScriptModule.load(IO.join_path(dir, "jit_model_2_15.pt")))
+    step(stay, x)
+    var before: [String] = []
+    for p in stay.parameters() {
+        val g = p.grad()
+        if g != null {
+            before.push(show(g))
+        }
+    }
+    val options = MlSGDOptions(0.5, 0.0, 0.0, 0.0, false)
+    expect_ok(ok(MlOptimizer.sgd(stay.parameters(), options)).step())
+    for when in ["before", "after"] {
+        val m = ok(MlScriptModule.load(IO.join_path(dir, "jit_model_2_15.pt")))
+        step(m, x)
+        var opt = ok(MlOptimizer.sgd(m.parameters(), options))
+        expect_ok(m.to(device))
+        if when == "after" {
+            opt = ok(MlOptimizer.sgd(m.parameters(), options))
+        }
+        var there = 0
+        var same = 0
+        val ps = m.parameters()
+        for i in range(ps.len()) {
+            val g = ps[i].grad()
+            if g != null {
+                if ps[i].device().to_string() == device.to_string() and g.device().to_string() == device.to_string() {
+                    there += 1
+                }
+                if show(g) == before[i] {
+                    same += 1
+                }
+            }
+        }
+        println("moved after a backward: {there} of {ps.len()} parameters and gradients on {device.to_string()}, {same} gradients unchanged")
+        expect_ok(opt.step())
+        val expected = stay.parameters()
+        var equal = 0
+        for i in range(ps.len()) {
+            if show(ps[i]) == show(expected[i]) {
+                equal += 1
+            }
+        }
+        println("optimizer made {when} the move: {equal} of {ps.len()} parameters as after the step on the CPU")
+        expect_ok(opt.zero_grad())
+        step(m, ok(x.to(device)))
+        println("trained on: {grads(m)} parameters have a gradient")
+        expect_ok(opt.step())
+    }
+}
+
 // Values upstream's recursion does not survive, and a string with a zero
 // byte.
 func odd_values(dir: String, device: MlDevice, work: String) {
@@ -656,6 +712,9 @@ func main(args: [String]) {
         trained_copies(args[1], device)
         stateful_copies(args[1], device)
         dtypes(args[1], device)
+        if device.is_cuda() {
+            moved(args[1], device)
+        }
         odd_values(args[1], device, args[3])
         println("live tensors at exit: {Ml.live_tensors()}")
     }

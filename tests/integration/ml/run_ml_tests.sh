@@ -578,6 +578,34 @@ nocudnn_package() {
     done
 }
 
+# node_hooks_cuda: hooks on autograd nodes, refused replacements and hooks
+# two tasks register, on cuda:0, where they run on LibTorch's device thread.
+node_hooks_cuda() {
+    build node_hooks "$HERE/node_hooks.iron" || return
+    (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$WORK/elsewhere/node_hooks" cuda) \
+        >"$WORK/node_hooks.actual" 2>"$WORK/node_hooks.stderr"
+    rc=$?
+    if [ $rc -eq 0 ] && diff -u "$HERE/gpu/node_hooks_cuda.out" "$WORK/node_hooks.actual"; then
+        echo "ok node_hooks cuda"
+    else
+        echo "FAIL node_hooks cuda: exit $rc"
+        cat "$WORK/node_hooks.stderr"
+        fails=$((fails + 1))
+    fi
+}
+
+# cpu_lines FILE: the lines a CPU run is compared with. The CPU programs also
+# run against a CUDA package (the backend-asan step of scripts/ml/gpu_run.sh),
+# where what FILE says of the CPU package does not hold.
+cpu_lines() {
+    if [ "$IRON_ML_BACKEND" != cpu ] && ! grep -q '^backend cpu' "$IRON_ML_BACKEND/manifest.txt" 2>/dev/null; then
+        sed '/ with the CPU package: /d' "$1" >"$WORK/cpu_lines.out"
+        echo "$WORK/cpu_lines.out"
+    else
+        echo "$1"
+    fi
+}
+
 # jit_checks DEVICE: TorchScript modules exported from Python (#2815).
 # `jit pytorch` runs the archives fixtures/make_jit_fixtures.py wrote with
 # PyTorch 2.15.0 and must print what PyTorch printed on DEVICE (the
@@ -591,7 +619,7 @@ jit_checks() {
     if [ "$1" = cuda ]; then
         set -- cuda "$HERE/gpu/jit_pytorch_cuda.out" "$HERE/gpu/jit_cuda.out"
     else
-        set -- cpu "$HERE/jit_pytorch.out" "$HERE/jit.out"
+        set -- cpu "$HERE/jit_pytorch.out" "$(cpu_lines "$HERE/jit.out")"
     fi
     d="$WORK/jit-$1"
     mkdir -p "$d"
@@ -617,20 +645,19 @@ jit_checks() {
 }
 
 # pickle_checks DEVICE: files torch.save wrote in Python, read with
-# Ml.pickle_load, and Ml.pickle_save (#2815). On cuda the expected lines are
-# the CPU's with each tensor on cuda:0, since a file's values do not depend
-# on where they are loaded, without the line about the CPU package.
+# Ml.pickle_load, and Ml.pickle_save (#2815). `pickle pytorch` must print what
+# fixtures/make_pickle_fixtures.py printed with PyTorch 2.15.0 on DEVICE. The
+# lines of `pickle checks` on cuda are the CPU's with each tensor on cuda:0,
+# without those about the CPU package.
 pickle_checks() {
     build pickle "$HERE/pickle.iron" || return
     F="$HERE/fixtures"
     if [ "$1" = cuda ]; then
-        for f in pickle_pytorch pickle; do
-            sed -e 's/Tensor \([A-Za-z0-9]*\) \[/Tensor \1 device=cuda:0 [/' \
-                -e '/^load_to cuda:0 with the CPU package/d' "$HERE/$f.out" >"$WORK/${f}_cuda.out"
-        done
-        set -- cuda "$WORK/pickle_pytorch_cuda.out" "$WORK/pickle_cuda.out"
+        sed -e 's/Tensor \([A-Za-z0-9]*\) \[/Tensor \1 device=cuda:0 [/' \
+            -e '/ with the CPU package: /d' "$HERE/pickle.out" >"$WORK/pickle_cuda.out"
+        set -- cuda "$HERE/gpu/pickle_pytorch_cuda.out" "$WORK/pickle_cuda.out"
     else
-        set -- cpu "$HERE/pickle_pytorch.out" "$HERE/pickle.out"
+        set -- cpu "$HERE/pickle_pytorch.out" "$(cpu_lines "$HERE/pickle.out")"
     fi
     d="$WORK/pickle-$1"
     mkdir -p "$d"
@@ -994,6 +1021,7 @@ cpu)
     amp_checks cuda
     jit_checks cuda
     pickle_checks cuda
+    node_hooks_cuda
     # Which CUDA operations raise or repeat under deterministic
     # algorithms, the table docs/ml.md gives; each one, and every entry
     # point that would pick cuDNN by its own switch, runs on cuda:0.

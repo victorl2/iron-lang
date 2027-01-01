@@ -110,6 +110,12 @@ after to_dtype: bias Double gradient Double
 after to_dtype: forward agrees true pick Double [2,1] 13826050856027422720 4611686018427387904
 after to_dtype: a step gives gradients 3 of 3
 to_dtype of an integer type: InvalidArgument MlScriptModule.to_dtype names 'floating point': true
+moved after a backward: 4 of 4 parameters and gradients on cuda:0, 4 gradients unchanged
+optimizer made before the move: 4 of 4 parameters as after the step on the CPU
+trained on: 4 of 4 parameters have a gradient
+moved after a backward: 4 of 4 parameters and gradients on cuda:0, 4 gradients unchanged
+optimizer made after the move: 4 of 4 parameters as after the step on the CPU
+trained on: 4 of 4 parameters have a gradient
 a deep list: <GenericList that is nested more than 1000 levels deep>
 a shallow list: [[[[]]]]
 the same list twice: ([[[[]]]], [[[[]]]])
