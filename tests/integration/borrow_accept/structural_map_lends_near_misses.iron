@@ -1,0 +1,109 @@
+-- Loops over what a map lends whose body leaves that map alone (#1627).
+interface Show {
+    readonly func show() -> String
+}
+object Loud impl Show {
+    val name: String
+    readonly func show() -> String { return self.name }
+}
+nocopy object Tok {
+    val n: Int
+    val xs: [Int]
+}
+func toks(n: Int) -> [Tok] {
+    var l: [Tok] = []
+    l.push(Tok(n, [n, 2]))
+    l.push(Tok(n + 1, [n, 3]))
+    return l.take()
+}
+nocopy object Book {
+    var pages: Map[Int, [Tok]]
+    var seen: Map[Int, [Tok]]
+    var count: Int
+    init() {
+        self.pages = Map()
+        self.pages.put(1, toks(1))
+        self.seen = Map()
+        self.count = 0
+    }
+    func each(f: func() -> Void) {
+        for t in self.pages.get(1) {
+            f()
+            self.seen.put(t.n, toks(t.n))
+            self.count += t.xs[1]
+        }
+        self.pages.remove(1)
+    }
+}
+func both(a: shared Book, b: shared Book) {
+    for t in a.pages.get(1) { b.pages.put(t.n + 5, toks(9)) }
+}
+
+//iron:borrow
+func other_map() {
+    var m: Map[String, [Show]] = Map()
+    var n: Map[String, [Show]] = Map()
+    m.put("k", [Loud("one"), Loud("two")])
+    for s in m.get("k") {
+        n.put(s.show(), [Loud("three")])
+        println("{m.len()} {m.has("k")} {s.show()}")
+    }
+    m.put("k", [Loud("four")])
+    println("{n.len()}")
+}
+
+//iron:borrow
+func a_copy() {
+    var m: Map[String, [Show]] = Map()
+    m.put("k", [Loud("one"), Loud("two")])
+    for s in m.get("k").copy() {
+        m.remove("k")
+        println(s.show())
+    }
+    var plain: Map[String, [String]] = Map()
+    plain.put("k", ["five", "six"])
+    for s in plain.get("k") {
+        plain.put("k", ["seven"])
+        println(s)
+    }
+}
+
+//iron:borrow
+func another_element() {
+    var ms: [Map[Int, Tok]] = []
+    ms.push(Map())
+    ms.push(Map())
+    ms[0].put(1, Tok(1, [10]))
+    for (k, t) in ms[0] {
+        ms[1].put(k, Tok(t.n, [t.xs[0] + 1]))
+        ms[1].remove(7)
+    }
+    println("{ms[1].get(1).xs[0]}")
+}
+
+//iron:borrow
+func the_list_grows() {
+    var ms: [Map[Int, Tok]] = []
+    ms.push(Map())
+    ms[0].put(1, Tok(1, [10]))
+    for (k, t) in ms[0] {
+        for i in range(20) { ms.push(Map()) }
+        println("{k} {t.xs[0]}")
+    }
+    println("{ms.len()}")
+}
+
+//iron:borrow
+func main() {
+    other_map()
+    a_copy()
+    another_element()
+    the_list_grows()
+    var b = Book()
+    b.each(func() { println("run") })
+    println("{b.count} {b.seen.len()} {b.pages.len()}")
+    val c = shared Book()
+    val d = shared Book()
+    both(c, d)
+    println("{c.pages.len()} {d.pages.len()}")
+}

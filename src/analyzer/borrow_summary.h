@@ -336,6 +336,11 @@ typedef struct Iron_BorrowSummary {
      * for one that calls itself, a function value, a method of an interface
      * or code that is not in view, or starts a task (#3806). Inferred only. */
     bool                     steady;
+    /* A function of the standard library with no Iron body that waits for no
+     * other thread and orders none when it is given plain values: a clock, a
+     * random number, `Math.sqrt`, a line in the log (#4155). One that is not
+     * `steady` gives something else each time. */
+    bool                     passes;
     /* It may read, or write, mutable globals the summary cannot name: what
      * `globals(r)`, `globals(w)` and `globals(rw)` declare, handed up to
      * every caller. */
@@ -800,13 +805,24 @@ void iron_borrow_replaces_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
  * whatever its stamp, and the join for every interface method: a fixed
  * point over the call graph (borrow_infer.c). Declared summaries are left
  * as stated. */
-bool iron_borrow_task_infer(const Iron_Node *decl, Iron_Node *body, Iron_BorrowSummaries *table,
-                            Iron_Arena *arena, bool symbolic);
+bool iron_borrow_task_infer(const Iron_Node *decl, Iron_Node *body, Iron_Program *program,
+                            Iron_BorrowSummaries *table, Iron_Arena *arena, bool symbolic,
+                            const _Atomic bool *cancel_flag);
 /* Is the task `spawn` starts, held by the `val` declared by `handle`,
  * awaited on every way out of `root` (the function, lambda or task body
  * the spawn is written in)? False when unsure: `detaches` (6.9.9). */
 bool iron_borrow_task_awaited(Iron_Node *root, const Iron_Node *spawn, const Iron_Node *handle,
                               const _Atomic bool *cancel_flag);
+/* The values a `var` of the body of `root`, declared by `binding`, is given
+ * (`values`, an stb_ds array in the order of the text), and for each read of
+ * it, and for the node `also` (may be NULL), which of them it may have there
+ * (`reads`, an stb_ds map from the node to an array of positions in
+ * `values`). A read in a lambda or a task has no entry, and what one assigns
+ * is in `values` alone. Both are the caller's to free. */
+typedef struct { const Iron_Node *key; int *value; } Iron_DefinitionReads;
+void iron_borrow_definition_reads(const Iron_Node *root, const Iron_Node *binding,
+                                  const Iron_Node *also, const Iron_Node ***values,
+                                  Iron_DefinitionReads **reads);
 void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *table,
                                  Iron_Arena *arena, const _Atomic bool *cancel_flag);
 
