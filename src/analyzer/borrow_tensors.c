@@ -45,6 +45,7 @@
 #include "analyzer/thread_safety.h"
 #include "analyzer/types.h"
 #include "hir/stdlib_origin.h"
+#include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
 #include <stdlib.h>
@@ -147,6 +148,7 @@ struct Iron_Tensors {
     ptrdiff_t                   sent;      /* `from` of this many sends is known */
     FeedMap                    *feeds[2];  /* stb_ds: what comes out of a channel; its graph too */
     TwiceMap                   *twice;     /* stb_ds: sent_twice */
+    const Iron_Node           **renewals;  /* stb_ds: `w = x`, of a whole name */
     NodeSet                    *asked_given; /* stb_ds: the values that one question of value_changes_given has read */
     GivesMap                   *gives;     /* stb_ds: what is behind function values, while one is asked (given_by_run) */
     ptrdiff_t                   fed;       /* how many sends `feeds` and `twice` were made of */
@@ -897,8 +899,8 @@ static void twin_at(Iron_Tensors *t, const Iron_Node *place) {
         const Iron_Node *d = root_decl(place);
         if (!d) return;
         hmput(t->twin_locks, d, 1);
-        if (is_global(d) || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL)) return;
-        place = init_of(d);
+        if (is_global(d) || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL && d->kind != IRON_NODE_FOR)) return;
+        place = d->kind == IRON_NODE_FOR ? ((const Iron_ForStmt *)d)->iterable : init_of(d);
     }
 }
 
@@ -1106,8 +1108,10 @@ static bool read_visit(Iron_Visitor *v, Iron_Node *n) {
             const Iron_Symbol *sym = root_of(((const Iron_AssignStmt *)n)->target);
             if (sym && sym->decl_node) hmputs(t->assigned, (NodeSet){ sym->decl_node });
             const Iron_Node *to = ((const Iron_AssignStmt *)n)->target;
-            if (to && to->kind == IRON_NODE_IDENT && sym && sym->decl_node) hmputs(t->rebound, (NodeSet){ sym->decl_node });
-            else if (to && hides(type_of(to))) relock_at(t, to);
+            if (to && to->kind == IRON_NODE_IDENT && sym && sym->decl_node) {
+                hmputs(t->rebound, (NodeSet){ sym->decl_node });
+                arrput(t->renewals, n);
+            } else if (to && hides(type_of(to))) relock_at(t, to);
             if (holds(t, type_of(((const Iron_AssignStmt *)n)->value)))
                 put_in(t, ((const Iron_AssignStmt *)n)->target, ((const Iron_AssignStmt *)n)->value);
             break;
@@ -1176,6 +1180,7 @@ void iron_tensors_free(Iron_Tensors *t) {
     hmfree(t->keepers);
     hmfree(t->grown);
     hmfree(t->rebound);
+    arrfree(t->renewals);
     hmfree(t->twin_locks);
     hmfree(t->apart);
     hmfree(t->updating);
@@ -3038,6 +3043,8 @@ static void read_sends(Iron_Tensors *t);
 static bool is_param_list(Iron_Tensors *t, const Iron_Node *e);
 static bool elements_apart(Iron_Tensors *t, const Iron_Node *e, int depth);
 static bool comes_after(Iron_Tensors *t, const Iron_Node *at, const Iron_Node *handed, const From *made);
+static const Iron_Node *own_name(const Iron_Node *e);
+static const Iron_Node *code_around(Iron_Tensors *t, const Iron_Node *n);
 static bool follows(Iron_Tensors *t, const Iron_Node *at, const Iron_Node *handed);
 static bool changes_it(Iron_Tensors *t, const Send *s, const From *made, bool write);
 
@@ -3458,6 +3465,53 @@ static bool follows(Iron_Tensors *t, const Iron_Node *at, const Iron_Node *hande
            !returns_before(t, handed, at);
 }
 
+/* Does every turn of the loop that the three are in go from `handed` on to `n`? */
+static bool ends_every_turn(Iron_Tensors *t, const Iron_Node *n, const Iron_Node *handed, const Iron_Node *at) {
+    const Iron_Node *loop = loop_around(t, n), *block = hmget(t->parent, n);
+    if (!loop || loop_around(t, handed) != loop || loop_around(t, at) != loop || hmget(t->parent, block) != loop) return false;
+    for (ptrdiff_t i = 0; i < hmlen(t->order); i++)
+        if (t->order[i].key->kind == IRON_NODE_CONTINUE && is_within(t, t->order[i].key, loop)) return false;
+    return true;
+}
+
+/* `c.send(w)`, `w = zeros()`, `bump(w)`: between the send of the name `d` and the
+ * use the name was given a tensor that is made there. */
+static bool is_renewed(Iron_Tensors *t, const Iron_Node *d, const Iron_Node *handed, const Iron_Node *at, const From *made) {
+    if (!d || d->kind != IRON_NODE_VAR_DECL || !at || !is_call(at) || at->kind == IRON_NODE_ENUM_CONSTRUCT || hmgeti(t->rebound, d) < 0)
+        return false;
+    Call c;
+    call_of(t, at, &c);
+    bool named = false, other = false;
+    for (ptrdiff_t i = 0; i < arrlen(c.args); i++) {
+        if (root_decl(c.args[i].expr) == d) named = true;
+        else if (holds(t, type_of(c.args[i].expr))) {
+            From *from = origins_of(t, c.args[i].expr);
+            other = other || has_from(from, made);
+            arrfree(from);
+        }
+    }
+    arrfree(c.args);
+    for (const Iron_Node *p = at; p; p = hmget(t->parent, p)) other = other || p->kind == IRON_NODE_DEFER;
+    if (!named || other) return false;
+    for (ptrdiff_t i = 0; i < arrlen(t->renewals); i++) {
+        const Iron_Node *n = t->renewals[i], *block = hmget(t->parent, n);
+        if (root_decl(((const Iron_AssignStmt *)n)->target) != d || ((const Iron_AssignStmt *)n)->op != IRON_TOK_ASSIGN) continue;
+        if (hmget(t->order, n) < hmget(t->order, handed) || is_within(t, at, n)) continue;
+        if (!block || block->kind != IRON_NODE_BLOCK || !is_within(t, at, block)) continue;
+        /* (the use stands before the send: it is of the next turn) */
+        if (hmget(t->order, at) < hmget(t->order, n) &&
+            (hmget(t->order, at) > hmget(t->order, handed) || !ends_every_turn(t, n, handed, at))) continue;
+        if (code_around(t, n) != code_around(t, at) || code_around(t, n) != code_around(t, handed)) continue;
+        From *from = origins_of(t, ((const Iron_AssignStmt *)n)->value);
+        bool fresh = arrlen(from) > 0;
+        for (ptrdiff_t k = 0; k < arrlen(from); k++)
+            fresh = fresh && from[k].kind == FROM_CALL && !from[k].way.kept && is_within(t, from[k].node, n);
+        arrfree(from);
+        if (fresh) return true;
+    }
+    return false;
+}
+
 /* Does the use `at` of what `made` made come after the node that handed it on? */
 static bool comes_after(Iron_Tensors *t, const Iron_Node *at, const Iron_Node *handed, const From *made) {
     if (follows(t, at, handed)) return true;
@@ -3620,6 +3674,7 @@ static bool after_send(Iron_Tensors *t, const From *made, const From *channel, c
         const Send s = t->sends[f.sends[i]];
         for (ptrdiff_t k = 0; k < arrlen(from); k++) {
             if (!same_from(&from[k], made) || !comes_after(t, at, s.at, made)) continue;
+            if (!channel->way.adds && is_renewed(t, own_name(s.value), s.at, at, made)) continue;
             if ((channel->way.run || channel->way.caught) && !changes_it(t, &s, made, channel->way.run)) continue;
             return true;
         }
@@ -4796,6 +4851,7 @@ static void tell_kept_use(Found *f, const Iron_TensorUse *u, const From *from) {
         /* (two tensors that come out of one channel are told apart by their names) */
         if (from->kind == FROM_CHANNEL ? !names_after(f->t, own_name(k->value), k->at, u->at) : !comes_after(f->t, u->at, k->at, from))
             continue;
+        if (!u->adds && is_renewed(f->t, own_name(k->value), k->at, u->at, from)) continue;
         const bool write = u->write || from->way.run;
         tell_behind(f, k->to, k->channel ? (write ? IRON_BORROW_TENSOR_WRITES_SENT : IRON_BORROW_TENSOR_USES_SENT)
                                          : (write ? IRON_BORROW_BEHIND_WRITES : IRON_BORROW_BEHIND_READS));
