@@ -129,12 +129,13 @@ way, with the standard library where it has the piece.
   same fields from it, and leaves the strings where they are.
 
 - **What the work is written in.** Blood's reader is written in Blood. The
-  steps of Iron's readers are C in the runtime (`src/stdlib/iron_json_reader.h`,
-  `src/stdlib/iron_json_stream.h`), and so is `String.to_float`; only the check
-  that `JsonReader.parse` makes first is Iron. RESULTS.md says for each JSON
-  row which it is. Only a row whose work is done by safe Iron says something
-  about the language; the others say what a program that uses the library
-  gets. The mode `doc` is there for that: its scan is Iron.
+  steps of Iron's readers, the check that `JsonReader.parse` makes first and
+  `String.to_float` are Iron (`src/stdlib/json.iron`, `float_text.iron`). The
+  String that a key or a string is copied into is still made in C
+  (`src/stdlib/iron_json.c`), so a row is `runtime-c` unless its document has
+  next to no strings; METHOD.md says which are. Only a row whose work is done
+  by safe Iron says something about the language; the others say what a
+  program that uses the library gets.
 
 The size of Blood's WebAssembly output, another published figure, is left
 out: the two web targets do not produce the same kind of module.
