@@ -10,13 +10,18 @@ locks, and hand the handles of the tasks on. Every order of their steps is follo
 
 With `--more` the first kind is a function with a long loop that changes names of its own and
 an object, which `main` and the turns call with different numbers, and in the second kind the
-handles end in a list that is cleared, assigned or popped from. There some answers may be
-wrong (STRICT, MISSED), but no correct program of the second kind may be refused.
+handles end in a list that is cleared, assigned or popped from.
+
+With `--orders` there are up to three tasks, each of which waits for its own moment and may be
+interrupted between two steps, with locks that are held over several of them, and handles that
+are assigned to other names or come from a function in a list (#4233). Every fourth program is
+of the first kind, with a `while` that does not count in the usual way.
 
 A correct program that is refused fails the test, and so does a race in a late round that is
-accepted. `--list` prints the other races that are accepted, too.
+accepted. Of the races that the tasks lead to, MISSED of a hundred may be accepted: the orders
+of a program may be too many to follow them all. `--list` prints them.
 
-Usage: turn_late_fuzz.py IRONC OUT_DIR FIRST LAST [-jN] [--list] [--more]
+Usage: turn_late_fuzz.py IRONC OUT_DIR FIRST LAST [-jN] [--list] [--more] [--orders]
 """
 import argparse
 import concurrent.futures
@@ -26,8 +31,7 @@ import re
 import subprocess
 import sys
 
-STRICT = 6      # correct programs of a hundred that may be refused with --more: a field that rounds change, which is not calculated
-MISSED = 8      # races of a hundred that may be accepted: a task that is interrupted between two of its steps (#4233)
+MISSED = 1      # races of a hundred that may be accepted: more orders of the steps of the tasks than are followed
 
 HEAD = '''import time
 import atomic
@@ -42,17 +46,24 @@ object W {
 }
 '''
 
+# The loops of --orders: how long they run is told in other ways.
+WHILES = {
+    "first": "        var k = -1\n        while k < LAST {\n            k += 1\n",
+    "not": "        var k = -1\n        while k != LAST {\n            k += 1\n",
+    "true": "        var k = -1\n        while true {\n            k += 1\n            if k >= COUNT { break }\n",
+}
+
 
 class Rounds:
     """A long loop, in a turn or in the block."""
-    def __init__(self, r):
+    def __init__(self, r, loops=("for", "for", "while")):
         self.r = r
         self.count = r.choice([300, 1000, 5000, 50000])
         self.turns = r.choice([2, 4, 8])
         self.in_block = r.random() < .4
         self.names = 0
         self.sums = ["t"] if r.random() < .5 else []
-        self.loop = r.choice(["for", "for", "while"])
+        self.loop = r.choice(loops)
         self.body = [self.statement(0) for _ in range(r.choice([1, 2, 2, 3]))]
 
     def number(self):
@@ -123,6 +134,8 @@ class Rounds:
         loop = (pad + "var t = 0\n" if self.sums else "")
         if self.loop == "for":
             loop += "%sfor k in range(%d) {\n%s%s}\n" % (pad, self.count, self.text(self.body, 12), pad)
+        elif self.loop in WHILES:
+            loop += WHILES[self.loop].replace("LAST", str(self.count - 1)).replace("COUNT", str(self.count)) + self.text(self.body, 12) + pad + "}\n"
         else:
             loop += "%svar k = 0\n%swhile k < %d {\n%s%s    k += 1\n%s}\n" % (pad, pad, self.count, self.text(self.body, 12), pad, pad)
         block = "copy {\n%s    }" % loop if self.in_block else "copy { self.p.n += 1 }"
@@ -656,7 +669,10 @@ def main():
 
     def one(seed):
         r = random.Random(("orders %d" if a.orders else "more %d" if a.more else "late %d") % seed)
-        what = Orders(r) if a.orders else (Sums(r) if a.more else Rounds(r)) if seed % 2 else Tasks(r, a.more)
+        if a.orders:
+            what = Rounds(r, tuple(WHILES)) if seed % 4 == 3 else Orders(r)
+        else:
+            what = (Sums(r) if a.more else Rounds(r)) if seed % 2 else Tasks(r, a.more)
         text, race = what.program(), what.races()
         path = os.path.join(a.out, "%d.iron" % seed)
         with open(path, "w") as f:
@@ -675,16 +691,13 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
         found = list(ex.map(one, range(a.first, a.last + 1)))
     n = {how: [x for x in found if x[1] == how] for how in ("refused", "accepted", "missed", "strict", "bad")}
-    late = [x for x in n["missed"] if x[0] % 2 and not a.more]      # (of a long loop none may be)
-    strict = [x for x in n["strict"] if x[0] % 2 == 0 or not a.more]
-    if len(n["strict"]) * 100 > STRICT * (len(n["strict"]) + len(n["accepted"])):
-        strict = n["strict"]
+    late = [x for x in n["missed"] if (x[0] % 4 == 3 if a.orders else x[0] % 2)]      # (of a long loop none may be)
     many = len(n["missed"]) * 100 > MISSED * (len(n["missed"]) + len(n["refused"]))
     for how in ("bad", "strict", "missed"):
         for seed, _, why in n[how]:
-            if how == "bad" or a.list or (how == "strict" and strict) or (how == "missed" and (many or late)):
+            if how == "bad" or a.list or how == "strict" or (how == "missed" and (many or late)):
                 print("seed %d %s: %s" % (seed, how, why))
-    wrong = len(n["bad"]) + len(strict) + len(late) + many
+    wrong = len(n["bad"]) + len(n["strict"]) + len(late) + many
     print("turn_late_fuzz %s: %d races refused, %d accepted, %d correct programs accepted, %d refused, %d bad"
           % ("FAILED" if wrong else "OK", len(n["refused"]), len(n["missed"]), len(n["accepted"]), len(n["strict"]), len(n["bad"])))
     return 1 if wrong else 0

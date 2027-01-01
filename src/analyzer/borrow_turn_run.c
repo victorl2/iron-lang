@@ -8019,20 +8019,22 @@ static bool counts_up(const Iron_WhileStmt *w, Kinds *a) {
     return true;
 }
 
-/* Its rounds are passed over up to one that does more than to count. */
-static void pass_rounds(Run *r, const Iron_WhileStmt *w, Kinds *a) {
+/* Its rounds are passed over up to one that does more than to count. False: it is not
+ * known how often it runs. */
+static bool pass_rounds(Run *r, const Iron_WhileStmt *w, Kinds *a) {
     const Iron_BinaryExpr *c = (const Iron_BinaryExpr *)w->condition;
     Val now;
     long long end;
     look_for_apart(a);
-    if (a->off || !has_now(r, c->left, &now, 0) || now.kind != V_INT || !told_in_round(a, c->right, now.n, &end, 0) || names_it(a, c->right)) return;
-    if (c->op == (Iron_OpKind)IRON_TOK_LESS_EQ && __builtin_add_overflow(end, 1, &end)) return;
-    if (now.n >= end) return;
+    if (a->off || !has_now(r, c->left, &now, 0) || now.kind != V_INT || !told_in_round(a, c->right, now.n, &end, 0) || names_it(a, c->right)) return false;
+    if (c->op == (Iron_OpKind)IRON_TOK_LESS_EQ && __builtin_add_overflow(end, 1, &end)) return false;
+    if (now.n >= end) return true;
     const long long next = rounds_apart(a, now.n, end, true);
     Binding *b = NULL;
     for (int i = (int)arrlen(r->bindings) - 1; i >= arrlast(r->frames).first && !b; i--)
         if (r->bindings[i].decl == a->var && !r->bindings[i].is_place) b = &r->bindings[i];
     if (b && next != now.n) b->v = number(next), r->oldest = -1;
+    return true;
 }
 
 static void free_apart(Kinds *a) {
@@ -9136,6 +9138,7 @@ static Go run_one(Run *r, const Iron_Node *s) {
             int steps = r->steps;
             long long numbers = r->numbers;   /* (a method of a long list goes over all of it) */
             bool tried = false;
+            int wait = 1, ask = 2;   /* (the round to ask in next, and how many pass when nothing came of it) */
             const int before = (int)arrlen(r->objs);
             Kinds kinds = { .r = r, .loop = s, .body = w->body };
             const bool rises = counts_up(w, &kinds);
@@ -9144,7 +9147,10 @@ static Go run_one(Run *r, const Iron_Node *s) {
                     tried = true;
                     if (calculates(r, s, 0, 0, false, false)) break;
                 }
-                if (rises && tried && k > 1) pass_rounds(r, w, &kinds);
+                if (tried && k > 1 && !(rises && pass_rounds(r, w, &kinds)) && !r->left && k >= ask) {
+                    wait = calculated_part(&kinds, 0, LLONG_MAX) > 0 ? 1 : wait < ALIKE_AFTER ? wait * 2 : wait;
+                    ask = k + wait;
+                }
                 if (r->left) break;
                 ptrdiff_t held = arrlen(r->held), temps = arrlen(r->temps);
                 bool yes = holds(r, eval(r, w->condition));
