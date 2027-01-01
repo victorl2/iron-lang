@@ -1,1 +1,1 @@
-error[E0379]: task `t` reaches a `shared Cell` through what a call is given
+error[E0379]: task `t` reaches a `shared Cell` through a lock in what a call is given
