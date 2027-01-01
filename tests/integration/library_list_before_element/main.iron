@@ -1,0 +1,8 @@
+func main() {
+    val t = build(3)
+    println("{sum(t)}")
+    val rows = Tree.Rows([[Member("a", t)], [Member("b", Tree.Words(["x", "y"])), Member("c", Tree.Leaf(5))]])
+    println("{sum(rows)}")
+    val again = rows
+    println("{sum(again)}")
+}

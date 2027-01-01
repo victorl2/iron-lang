@@ -10,6 +10,7 @@
 #include "lir/emit_native_rows.h"
 #include "lir/emit_helpers.h"
 #include "lir/func_summary.h"
+#include "lir/lir_optimize.h"
 #include "lir/c_names.h"
 #include "lir/emit_c.h"
 #include "lir/fusion_safety.h"
@@ -351,6 +352,23 @@ const char *emit_optional_struct_name(const Iron_Type *inner,
  * element: _clone retains every element, _free / _clear release them. The
  * element is a pointer, so the typedef needs only T's forward declaration.
  * Returns the list's C type name. */
+/* What stands before the declaration of a list function that is written
+ * ahead of the list's IRON_LIST_DECL. In an archive the lists of generated
+ * code are its own (IRON_ARCHIVE_LOCAL, iron_runtime.h), and C refuses a
+ * `static` declaration after one that is not (#4206). The lists the runtime
+ * library defines are shared. */
+const char *emit_list_linkage(const char *list_c) {
+    static const char *const runtime[] = {
+        "int64_t", "int8_t", "int16_t", "int32_t", "uint8_t", "uint16_t", "uint32_t",
+        "uint64_t", "double", "float", "bool", "Iron_String", "Iron_Closure",
+    };
+    if (!iron_lir_archive_abi()) return "";
+    const char *suffix = strncmp(list_c, "Iron_List_", 10) == 0 ? list_c + 10 : list_c;
+    for (size_t i = 0; i < sizeof runtime / sizeof *runtime; i++)
+        if (strcmp(suffix, runtime[i]) == 0) return "";
+    return "IRON_ARCHIVE_LOCAL ";
+}
+
 /* The list type of a list whose elements are themselves dynamic lists
  * (#176): Iron_List_<inner list C type>. The outer list owns its inner
  * lists: _free frees each one (dropping their elements), _clone clones each
@@ -371,9 +389,10 @@ const char *emit_ensure_nested_list(EmitCtx *ctx, const Iron_Type *elem) {
      * static inline with the interface, before any function body. */
     if (!split)
         iron_strbuf_appendf(sb,
-            "%s %s_clone(const %s *src);\n"
-            "void %s_free(%s *self);\n",
-            elem_c, elem_c, elem_c, elem_c, elem_c);
+            "%s%s %s_clone(const %s *src);\n"
+            "%svoid %s_free(%s *self);\n",
+            emit_list_linkage(elem_c), elem_c, elem_c, elem_c,
+            emit_list_linkage(elem_c), elem_c, elem_c);
     const char *suffix = result + strlen("Iron_List_");
     iron_strbuf_appendf(sb,
         "typedef struct %s {\n"

@@ -1,0 +1,45 @@
+-- Lists that stand in a type before the type of their elements: an enum
+-- with a list of objects that hold the enum, and a list of lists.
+pub object Member {
+    pub val name: String
+    pub val value: Tree
+    pub init(name: String, value: Tree) {
+        self.name = name
+        self.value = value
+    }
+}
+
+pub enum Tree {
+    Leaf(Int),
+    Node([Member]),
+    Rows([[Member]]),
+    Numbers([Int]),
+    Words([String])
+}
+
+pub func build(n: Int) -> Tree {
+    if n == 0 { return Tree.Leaf(1) }
+    return Tree.Node([Member("left {n}", build(n - 1)), Member("right {n}", Tree.Numbers([n, n + 1]))])
+}
+
+pub func sum(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(v) -> return v
+        Tree.Node(ms) -> {
+            var total = 0
+            for m in ms { total += sum(m.value) }
+            return total
+        }
+        Tree.Rows(rs) -> {
+            var total = 0
+            for r in rs { for m in r { total += sum(m.value) } }
+            return total
+        }
+        Tree.Numbers(ns) -> {
+            var total = 0
+            for n in ns { total += n }
+            return total
+        }
+        Tree.Words(ws) -> return ws.len()
+    }
+}
