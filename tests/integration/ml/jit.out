@@ -25,7 +25,9 @@ to_tuple of a list: Type MlIValue.to_tuple names 'not a Tuple': true
 to_generic_dict of a list: Type MlIValue.to_generic_dict names 'not a Dict': true
 empty list type List[Tensor] items 0
 tensors of two sizes: type List[Tensor] items 2
-a list of an int and a string: InvalidArgument MlIValue.list names 'no common type': true
+a list of an int and a string: type List[Any]
+keys of an int and a string: InvalidArgument MlIValue.dict names 'no common type': true
+values of an int and a string: type Dict[str, Any]
 dict Dict tag GenericDict type Dict[str, int] printed {x: 7, y: 9}
 to_tensor_dict of a dict of ints: Type MlIValue.to_tensor_dict names 'not a Tensor': true
 a key given twice: InvalidArgument MlIValue.dict names 'given twice': true
