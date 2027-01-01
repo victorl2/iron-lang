@@ -151,7 +151,7 @@ void test_a_stub_without_a_version_line_is_read_as_written(void) {
 void test_a_newer_format_is_not_read(void) {
     Iron_BorrowResult *res = analyze(
         "-- iron-stub: auto-generated from src/lib.iron of later v2.0.0. Do not edit.\n"
-        "-- iron-stub-borrow: 26\n"
+        "-- iron-stub-borrow: 36\n"
         "\n"
         "//iron:stamp verified deeply\n"
         "//iron:summary a=>result\n"
@@ -166,7 +166,7 @@ void test_a_newer_format_is_not_read(void) {
     /* One warning for the stub, whatever the number of declarations. */
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_WARN_UNKNOWN_IRON_HINT));
     TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "lib/later.iron-stub"));
-    TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "borrow format 26"));
+    TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "borrow format 36"));
     Iron_BorrowFunc *pick = find(res, "pick");
     TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_FOREIGN, pick->stamp);
     TEST_ASSERT_FALSE(pick->library);
@@ -175,7 +175,7 @@ void test_a_newer_format_is_not_read(void) {
 }
 
 void test_the_version_line_counts_only_in_a_stub(void) {
-    analyze("-- iron-stub-borrow: 25\nfunc main() {}\n", "app.iron");
+    analyze("-- iron-stub-borrow: 35\nfunc main() {}\n", "app.iron");
     TEST_ASSERT_EQUAL_INT(0, iron_stub_borrow_version("app.iron"));
     TEST_ASSERT_EQUAL_INT(0, count_code(IRON_WARN_UNKNOWN_IRON_HINT));
 }
@@ -386,7 +386,7 @@ void test_the_stub_carries_stamps_and_summaries(void) {
     char *stub = print_stub(&r, r.program, true);
     static const char head[] =
         "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
-        "-- iron-stub-borrow: 25\n\n";
+        "-- iron-stub-borrow: 35\n\n";
     TEST_ASSERT_EQUAL_INT(0, strncmp(stub, head, sizeof(head) - 1));
     TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified full\n"
                                       "//iron:summary a>result, b>result\n"
@@ -461,7 +461,7 @@ void test_a_clashes_line_that_cannot_be_read_is_an_error(void) {
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
         char text[512];
         snprintf(text, sizeof(text),
-                 "-- iron-stub-borrow: 25\n\n//iron:clashes %s\n//iron:changes none\n"
+                 "-- iron-stub-borrow: 35\n\n//iron:clashes %s\n//iron:changes none\n"
                  "pub func grow(var xs: [Int]) {\n}\n",
                  lines[i]);
         diags = iron_diaglist_create();
@@ -470,7 +470,7 @@ void test_a_clashes_line_that_cannot_be_read_is_an_error(void) {
     }
     /* In two parts it is one line. */
     diags = iron_diaglist_create();
-    analyze("-- iron-stub-borrow: 25\n\n//iron:clashes 1/2 does param(0);\n"
+    analyze("-- iron-stub-borrow: 35\n\n//iron:clashes 1/2 does param(0);\n"
             "//iron:clashes 2/2 exact;\n//iron:changes param(0){[Int]}\n"
             "pub func grow(var xs: [Int]) {\n}\n", "lib/l.iron-stub");
     TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_BORROW_SUMMARY));

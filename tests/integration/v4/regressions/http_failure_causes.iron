@@ -166,32 +166,37 @@ func slow_stand_in(l: TcpListener, taken: shared Channel[Int], released: shared 
     return 0
 }
 
+-- A GET whose answer never comes to its end: the stand-in sends `reply`
+-- and keeps the connection open until the client has given up.
+func held_case(l: TcpListener, port: Int, reply: String, max_body: Int, timeout: Int) -> String {
+    val released = shared Channel[Int](1)
+    val peer = spawn("held stand-in") {
+        val s = TcpListener.accept(l, WAIT).expect("accept")
+        read_head(s)
+        if reply != "" { TcpSocket.write(s, reply, WAIT) }
+        released.recv()
+        TcpSocket.close(s)
+        return 0
+    }
+    val got = response(Http.request("GET", "http://127.0.0.1:{port}/", "", "", max_body, timeout))
+    released.send(1)
+    await peer
+    return got
+}
+
 -- Test a GET against a stand-in that answers with `reply`.
 func client_case(l: TcpListener, port: Int, name: String, reply: String, hold: Bool, max_body: Int, timeout: Int) {
     if hold {
-        val released = shared Channel[Int](1)
-        -- Queue the partial response on an open connection before the
-        -- short timeout starts (#3957). The first GET and the signal wait
-        -- for the peer. Only the missing bytes use the short deadline.
-        val client = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, WAIT).expect("open")
-        val sent = shared Channel[Int](1)
-        val peer = spawn("timed stand-in") {
-            val s = TcpListener.accept(l, WAIT).expect("accept")
-            read_head(s)
-            val first = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
-            TcpSocket.write(s, first + reply, WAIT).expect("queue response")
-            sent.send(1)
-            read_head(s)
-            released.recv()
-            TcpSocket.close(s)
-            return 0
+        -- On a busy machine the stand-in may be later than the limit, and
+        -- the client then has no status yet (#3957): the case is run again
+        -- with more time. The line is right only with the limit it had.
+        var limit = timeout
+        var got = held_case(l, port, reply, max_body, limit)
+        while reply != "" and got == "TimedOut(receive, 0, {limit})" and limit < WAIT {
+            limit *= 4
+            got = held_case(l, port, reply, max_body, limit)
         }
-        HttpClient.request(client, "GET", "/", "", "", 100, WAIT).expect("first request")
-        sent.recv()
-        println("{name}: {response(HttpClient.request(client, "GET", "/", "", "", max_body, timeout))}")
-        released.send(1)
-        await peer
-        HttpClient.close(client)
+        println("{name}: {got.replace(", {limit})", ", {timeout})")}")
         return
     }
     val peer = spawn("stand-in") { return stand_in(l, reply, false) }

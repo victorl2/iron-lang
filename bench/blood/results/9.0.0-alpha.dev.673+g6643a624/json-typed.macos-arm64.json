@@ -1,0 +1,526 @@
+{
+ "schema": "iron-bench.receipt.v1",
+ "suite": "json-typed",
+ "title": "Reading JSON into objects",
+ "iron_version": "9.0.0-alpha.dev.673+g6643a624",
+ "captured_at": "2027-01-01T13:55:19Z",
+ "measurement_tier": "exploratory",
+ "gates": [
+  {
+   "name": "parity",
+   "required": "every program prints the same bytes",
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "order",
+   "required": "ABBA",
+   "observed": "ABBA",
+   "ok": true
+  },
+  {
+   "name": "runs",
+   "required": ">= 10",
+   "observed": 15,
+   "ok": true
+  },
+  {
+   "name": "lock",
+   "required": "one session at a time",
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "instructions and cycles counted",
+   "required": true,
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "load before each workload",
+   "required": "<= 0.5",
+   "observed": 2.06,
+   "ok": false
+  },
+  {
+   "name": "processors busy with other work",
+   "required": "<= 0.5",
+   "observed": 0.78,
+   "ok": false
+  },
+  {
+   "name": "mains power",
+   "required": true,
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "cycles on performance cores",
+   "required": ">= 0.95",
+   "observed": 0.9976,
+   "ok": true
+  }
+ ],
+ "machine": {
+  "cpu": "Apple M5",
+  "architecture": "arm64",
+  "system": "macOS",
+  "system_version": "26.5.1",
+  "processors": 10,
+  "memory_bytes": 34359738368
+ },
+ "session": {
+  "runner": "sampler_macos",
+  "order": "ABBA",
+  "runs": 15,
+  "warmup": 3,
+  "locked": true,
+  "pinned_cpu": null,
+  "mains_power": true,
+  "counters": "user and kernel mode"
+ },
+ "programs": {
+  "yyjson": {
+   "name": "yyjson, fields taken from its tree",
+   "role": "reference",
+   "language": "C",
+   "binary": "bin/yyjson_bench",
+   "flags": "-O3 -flto=thin -mcpu=apple-m1",
+   "allocator": "system",
+   "version": "0.13.0",
+   "compiler": "clang 23.1.2",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 166520,
+   "sha256": "37bd1d0465bcf22ec734aa8306eea078a7fece69a4c10b657c651ceae6d46ceb"
+  },
+  "blood": {
+   "name": "Blood",
+   "role": "blood",
+   "language": "Blood",
+   "binary": "bin/blood-json-thin",
+   "flags": "blood build --release --lto=thin",
+   "allocator": "Blood's default",
+   "version": "0.0.25 (store vintage #e480e909)",
+   "compiler": "0.0.25 (store vintage #e480e909)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 796584,
+   "sha256": "62d7980b18b9e7f5eafd6591477b72ea7d5c6f3ff3b43a64204d6618afdcc684"
+  },
+  "iron": {
+   "name": "Iron",
+   "role": "iron",
+   "language": "Iron",
+   "binary": "bin/iron_json_typed",
+   "flags": "ironc build --release --target-cpu=apple-m1",
+   "allocator": "system",
+   "version": "9.0.0-alpha.dev.673+g6643a624 (6643a624 2027-01-01)",
+   "compiler": "9.0.0-alpha.dev.673+g6643a624 (6643a624 2027-01-01)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 1352488,
+   "sha256": "263a5f35b1c3d9da7ed84e22500d6d6603fb97b20029f6d132fd43974b7ee38a"
+  }
+ },
+ "workloads": [
+  {
+   "id": "typed-twitter",
+   "title": "twitter.json",
+   "repeat": 80,
+   "inputs": [
+    {
+     "name": "twitter.json",
+     "bytes": 631515,
+     "sha256": "30721e496a8d73cfc50658923c34eb2c0fbe15ee6835005e43ee624d8dedf200"
+    }
+   ],
+   "caveats": [
+    "The reference parses a tree and takes the fields from it, with the strings left where they are; Iron and Blood make the objects and copy the strings"
+   ],
+   "load_before": 1.98,
+   "other_cpu": 0.78,
+   "parity": {
+    "ok": true,
+    "sha256": "e16f2188c7bdd826ee148faa871c6d642e50eed4e33fb729a2a9609e73f367f7",
+    "stdout_bytes": 76
+   },
+   "results": {
+    "yyjson": {
+     "command": "bin/yyjson_bench typed-twitter data/twitter.json 80",
+     "hot_path": {
+      "written_in": "C",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [14830416, 14413209, 14283875, 14514333, 14005625, 14307959, 14096875, 14104166, 14384750, 14130375, 14189000, 14375416, 14319042, 14387584, 14248084],
+      "user_ns": [13838000, 13453000, 13478000, 13686000, 13223000, 13507000, 13320000, 13293000, 13535000, 13291000, 13349000, 13509000, 13486000, 13558000, 13358000],
+      "sys_ns": [519000, 544000, 472000, 484000, 448000, 468000, 467000, 471000, 523000, 493000, 485000, 500000, 463000, 458000, 515000],
+      "peak_rss_bytes": [3260416, 3260416, 3260416, 3260416, 3260416, 3260416, 3260416, 3260416, 3260416, 3260416, 3260416, 3260416, 3260416, 3260416, 3260416],
+      "instructions": [362917196, 362989629, 362984005, 362921824, 362994521, 363016365, 362999080, 362985214, 362938413, 362994291, 362999272, 363021986, 362889906, 362935609, 363016359],
+      "cycles": [61195870, 60377855, 60538108, 60794991, 59276671, 60440576, 59514800, 59767395, 60833590, 59657434, 59790312, 60597703, 60602918, 60548236, 60192733],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 14307959,
+     "user_ns_median": 13478000,
+     "sys_ns_median": 484000,
+     "peak_rss_bytes_median": 3260416,
+     "instructions_median": 362989629,
+     "cycles_median": 60440576,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [14189000, 14387584]
+    },
+    "blood": {
+     "command": "bin/blood-json-thin typed-twitter data/twitter.json 80",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [19542958, 19542458, 19320709, 19413125, 19358292, 19358667, 19166000, 19463208, 19246459, 19599792, 19549334, 19494833, 19238959, 19362042, 19338667],
+      "user_ns": [18579000, 18577000, 18424000, 18474000, 18466000, 18433000, 18286000, 18554000, 18383000, 18701000, 18638000, 18611000, 18408000, 18462000, 18409000],
+      "sys_ns": [551000, 577000, 507000, 526000, 546000, 553000, 526000, 501000, 516000, 496000, 566000, 509000, 484000, 548000, 562000],
+      "peak_rss_bytes": [3620864, 3620864, 3620864, 3620864, 3620864, 3620864, 3620864, 3620864, 3620864, 3620864, 3620864, 3620864, 3620864, 3620864, 3620864],
+      "instructions": [360808523, 360742385, 360819542, 360746927, 360746925, 360800838, 360827940, 360819136, 360712866, 360806452, 360826527, 360810510, 360700004, 360831787, 360859915],
+      "cycles": [81942213, 82513041, 82088925, 82368133, 82387298, 82314172, 81509726, 81513253, 81539827, 81366060, 83002445, 82046333, 81695559, 82302436, 81903146],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 19362042,
+     "user_ns_median": 18466000,
+     "sys_ns_median": 526000,
+     "peak_rss_bytes_median": 3620864,
+     "instructions_median": 360808523,
+     "cycles_median": 82046333,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [19320709, 19542458]
+    },
+    "iron": {
+     "command": "bin/iron_json_typed twitter data/twitter.json 80",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/stdlib/iron_json.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [28765084, 27893917, 27998458, 27804417, 28056958, 27691917, 27534958, 27928042, 27791750, 27922917, 27999416, 27827458, 27801208, 27712042, 27773375],
+      "user_ns": [27728000, 26935000, 27027000, 26782000, 26965000, 26730000, 26618000, 26918000, 26803000, 26975000, 26925000, 26844000, 26844000, 26752000, 26763000],
+      "sys_ns": [587000, 568000, 592000, 554000, 622000, 599000, 547000, 607000, 600000, 553000, 638000, 629000, 597000, 570000, 623000],
+      "peak_rss_bytes": [4751360, 4751360, 4751360, 4751360, 4734976, 4751360, 4751360, 4751360, 4751360, 4751360, 4734976, 4751360, 4751360, 4751360, 4767744],
+      "instructions": [702119330, 702120879, 702127915, 702151671, 702053322, 702136072, 702113508, 702156872, 702146462, 702061818, 702190386, 702179169, 702147824, 702151026, 702138810],
+      "cycles": [119189551, 118590110, 118808964, 117712503, 117751907, 118109693, 117464209, 118977621, 118511342, 118877898, 119090698, 118559649, 118647331, 118272445, 118608902],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 27827458,
+     "user_ns_median": 26844000,
+     "sys_ns_median": 597000,
+     "peak_rss_bytes_median": 4751360,
+     "instructions_median": 702138810,
+     "cycles_median": 118590110,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [27773375, 27998458]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "yyjson",
+     "ratio": 0.5142,
+     "ci95": [0.5102, 0.5167],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.517
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.6958,
+     "ci95": [0.692, 0.6991],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.5139
+    },
+    {
+     "of": "blood",
+     "against": "yyjson",
+     "ratio": 0.739,
+     "ci95": [0.7355, 0.7443],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 1.006
+    }
+   ]
+  },
+  {
+   "id": "typed-citm_catalog",
+   "title": "citm_catalog.json",
+   "repeat": 30,
+   "inputs": [
+    {
+     "name": "citm_catalog.json",
+     "bytes": 1727204,
+     "sha256": "a73e7a883f6ea8de113dff59702975e60119b4b58d451d518a929f31c92e2059"
+    }
+   ],
+   "caveats": [
+    "The reference parses a tree and takes the fields from it, with the strings left where they are; Iron and Blood make the objects and copy the strings"
+   ],
+   "load_before": 2.06,
+   "other_cpu": 0.71,
+   "parity": {
+    "ok": true,
+    "sha256": "7360e6cacd6e18fa278e24011fbf3d61d20ed0b86f77ef9ecacfdbb3b1f98f2e",
+    "stdout_bytes": 108
+   },
+   "results": {
+    "yyjson": {
+     "command": "bin/yyjson_bench typed-citm data/citm_catalog.json 30",
+     "hot_path": {
+      "written_in": "C",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [12478208, 12496833, 12370875, 12553959, 12451750, 12335500, 12526083, 12308708, 12469458, 12401083, 12239834, 12387250, 12445333, 12616375, 12243167],
+      "user_ns": [11471000, 11540000, 11414000, 11543000, 11524000, 11396000, 11559000, 11352000, 11539000, 11397000, 11296000, 11409000, 11424000, 11599000, 11279000],
+      "sys_ns": [612000, 580000, 613000, 577000, 561000, 572000, 588000, 587000, 534000, 609000, 581000, 596000, 637000, 647000, 616000],
+      "peak_rss_bytes": [6045696, 6045696, 6045696, 6045696, 6045696, 6045696, 6045696, 6045696, 6045696, 6045696, 6045696, 6045696, 6045696, 6045696, 6045696],
+      "instructions": [333246794, 333227846, 333225757, 333214540, 333218007, 333229800, 333236238, 333233709, 333206019, 333329978, 333326410, 333247422, 333227836, 333267873, 333228245],
+      "cycles": [52232145, 52329772, 52080325, 52299871, 52201274, 51736010, 52601395, 51779426, 52203664, 52079132, 51458985, 52155804, 52224409, 52727075, 51683315],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 12445333,
+     "user_ns_median": 11424000,
+     "sys_ns_median": 588000,
+     "peak_rss_bytes_median": 6045696,
+     "instructions_median": 333229800,
+     "cycles_median": 52201274,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [12335500, 12496833]
+    },
+    "blood": {
+     "command": "bin/blood-json-thin typed-citm data/citm_catalog.json 30",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [15077375, 14932167, 15322917, 15087167, 15216958, 14923584, 15005958, 14966208, 14857000, 14875792, 14990458, 14904750, 14913042, 15003250, 15028250],
+      "user_ns": [14145000, 13995000, 14282000, 14148000, 14257000, 14021000, 14094000, 14004000, 13969000, 13964000, 14095000, 14045000, 13975000, 14078000, 14132000],
+      "sys_ns": [565000, 573000, 670000, 566000, 589000, 525000, 557000, 588000, 561000, 531000, 556000, 516000, 565000, 565000, 546000],
+      "peak_rss_bytes": [4358144, 4341760, 4341760, 4341760, 4341760, 4341760, 4341760, 4341760, 4341760, 4341760, 4341760, 4341760, 4341760, 4341760, 4341760],
+      "instructions": [240982328, 241050719, 241048727, 241059470, 241069834, 241015809, 241022922, 240934711, 241047359, 241026379, 241049523, 241036919, 241046028, 241035602, 241024369],
+      "cycles": [63764222, 63363736, 63984293, 63881634, 64497061, 63375283, 63600214, 63684932, 62986736, 63102729, 63847758, 63523025, 63386222, 63731122, 63556277],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 14990458,
+     "user_ns_median": 14078000,
+     "sys_ns_median": 565000,
+     "peak_rss_bytes_median": 4341760,
+     "instructions_median": 241036919,
+     "cycles_median": 63600214,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [14913042, 15077375]
+    },
+    "iron": {
+     "command": "bin/iron_json_typed citm data/citm_catalog.json 30",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/stdlib/iron_json.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [19773625, 19675792, 19637958, 20010542, 19374542, 19907459, 19819250, 19959958, 19534959, 20279792, 19782417, 19579167, 19383375, 19659959, 19657042],
+      "user_ns": [18788000, 18709000, 18685000, 18910000, 18435000, 18862000, 18863000, 18922000, 18587000, 19217000, 18797000, 18569000, 18465000, 18673000, 18732000],
+      "sys_ns": [611000, 555000, 563000, 738000, 610000, 660000, 580000, 631000, 575000, 805000, 612000, 620000, 572000, 619000, 576000],
+      "peak_rss_bytes": [5488640, 5488640, 5406720, 5472256, 5472256, 5505024, 5537792, 5472256, 5505024, 5505024, 5455872, 5521408, 5521408, 5537792, 5537792],
+      "instructions": [524076268, 524055073, 524052722, 524145796, 524066964, 524064081, 524104639, 524136786, 524103580, 524124402, 524010025, 524113892, 524102216, 524128178, 524096500],
+      "cycles": [83093034, 83342059, 82048732, 84997730, 82623110, 84618836, 84077770, 84506281, 82812096, 86270160, 83870410, 82980421, 82321961, 83612812, 83720835],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 19675792,
+     "user_ns_median": 18732000,
+     "sys_ns_median": 611000,
+     "peak_rss_bytes_median": 5505024,
+     "instructions_median": 524102216,
+     "cycles_median": 83612812,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [19637958, 19907459]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "yyjson",
+     "ratio": 0.6325,
+     "ci95": [0.6196, 0.6351],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.6358
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.7619,
+     "ci95": [0.754, 0.7631],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.4599
+    },
+    {
+     "of": "blood",
+     "against": "yyjson",
+     "ratio": 0.8302,
+     "ci95": [0.8183, 0.8345],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 1.3825
+    }
+   ]
+  },
+  {
+   "id": "typed-canada",
+   "title": "canada.json",
+   "repeat": 20,
+   "inputs": [
+    {
+     "name": "canada.json",
+     "bytes": 2251051,
+     "sha256": "f83b3b354030d5dd58740c68ac4fecef64cb730a0d12a90362a7f23077f50d78"
+    }
+   ],
+   "caveats": [
+    "The reference parses a tree and takes the fields from it, with the strings left where they are; Iron and Blood make the objects and copy the strings"
+   ],
+   "load_before": 2.06,
+   "other_cpu": 0.66,
+   "parity": {
+    "ok": true,
+    "sha256": "5db1ed8e564ad54db7313db99577dff38269b1f2ae7dff0d31a6d484a018f904",
+    "stdout_bytes": 133
+   },
+   "results": {
+    "yyjson": {
+     "command": "bin/yyjson_bench typed-canada data/canada.json 20",
+     "hot_path": {
+      "written_in": "C",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [23106125, 23065792, 22961208, 22965750, 23021875, 23179334, 23067458, 23090125, 22983084, 23211000, 23137125, 22911583, 23035500, 23130292, 23341959],
+      "user_ns": [21972000, 21976000, 21822000, 21886000, 21914000, 22071000, 21886000, 21958000, 21880000, 22052000, 22041000, 21859000, 21947000, 22008000, 22130000],
+      "sys_ns": [733000, 703000, 746000, 669000, 736000, 672000, 759000, 731000, 689000, 794000, 734000, 690000, 710000, 678000, 830000],
+      "peak_rss_bytes": [8962048, 8962048, 8962048, 8962048, 8962048, 8962048, 8962048, 8962048, 8962048, 8962048, 8962048, 8962048, 8962048, 8962048, 8962048],
+      "instructions": [671356037, 671292097, 671310583, 671331335, 671341822, 671298450, 671366681, 671324405, 671291811, 671380013, 671321956, 671343936, 671328527, 671349778, 671341917],
+      "cycles": [98451216, 98138155, 97727920, 97655648, 98075564, 98243993, 98181188, 97991883, 97754430, 98925076, 98342044, 97639078, 98177664, 97890740, 99231055],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 23067458,
+     "user_ns_median": 21958000,
+     "sys_ns_median": 731000,
+     "peak_rss_bytes_median": 8962048,
+     "instructions_median": 671331335,
+     "cycles_median": 98138155,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [22983084, 23137125]
+    },
+    "blood": {
+     "command": "bin/blood-json-thin typed-canada data/canada.json 20",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [17772625, 17588916, 17946333, 17752791, 17826000, 17811292, 17584166, 17739458, 17689583, 17854459, 17728625, 17878209, 17931084, 17493583, 18983916],
+      "user_ns": [16717000, 16600000, 16958000, 16677000, 16777000, 16751000, 16531000, 16663000, 16662000, 16786000, 16625000, 16884000, 16937000, 16520000, 17881000],
+      "sys_ns": [651000, 610000, 596000, 671000, 655000, 672000, 667000, 681000, 683000, 686000, 691000, 611000, 607000, 598000, 691000],
+      "peak_rss_bytes": [5177344, 5177344, 5177344, 5177344, 5177344, 5177344, 5177344, 5177344, 5177344, 5177344, 5160960, 5177344, 5177344, 5177344, 5177344],
+      "instructions": [518346999, 518347547, 518330175, 518316203, 518365015, 518311341, 518463761, 518388669, 518413358, 518375552, 518374696, 518350841, 518357596, 518358919, 518339738],
+      "cycles": [75294568, 74652025, 75959268, 75212519, 74934696, 75288824, 74548704, 75285737, 74875937, 75058764, 74807168, 75557564, 75899310, 74005279, 78122287],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 17772625,
+     "user_ns_median": 16717000,
+     "sys_ns_median": 667000,
+     "peak_rss_bytes_median": 5177344,
+     "instructions_median": 518357596,
+     "cycles_median": 75212519,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [17728625, 17878209]
+    },
+    "iron": {
+     "command": "bin/iron_json_typed canada data/canada.json 20",
+     "hot_path": {
+      "written_in": "iron-safe",
+      "files": [
+       "src/stdlib/json.iron",
+       "src/stdlib/kernels/json.iron",
+       "src/stdlib/float_text.iron"
+      ]
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [36932875, 37591917, 36702000, 36506458, 37131416, 36921917, 36706167, 36800333, 36925833, 37363834, 37028333, 36967375, 36957041, 36720291, 36816292],
+      "user_ns": [35838000, 36475000, 35700000, 35528000, 36075000, 35837000, 35713000, 35792000, 35912000, 36206000, 35801000, 35900000, 35848000, 35638000, 35664000],
+      "sys_ns": [704000, 675000, 618000, 634000, 650000, 714000, 607000, 613000, 649000, 680000, 770000, 665000, 705000, 681000, 632000],
+      "peak_rss_bytes": [5341184, 5341184, 5357568, 5357568, 5341184, 5341184, 5357568, 5357568, 5341184, 5324800, 5275648, 5357568, 5341184, 5275648, 5275648],
+      "instructions": [1004964799, 1005636148, 1005538240, 1005632543, 1004935090, 1004997030, 1005596294, 1005595509, 1004967648, 1004952809, 1005624133, 1005663922, 1005076961, 1005579048, 1005601318],
+      "cycles": [157872442, 160693804, 157085420, 156513295, 158634901, 158194555, 157105326, 157483116, 158168770, 157210673, 158115765, 158022942, 158075468, 157088384, 156256290],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.9976]
+     },
+     "wall_ns_median": 36925833,
+     "user_ns_median": 35837000,
+     "sys_ns_median": 665000,
+     "peak_rss_bytes_median": 5341184,
+     "instructions_median": 1005579048,
+     "cycles_median": 157872442,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [36720291, 37028333]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "yyjson",
+     "ratio": 0.6247,
+     "ci95": [0.6224, 0.6278],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.6676
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.4813,
+     "ci95": [0.4788, 0.4836],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.5155
+    },
+    {
+     "of": "blood",
+     "against": "yyjson",
+     "ratio": 1.2979,
+     "ci95": [1.2847, 1.3016],
+     "verdict": "faster",
+     "same_tier": false,
+     "instructions_ratio": 1.2951
+    }
+   ]
+  }
+ ]
+}

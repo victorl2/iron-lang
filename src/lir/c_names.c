@@ -90,9 +90,7 @@ const char *iron_c_object_name(const char *name, const IronLIR_Module *mod,
 const char *iron_c_bvec_name(const Iron_Type *elem, int n, const IronLIR_Module *mod,
                              Iron_Arena *arena) {
     Iron_StrBuf sb = iron_strbuf_create(64);
-    iron_strbuf_appendf(&sb, "Iron_BVec_");
-    append_escaped(&sb, iron_c_type_name(elem, mod, arena), " *");
-    iron_strbuf_appendf(&sb, "_%d", n);
+    iron_strbuf_appendf(&sb, "Iron_BVec_%s_%d", iron_c_type_escaped(elem, mod, arena), n);
     return dup_buf(arena, &sb, "c_names.c:BVec");
 }
 
@@ -103,34 +101,24 @@ const char *iron_c_list_name(const Iron_Type *e, const IronLIR_Module *mod,
         /* `[shared T]` / `[weak T]`: Iron_List_rc_<T> / Iron_List_weakrc_<T>. */
         const Iron_Type *in = e->kind == IRON_TYPE_RC ? e->rc.inner : e->weak_rc.inner;
         iron_strbuf_appendf(&sb, "Iron_List_%s_", e->kind == IRON_TYPE_WEAK_RC ? "weakrc" : "rc");
-        append_escaped(&sb, iron_c_type_name(in, mod, arena), " *");
+        iron_strbuf_appendf(&sb, "%s", iron_c_type_escaped(in, mod, arena));
         return dup_buf(arena, &sb, "c_names.c:rc list");
-    }
-    /* A lock or a channel is a handle whose C type does not name the value
-     * (`Iron_Mutex *` for every Mutex[T]), and the list destroys its
-     * elements through the glue of that value: `[Mutex[Int]]` and
-     * `[Mutex[String]]` are two types (#1873). */
-    if (e && e->kind == IRON_TYPE_OBJECT && e->object.elem && e->object.decl &&
-        e->object.decl->name && (strcmp(e->object.decl->name, "Mutex") == 0 ||
-                                 strcmp(e->object.decl->name, "RWLock") == 0 ||
-                                 strcmp(e->object.decl->name, "Channel") == 0)) {
-        iron_strbuf_appendf(&sb, "Iron_List_handle_%s_%s", e->object.decl->name,
-                            iron_c_type_escaped(e->object.elem, mod, arena));
-        return dup_buf(arena, &sb, "c_names.c:handle list");
     }
     /* A list of an interface keeps its elements per implementor: a split
      * list (Iron_SplitList_<Iface>). */
     bool split = e && e->kind == IRON_TYPE_INTERFACE && e->interface.decl;
-    iron_strbuf_appendf(&sb, "%s", split ? "Iron_SplitList_" : "Iron_List_");
-    append_escaped(&sb, iron_c_type_name(e, mod, arena), " *");
+    /* (the handles of a list are told apart above, by rc_ and weakrc_: a list
+     * of objects keeps the name its helpers are declared under) */
+    const char *of = iron_c_type_escaped(e, mod, arena);
+    if (strncmp(of, "named_", 6) == 0) of += 6;
+    iron_strbuf_appendf(&sb, "%s%s", split ? "Iron_SplitList_" : "Iron_List_", of);
     return dup_buf(arena, &sb, "c_names.c:list");
 }
 
 const char *iron_c_optional_name(const Iron_Type *inner, const IronLIR_Module *mod,
                                  Iron_Arena *arena) {
     Iron_StrBuf sb = iron_strbuf_create(64);
-    iron_strbuf_appendf(&sb, "Iron_Optional_");
-    append_escaped(&sb, iron_c_type_name(inner, mod, arena), " *[]");
+    iron_strbuf_appendf(&sb, "Iron_Optional_%s", iron_c_type_escaped(inner, mod, arena));
     return dup_buf(arena, &sb, "c_names.c:optional");
 }
 
@@ -245,8 +233,32 @@ const char *iron_c_type_name(const Iron_Type *t, const IronLIR_Module *mod,
 const char *iron_c_type_escaped(const Iron_Type *t, const IronLIR_Module *mod,
                                 Iron_Arena *arena) {
     Iron_StrBuf sb = iron_strbuf_create(64);
-    if (t && t->kind == IRON_TYPE_WEAK_RC) iron_strbuf_appendf(&sb, "weak_");
-    append_escaped(&sb, iron_c_type_name(t, mod, arena), " *");
+    if (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC)) {
+        bool weak = t->kind == IRON_TYPE_WEAK_RC;
+        iron_strbuf_appendf(&sb, "%s%s_", weak ? "weak_" : "",
+                            iron_c_type_escaped(weak ? t->weak_rc.inner : t->rc.inner, mod, arena));
+        return dup_buf(arena, &sb, "c_names.c:escaped handle");
+    }
+    /* A lock or a channel is a handle whose C type does not name the value
+     * (`Iron_Mutex *` for every Mutex[T]), and what holds one destroys it
+     * through the glue of that value: `[Mutex[Int]]` and `[Mutex[String]]`
+     * are two types (#1873), and so are arrays, optionals, boxes and tables
+     * of them (#4151). */
+    if (t && t->kind == IRON_TYPE_OBJECT && t->object.elem && t->object.decl &&
+        t->object.decl->name && (strcmp(t->object.decl->name, "Mutex") == 0 ||
+                                 strcmp(t->object.decl->name, "RWLock") == 0 ||
+                                 strcmp(t->object.decl->name, "Channel") == 0)) {
+        iron_strbuf_appendf(&sb, "handle_%s_%s", t->object.decl->name,
+                            iron_c_type_escaped(t->object.elem, mod, arena));
+        return dup_buf(arena, &sb, "c_names.c:escaped lock");
+    }
+    const char *name = iron_c_type_name(t, mod, arena);
+    /* `object N_` would read as `shared N`, whose `*` becomes a `_`. */
+    size_t len = strlen(name);
+    if (t && (t->kind == IRON_TYPE_OBJECT || t->kind == IRON_TYPE_ENUM ||
+              t->kind == IRON_TYPE_INTERFACE) && len > 0 && name[len - 1] == '_')
+        iron_strbuf_appendf(&sb, "named_");
+    append_escaped(&sb, name, " *");
     return dup_buf(arena, &sb, "c_names.c:escaped");
 }
 

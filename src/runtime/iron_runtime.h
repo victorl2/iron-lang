@@ -254,6 +254,7 @@ void     iron_list_row_unhold(const void *buf, int64_t index);
 /* Whether a reverse (else a sort) of the `count` elements puts another one
  * where a call has an element. */
 bool     iron_list_row_moves(const void *buf, int64_t count, bool reversed);
+bool     iron_list_row_leaves(const void *buf, size_t count, const size_t *from); /* (sort_by) */
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
@@ -327,6 +328,17 @@ void     iron_view_sort_check(const void *base, int64_t count, size_t stride,
             iron_view_rows_check((const void *)(base), (int64_t)(count), sizeof(*(base)), \
                                  (size_t)((const char *)&(lv) - (const char *)(base)),    \
                                  sizeof(lv), (how));                                \
+    } while (0)
+/* The same before a `sort_by()`, which knows its order (#4113): the value at
+ * from[i] goes to i, and a view of one that stays goes on. */
+void     iron_view_rows_sort_check(const void *base, int64_t count, size_t stride, size_t at,
+                                   size_t size, int how, const size_t *from);
+#define IRON_VIEW_ROWS_SORT_CHECK(base, count, lv, how, from)                       \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_rows_sort_check((const void *)(base), (int64_t)(count), sizeof(*(base)), \
+                                      (size_t)((const char *)&(lv) - (const char *)(base)), \
+                                      sizeof(lv), (how), (from));                   \
     } while (0)
 /* `sort()` of a list or a bounded vector of Strings: one that is in order
  * already leaves every row where it is. */
@@ -633,8 +645,8 @@ static inline const void *iron_lent_plain(const void *place) {
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
 /* The same for an operation on a list kept in columns (`layout: soa`) that
- * moves elements in their columns: what notes where an element is goes on
- * (iron_lent_track_moved, #3042), where the check above ends it. */
+ * gives its elements to C in rows and takes them back: what notes where an
+ * element is goes on (#3042), where the check above ends it. */
 #define IRON_LIST_COLUMNS_CHECK(p)                                                  \
     do {                                                                            \
         const void *_pc = (const void *)(p);                                        \
@@ -814,6 +826,12 @@ void   iron_match_hold_round(const void *place, const void *key, size_t size);
  * is kept by the pins of the round wherever the value goes. */
 void   iron_match_hold_round_view(const void *place, const void *key, size_t size,
                                   bool (*same)(const void *place, const void *key));
+/* The hold of a round for a list stage over an array of fixed size or a
+ * bounded vector (#2670). The stage keeps what each element owns by its
+ * pins and counts wherever the value goes, so this hold parks what is
+ * released at the place and stops no `take()`, `pop()` or `remove()`: it
+ * lets go of a value that is handed out, and of the place with it. */
+void   iron_match_hold_stage(const void *place, const void *key, size_t size);
 void  *iron_match_unhold(const void *key);
 /* The same hold for a round of a `for` loop over a list of interface
  * values (#2218). `place` is the element's entry in the order of the list.
@@ -966,6 +984,9 @@ void   iron_list_reversing_slow(const void *base, size_t count, size_t size);
              atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed)))   \
             iron_list_reversing_slow((const void *)(base), (size_t)(count), (size)); \
     } while (0)
+/* The same before a sort_by, for the order in which the value at from[i]
+ * goes to i; the list asks for the elements lent by position itself. */
+void   iron_list_permuting(const void *base, size_t count, size_t size, const size_t *from);
 /* `place.take()` on an optional kept in a field, an element, a `var`
  * parameter or a global (#1473) moves the `size` bytes at `place` to a
  * new owner. A hold on the place, or on a place inside it, belongs to an
@@ -1504,21 +1525,28 @@ void   iron_lent_object_gone(const void *object, size_t size);
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
             iron_lent_object_gone((const void *)(object), (size_t)(size));          \
     } while (0)
-/* A list kept in columns moves the `size` bytes at `from` in one of them to
- * `to`, or hands them out (`to` is NULL): the notes follow, or end. Its
- * block at `from` is replaced by the one at `to` (iron_lent_track_home).
- * Nothing else is in force there: such a list stops as under any pin. */
-void   iron_lent_track_moved(const void *from, const void *to, size_t size);
-void   iron_lent_track_home(const void *from, const void *to);
-#define IRON_LENT_TRACK_MOVED(from, to, size)                                       \
+/* The `size` bytes at `from` in a column of a list leave it, and nothing
+ * else is in force there: what notes where they are ends. */
+void   iron_lent_track_left(const void *from, size_t size);
+#define IRON_LENT_TRACK_LEFT(from, size)                                            \
     do {                                                                            \
         if (IRON_LENT_GUARDS())                                                     \
-            iron_lent_track_moved((const void *)(from), (const void *)(to), (size_t)(size)); \
+            iron_lent_track_left((const void *)(from), (size_t)(size));             \
     } while (0)
-#define IRON_LENT_TRACK_HOME(from, to)                                              \
+/* A list kept in columns grew (#2917). The `size` bytes at `from` in a
+ * column of its old block are at `to` in the new one: whatever holds,
+ * guards or notes a value in them goes along. Then the block itself: the
+ * pin of an element lent by value follows it. */
+void   iron_list_columns_grown(const void *from, const void *to);
+#define IRON_LIST_COLUMN_GROWN(from, to, size)                                      \
     do {                                                                            \
-        if (IRON_LENT_GUARDS())                                                     \
-            iron_lent_track_home((const void *)(from), (const void *)(to));         \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
+            iron_match_shifted_slow((const void *)(from), (const void *)(to), (size_t)(size)); \
+    } while (0)
+#define IRON_LIST_COLUMNS_GROWN(from, to)                                           \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed))       \
+            iron_list_columns_grown((const void *)(from), (const void *)(to));      \
     } while (0)
 #define IRON_LENT_HOME_GONE(home)                                                   \
     do {                                                                            \
@@ -1642,9 +1670,12 @@ int    iron_mem_cmp(const void *a, const void *b, size_t n);
 unsigned iron_simd_cpu_features(void);
 size_t iron_cstr_len(const char *s);
 int    iron_cstr_cmp(const char *a, const char *b);
-void   iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
-                    const void *keys, int64_t key_count, size_t width,
-                    int (*compare)(const void *, const void *));
+/* sort_by(): the order, NULL when nothing moves, then the move of the rows
+ * or of each column (iron_os.c). `tracked` is what the list is pinned by. */
+size_t *iron_sort_by_order(int64_t count, const void *tracked,
+                           const void *keys, int64_t key_count, size_t width,
+                           int (*compare)(const void *, const void *));
+void   iron_sort_by_move(size_t *from, void *rows, int64_t count, size_t stride);
 void   iron_sort(void *base, size_t count, size_t size,
                  int (*cmp)(const void *, const void *));
 /* Allocation failure in a runtime container (iron_oom.c): reports `where`
@@ -2072,6 +2103,14 @@ extern _Atomic(iron_atomic_u64 *) iron_gen_chunks[IRON_GEN_CHUNKS];
 /* A fresh live generation (a new slot, or a recycled one with the next
  * sequence number). arena: the arena bit of the result. */
 uint64_t iron_gen_new(bool arena);
+/* The storage behind an interface descriptor made for one call (#2125): a
+ * concrete object given to a `var` parameter of an interface type is lent by
+ * a descriptor (IRON_IFACE_REF) whose generation `gen` ends with the call,
+ * while the object lives on. iron_gen_source answers the generation of the
+ * object, for a pointer made into it, and `gen` itself when no source was set
+ * for it. */
+void     iron_gen_set_source(uint64_t gen, uint64_t source);
+uint64_t iron_gen_source(uint64_t gen);
 /* End a generation: every pointer carrying it goes stale. Returns false
  * when gen was not live (already ended: a double free). */
 bool     iron_gen_end(uint64_t gen);
@@ -3959,6 +3998,7 @@ bool           Iron_poolwait_completed(Iron_PoolWait *w);
 int            Iron_poolwait_wait_ms(Iron_PoolWait *w, int timeout_ms);
 /* Test hook: wakes who waits on `w` without completing it. */
 void           iron_poolwait_test_wake(Iron_PoolWait *w);
+uint64_t       iron_pool_test_starts(void);
 bool           Iron_poolwait_set_abandoned(Iron_PoolWait *w);
 void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
                                            void *result,
