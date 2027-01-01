@@ -70,6 +70,8 @@ typedef struct {
     bool (*entries)(void *run, int obj, const struct Iron_Type *table, Iron_TableEntry **in);
     /* Was the element written since the loop that is run began? */
     bool (*changed)(void *run, int obj, long long k);
+    /* What such a call gives (iron_turn_asks_sync). */
+    bool (*waits)(void *run, const Iron_Node *call, Iron_NumberValue *v);
 } Iron_NumberSource;
 
 /* What the loop named, and left there. */
@@ -96,8 +98,19 @@ void iron_turn_numbers_free(Iron_TurnNumbers *t);
 Iron_NumbersEnd iron_turn_numbers_run(Iron_TurnNumbers *t, const Iron_NumberSource *source, long long from, long long to, long long *left);
 
 /* The same for a loop that also does something else, which is where the rounds end that are
- * run: a `for` over a range, or a `while`. */
-Iron_TurnNumbers *iron_turn_numbers_part(const Iron_BorrowSummaries *table, const Iron_Node *loop);
+ * run: a `for` over a range, or a `while`. `alone`: to ask an atomic or a lock, and to sleep, is
+ * nothing else (Iron_NumberSource.waits). */
+Iron_TurnNumbers *iron_turn_numbers_part(const Iron_BorrowSummaries *table, const Iron_Node *loop, bool alone);
+/* Is it a call that asks an atomic, a lock or an object with one, `f.get()`, `m.lock().get()`, `full(f)`,
+ * and nothing that the loop sets? It gives the same in each round, for as long as nobody else does
+ * anything. Also `g.get()`, where `val g = m.lock()` is in the loop. */
+bool iron_turn_asks_sync(const Iron_Node *loop, const Iron_Node *call);
+/* `m.lock()`, where the loop does not declare `m`. */
+bool iron_turn_takes_lock(const Iron_Node *loop, const Iron_Node *call);
+/* The lock that the guard `of` was made with, when that is a `val` with such a call. */
+const Iron_Node *iron_turn_guard_of(const Iron_Node *of);
+/* `Time.sleep(1)`: nothing comes of it. */
+bool iron_turn_sleeps(const Iron_Node *call, const Iron_Node *decl);
 
 /* Runs the rounds from `from` on. The first one that does something else, or for which it is
  * not told what it does; `to`: there is none. What is left is right only when all rounds were

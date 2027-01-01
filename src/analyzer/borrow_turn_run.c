@@ -590,6 +590,10 @@ typedef struct {
     bool                        many_orders;   /* not all of them were looked at (in_every_order) */
     bool                        folds;      /* a round of a wait that only set such numbers leaves the turn where it was (round_over) */
     bool                        counted_on; /* ... there was one */
+    bool                        gives_up;   /* ... and its rounds are calculated up to the one that does something else (passes_wait) */
+    bool                        by_itself;  /* ... which is done now: nobody else does anything */
+    bool                        silent;     /* ... and is asked (asked_alone) */
+    ptrdiff_t                   taken_before;   /* Run.taken before the round that came before */
     Used                       *unread;     /* stb_ds: names of numbers; `changes`: they are read */
     bool                        hurries;    /* rounds that only count with locks and atomics are passed over, but for some (pass_syncs) */
     long long                   apart_asked;   /* how often conditions of rounds were looked at (next_apart) */
@@ -4131,7 +4135,8 @@ static bool only_copies(const Iron_Node *fn) {
 }
 
 static void others_run(Run *r, int obj, const Iron_Type *t, bool copy);
-static void round_over(Run *r, Trace *t, int before, bool again);
+static bool round_over(Run *r, Trace *t, int before, bool again);
+static void goes_on(Run *r);
 
 /* What the turn did before a block ran, and whether it did anything since but
  * to the objects from `own` on. */
@@ -7818,9 +7823,11 @@ static bool changed_for_numbers(void *run, int obj, long long k) {
     return false;
 }
 
+static bool asked_alone(void *run, const Iron_Node *call, Iron_NumberValue *v);
+
 static Iron_NumberSource numbers_source(Run *r) {
     return (Iron_NumberSource){ .run = r, .variable = variable_for_numbers, .field = field_for_numbers, .element = element_for_numbers,
-                                .length = length_for_numbers, .numbers = numbers_of, .entries = ask_table, .changed = changed_for_numbers };
+                                .length = length_for_numbers, .numbers = numbers_of, .entries = ask_table, .changed = changed_for_numbers, .waits = asked_alone };
 }
 
 /* May the loop write the list? What it did is told of a list that no other
@@ -8697,6 +8704,43 @@ static bool place_now(Run *r, const Iron_Node *e, Place *p, Val *v, int depth) {
     return false;
 }
 
+/* What the turn asked in the round before this one, and would be told once more, since nobody did
+ * anything in between (iron_turn_asks_sync). It is run without a pause. A lock was free then. */
+static bool asked_alone(void *run, const Iron_Node *call, Iron_NumberValue *v) {
+    Run *r = run;
+    if (!r->by_itself || r->left) return false;
+    const ptrdiff_t held = arrlen(r->held), temps = arrlen(r->temps), taken = arrlen(r->taken), frames = arrlen(r->frames), bindings = arrlen(r->bindings);
+    const int events = r->events, depth = r->depth;
+    const Iron_Node *lock = call->kind == IRON_NODE_METHOD_CALL ? iron_turn_guard_of(((const Iron_MethodCallExpr *)call)->object) : NULL;
+    Trace t = trace_round(r);
+    r->by_itself = false;
+    r->silent = true;
+    Val is = eval(r, lock ? lock : call);
+    if (lock && !r->left && is.kind == V_GUARD) is = slot_get(r, is.obj, IN_LOCK, type_of(call));
+    r->silent = false;
+    r->by_itself = true;
+    bool same = true;
+    for (ptrdiff_t i = taken; i < arrlen(r->taken); i++) {
+        bool before = false;
+        for (ptrdiff_t k = r->taken_before; k < taken && !before; k++) before = r->taken[k].obj == r->taken[i].obj;
+        same &= before;
+    }
+    arrsetlen(r->taken, taken);
+    arrsetlen(r->held, held);
+    arrsetlen(r->temps, temps);
+    r->events = events;
+    same &= left_nothing(r, &t) && (is.kind == V_INT || is.kind == V_BOOL);
+    if (r->left) {
+        arrsetlen(r->frames, frames);
+        arrsetlen(r->bindings, bindings);
+        r->depth = depth;
+        r->left = false;
+    }
+    if (arrlen(r->assumed) > t.assumed) arrsetlen(r->assumed, t.assumed);
+    if (same) *v = (Iron_NumberValue){ .kind = IRON_NUMBER_KNOWN, .n = is.n, .count = -1 };
+    return same;
+}
+
 /* All that the body names and that is from around it. `told`: what it does is up to these
  * and to nothing else. `own`: nobody else finds any of it. */
 typedef struct { const Kinds *a; uint64_t key; bool told, own; const Iron_Node **in; } PartNames;
@@ -8704,6 +8748,17 @@ typedef struct { const Kinds *a; uint64_t key; bool told, own; const Iron_Node *
 static bool part_visit(Iron_Visitor *v, Iron_Node *n) {
     PartNames *s = v->ctx;
     Run *r = s->a->r;
+    if (r->by_itself && iron_turn_asks_sync(s->a->loop, n)) {
+        Iron_NumberValue is = { .kind = IRON_NUMBER_UNKNOWN };
+        const bool known = asked_alone(r, n, &is);
+        s->key = hash_u64(hash_u64(s->key, (uint64_t)is.n), known);
+        return false;
+    }
+    if (r->by_itself && iron_turn_takes_lock(s->a->loop, n)) return false;
+    if (r->by_itself && iron_turn_sleeps(n, iron_borrow_call_target(r->table, n))) {
+        iron_ast_walk(((Iron_MethodCallExpr *)n)->args[0], v);
+        return false;
+    }
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_INDEX) s->told = s->own = false;
     if (n->kind != IRON_NODE_IDENT && n->kind != IRON_NODE_FIELD_ACCESS) return true;
     if (made_in_round(s->a, n)) return n->kind != IRON_NODE_FIELD_ACCESS;
@@ -8761,11 +8816,12 @@ static long long calculated_part(Kinds *a, long long k, long long end) {
     const Iron_NumberSource source = numbers_source(r);
     long long next = from;
     PartLeft *gives = NULL;
-    Iron_TurnNumbers *t = iron_turn_numbers_part(r->table, a->loop);
+    Iron_TurnNumbers *t = iron_turn_numbers_part(r->table, a->loop, r->by_itself);
     if (t) next = iron_turn_numbers_until(t, &source, from, to, &left);
     iron_turn_numbers_free(t);
+    if (r->by_itself && left < 0) next = from;   /* (nothing says that it ever gives up) */
     if (r->left) next = from, r->left = false;   /* (it asked for something that the turn may never ask for) */
-    t = next > from && !r->left ? iron_turn_numbers_part(r->table, a->loop) : NULL;
+    t = next > from && !r->left ? iron_turn_numbers_part(r->table, a->loop, r->by_itself) : NULL;
     bool told = names.told;
     if (t) {
         long long again = had;
@@ -8858,6 +8914,18 @@ static void round_was_idle(Kinds *a, long long k, bool asked, ptrdiff_t used) {
         a->r->cut_short = true;
     }
     if (a->idles < (int)(sizeof(a->idle) / sizeof(*a->idle))) a->idle[a->idles++] = kind;
+}
+
+/* `while f.get() < 3 { tries += 1; if tries > 100000 { break } }` (#4306): nobody may do anything
+ * until the turn gives up. The round before this one only counted, and so do those that come
+ * after it up to the one that does something else. That one is followed next. */
+static void passes_wait(Kinds *a, ptrdiff_t taken) {
+    Run *r = a->r;
+    if (r->left || pauses_done(r) < 0 || in_proof(r)) return;
+    r->by_itself = true;
+    r->taken_before = taken;
+    if (calculated_part(a, 0, LLONG_MAX) > 0) goes_on(r);
+    r->by_itself = false;
 }
 
 /* `while k < 1000 { ...; k += 1 }`, where nothing else sets `k`. */
@@ -10214,7 +10282,7 @@ static Go run_one(Run *r, const Iron_Node *s) {
                     ask = k + wait;
                 }
                 if (r->left) break;
-                const int pauses_before = pauses_done(r);
+                const int pauses_before = pauses_done(r), between = r->came_between;
                 Trace round;
                 if (paused) round = trace_round(r);
                 ptrdiff_t held = arrlen(r->held), temps = arrlen(r->temps);
@@ -10226,7 +10294,9 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 }
                 const ptrdiff_t names = arrlen(r->bindings);
                 Go go = run_block(r, w->body);
-                if (paused) round_over(r, &round, go == GO_ON || go == GO_CONTINUE ? pauses_before : -1, k > 0);
+                const ptrdiff_t taken = paused ? round.taken : 0;
+                const bool waits = paused && round_over(r, &round, go == GO_ON || go == GO_CONTINUE ? pauses_before : -1, k > 0);
+                if (waits && r->gives_up && between == r->came_between && (go == GO_ON || go == GO_CONTINUE)) passes_wait(&kinds, taken);
                 if (go == GO_BREAK) break;
                 if (go == GO_RETURN) {
                     free_apart(&kinds);
@@ -12430,6 +12500,7 @@ static void run_inner(Run *r) {
 
 static void comes_between(Run *r, const Lock *want) {
     Pair *p = r->pair;
+    if (r->silent) return;
     if (arrlen(r->waiting) || r->piece) tasks_start(r, want);
     if (p && p->orders) {
         pauses(r, PAUSE_EVENT, want, NULL, NULL);
@@ -13612,14 +13683,19 @@ static int pauses_done(const Run *r) { return r->pair && r->pair->orders ? r->pa
  * (`tries += 1`), where the turn goes on with the number from before it (Run.folds, #4284): the
  * others did what they did while it waited, and not in between. Not each order is looked at then,
  * but those that are may be so. A round that changed anything else is none of these, and the first
- * one is not either: `if tries > 0` asks for it. `again`: it is a later one. */
-static void round_over(Run *r, Trace *t, int before, bool again) {
+ * one is not either: `if tries > 0` asks for it. `again`: it is a later one. True: the round only
+ * counted. */
+static bool round_over(Run *r, Trace *t, int before, bool again) {
     Orders *o = r->pair->orders;
     t->events = r->events, t->taken = arrlen(r->taken);   /* (to ask alone changes nothing) */
     const bool counted = r->numbered, same = left_but(r, t, r->folds && again && !o->proves);
     r->counted_on |= counted && !r->folds;
     o->again = same && before >= 0 && o->pauses > before ? before + 1 : 0;
+    return same && counted;
 }
+
+/* The next pause is another one than that of the round before. */
+static void goes_on(Run *r) { r->pair->orders->again = 0; }
 
 /* The locks that are held now, in the arena. */
 static const Lock *held_now(Run *r) {
@@ -13756,7 +13832,7 @@ static int came_back(const Orders *o, const Step *s, int pause) {
  * others did meanwhile. */
 static void pauses(Run *r, PauseKind kind, const Lock *want, const Obj *o, const char *path) {
     Orders *all = r->pair->orders;
-    if (r->left || r->declaring || all->done) return;
+    if (r->left || r->declaring || all->done || r->silent) return;
     if (kind != PAUSE_WRITE && all->proves) reads_done(r, all);
     if (kind == PAUSE_EVENT) arrsetlen(all->stood, 0);
     else if (kind == PAUSE_WRITE) {
@@ -14139,9 +14215,15 @@ static void from_way(Run *r, Path *w, bool reads, long long *steps, Iron_TurnCla
                 r->ordered = 0;
                 in_every_order(r, w, &looks, out);
                 r->ordered += ordered;
-                r->folds = false;
             }
-            r->counted_on = false;
+            if (!arrlen(*out) && r->counted_on) {
+                r->gives_up = true;
+                r->ordered = r->part_used = 0;
+                in_every_order(r, w, &looks, out);
+                r->ordered += ordered;
+                r->gives_up = false;
+            }
+            r->folds = r->counted_on = false;
             pair.reads = false;
         }
         /* What one of them only reads, with no turn before them: the orders above have the rest. */
