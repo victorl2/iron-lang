@@ -2395,6 +2395,10 @@ static bool draw_values(Run *r, const Path *w) {
     return true;
 }
 
+/* May this be the answer too, beside all that was answered until now? 0: no numbers
+ * make it so; -1: it is not told what it is about. (from_each_way) */
+static int may_be_so(Run *r, const Assumed *x, bool value);
+
 /* A question about a value that is not known: the answer that this way of
  * the turn assumes. `of` and `n`: the value and the constant it is held
  * against, for one that is no ASK_YES. */
@@ -2441,10 +2445,6 @@ static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long 
     r->unsaid |= !r->content;
     ptrdiff_t k = r->worlds ? arrlen(r->world) : arrlen(r->assumed);
     int bits = r->worlds && r->way && r->drawn ? ASSUMED_MAX : r->worlds ? WORLD_BITS : r->bits;
-    if (r->worlds && (k >= bits || (drawn < 0 && !is_free(r, place)))) {
-        (void)stop(r);
-        return false;
-    }
     Assumed a;
     memset(&a, 0, sizeof(a));
     a.key = key;
@@ -2456,6 +2456,22 @@ static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long 
     a.mask = place.mask;
     a.content = r->content;
     a.there = r->there;
+    bool free = !r->worlds || drawn >= 0 || is_free(r, place);
+    if (r->way && r->worlds && drawn < 0) {
+        /* (`v > 2` and then `v + 1 > 2`: the numbers that there may be tell which
+         * answers go together) */
+        const int yes = may_be_so(r, &a, true), no = may_be_so(r, &a, false);
+        if (yes == 0 && no == 0) {
+            (void)stop(r);
+            return false;
+        }
+        if (yes == 0 || no == 0) return yes != 0;
+        free |= yes > 0 && no > 0;
+    }
+    if (r->worlds && (k >= bits || !free)) {
+        (void)stop(r);
+        return false;
+    }
     a.value = drawn >= 0 ? drawn : r->way && r->drawn ? !((hash_u64(key, (uint64_t)r->drawn) >> 9) & 1) : k >= bits || !((r->ways >> k) & 1);
     r->asks_more |= k >= bits;
     arrput(r->assumed, a);
@@ -10148,6 +10164,22 @@ static bool so_on_way(Run *r, Path *w, const Turns *turns) {
     arrfree(by);
     arrfree(c.places);
     return so;
+}
+
+static int may_be_so(Run *r, const Assumed *x, bool value) {
+    Claims c = { .count = 0, .all = true };
+    Assumed is = *x;
+    is.value = value;
+    unsigned *by = NULL;   /* stb_ds */
+    int may = -1;
+    if (arrlen(r->world) < ASSUMED_MAX && claim_answer(r, &c, &is)) {
+        for (ptrdiff_t i = 0; i < arrlen(r->world); i++) (void)claim_answer(r, &c, &r->world[i]);
+        for (ptrdiff_t i = 0; i < arrlen(c.places); i++) arrput(by, 3u);
+        may = !c.all ? -1 : on_path(r, &c, by, (Path *)r->way, false) != IRON_CLAIMS_NEVER;
+    }
+    arrfree(by);
+    arrfree(c.places);
+    return may;
 }
 
 typedef struct { const char *path; long long turn; } Writer;
