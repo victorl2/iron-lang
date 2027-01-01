@@ -10633,7 +10633,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
                 emit_val(sb, instr->id);
                 iron_strbuf_appendf(sb, " = ");
-                emit_val(sb, param_val);
+                /* (A readonly method of an object that holds a lock is given
+                 * the address of `self`, #4148. Without the optimizer the load
+                 * stays also where a task only borrows the place.) */
+                if (fn->is_mut_receiver_method && param_val == 1) emit_read_place(sb, ctx, instr->type, param_val);
+                else emit_val(sb, param_val);
                 iron_strbuf_appendf(sb, ";\n");
                 break;
             }

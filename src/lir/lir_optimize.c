@@ -1171,8 +1171,10 @@ static bool lir_vid_is_caller_address(IronLIR_Func *fn, IronLIR_ValueId vid) {
     if ((ptrdiff_t)vid < arrlen(fn->value_table) && fn->value_table[vid])
         return false;
     /* (`self` of a method that is given its receiver by address: `var b =
-     * self` read what the method did to `self` later, #3356.) */
-    if (vid == 1 && (fn->is_mut_receiver_method || fn->is_init)) return true;
+     * self` read what the method did to `self` later, #3356. A readonly one
+     * is given the address of an object that has no copy, which holds a lock:
+     * what it lends to a task is that place, not a load of it.) */
+    if (vid == 1 && ((fn->is_mut_receiver_method && !fn->is_readonly) || fn->is_init)) return true;
     return fn->param_is_var && fn->param_is_var[vid - 1];
 }
 
