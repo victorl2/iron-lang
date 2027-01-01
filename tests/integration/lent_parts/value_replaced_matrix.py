@@ -26,7 +26,8 @@ from concurrent.futures import ThreadPoolExecutor
 STOPS = ('an object that is in use was changed',
          'a part of a value that is in use was released',
          'list changed while',
-         'of an element that is in use')
+         'of an element that is in use',
+         'take() of a value that is in use')
 
 KINDS = {
     'plain': ('', '', ''),
@@ -280,7 +281,7 @@ MORE_CELLS = {
     'same_back_from_drop_block': (KK, 'k', 'use_k', 'k = K(8, false)  k.l = park.take()  k.close()', STOP),
     'same_global_back_from_drop_block': ('gk = K(1, true)', 'gk', 'use_k',
                                          'gk = K(8, false)  gk.l = park.take()  gk.close()', STOP),
-    'drop_block_hands_nothing_on': ('var k = K(1, false)', 'k', 'use_k', 'k = K(8, false)  k.close()', PART),
+    'drop_block_hands_nothing_on': ('var k = K(1, false)', 'k', 'use_k', 'k = K(8, false)  k.close()', RUN),
     # Not needed: nobody knows that what is stored is not what was handed
     # out (`same_holders_stored_by_index`).
     'kept_popped_another_stored': (HS, 'hs[1].l', 'use',
