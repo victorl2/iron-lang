@@ -1,0 +1,81 @@
+-- What a value made in the expression keeps can be read through a pointer
+-- into it for as long as the statement reads it (#2125): the whole loop for
+-- the head of a `for`, the arm for the subject of a `match`, and the statement
+-- when the pointer is inside the result of a call. A loop read the freed list.
+object Cell { var v: Int
+  var s: String
+  init(v: Int) { self.v = v  self.s = "long enough for the heap {v}" } }
+enum Kind { Text(String), None }
+object T { var c: Cell
+  var xs: [Int]
+  var ss: [String]
+  var k: Kind
+  init(n: Int) { self.c = Cell(n)  self.xs = [n, n + 1]
+    self.ss = ["first long string {n}", "second long string {n}"]
+    self.k = Kind.Text("payload long string {n}") }
+  drop { println("drop {self.c.v}") }
+  func me() -> *T { return self }
+  func cell() -> *Cell { return self.c } }
+object H { val p: *Cell
+  init(p: *Cell) { self.p = p } }
+object X { var t: T
+  init(n: Int) { self.t = T(n) }
+  func res() -> Result[*Cell, String] { return Result.Ok(self.t.cell()) }
+  func list() -> [*Cell] { return [self.t.cell()] }
+  func hold() -> H { return H(self.t.cell()) }
+  func pair() -> (*Cell, Int) { return (self.t.cell(), 1) } }
+func mk(n: Int) -> T { return T(n) }
+func msh(n: Int) -> shared T { return shared T(n) }
+func mx(n: Int) -> X { return X(n) }
+func pass(p: *T) -> *T { return p }
+func show(p: *Cell) { println("{p.v} {p.s}") }
+func ofres(r: Result[*Cell, String]) { match r { Ok(p) -> show(p)
+    Err(_) -> println("err") } }
+func ofpair(h: (*Cell, Int)) { val (p, n) = h
+  println("{p.s} {n}") }
+func ofhold(h: H) { show(h.p) }
+func oflist(h: [*Cell]) { show(h[0]) }
+func found(n: Int) -> Int {
+    for x in mk(n).me().xs { if x > n { return x } }
+    return 0
+}
+func text(n: Int) -> String {
+    match msh(n).me().k { Text(s) -> { return "r {s}" }
+        None -> println("none") }
+    return ""
+}
+func value(n: Int) -> Int {
+    match mx(n).res() { Ok(p) -> { show(p)
+            return p.v }
+        Err(_) -> println("err") }
+    return 0
+}
+func main() {
+    println("-- for")
+    for x in mk(1).me().xs { println("x {x}") }
+    for s in mk(2).me().ss { println(s) }
+    for s in msh(3).me().ss { println(s) }
+    for x in mx(4).t.me().xs { println("x {x}") }
+    for s in pass(mk(5).me()).ss { if s.len() > 0 { break } }
+    for i in range(3) { for x in mk(10 + i).me().xs { if i == 1 { continue }
+            println("x {x}") } }
+    println("{found(6)}")
+    println("-- match")
+    match mk(20).me().k { Text(s) -> println(s)
+        None -> println("none") }
+    println(text(21))
+    match mx(22).res() { Ok(p) -> show(p)
+        Err(_) -> println("err") }
+    println("{value(23)}")
+    for i in range(3) { match mx(24 + i).res() { Ok(p) -> { if i == 1 { continue }
+                show(p) }
+            Err(_) -> println("err") } }
+    println("-- result")
+    ofres(mx(30).res())
+    ofpair(mx(31).pair())
+    ofhold(mx(32).hold())
+    oflist(mx(33).list())
+    show(mx(34).hold().p)
+    show(mx(35).list()[0])
+    show(mx(36).t.cell())
+}

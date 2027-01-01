@@ -2756,6 +2756,24 @@ static Font LoadBMFont(const char *fileName)
         }
     }
 
+    // Iron: the pages are drawn on one canvas of the size the text gives a page, which none of them is smaller than
+    int pagesWidth = 0;
+    int pagesHeight = 0;
+    for (int i = 0; i < pageCount; i++)
+    {
+        if (imFonts[i].width > pagesWidth) pagesWidth = imFonts[i].width;
+        if (imFonts[i].height > pagesHeight) pagesHeight = imFonts[i].height;
+    }
+
+    if ((pageCount > 1) && ((imWidth > pagesWidth) || (imHeight > pagesHeight)))
+    {
+        TRACELOG(LOG_WARNING, "FONT: [%s] Font pages are smaller than the font says: %ix%i", fileName, imWidth, imHeight);
+        for (int i = 0; i < pageCount; i++) UnloadImage(imFonts[i]);
+        RL_FREE(imFonts);
+        UnloadFileText(fileText);
+        return font;
+    }
+
     Image fullFont = imFonts[0];
     // If multiple atlas, then merge atlas
     // NOTE: WARNING: This process could be really slow!

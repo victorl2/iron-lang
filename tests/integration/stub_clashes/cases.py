@@ -525,7 +525,7 @@ def main():
                 bad.append(f'malformed ({what}): {got}, expected E0382')
         # A stub of the format before has no such line: the answer is the old one.
         old = re.sub(r'(?m)^ *//iron:clashes .*\n', '', stub)
-        old = old.replace('-- iron-stub-borrow: 24\n', '-- iron-stub-borrow: 10\n')
+        old = old.replace('-- iron-stub-borrow: 34\n', '-- iron-stub-borrow: 10\n')
         got = check(OFF, '--packed-source', pack('older', old, text))
         if got != OK:
             bad.append(f'format 10: {got}, expected {OK}')

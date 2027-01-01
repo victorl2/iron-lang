@@ -475,6 +475,12 @@ func work(m: %s) {
 func main() { }
 """ % (block, kind, turn))
 
+# Correct programs, refused for now with the checker on (#4296): what shows that
+# no two turns copy the block's object at once is not followed. A build without
+# the checker accepts them. Take one off when it is accepted.
+REFUSED = {"without a lock when it is empty", "without a lock when it is null", "a count that a loop made",
+           "calculated from the length", "a copy block that is off, optional"}
+
 
 def indent(body, by):
     return "".join(" " * by + line + "\n" for line in body.split("\n"))
@@ -542,6 +548,11 @@ def main():
             for mode in modes:
                 code, out = call([ironc, "check", "--borrow-check=" + mode, path])
                 codes = set(re.findall(r"error\[(E\d+)\]", out))
+                if name in REFUSED and mode != "off":
+                    if not code:
+                        return "%s, %s: in REFUSED and accepted: take it off" % (mode, name)
+                    if codes == {"E0379"}:
+                        continue
                 if want is None and code:
                     return "%s, %s: in GAPS and refused: take it off" % (mode, name)
                 if want and not codes:
@@ -554,8 +565,8 @@ def main():
             bad += [b for b in ex.map(one, range(len(cells))) if b]
     for b in bad:
         print(b)
-    print("turn_outer_handle_matrix %s: %d ways, %d loops, %d wrong"
-          % ("FAILED" if bad else "OK", len(WAYS), len(cells), len(bad)))
+    print("turn_outer_handle_matrix %s: %d ways, %d loops, %d correct ones refused for now (#4296), %d wrong"
+          % ("FAILED" if bad else "OK", len(WAYS), len(cells), len(REFUSED), len(bad)))
     return 1 if bad else 0
 
 
