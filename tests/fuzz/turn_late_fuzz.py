@@ -8,10 +8,15 @@ race when both write. In the other one `main` and tasks set and read atomics and
 locks, and hand the handles of the tasks on. Every order of their steps is followed for what
 `n` may be, and two turns race when it may be more than 1.
 
+With `--more` the first kind is a function with a long loop that changes names of its own and
+an object, which `main` and the turns call with different numbers, and in the second kind the
+handles end in a list that is cleared, assigned or popped from. There some answers may be
+wrong (STRICT, MISSED), but no correct program of the second kind may be refused.
+
 A correct program that is refused fails the test, and so does a race in a late round that is
 accepted. `--list` prints the other races that are accepted, too.
 
-Usage: turn_late_fuzz.py IRONC OUT_DIR FIRST LAST [-jN] [--list]
+Usage: turn_late_fuzz.py IRONC OUT_DIR FIRST LAST [-jN] [--list] [--more]
 """
 import argparse
 import concurrent.futures
@@ -21,6 +26,7 @@ import re
 import subprocess
 import sys
 
+STRICT = 6      # correct programs of a hundred that may be refused with --more: a field that rounds change, which is not calculated
 MISSED = 8      # races of a hundred that may be accepted: a task that is interrupted between two of its steps (#4223)
 
 HEAD = '''import time
@@ -162,10 +168,112 @@ class Rounds:
         return self.writes(0) if self.in_block else sum(self.writes(i) for i in range(self.turns)) > 1
 
 
-class Tasks:
-    """What `main` and its tasks do before the loop."""
+class Sums:
+    """A function with a long loop that is called more than once."""
     def __init__(self, r):
         self.r = r
+        self.count = r.choice([300, 1000, 5000, 20000])
+        self.body = [self.statement(0) for _ in range(r.choice([1, 2, 3]))]
+        self.result = r.choice(["t", "o.n", "t", "u"])
+        self.calls = [r.choice([0, 1, 2, 3]) for _ in range(2)]
+        self.by_turn = r.random() < .4
+        self.test = (r.choice(["==", ">", "<"]), r.choice([0, 1, 2, self.count // 2, self.count - 1]))
+
+    def value(self):
+        r, n = self.r, self.count
+        return r.choice(["o.n", "o.n", "1", "2", "k", "u", "x", str(n // 2)])
+
+    def condition(self, depth=0):
+        r, n = self.r, self.count
+        q = r.random()
+        late = r.choice([0, 5, n // 4, n // 2, n // 2 + 1, n - 2, n - 1, n])
+        if q < .55:
+            return "k %s %d" % (r.choice(["==", ">", "<", "=="]), late)
+        if q < .7:
+            return "%s %s %s" % (r.choice(["t", "u", "o.n"]), r.choice([">", "==", "<"]), r.choice(["0", "1", "x", str(n // 4)]))
+        if q < .75:
+            return "k %% %d == 1" % r.choice([2, 7, n // 2])
+        if depth < 1:
+            return "(%s) %s (%s)" % (self.condition(1), r.choice(["and", "or"]), self.condition(1))
+        return "k == x"
+
+    def statement(self, depth):
+        r = self.r
+        q = r.random()
+        if q < (.35 if depth else .2):
+            return ("t", r.choice(["=", "+="]), self.value())
+        if q < (.55 if depth else .3):
+            return ("u", "+=", r.choice(["1", "2"]))
+        if depth and q < .7:
+            return ("o.n", r.choice(["=", "+="]), r.choice(["1", "2", "k"]))
+        if depth and q < .8:
+            return ("nop",)
+        if depth and q < .84:
+            return (r.choice(["break", "continue"]),)
+        if depth > 1:
+            return ("nop",)
+        return ("if", [(self.condition(), [self.statement(depth + 1)]) for _ in range(r.choice([1, 1, 2, 3]))], [self.statement(depth + 1)] if r.random() < .3 else [])
+
+    def text(self, body, by, python=False):
+        pad, out = " " * by, ""
+        for s in body:
+            if s[0] == "nop":
+                out += pad + ("pass\n" if python else "nop()\n")
+            elif s[0] != "if":
+                out += pad + " ".join(s) + "\n"
+            else:
+                for i, (c, inner) in enumerate(s[1]):
+                    out += "%s%s %s %s\n%s%s" % (pad, "elif" if i else "if", c, ":" if python else "{", self.text(inner, by + 4, python), "" if python else pad + "}\n")
+                if s[2]:
+                    out += "%selse %s\n%s%s" % (pad, ":" if python else "{", self.text(s[2], by + 4, python), "" if python else pad + "}\n")
+        return out
+
+    def program(self):
+        text = self.text(self.body, 8)
+        arg = "i" if self.by_turn else "%d" % self.calls[1]
+        turn = "val y = sum(Cfg(i), 1)\n        if y %s %d { val c = b }" % self.test if self.by_turn else "if n { val c = b }"
+        return HEAD % "copy { self.p.n += 1 }" + """object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func nop() { }
+func sum(%so: Cfg, x: Int) -> Int {
+    var t = 0
+    var u = 0
+    for k in range(%d) {
+%s    }
+    return %s
+}
+func work(b: W, n: Bool) {
+    for i in range(4) parallel {
+        %s
+    }
+}
+func main() {
+    var first = Cfg(%d)
+    var then = Cfg(%s)
+    val z = sum(first, 1)
+    val y = sum(then, 1)
+    work(W(shared Page()), y %s %d)
+}
+""" % ("var " if re.search(r"o\.n \+?= ", text) else "", self.count, text, self.result, turn.replace("sum(Cfg(i), 1)", "sum(own, 1)").replace("val y", "var own = Cfg(i)\n        val y"),
+       self.calls[0], "0" if self.by_turn else arg, self.test[0], self.test[1])
+
+    def races(self):
+        names = {}
+        exec("class Cfg: pass\ndef total(n, x):\n    o = Cfg(); o.n = n; t = u = 0\n    for k in range(%d):\n%s    return %s\n"
+             % (self.count, self.text(self.body, 8, True), self.result), names)
+
+        def copies(n):
+            return eval("%d %s %d" % ((names["total"](n, 1),) + self.test))
+        return sum(copies(i) for i in range(4)) > 1 if self.by_turn else copies(self.calls[1])
+
+
+class Tasks:
+    """What `main` and its tasks do before the loop."""
+    def __init__(self, r, lists=False):
+        self.r = r
+        self.lists = lists
         self.names = 0
         self.main = self.steps()
 
@@ -190,9 +298,13 @@ class Tasks:
                 moved = self.name("h")
                 out.append(("take", moved, h))
                 h = moved
-            elif k < .4:
+            elif k < (.8 if self.lists else .4):
                 out.append(("push", h))
                 h = None
+                if self.lists and r.random() < .7:
+                    if r.random() < .3:
+                        out.append(self.ask())
+                    out.append(("gone", r.choice(["clear", "assign", "pop", "remove", "callee", "pushed"])))
             if h:
                 live.append(h)
         for _ in range(r.choice([1, 2, 3])):
@@ -241,6 +353,9 @@ class Tasks:
                 out += "%sval %s = %s.take()\n" % (pad, s[1], s[2])
             elif s[0] == "push":
                 out += "%shs.push(%s.take())\n" % (pad, s[1])
+            elif s[0] == "gone":
+                out += pad + {"clear": "hs.clear()", "assign": "hs = []", "pop": "if hs.len() > 0 { val p = hs.pop() }", "remove": "if hs.len() > 0 { val p = hs.remove(0) }",
+                              "callee": "ends(hs)", "pushed": "if hs.len() > 0 {\n%s    var gs: [Task[Int]] = []\n%s    gs.push(hs.pop())\n%s}" % (pad, pad, pad)}[s[1]] + "\n"
             elif s[0] == "await":
                 out += "%sval %s = await %s\n" % (pad, s[1], s[2])
             elif s[0] == "if":
@@ -258,14 +373,14 @@ class Tasks:
         val z = on.add(1)
     }
 }
-func main() {
+%sfunc main() {
     val f = AtomicInt.new(0)
     val m = Mutex(0)
     var n = 0
     var hs: [Task[Int]] = []
 %s    work(AtomicInt.new(0), W(shared Page()), n)
 }
-''' % self.text(self.main, 4)
+''' % ("func ends(var h: [Task[Int]]) { h.clear() }\n" if self.lists else "", self.text(self.main, 4))
 
     def flat(self, steps, out):
         mine = []
@@ -284,13 +399,18 @@ func main() {
                 continue
             if s[0] == "push":
                 mine = [h for h in mine if h != s[1]]
+                self.pushed.append(self.same.get(s[1], s[1]))
+                continue
+            if s[0] == "gone":      # (each of these ends one handle or all, which waits)
+                for _ in range(len(self.pushed) if s[1] in ("clear", "assign", "callee") else min(1, len(self.pushed))):
+                    out.append(("join", self.pushed.pop(0 if s[1] == "remove" else -1)))
                 continue
             out.append(s)
         out += [("join", self.same.get(h, h)) for h in mine]      # a handle that ends waits
         return out
 
     def most(self):
-        self.same = {}
+        self.same, self.pushed = {}, []
         main = self.flat(self.main, [])
         first = (0, (), 0, 0, 0, ())      # where `main` is, its names, n, f, m, tasks: (name, steps, at, result)
         seen, todo, most = {first}, [first], 0
@@ -349,13 +469,14 @@ def main():
     ap.add_argument("last", type=int)
     ap.add_argument("-j", type=int, default=2)
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--more", action="store_true")
     a = ap.parse_args()
     ironc = os.path.abspath(a.ironc)
     os.makedirs(a.out, exist_ok=True)
 
     def one(seed):
-        r = random.Random("late %d" % seed)
-        what = Rounds(r) if seed % 2 else Tasks(r)
+        r = random.Random(("more %d" if a.more else "late %d") % seed)
+        what = (Sums(r) if a.more else Rounds(r)) if seed % 2 else Tasks(r, a.more)
         text, race = what.program(), what.races()
         path = os.path.join(a.out, "%d.iron" % seed)
         with open(path, "w") as f:
@@ -374,13 +495,16 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
         found = list(ex.map(one, range(a.first, a.last + 1)))
     n = {how: [x for x in found if x[1] == how] for how in ("refused", "accepted", "missed", "strict", "bad")}
-    late = [x for x in n["missed"] if x[0] % 2]     # (of a long loop none may be)
+    late = [x for x in n["missed"] if x[0] % 2 and not a.more]      # (of a long loop none may be)
+    strict = [x for x in n["strict"] if x[0] % 2 == 0 or not a.more]
+    if len(n["strict"]) * 100 > STRICT * (len(n["strict"]) + len(n["accepted"])):
+        strict = n["strict"]
     many = len(n["missed"]) * 100 > MISSED * (len(n["missed"]) + len(n["refused"]))
     for how in ("bad", "strict", "missed"):
         for seed, _, why in n[how]:
-            if how != "missed" or many or seed % 2 or a.list:
+            if how == "bad" or a.list or (how == "strict" and strict) or (how == "missed" and (many or late)):
                 print("seed %d %s: %s" % (seed, how, why))
-    wrong = len(n["bad"]) + len(n["strict"]) + len(late) + many
+    wrong = len(n["bad"]) + len(strict) + len(late) + many
     print("turn_late_fuzz %s: %d races refused, %d accepted, %d correct programs accepted, %d refused, %d bad"
           % ("FAILED" if wrong else "OK", len(n["refused"]), len(n["missed"]), len(n["accepted"]), len(n["strict"]), len(n["bad"])))
     return 1 if wrong else 0
