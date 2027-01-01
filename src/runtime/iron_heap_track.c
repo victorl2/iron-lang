@@ -1301,6 +1301,11 @@ static struct {
      * value is parked the hold is known by `home` alone. `psize` is the
      * size of the value held there. */
     bool round; const void *home; size_t psize;
+    /* Once the value is parked, where the value that took its place is:
+     * `home` at first, and it follows that value when the list moves it
+     * (#4266), as `place` and the guards follow the values the round
+     * reads. 0 before, and when that value has left the list. */
+    uintptr_t next;
     /* The hold of a round of a loop over a view (iron_match_hold_round_view,
      * #2759): nothing pins the bytes the view covers, so the address may
      * come to hold another value. Such a hold parks only a release of the
@@ -2010,8 +2015,9 @@ static bool guard_round_holds(size_t g, uintptr_t lo, size_t size, bool parks) {
         if (!s_holds[i].round || (uintptr_t)s_holds[i].key - s_guards[g].slot >= s_guards[g].slot_size)
             continue;
         if (s_holds[i].parked) {
-            uintptr_t home = (uintptr_t)s_holds[i].home;
-            if (lo >= home && lo - home < s_holds[i].psize && size <= s_holds[i].psize - (lo - home))
+            uintptr_t next = s_holds[i].next;
+            if (next && lo >= next && lo - next < s_holds[i].psize &&
+                size <= s_holds[i].psize - (lo - next))
                 return true;
         } else if (parks && (uintptr_t)s_holds[i].place == lo) {
             return true;
@@ -3629,6 +3635,7 @@ static void match_hold_add(const void *place, const void *key, void **view,
     s_holds[s_nholds].rsize = rsize;
     s_holds[s_nholds].round = round;
     s_holds[s_nholds].home = place;
+    s_holds[s_nholds].next = 0;
     s_holds[s_nholds].psize = psize;
     s_holds[s_nholds].same = same;
     s_nholds++;
@@ -3863,8 +3870,16 @@ void iron_match_shifted_slow(const void *from, const void *to, size_t size) {
         if (s_guards[g].at - lo < size) s_guards[g].at += by;
     for (size_t i = 0; i < s_nholds; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
-        /* A parked entry reads its own block and waits for no release. */
-        if (s_holds[i].parked || at < lo || at - lo >= size) continue;
+        /* A parked entry reads its own block and waits for no release. The
+         * value that took its place moves with the others, or is gone when
+         * one of them comes to lie where it was. */
+        if (s_holds[i].parked) {
+            uintptr_t next = s_holds[i].next;
+            if (next - lo < size) s_holds[i].next = next + by;
+            else if (next - (uintptr_t)to < size) s_holds[i].next = 0;
+            continue;
+        }
+        if (at < lo || at - lo >= size) continue;
         s_holds[i].place = (const void *)(at + by);
         s_holds[i].home = s_holds[i].place;
         if (!s_holds[i].view) continue;
@@ -3922,11 +3937,15 @@ static void match_permuted(const void *base, size_t count, size_t size, const si
     }
     for (size_t i = 0; i < s_nholds; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
-        /* A parked entry reads its own block and waits for no release. */
-        if (s_holds[i].parked || at < lo || at - lo >= span) continue;
+        /* A parked entry reads its own block and waits for no release;
+         * the value that took its place moves with the others. */
+        bool parked = s_holds[i].parked != NULL;
+        if (parked) at = s_holds[i].next;
+        if (at < lo || at - lo >= span) continue;
         size_t    from = (at - lo) / size;
         ptrdiff_t by = ((ptrdiff_t)(to ? to[from] : count - 1 - from) - (ptrdiff_t)from) * (ptrdiff_t)size;
         if (by == 0) continue;
+        if (parked) { s_holds[i].next = at + (uintptr_t)by; continue; }
         s_holds[i].place = (const void *)(at + (uintptr_t)by);
         s_holds[i].home = s_holds[i].place;
         if (!s_holds[i].view) continue;
@@ -4078,6 +4097,7 @@ static bool match_park(void *place, const void *value, size_t size, size_t align
     for (size_t i = first; i < s_nholds; i++) {
         if (!hold_waits_for(i, place, value, released)) continue;
         s_holds[i].parked = p;
+        s_holds[i].next = (uintptr_t)s_holds[i].home;
         atomic_fetch_add_explicit(&s_parked_holds, 1, memory_order_relaxed);
         if (s_holds[i].view) *s_holds[i].view = bytes;
         if (s_holds[i].gen && *s_holds[i].gen) {
