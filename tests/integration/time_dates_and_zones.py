@@ -201,6 +201,13 @@ def main():
     no_core_dumps()
     with tempfile.TemporaryDirectory(prefix="iron-time-zones-") as temp:
         work = Path(temp).resolve()
+        # The millisecond factory has one spelling (#2466).
+        removed = work / "removed.iron"
+        removed.write_text("import time\nfunc main() { println(Duration.from_ms(1).ns) }\n",
+                           encoding="utf-8")
+        status, output, _ = run([ironc, "check", removed], work)
+        if status != 1 or b"error[" not in output or b"from_ms" not in output:
+            note("Duration.from_ms should be rejected", output)
         accepted_programs(ironc, src, work)
         table_release(root, src)
         ran = panics(ironc, src, work)

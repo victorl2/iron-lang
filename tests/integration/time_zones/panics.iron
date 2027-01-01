@@ -35,8 +35,8 @@ func main(args: [String]) {
     if name == "micros_under" { println("{Duration.micros(pick(-9223372036854776)).ns}") } -- @case micros_under | Duration.micros: the length is outside the range of a Duration
     if name == "millis_over" { println("{Duration.millis(pick(9223372036855)).ns}") } -- @case millis_over | Duration.millis: the length is outside the range of a Duration
     if name == "millis_under" { println("{Duration.millis(pick(-9223372036855)).ns}") } -- @case millis_under | Duration.millis: the length is outside the range of a Duration
-    if name == "from_ms_over" { println("{Duration.from_ms(pick(9223372036855)).ns}") } -- @case from_ms_over | Duration.from_ms: the length is outside the range of a Duration
-    if name == "from_ms_under" { println("{Duration.from_ms(pick(-9223372036855)).ns}") } -- @case from_ms_under | Duration.from_ms: the length is outside the range of a Duration
+    if name == "millis_far_over" { println("{Duration.millis(pick(9223372036854775807)).ns}") } -- @case millis_far_over | Duration.millis: the length is outside the range of a Duration
+    if name == "millis_far_under" { println("{Duration.millis(pick(-9223372036854775807)).ns}") } -- @case millis_far_under | Duration.millis: the length is outside the range of a Duration
     if name == "seconds_over" { println("{Duration.seconds(pick(9223372037)).ns}") } -- @case seconds_over | Duration.seconds: the length is outside the range of a Duration
     if name == "seconds_under" { println("{Duration.seconds(pick(-9223372037)).ns}") } -- @case seconds_under | Duration.seconds: the length is outside the range of a Duration
     if name == "minutes_over" { println("{Duration.minutes(pick(153722868)).ns}") } -- @case minutes_over | Duration.minutes: the length is outside the range of a Duration
