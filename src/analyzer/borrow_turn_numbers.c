@@ -159,6 +159,7 @@ int iron_turn_plain_operator(int op) {
 
 typedef enum {
     OP_CONST,      /* n */
+    OP_ELSE,       /* something else than to calculate is done (Iron_TurnNumbers.in_part) */
     OP_UNKNOWN,    /* b: the first of what is calculated for it, and may do something (Op.next) */
     OP_LOCAL,      /* a: the slot in the frame of the function */
     OP_ROOT,       /* a: of Iron_TurnNumbers.roots; the cell */
@@ -281,6 +282,7 @@ struct Iron_TurnNumbers {
     bool             from_start;  /* a loop over a list that can only be run from its first round on */
     bool             writes_lists;   /* one that writes lists, maybe that one */
     bool             untold;      /* it may write what no path leads to (Path.anywhere) */
+    bool             in_part;     /* what is not read is where the rounds end that are run (iron_turn_numbers_part) */
     bool             failed;      /* an expression in it is none that is read */
     bool             endless;     /* it has a `while`, or a function that calls itself */
     /* While it is read. */
@@ -1616,11 +1618,24 @@ static int statements(Iron_TurnNumbers *t, const Iron_Node *body, int depth) {
     int first = -1, last = -1;
     for (int i = 0; i < (b ? b->stmt_count : body ? 1 : 0); i++) {
         int op;
-        if (!statement(t, b ? b->stmts[i] : body, &op, depth)) return -2;
+        const Iron_Node *s = b ? b->stmts[i] : body;
+        const bool own = t->in_part && !t->function && !t->in_stage;   /* (of the loop itself, and of no function) */
+        const int around = t->around;
+        bool last_one = false;
+        if (own && around == 1 && s && s->kind == IRON_NODE_BREAK) last_one = true;
+        else if (!statement(t, s, &op, depth)) last_one = true;
+        if (last_one) {
+            if (!own) return -2;
+            /* (nothing that comes after it is run) */
+            t->failed = false;
+            t->around = around;
+            op = op_of(t, OP_ELSE, -1, -1, NULL);
+        }
         if (op < 0) continue;
         if (last >= 0) t->ops[last].next = op;
         else first = op;
         last = op;
+        if (last_one) break;
     }
     return first;
 }
@@ -1632,6 +1647,18 @@ Iron_TurnNumbers *iron_turn_numbers(const Iron_BorrowSummaries *table, const Iro
     t->table = table;
     arrput(t->functions, ((Function){ .decl = loop, .body = -1 }));
     if (statement(t, loop, &t->loop, 0) && t->loop >= 0) return t;
+    iron_turn_numbers_free(t);
+    return NULL;
+}
+
+Iron_TurnNumbers *iron_turn_numbers_part(const Iron_BorrowSummaries *table, const Iron_Node *loop) {
+    if (!loop || (loop->kind != IRON_NODE_FOR && loop->kind != IRON_NODE_WHILE)) return NULL;
+    Iron_TurnNumbers *t = calloc(1, sizeof(*t));
+    if (!t) return NULL;
+    t->table = table;
+    t->in_part = true;
+    arrput(t->functions, ((Function){ .decl = loop, .body = -1 }));
+    if (statement(t, loop, &t->loop, 0) && t->loop >= 0 && !t->failed && (t->ops[t->loop].kind == OP_FOR || t->ops[t->loop].kind == OP_WHILE)) return t;
     iron_turn_numbers_free(t);
     return NULL;
 }
@@ -2393,7 +2420,7 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
         case OP_UNKNOWN:
             for (int a = op.b; a >= 0; a = t->ops[a].next) (void)value(t, a, frame);
             return NOTHING;
-        case OP_SET: case OP_STORE: case OP_ADD: case OP_LINK: case OP_REPLACE: case OP_DO: case OP_IF: case OP_WHILE: case OP_FOR: case OP_EACH: case OP_ENTRIES: case OP_BREAK: case OP_CONTINUE: case OP_RETURN:
+        case OP_ELSE: case OP_SET: case OP_STORE: case OP_ADD: case OP_LINK: case OP_REPLACE: case OP_DO: case OP_IF: case OP_WHILE: case OP_FOR: case OP_EACH: case OP_ENTRIES: case OP_BREAK: case OP_CONTINUE: case OP_RETURN:
             return NOTHING;
     }
     return NOTHING;
@@ -2573,6 +2600,7 @@ static Way run(Iron_TurnNumbers *t, int at, int frame) {
                 t->result = way_to(t, op.a, frame);
                 return RETURNED;
             case OP_DO: (void)value(t, op.a, frame); break;
+            case OP_ELSE: t->stops = true; return ON;
             case OP_CONST: case OP_UNKNOWN: case OP_LOCAL: case OP_ROOT: case OP_FIELD: case OP_AT: case OP_LOAD: case OP_LEND: case OP_BINARY: case OP_MINUS:
             case OP_NOT: case OP_TILDE: case OP_CAST: case OP_AND: case OP_OR: case OP_LEAST: case OP_MOST: case OP_LIST: case OP_CALL: case OP_STAGE: case OP_INLINE:
             case OP_MAKE: case OP_LISTED: case OP_VIEW: case OP_SLICE: case OP_TABLE:
@@ -2659,6 +2687,25 @@ Iron_NumbersEnd iron_turn_numbers_run(Iron_TurnNumbers *t, const Iron_NumberSour
     else (void)run(t, t->loop, 0);
     return ended(t);
 }
+
+long long iron_turn_numbers_until(Iron_TurnNumbers *t, const Iron_NumberSource *from_, long long from, long long to, long long *left) {
+    begin(t, from_, left);
+    const Op op = t->ops[t->loop];
+    long long k = from;
+    for (; k < to; k++) {
+        const ptrdiff_t copies = arrlen(t->copies);
+        if (op.kind == OP_FOR) t->slots[op.a] = known(k);
+        else if (!holds(t, op.a, 0) || over(t)) break;
+        const Way way = run(t, op.kind == OP_FOR ? (int)op.n : op.b, 0);
+        drop_copies(t, copies);
+        if (over(t) || way == BROKE || way == RETURNED) break;
+    }
+    t->result = NOTHING;
+    drop_copies(t, 0);
+    return k;
+}
+
+bool iron_turn_numbers_sure(const Iron_TurnNumbers *t) { return !t->lost && !t->stops; }
 
 Iron_NumbersEnd iron_turn_numbers_each(Iron_TurnNumbers *t, const Iron_NumberSource *from, int obj, const Iron_Type *list, Iron_ListNumber *so_far,
                                        Iron_ListNumber **in, Iron_ListNumber **gives, long long *left) {

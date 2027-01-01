@@ -26,8 +26,9 @@
  *     counts, as for a global written by its name. It counts when the answer
  *     says whether the turn writes, not when it says which object: with
  *     `if h.last or k == 0 { return h }` a turn may be at any object of the
- *     chain. And two turns are compared only when both assumed the same:
- *     `if h.id == i` asks another question in each turn;
+ *     chain. And two turns are compared only when both assumed the same, or
+ *     when there is a number for which all is so that they assumed about it
+ *     (some_number): `if h.id == i` asks another question in each turn;
  *   - a guard of a `Mutex` or an `RWLock` is held to the end of its block or
  *     of its expression, as the language has it (manual 7.3), and a write
  *     keeps the locks that were held at it (#3829, "Locks" below);
@@ -58,6 +59,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_receiver.h"
 #include "analyzer/borrow_stub.h"
+#include "analyzer/borrow_turn_answers.h"
 #include "analyzer/borrow_turn_facts.h"
 #include "analyzer/borrow_turn_locks.h"
 #include "analyzer/borrow_turn_numbers.h"
@@ -74,6 +76,7 @@
 #include <errno.h>
 #include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -81,9 +84,14 @@
 
 enum {
     TURNS_MAX = 64,      /* turns that are followed */
+    TURNS_DEEP = 256,    /* the same in the last reading, when `main` surely leaves no more and more than those (turns_there) */
     WAYS_BITS = 3,       /* the first conditions that are taken both ways */
+    ASSUMED_MAX = 32,    /* answers of a way that are weighed against those of another turn */
+    WAYS_DEEP = 7,       /* the same in a second reading, when a turn asked more and nothing was found */
     STEPS_TURN = 4000,   /* nodes looked at in one turn, and for the loop */
+    STEPS_LONG = 120000, /* the same once more, when a turn had more and nothing was found (#4251) */
     STEPS_LOOP = 60000,
+    STEPS_DEEP = 150000, /* and for the loop in a second reading */
     CALLS_MAX = 48,      /* calls inside each other */
     ROUNDS_MAX = 24,     /* of a loop that nothing says the end of */
     LOCKS_MAX = 256,     /* taken by one turn */
@@ -101,10 +109,46 @@ enum {
     TEXT_MAX = 256,      /* bytes of a string whose text is known */
     STEPS_MAIN = 20000,  /* nodes looked at in `main` before the loop */
     NUMBERS_MAIN = 4000000,   /* and in its loops that only calculate (borrow_turn_numbers.c) */
-    NUMBERS_TURNS = 1000000,  /* the same for all that the turns do */
+    NUMBERS_WAYS = 30000000,  /* ... on all the ways to the loop (all_paths), ... */
+    NUMBERS_TURNS = 20000000,  /* the same for all that the turns do */
+    NUMBERS_SOON = 100000,     /* a `while` that looked at more than these is run at once */
     START_MAX = 1024,    /* objects and places that `main` may have made by then: each order starts from a copy */
     PACK_AFTER = 128,    /* objects that the rounds of a loop of `main` made, before the ones that nothing leads to are left out */
     ALIKE_AFTER = 64,    /* rounds of a loop that only fills a list or a channel, before the rest is counted */
+    TRIED_ALL = 400000,  /* values that are tried for what two turns assumed (borrow_turn_answers.c), in all */
+    PATHS_MAX = 512,     /* ways to the loop that are followed, of `main` and of the function that has it (follow_paths) */
+    ORDERS_MAIN = 20000, /* orders of the steps of `main` and the tasks before the loop, as far as they come to other places (was_here) */
+    ORDERS_OTHER = 1000, /* and others of these, at random, when there are more */
+    PATHS_OTHER = 64,    /* and others, when there are more than those (other_answer) */
+    PATH_ASKS = 160,      /* questions on one of them */
+    PATH_ROUNDS = 128,   /* rounds of a loop that nothing says the end of, there (no fewer than TURNS_MAX) */
+    PATH_OBJS = 8192,    /* objects and places that one of them may have made */
+    TRIED_PATHS = 2000000,  /* values that are tried for what they leave, in all */
+    STEPS_PATHS = 300000,   /* nodes looked at on all of them */
+    STEPS_WAYS = 600000,    /* and in the turns that are run against each other from these (from_each_way) */
+    WAYS_SHARE = 6,         /* a way has this part of these, when there are many */
+    WAY_TURNS = 24,         /* turns that are looked at there, beside the late ones */
+    WAY_VALUES = 10,        /* how often each clock on the way is given a value, for what the turns ask (next_values) */
+    WAY_FEW = 8,            /* and after many others, whose steps are taken anew for each */
+    WAY_AFTER = 6,          /* turns, each of which leaves something else, that may run before the two */
+    WAY_PAIRS = 4,          /* and twos that are tried after these */
+    WAY_ROUNDS = 6,         /* rounds of a long loop that are followed there, before it is passed over */
+    ORDER_TURNS = 12,       /* turns whose steps are put in every order (in_every_order) */
+    ORDERS_MAX = 20000,     /* states that they come to, from one way with one way to answer */
+    ORDERS_ALL = 400000,    /* and where it is asked whether no two turns meet in any (never_together) */
+    STEPS_ONE = 4000,       /* nodes looked at in one turn of these, ... */
+    STEPS_ORDER = 60000,    /* ... for one way with one way to answer, ... */
+    STEPS_ORDERS = 600000,  /* ... and for all of them */
+    STEPS_PROOF = 1500000,  /* the same for never_together: only a loop that is refused else is looked at */
+    TURNED_MAX = 3,         /* other orders of the turns of a loop on the way (turned_round) */
+    ASKED_MAX = 12,         /* conditions of a turn that its number alone tells (turns_apart), ... */
+    ASKED_ALL = 400000,     /* ... and how often they are looked at */
+    READS_STEP = 48,        /* places that a turn reads on the way to a pause */
+    APART_MAX = 12,         /* conditions of a loop that the number of a round tells (rounds_apart), ... */
+    APART_ALL = 6000000,    /* ... and how often they are looked at */
+    PART_ALL = 40000000,    /* the same where the rounds may do more than to set names (calculated_part) */
+    COUNT_ALL = 4000000,    /* nodes that are looked at to calculate what the rounds before set */
+    LATE_MAX = 48,          /* turns after the ones that are followed, for a number that the program names (late_turns) */
     IN_ENV = 1 << 16     /* a binding of Run.envs, and not of Run.bindings */
 };
 
@@ -138,6 +182,8 @@ typedef struct {
     bool             raw;       /* V_UNKNOWN: what a place held before the loop, and not computed */
     bool             drawn;     /* V_UNKNOWN: computed from what a clock or a random number was, which each turn asks for itself (read_out_of) */
     uint64_t         mask;      /* V_UNKNOWN: the places it was computed from, a bit for each; 0: any */
+    uint64_t         from;      /* V_UNKNOWN: it is `n` more than the `Int` with this name (0: not told), ... */
+    bool             from_raw;  /* ... which is `raw` */
     const Iron_Node *func;
     int              frame;     /* V_FUNC, a lambda: the frame it was written in */
     int              own;       /* V_FUNC, a lambda: the object that has the copies of what it captured which their `copy` blocks changed, plus one (0: none) */
@@ -197,6 +243,7 @@ typedef struct {
     bool             task;      /* what a task returned is in it, until it is awaited */
     bool             part;      /* a name from outside the loop that is no global, or what lies in its value: no turn writes it (E0208) */
     bool             picked;    /* a list of parts of what is shared, whose length is not known */
+    uint64_t         as_many;   /* ... the name of that length; 0: not told */
     int              order;     /* of a map or a set, and of a list of its entries: the order they are in has this number (0: none) */
     int              room, head;   /* of a channel: how many it takes; the first one is "[head]", `len` the count */
     const Iron_ListNumber *many;   /* arena: a long list of numbers, `many_count` of them, where it has no slot (#3937) */
@@ -215,12 +262,14 @@ typedef struct {
     Val              v;
     bool             is_place;   /* a `var` parameter: the place it was given */
     Place            place;
+    int              depth;      /* the block that it is a name of (0: not told) */
+    int              born;       /* Run.born when it was declared the last time; 0: not told */
 } Binding;
 
 /* Its bindings; for a lambda, a task and a turn: the frame around it, else -1.
  * `kept`: a lambda names them, and may be there after the function is done.
- * `temps`: the values with no name that its callers have. */
-typedef struct { int first, id, below; bool kept; int temps; } Frame;
+ * `temps`: the values with no name that its callers have. `depth`: of what calls it. */
+typedef struct { int first, id, below; bool kept; int temps, depth; } Frame;
 
 /* The bindings of a function that is done, which a lambda still has. */
 typedef struct { int id, below; Binding *bindings; } Env;
@@ -244,6 +293,16 @@ typedef struct { Val v; const Iron_Type *type; bool late, odd, guard; } Temp;
 typedef struct { int objs, bindings, stores, taken, writes; bool on, clash, ends; } Apart;
 
 typedef struct { int obj; const char *name; } SlotName;
+
+/* A task that was started and did nothing until now (starts_later). `obj`: its handle;
+ * `uses`: how often a lock or an atomic is used before it runs. */
+/* `log`: where it may be interrupted (Run.scheduled), what was there when it started and before
+ * each use of a lock or an atomic that it made. `found`: what it may have read of that.
+ * `has`: the locks it holds where it waits. `names`: each `var` that it uses, which the log has
+ * as well. */
+typedef struct { int at; const Iron_Node *decl; } OwnName;
+typedef struct { const Iron_SpawnStmt *task; int around, depth, obj, uses; Obj **log; uint64_t found; struct Lock *has; OwnName *names; } Waiting;   /* `depth`: of the block its handle ends with; -1: it has none */
+enum { WITH_CALLER = -2 };   /* `around`: the handle is given back by the function that has the task */
 typedef struct { const char *path, *name; } PathName;
 
 /* What `main` left when it came to the loop. */
@@ -274,11 +333,28 @@ typedef struct {
     bool      type;    /* which object is behind an interface */
     bool      content; /* is there anything in a value at all (holds_some) */
     bool      there;   /* the program asks whether a value is null, or which variant it is */
+    bool      order;   /* which one goes on, and nothing about a value (stays_back) */
+    bool      own;     /* of what others left under a lock: the turn took both answers, and it may be that only one can be */
     uint64_t  datum, mask;
 } Assumed;
 
-/* A lock that was taken. */
+/* One way to the loop (#4187): what was there then, and what was answered on it.
+ * `guessed`: something was asked that has no name, so there may be no such way. */
+typedef struct { Iron_TurnPinned is; int left; uint64_t *in; } AtPlace;   /* what is there (left_on), and the places that it was calculated from: stb_ds */
 typedef struct {
+    Start      start;
+    Assumed   *assumed;   /* stb_ds */
+    uint64_t **about;     /* stb_ds, beside it: the places of the question; NULL: not told (or none) */
+    bool       guessed;
+    bool       others_ran;   /* Run.others_ran */
+    bool       tasks;        /* Run.tasks */
+    bool       held;         /* a lock is held while the turns run */
+    signed char possible;    /* there are values for which it is come to: 1, not told: -1, not looked up: 0 (way_is_possible) */
+    struct { uint64_t key; AtPlace value; } *at;   /* stb_ds: those that were looked up */
+} Path;
+
+/* A lock that was taken. */
+typedef struct Lock {
     const char *path;    /* NULL: one that the turn made */
     int         obj;
     Reach       reach;
@@ -286,6 +362,12 @@ typedef struct {
     int         since;   /* of one that is held: where Run.taken goes on after it */
     bool        kept;    /* the turn made it, and never gave others anything */
 } Lock;
+
+/* What a turn says by being there: when it is not known how many there are, there
+ * is more than `over` of what has the name `of`, and more than `from_over` of what
+ * that was computed from by adding (Val.from). 0: nothing says so. `mask`: the
+ * places the number was computed from. */
+typedef struct { uint64_t of, from, mask; long long over, from_over; } Turns;
 
 typedef struct {
     const char      *path;
@@ -295,14 +377,16 @@ typedef struct {
     const char      *global_name;
     bool             read;        /* it reads the place (two turns against each other alone) */
     int              turn, way;   /* `way`: of Run.followed */
+    Turns            turns;
     int              times;       /* on this way; the rest is of the first */
     Assumed         *assumed;   /* arena */
     int              assumed_count;
+    uint64_t         answers;   /* what it assumed, and what says how many turns there are, as one number (answers_of) */
 } Write;
 
 /* One way of a turn: its writes, and whether it was followed to the end with
  * every condition of it taken the other way too. */
-typedef struct { int turn, first, end; bool whole, empty, absent, tired; } Way;   /* `empty`: a value held nothing (holds_some); `absent`: one was null; `tired`: it was left for its length alone */
+typedef struct { int turn, first, end; bool whole, empty, absent, tired; Assumed *assumed; int assumed_count; } Way;   /* `empty`: a value held nothing (holds_some); `absent`: one was null; `tired`: it was left for its length alone */
 
 /* What a global was declared with: a value of Run.made. */
 typedef struct { const Iron_Node *decl; const char *name; bool known, busy; Val v; } Declared;
@@ -312,6 +396,10 @@ typedef struct { uint64_t key; const char *value; } Text;
 typedef struct { int frame; const Iron_Node *decl; const char *name; } Captured;   /* `decl` NULL: any of the frame */
 
 typedef enum { GO_ON, GO_BREAK, GO_CONTINUE, GO_RETURN } Go;
+
+/* What rounds that were calculated set (calculated_part). `at`: the name or the field, as the
+ * loop has it; of the first one NULL, and `n` the round that they ended before. */
+typedef struct { const Iron_Node *at; bool known, truth; long long n; } PartLeft;
 
 /* May any turn change the global, or what the lock holds? (may_change) */
 typedef struct { const Iron_Node *decl; const char *name; bool lock, changes; } Used;
@@ -374,9 +462,12 @@ typedef struct {
     bool                        vague;      /* an element was named by a value that is not known */
     int                         task_objs;  /* a task runs: what is older is not its own; 0: none */
     int                         oldest;     /* the oldest object that was changed (-1: a binding, or what is shared) */
+    int                         round_names;   /* ... for a round of a loop: how many names there were before it, plus one; 0: none runs */
+    int                         round_born, born;   /* ... and Run.born then, which counts what was declared */
     int                         wrote;      /* how many writes there were */
     int                         events;     /* uses of a lock, an atomic or a channel */
     int                         events_before;   /* those before the turn */
+    int                         came_between;    /* how often another turn did something while this one was in the middle */
     Deferred                   *defers;     /* stb_ds */
     Lock                       *others;     /* stb_ds: held by a turn that waits */
     int                         steps_max;
@@ -391,14 +482,97 @@ typedef struct {
     Lock                       *taken;      /* stb_ds, by the turn until now */
     Used                       *used;       /* stb_ds: what the turns do to a global or a lock */
     int                         turn;
-    uint64_t                    turns_of;   /* what says how many turns there are, when it is not known: */
-    long long                   turns_over; /* more than this, since this turn is run */
+    Turns                       turns;      /* what this turn says of how many there are */
     int                         ways;       /* how the first conditions are taken, a bit each */
+    int                         bits;       /* how many of them are: WAYS_BITS or WAYS_DEEP */
+    bool                        deep;       /* the second reading of the loop: it asks more, and weighs sums (Val.from) */
+    bool                        asks_more;  /* the first one was left at what the second one follows */
     int                         frame_ids, orders;
     PathName                   *asked_for;  /* stb_ds: elements and entries that a turn named, of values that are not known */
     bool                        walks;      /* has_element is asked for a copy or an end of all, and not of the one that the program reads */
     bool                        whole_used; /* a turn copied or ended such a value, or went over it */
     bool                        tired;      /* the turn was left in a loop that asks something new in each round */
+    uint64_t                   *open;       /* stb_ds: the names of numbers and flags that may be any, for what the function says (is_given) */
+    Iron_TurnTermOf            *terms;      /* stb_ds: what the names of numbers, flags and lengths stand for */
+    struct { uint64_t key; int value; } *tried_before;   /* stb_ds: what came of claims (meeting) */
+    struct { uint64_t key; bool value; } *comes;     /* stb_ds: of the writes that are being compared (writes_anyway) */
+    struct { uint64_t key; bool value; } *apart_of;  /* stb_ds: of two parameters (are_apart) */
+    long long                   tries;      /* how many values may still be tried for them */
+    long long                   path_tries; /* and with what the ways to the loop leave; after that nothing is said of these */
+    bool                        too_long;   /* a turn on its own had more steps than it may have */
+    bool                        long_turns;   /* ... and may have STEPS_LONG now */
+    bool                        reads;      /* what each turn reads is kept too, and held against what the others write */
+    bool                        some_read;      /* not each place that a turn reads was held against the writes of the other one (run_worlds) */
+    int                         none_met, none_after_main;   /* of so many turns no two came to one place, whatever the answers; ... from what `main` left */
+    bool                        two_names;  /* ... and what `main` left says more: two places that were taken for two may be one, two locks that were taken for one may be two (look_for_twins) */
+    bool                        weighs;     /* the last reading: each turn may ask about something else (sum_of_answers) */
+    bool                        outlasts;   /* a loop that is too long is passed over: what others hold is there, and not known (passed_over) */
+    bool                        asks_apart; /* two turns that may race did so */
+    Start                       was;        /* what `main` left, for the last reading */
+    int                         reached_once;   /* how often the program comes to the loop at the most, MANY_TIMES: that is not told; -1: that was not looked up */
+    bool                        ahead;      /* the way to the loop is followed with each answer (follow_paths); `in_main` too */
+    int                         turned;     /* the turns of the loops on it run in another order (turned_round), and its tasks later (starts_later) */
+    int                         beside;     /* turns of a parallel loop run on it: what they read of a clock is in no order */
+    bool                        any_order;  /* one of the ways was `one_order` */
+    Waiting                    *waiting;    /* stb_ds */
+    bool                        scheduled;  /* they go on step by step, in each order (tasks_go_on) */
+    bool                        may_wait;   /* there is a task that could start later */
+    int                         reads_now;  /* the lock or the atomic that is used next, when that reads what is in it; -1 */
+    struct Piece               *piece;      /* the task that runs a part of its way */
+    struct { uint64_t key; bool value; } *orders_seen;   /* stb_ds: where `main` was, with what was there: other orders that come there do nothing else (was_here) */
+    bool                        any_answers;   /* the answers are not each in turn (other_answer) */
+    int                         uses_main;  /* how often `main` used a lock or an atomic on this way */
+    bool                        asked_again;   /* the function that has the loop used a lock or an atomic twice before it */
+    bool                        at_home;    /* ... from the start of the function that has the loop */
+    bool                       *answers;    /* stb_ds: those of this way */
+    bool                        together_known, together_never;   /* never_together */
+    long long                   ordered;    /* nodes looked at to put steps in every order (in_every_order) */
+    bool                        guessed;    /* Path.guessed */
+    bool                        never;      /* no number makes the answers of this way right */
+    bool                        around;     /* the loop is in another one of its function */
+    bool                        by_value;   /* a function value may come to it */
+    const Iron_Node           **leading;    /* stb_ds: the functions that may, and this one (times_come) */
+    bool                        passes, passed;   /* the turns of other loops are not run on the way (pass_turns); there are such loops */
+    bool                        by_global;  /* what a global is declared with may come to the loop, before `main` */
+    bool                        one_order;  /* turns or tasks that use a lock, an atomic or a channel ran on it, one after the other: they may do so in another order */
+    int                         watched;    /* objects that were there before such turns, ... */
+    bool                        stirs;      /* ... and one of them changed under a lock */
+    uint64_t                    stirred;    /* ... which, and to what */
+    const Path                 *way;        /* the turns are run from what it left (from_way) */
+    Iron_TurnPinned            *values;     /* stb_ds: what the places have that the answers on it were calculated from, with `drawn` */
+    int                         drawn;      /* the turns get the answers of these; 0: each answer in turn */
+    bool                        was_ordered;   /* ... on the way of Run.was */
+    bool                        tasks;      /* a task was started on it, which may still run beside the turns */
+    bool                        others_ran; /* ... and there were turns or calls on it that were not run: a global that is first named after them is not what it was declared with */
+    bool                        stirred_first;   /* what a global is declared with changes another one (run_initializers) */
+    int                         came;       /* how often this way came to the loop */
+    Path                       *from_main, *from_home;   /* stb_ds */
+    Path                      **paths;      /* the one that is being filled */
+    struct { uint64_t key; unsigned char *value; } *alone;   /* stb_ds, the values in the arena: alone_on */
+    struct { uint64_t key; int value; } *on_paths;   /* stb_ds: what came of the answers of two turns (on_some_path) */
+    Write                       met[2];     /* the two that run_worlds reported last */
+    Write                       aside[2];   /* two writes that were not reported (set_aside) */
+    bool                        withheld;   /* ... there are such */
+    bool                        paths_known;
+    bool                        main_told, home_told;    /* these are all the ways that there are */
+    long long                   turn_count; /* how many turns the loop has; -1: not known */
+    int                         turns_max;  /* how many are followed */
+    long long                  *late;       /* stb_ds: turns after these that are followed too (late_turns) */
+    long long                   late_value[LATE_MAX];   /* beside it: what the loop variable is there */
+    long long                   first;      /* what it is in the first turn */
+    bool                        late_known;
+    long long                   count_used;    /* nodes looked at to calculate what such rounds set (counts_all) */
+    long long                   part_used;     /* nodes looked at in calculated_part */
+    struct { uint64_t key; PartLeft *value; } *parts;   /* stb_ds, the values too: what such rounds left */
+    long long                   apart_asked;   /* how often conditions of rounds were looked at (next_apart) */
+    struct { uint64_t key; long long value; } *apart_rounds;   /* stb_ds: what that said */
+    Path                       *in_order;   /* stb_ds: ways of `main` on which turns that use a lock ran one after the other. There are such, but not only these. */
+    int                         beyond;     /* may it have more than are followed? -1: that was not looked up (all_followed) */
+    bool                        not_ever;   /* the last two that were compared never write together, on any of them */
+    bool                        proved;     /* and so it was for all, with every turn followed to its end */
+    Used                       *calculated; /* stb_ds: parameters; `changes`: more is done with it before the loop than to calculate */
+    Used                       *given;      /* stb_ds: parameters; `changes`: the function names it before the loop */
+    uint64_t                   *lengths;    /* stb_ds: the names of how many there are in a list or a map */
     int                         readings;   /* how often the turn asked a clock, or for a random number */
     int                         agains;     /* how often others_run lost what others hold */
     int                         steps, total;
@@ -407,6 +581,7 @@ typedef struct {
     const Iron_Type            *gives;      /* the last `return` gave a value of this type, which has a `drop` block */
     bool                        gave;       /* something the turn made is where others find it */
     bool                        blocks;     /* the program has such blocks */
+    bool                       *meets;      /* and a turn has a value with one that others see */
     bool                        closures;   /* a lambda was made: it names the bindings as they are */
     bool                        counted;    /* it is known how many turns there are */
     bool                        left;       /* the turn is not followed any further */
@@ -451,6 +626,31 @@ static Val computed(uint64_t key, Val a, Val b) {
     v.drawn = a.drawn || b.drawn;
     return v;
 }
+
+/* Is it a number with a name, and nothing else that is told of it? */
+static bool is_named_number(Val v) { return v.kind == V_UNKNOWN && v.key && !v.literal && !v.real && !v.negated && !v.capped; }
+
+/* `x + by`: `by` is added to what `x` was computed from by adding. */
+static bool added(Val x, long long by, Val *out) {
+    long long n;
+    if (!is_named_number(x) || __builtin_add_overflow(x.from ? x.n : 0, by, &n)) return false;
+    const uint64_t from = x.from ? x.from : x.key;
+    const bool raw = x.from ? x.from_raw : x.raw;
+    Val v = unknown(n ? name_of(61, from, (uint64_t)n) : from);
+    v.mask = mask_of(x);
+    v.drawn = x.drawn;
+    v.raw = !n && raw;
+    if (n) v.from = from, v.n = n, v.from_raw = raw;
+    *out = v;
+    return true;
+}
+
+/* The same in the first reading: it has a name of its own there. */
+static Val as_computed(Val sum, uint64_t key) {
+    sum.key = key;
+    sum.raw = false;
+    return sum;
+}
 static Val number(long long n) { return (Val){ .kind = V_INT, .n = n }; }
 static Val truth_of(bool b) { return (Val){ .kind = V_BOOL, .n = b }; }
 
@@ -484,6 +684,8 @@ static const char *ascii_of(Run *r, Val v) {
         if ((unsigned char)*p >= 0x80) return NULL;
     return s;
 }
+
+static bool in_proof(const Run *r);
 
 static Val stop(Run *r) {
     r->left = true;
@@ -526,7 +728,7 @@ static Val real(double d) {
     if (d == 0) d = 0;   /* (and not -0.0) */
     Val v = unknown(0);
     memcpy(&v.n, &d, sizeof(d));
-    v.key = name_of(25, (uint64_t)v.n | 1, (uint64_t)v.n >> 1);
+    v.key = name_of(25, (uint64_t)v.n | 1, ((uint64_t)v.n >> 1) + 1);   /* (0.0 has a name, too) */
     v.real = true;
     v.literal = (double)(float)d == d;
     return v;
@@ -569,7 +771,23 @@ static bool is_guard(const Iron_Type *t) {
 }
 
 /* One that is not followed: a channel, an atomic. */
-static bool is_task(const Iron_Type *t) { return named_sync(t, "Task"); }
+static bool is_task(const Iron_Type *t) {
+    t = behind(t);
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name && (strcmp(t->object.decl->name, "Task") == 0 || strcmp(t->object.decl->name, "IronTaskHandle") == 0);
+}
+static bool tasks_in(const Iron_Type *t, int depth) {
+    for (int k = 0; t && k < 8 && bare(t)->kind == IRON_TYPE_ARRAY; k++) t = bare(t)->array.elem;
+    if (is_task(t)) return true;
+    const Iron_ObjectDecl *od = t && behind(t)->kind == IRON_TYPE_OBJECT ? behind(t)->object.decl : NULL;
+    for (int i = 0; od && depth < 6 && i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        const Iron_Type *in = f && f->resolved_type ? f->resolved_type : f ? f->field_type_cached : NULL;
+        if (in && tasks_in(in, depth + 1)) return true;
+    }
+    return false;
+}
+/* A handle, or a list or an object that may have some. */
+static bool has_tasks(const Iron_Type *t) { return tasks_in(t, 0); }
 static bool orders_by_hand(const Iron_Type *t) { return orders(t) && !is_lock(t) && !is_guard(t) && !is_task(t); }
 
 typedef struct { const Iron_BorrowSummaries *table; bool ends; } BlockScan;
@@ -593,6 +811,11 @@ static bool block_visit(Iron_Visitor *v, Iron_Node *n) {
 
 /* Does the `drop` or `copy` block do something to what others hold? */
 static bool reaches_out(const Run *r, const Iron_Node *block) {
+    /* (Where it is asked what each turn reads, one that only reads counts too.) */
+    if (in_proof(r) && iron_stdlib_origin_classify(block->span.filename) != 1) {
+        const Iron_Node *body = block->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)block)->body : NULL;
+        if (!body || body->kind != IRON_NODE_BLOCK || ((const Iron_Block *)body)->stmt_count > 0) return true;
+    }
     const Iron_BorrowSummary *s = iron_borrow_summary_of(r->table, block);
     if (!s || !s->steady || s->changed_global_count > 0) return true;
     for (int k = 0; k < s->param_count; k++)
@@ -627,7 +850,7 @@ static bool runs_blocks(const Run *r, const Iron_Type *t) {
     if (!r->blocks || !t) return false;
     const Iron_Node **run = iron_borrow_operand_blocks_of(t);
     for (ptrdiff_t i = 0; i < arrlen(run); i++)
-        if (!iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return true;
+        if (!iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return *r->meets = true;
     return changes_copy(r, t);
 }
 
@@ -636,7 +859,7 @@ static bool some_reach_out(const Run *r, const Iron_Type *t, bool copy) {
     const Iron_Node **run = r->blocks && t ? iron_borrow_operand_blocks_of(t) : NULL;
     for (ptrdiff_t i = 0; i < arrlen(run); i++) {
         bool is = run[i]->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)run[i])->is_copy;
-        if (is == copy && !iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return true;
+        if (is == copy && !iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return *r->meets = true;
     }
     return false;
 }
@@ -728,7 +951,10 @@ static int new_obj(Run *r, bool list) {
     return (int)arrlen(r->objs) - 1;
 }
 
+static void read_there(Run *r, int obj, const char *name);
+
 static Slot *slot_in(Run *r, int obj, const char *name) {
+    if (r->pair) read_there(r, obj, name);   /* (also who looks at it in another way than slot_get) */
     Slot *s = r->objs[obj].slots;
     for (ptrdiff_t i = 0; i < arrlen(s); i++)
         if (s[i].name == name || strcmp(s[i].name, name) == 0) return &s[i];
@@ -777,6 +1003,192 @@ static void written_before(Run *r, int obj) {
     }
 }
 
+static bool is_open_number(const Run *r, uint64_t key) {
+    for (ptrdiff_t i = 0; i < arrlen(r->open); i++)
+        if (r->open[i] == key) return true;
+    return false;
+}
+
+typedef struct {
+    const Iron_ForStmt *loop;
+    const char         *name;     /* NULL: the loop is looked for */
+    int                 loops;    /* around what is visited */
+    const Iron_Node    *around;   /* the first of those around the loop */
+    const Iron_Node    *outer;    /* ... while it is looked for */
+    bool                found, named;
+} BeforeLoop;
+
+static bool is_loop(const Iron_Node *n) { return n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_WHILE; }
+
+static bool find_loop_visit(Iron_Visitor *v, Iron_Node *n) {
+    BeforeLoop *b = v->ctx;
+    if (n == (const Iron_Node *)b->loop) {
+        b->found = true;
+        b->around = b->loops ? b->outer : NULL;
+    }
+    if (is_loop(n) && b->loops++ == 0) b->outer = n;
+    return !b->found;
+}
+
+static void find_loop_after(Iron_Visitor *v, Iron_Node *n) {
+    if (is_loop(n)) ((BeforeLoop *)v->ctx)->loops--;
+}
+
+static bool named_before_visit(Iron_Visitor *v, Iron_Node *n) {
+    BeforeLoop *b = v->ctx;
+    const Iron_Span at = b->loop->span;
+    if (n == (const Iron_Node *)b->loop || b->named) return false;
+    if (n->kind == IRON_NODE_IDENT && strcmp(((const Iron_Ident *)n)->name, b->name) == 0)
+        b->named |= b->loops > 0 || n->span.line < at.line || (n->span.line == at.line && n->span.col < at.col);
+    return true;
+}
+
+/* Is what the object holds up to the caller alone? `work(m, n)` may be given any
+ * `n`, but `val last = n - 1` is no number of its own, and after `if n > 1 {
+ * return }` it is not any number. So it is a parameter that the function names
+ * nowhere before the loop, nor in a loop around it. */
+static bool is_given(Run *r, int obj) {
+    const Iron_Node *d = r->objs[obj].outer;
+    const char *name = r->objs[obj].global_name;
+    if (!d || !name || d->kind != IRON_NODE_PARAM || ((const Iron_Param *)d)->is_var || !r->program) return false;
+    for (ptrdiff_t i = 0; i < arrlen(r->given); i++)
+        if (r->given[i].decl == d) return !r->given[i].changes;
+    BeforeLoop b = { .loop = r->loop };
+    const Iron_Node *home = NULL;
+    const Iron_Span at = r->loop->span;
+    for (int i = 0; i < r->program->decl_count && !home; i++) {
+        Iron_Node *of = r->program->decls[i];
+        if (!of || of->span.filename != at.filename || of->span.line > at.line || of->span.end_line < at.line) continue;
+        b.loops = 0;
+        Iron_Visitor v = { &b, find_loop_visit, find_loop_after };
+        iron_ast_walk(of, &v);
+        if (b.found) home = of;
+    }
+    b.name = name;
+    b.loops = 0;
+    b.named = !home;
+    Iron_Visitor v = { &b, named_before_visit, NULL };
+    if (home) iron_ast_walk((Iron_Node *)home, &v);
+    b.loops = 1;
+    if (b.around && !b.named) iron_ast_walk((Iron_Node *)b.around, &v);
+    arrput(r->given, ((Used){ .decl = d, .name = name, .changes = b.named }));
+    return !b.named;
+}
+
+/* ── What a name stands for ──────────────────────────────────────────────── */
+
+/* `of` is this. Two things with one name are neither. */
+static void term_put(Run *r, uint64_t key, Iron_TurnTerm t) {
+    if (!key) return;
+    const ptrdiff_t at = hmgeti(r->terms, key);
+    if (at >= 0) {
+        const Iron_TurnTerm was = r->terms[at].value;
+        if (was.kind == t.kind && was.op == t.op && was.a == t.a && was.b == t.b && was.n == t.n && was.decl == t.decl) {
+            /* (another clock on another way: which one says more is not told) */
+            if (t.part == IRON_PART_ANY && was.path != t.path) r->terms[at].value.path = NULL;
+            return;
+        }
+        t = (Iron_TurnTerm){ .kind = IRON_TERM_NONE };
+    }
+    hmput(r->terms, key, t);
+}
+
+static void term_place(Run *r, uint64_t key, Iron_TermKind kind, Iron_TermPart part, const Obj *o, const char *path, const Iron_Type *type) {
+    term_put(r, key, (Iron_TurnTerm){ .kind = kind, .part = part, .decl = o->outer, .path = path, .type = type });
+}
+
+static uint64_t key_of_number(long long n) { return name_of(4, 1, (uint64_t)n * 2 + 1); }
+
+static uint64_t term_number(Run *r, long long n) {
+    const uint64_t key = key_of_number(n);
+    term_put(r, key, (Iron_TurnTerm){ .kind = IRON_TERM_CONSTANT, .n = n });
+    return key;
+}
+
+/* `a op b`, a whole number with a sign, or what a comparison says. */
+static void term_sum(Run *r, uint64_t key, int op, uint64_t a, uint64_t b, const Iron_Type *type) {
+    const bool asks = op == IRON_TOK_EQUALS || op == IRON_TOK_LESS;
+    if (!asks && op != IRON_TOK_PLUS && op != IRON_TOK_MINUS && op != IRON_TOK_STAR && op != IRON_TOK_SLASH && op != IRON_TOK_PERCENT) return;
+    if (!a || !b || (!asks && !iron_turn_fits(type, -1))) return;
+    term_put(r, key, (Iron_TurnTerm){ .kind = IRON_TERM_SUM, .op = op, .a = a, .b = b, .type = asks ? NULL : type });
+}
+
+static uint64_t key_of_place(const char *path) {
+    const uint64_t key = hash_str(0x70617468, path);
+    return key ? key : 1;
+}
+static uint64_t key_of_length(const char *path) { return name_of(10, hash_str(11, path) | 1, 1); }
+
+/* What a scalar at a place is. */
+static void term_scalar(Run *r, uint64_t key, const Obj *o, const char *path, const Iron_Type *type) {
+    const Iron_Type *t = bare(type);
+    const Iron_TermKind kind = t->kind == IRON_TYPE_BOOL ? IRON_TERM_FLAG : t->kind == IRON_TYPE_STRING ? IRON_TERM_WORD : iron_turn_fits(t, -1) ? IRON_TERM_NUMBER : IRON_TERM_NONE;
+    if (kind == IRON_TERM_NONE) return;
+    term_place(r, key, kind, IRON_PART_VALUE, o, path, t);
+    if (type->kind == IRON_TYPE_NULLABLE) term_place(r, name_of(3, key, 1), IRON_TERM_FLAG, IRON_PART_THERE, o, path, NULL);
+}
+
+static bool constant(const Iron_Node *e, long long *n, int depth);
+static bool is_table(const Iron_Type *t);
+static bool is_global(const Iron_Node *d);
+
+/* What `val most = n * 2` is calculated from: numbers, parameters, lengths of
+ * these and other such `val`s, which are all the same whenever they are asked
+ * for. (A divisor is written there, and is not 0.) `names`: put them into
+ * Run.terms, and give the name of the whole; else 1 is given. 0: it is
+ * calculated in another way. */
+static uint64_t calculated_from(Run *r, const Iron_Node *e, bool names, int depth) {
+    long long n;
+    if (!e || depth > 8) return 0;
+    if (constant(e, &n, 0)) return names ? term_number(r, n) : 1;
+    if (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = e->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)e : NULL;
+        if (mc && (!mc->method || strcmp(mc->method, "len") != 0 || mc->arg_count || !mc->object)) return 0;
+        const Iron_Node *of = mc ? mc->object : e;
+        while (of->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)of)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) of = ((const Iron_UnaryExpr *)of)->operand;
+        const Iron_Symbol *sym = of->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)of)->resolved_sym : NULL;
+        const Iron_Node *d = sym ? sym->decl_node : NULL;
+        const Iron_Type *t = type_of(of);
+        const bool param = d && d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var;
+        const Iron_ValDecl *val = d && d->kind == IRON_NODE_VAL_DECL && !is_global(d) && ((const Iron_ValDecl *)d)->binding_count == 0 ? (const Iron_ValDecl *)d : NULL;
+        if (!sym || !sym->name || !t || (!param && !val)) return 0;
+        if (mc ? !param || !((t->kind == IRON_TYPE_ARRAY && t->array.size < 0) || is_table(t)) : !iron_turn_fits(t, -1)) return 0;
+        const uint64_t is = param ? 1 : calculated_from(r, val->init, names, depth + 1);
+        if (!is || !names) return is;
+        const Obj o = { .outer = d };
+        const char *path = joined(r, "outer ", sym->name);
+        const uint64_t key = mc ? key_of_length(path) : key_of_place(path);
+        if (!param) term_put(r, key, (Iron_TurnTerm){ .kind = IRON_TERM_SUM, .op = IRON_TOK_PLUS, .a = is, .b = term_number(r, 0), .type = t, .decl = d });
+        else term_place(r, key, mc ? IRON_TERM_LENGTH : IRON_TERM_NUMBER, mc ? IRON_PART_LENGTH : IRON_PART_VALUE, &o, path, mc ? NULL : t);
+        return key;
+    }
+    const Iron_BinaryExpr *b = e->kind == IRON_NODE_BINARY ? (const Iron_BinaryExpr *)e : NULL;
+    if (!b || !iron_turn_fits(type_of(e), -1)) return 0;
+    const int op = (int)b->op;
+    if (op != IRON_TOK_PLUS && op != IRON_TOK_MINUS && op != IRON_TOK_STAR && op != IRON_TOK_SLASH && op != IRON_TOK_PERCENT) return 0;
+    if ((op == IRON_TOK_SLASH || op == IRON_TOK_PERCENT) && (!constant(b->right, &n, 0) || n == 0)) return 0;
+    const uint64_t left = calculated_from(r, b->left, names, depth + 1), right = left ? calculated_from(r, b->right, names, depth + 1) : 0;
+    if (!left || !right || !names) return left && right;
+    const uint64_t key = name_of(100 + (uint64_t)op, left, right);
+    term_sum(r, key, op, left, right, type_of(e));
+    return key;
+}
+
+/* The number that a name from outside the loop has: the one it was calculated
+ * from, or one of its own. */
+static void term_outer(Run *r, uint64_t key, const Obj *o, const char *path, const Iron_Type *type) {
+    const Iron_ValDecl *v = o->outer && o->outer->kind == IRON_NODE_VAL_DECL && strncmp(path, "outer ", 6) == 0 && strcmp(path + 6, o->global_name) == 0 ? (const Iron_ValDecl *)o->outer : NULL;
+    const uint64_t is = v && v->binding_count == 0 && iron_turn_fits(type, -1) ? calculated_from(r, v->init, true, 0) : 0;
+    if (is) term_put(r, key, (Iron_TurnTerm){ .kind = IRON_TERM_SUM, .op = IRON_TOK_PLUS, .a = is, .b = term_number(r, 0), .type = type, .decl = o->outer });
+    else term_scalar(r, key, o, path, type);
+}
+
+/* `v` was read out of the object: note when any number may be there. */
+static Val any_number(Run *r, int obj, Val v) {
+    if (r->deep && !is_open_number(r, v.key) && is_given(r, obj)) arrput(r->open, v.key);
+    return v;
+}
+
 static Val shared_at(Run *r, int obj, const char *name, const Iron_Type *type) {
     const Obj of = r->objs[obj];
     const char *path = path_of(r, &of, name);
@@ -787,7 +1199,11 @@ static Val shared_at(Run *r, int obj, const char *name, const Iron_Type *type) {
      * the mark.) */
     if (!is_scalar(t) && declared_there(r, obj, name)) path = joined(r, path, "#");
     uint64_t key = hash_str(0x70617468, path);
-    if (is_scalar(t)) return datum(key ? key : 1);
+    if (is_scalar(t)) {
+        term_outer(r, key ? key : 1, &of, path, type);
+        return any_number(r, obj, datum(key ? key : 1));
+    }
+    if (type->kind == IRON_TYPE_NULLABLE && t->kind != IRON_TYPE_WEAK_RC) term_place(r, name_of(2, key ? key : 1, 1), IRON_TERM_FLAG, IRON_PART_THERE, &of, path, NULL);
     bool handle = t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC;
     const Iron_Type *in = behind(t);
     Reach reach = *name == '[' && name[1] == '#' ? REACH_UNKNOWN : !handle || of.reach == REACH_UNKNOWN ? of.reach
@@ -860,6 +1276,7 @@ static bool same_at_any_time(Run *r, int obj, const char *name, const Iron_Type 
 static bool in_no_order(const Run *r) { return arrlen(r->taken) == 0 && r->events == r->events_before; }
 
 static Val slot_get(Run *r, int obj, const char *name, const Iron_Type *type) {
+    read_there(r, obj, name);
     if (!same_at_any_time(r, obj, name, type) || r->objs[obj].ended) return stop(r);
     Slot *s = slot_in(r, obj, name);
     const Obj o = r->objs[obj];
@@ -902,6 +1319,15 @@ static Val slot_get(Run *r, int obj, const char *name, const Iron_Type *type) {
     return v;
 }
 
+/* Does it lie in a lock, or in an object that others have a handle to? A task that
+ * captured these has no copy of it (#4223). */
+static bool lies_in_common(const Run *r, int obj, int depth) {
+    for (ptrdiff_t i = 0; depth < 6 && i < arrlen(r->objs); i++)
+        for (ptrdiff_t k = 0; k < arrlen(r->objs[i].slots); k++)
+            if (r->objs[i].slots[k].v.kind == V_OBJ && r->objs[i].slots[k].v.obj == obj) return r->objs[i].heap || r->objs[i].shared || lies_in_common(r, (int)i, depth + 1);
+    return false;
+}
+
 /* The object is changed. What a task or a loop without an order may not
  * change ends what is followed of the turn. */
 static void aged(Run *r, int obj) {
@@ -909,14 +1335,24 @@ static void aged(Run *r, int obj) {
     int age = o->shared ? -1 : obj;
     r->own_changed |= r->own_from && age >= r->own_from;
     if (age < r->oldest) r->oldest = age;
-    if (!o->shared && !o->heap && obj < r->task_objs) (void)stop(r);   /* it may have a copy */
+    if (!o->shared && !o->heap && obj < r->task_objs && !lies_in_common(r, obj, 0)) (void)stop(r);   /* it may have a copy */
 }
 
 /* `plain`: a number is written where one was. (An entry of a map is not: it
  * changes what the map has, which is asked in other ways than by up_to_order.) */
+/* What others find under a lock, or in an atomic, is not what it was. */
+static void stirred(Run *r, int obj, const char *name, Val v) {
+    const Obj *o = &r->objs[obj];
+    if (r->watched == 0 || (obj >= r->watched && !o->shared)) return;
+    r->stirs = true;
+    r->stirred = hash_str(hash_u64(r->stirred, o->shared && o->path ? hash_str(1, o->path) : (uint64_t)obj), name);
+    r->stirred = hash_u64(hash_u64(hash_u64(r->stirred, v.kind), (uint64_t)v.n), v.kind == V_UNKNOWN ? v.key : 0);
+}
+
 static void changed(Run *r, int obj, bool plain) {
     const Obj *o = &r->objs[obj];
     aged(r, obj);
+    if (arrlen(r->held)) stirred(r, obj, "", unknown(0));
     if (!r->apart.on) return;
     bool clash = !o->shared && obj < r->apart.objs;
     if (o->shared && r->joint) clash = !plain;   /* (no round is told a number that may change: up_to_order) */
@@ -1082,10 +1518,11 @@ static const Iron_Type *field_type(const Iron_ObjectDecl *od, const char *name) 
 
 static void slot_put(Run *r, int obj, const char *name, Val v) {
     if (r->declaring && r->objs[obj].maker != r->maker) (void)stop(r);
-    if (r->in_main && (arrlen(r->objs) > START_MAX || arrlen(r->objs[obj].slots) > START_MAX)) (void)stop(r);   /* (keep_start) */
+    if (r->in_main && !r->ahead && (arrlen(r->objs) > START_MAX || arrlen(r->objs[obj].slots) > START_MAX)) (void)stop(r);   /* (keep_start) */
     if (r->left) return;
     r->objs[obj].entries = NULL;
     const Slot *was = slot_in(r, obj, name);
+    if ((!was || !same_value(was->v, v)) && (arrlen(r->held) || strcmp(name, "#in") == 0)) stirred(r, obj, name, v);   /* (an atomic) */
     if (!was || !same_value(was->v, v)) changed(r, obj, v.kind <= V_BOOL && (!was || was->v.kind <= V_BOOL) && (*name != '[' || r->objs[obj].list));
     seen_by_calls(r, obj, is_vague(name) ? NULL : name);
     if (*name == '[') others_unknown(r, obj, name);
@@ -1216,6 +1653,9 @@ static bool has_list(const Run *r, int obj, int depth) {
 /* A value that is copied where it is kept: an object is, with the objects in
  * it, but for what its handles share. A list never is, unless the program
  * says so (`deep`). */
+static void copied_whole(Run *r, int obj);
+static void value_read(Run *r, int obj);
+
 static Val copied(Run *r, Val v, bool deep) {
     if (v.kind != V_OBJ || (r->objs[v.obj].list && !r->objs[v.obj].fixed && !deep)) return v;
     if (r->objs[v.obj].ended) return stop(r);
@@ -1224,8 +1664,10 @@ static Val copied(Run *r, Val v, bool deep) {
         r->made_of = -1;
         return v;
     }
+    if (!r->lending) value_read(r, v.obj);
     int of = v.obj, at = new_obj(r, r->objs[of].list);
     const Obj from = r->objs[of];
+    copied_whole(r, of);
     Obj *o = &r->objs[at];
     o->base = of;
     o->deep = deep;
@@ -1610,7 +2052,30 @@ static bool stays(Run *r, int obj) {
     return o->reach == REACH_SURE && o->global && !may_change(r, o->global, o->global_name, false);
 }
 
-static void comes_between(Run *r);
+static void used_sync_now(Run *r, int obj);
+static ptrdiff_t sync_count(const Run *r);
+static void relies_on(Run *r, ptrdiff_t from);
+static void comes_between(Run *r, const Lock *want);
+static void free_waiting(Waiting *w);
+static int object_of(Val v);
+static void takes_step(Run *r, ptrdiff_t at);
+static void tasks_go_on(Run *r, const Lock *want, int until);
+static void used_by_task(Run *r, const Lock *want);
+static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle);
+static int leads(Val v);
+static void leads_to(Run *r, Val v, unsigned char *seen);
+static int keeps_handle(Run *r, const Iron_Node *e);
+static bool takes_one(const Iron_MethodCallExpr *mc);
+static bool takes_handle(const Run *r, const Iron_MethodCallExpr *mc, Val of);
+static void handle_out(Run *r, const Iron_Node *e, Val v);
+static const Iron_Node *own_part_of(const Iron_Node *e);
+static void starts_now(Run *r, ptrdiff_t at);
+static void starts_for(Run *r, ptrdiff_t at, int handle);
+static ptrdiff_t waiting_of(const Run *r, Val v);
+static void handle_moves(Run *r, const Iron_Node *e, Val v);
+static void waiting_end(Run *r, Val v);
+static ptrdiff_t waiting_in(Run *r, Val v, ptrdiff_t which);
+static bool starts_last(Run *r, int depth);
 
 /* A lock, an atomic or a channel is used in a round of a loop without an
  * order, where the turns run in one state: which one is first is told to the
@@ -1625,10 +2090,13 @@ static bool clash_of_events(Run *r) {
 static Val take_lock(Run *r, Val of, bool read) {
     if (r->declaring || clash_of_events(r)) return stop(r);
     r->events++;
-    comes_between(r);
-    if (r->left || of.kind != V_LOCK || of.may_be_null || arrlen(r->taken) >= LOCKS_MAX) return stop(r);
+    if (of.kind != V_LOCK || of.may_be_null || arrlen(r->taken) >= LOCKS_MAX) return stop(r);
+    Lock l = { .path = r->objs[of.obj].shared ? r->objs[of.obj].path : NULL, .obj = of.obj, .reach = r->objs[of.obj].reach, .read = read };
+    r->reads_now = of.obj;
+    used_sync_now(r, of.obj);
+    comes_between(r, &l);
+    if (r->left) return stop(r);
     const Obj *o = &r->objs[of.obj];
-    Lock l = { .path = o->shared ? o->path : NULL, .obj = of.obj, .reach = o->reach, .read = read };
     for (ptrdiff_t i = 0; i < arrlen(r->held); i++)
         if (one_lock(&r->held[i], &l, true)) return stop(r);   /* it stops the program, or waits for itself */
     for (ptrdiff_t i = 0; i < arrlen(r->others); i++)
@@ -1667,6 +2135,7 @@ static Val new_lock(Run *r, Iron_Node *const *args, int argc) {
     (void)taken_up(r, in);
     for (int i = 1; i < argc; i++) (void)eval(r, args[i]);
     int at = new_obj(r, false);
+    r->objs[at].heap = true;   /* (a task that captured it has the same one) */
     arrput(r->objs[at].slots, ((Slot){ IN_LOCK, in }));
     return (Val){ .kind = V_LOCK, .obj = at };
 }
@@ -1691,11 +2160,12 @@ static Val lock_method(Run *r, const Iron_MethodCallExpr *mc) {
         if (r->objs[of.obj].shared || r->objs[of.obj].given) give(r, in);
         s = slot_in(r, of.obj, IN_LOCK);
         Val old = s ? s->v : unknown(0);
+        const bool same = r->joint && same_value(old, in);   /* (`m.lock().set(0)` in each round) */
         if (r->joint) slot_put(r, of.obj, IN_LOCK, in);
         else if (s) s->v = in;
         (void)taken_up(r, in);
         if (ends) ends_now(r, (const Iron_Node *)mc, old, type_of(mc->args[0]));
-        r->oldest = -1;
+        if (!same || ends) r->oldest = -1;
         return unknown(0);
     }
     if (strcmp(mc->method, "get") != 0 || mc->arg_count) return stop(r);
@@ -1755,11 +2225,14 @@ static Val by_hand(Run *r, const Iron_MethodCallExpr *mc) {
         if (iron_channel_sends(m)) (void)taken_up(r, args[i]);
     }
     r->events++;
-    comes_between(r);
+    r->reads_now = of.kind == V_SYNC && strcmp(m, "set") != 0 ? of.obj : -1;
+    if (of.kind == V_SYNC) used_sync_now(r, of.obj);
+    comes_between(r, NULL);
     if (r->left || of.kind != V_SYNC || of.may_be_null) return stop(r);
     int at = of.obj;
     if (named_sync(t, "Channel")) {
         if (r->objs[at].room < 1) return stop(r);
+        r->stirs = true;
         if (strcmp(m, "send") == 0 && argc == 1) {
             if (r->objs[at].len >= r->objs[at].room) return stop(r);   /* it waits */
             slot_put(r, at, element_name(r, (long long)r->objs[at].head + r->objs[at].len), args[0]);
@@ -1778,17 +2251,18 @@ static Val by_hand(Run *r, const Iron_MethodCallExpr *mc) {
         return v;
     }
     if (!named_sync(t, "AtomicInt") && !named_sync(t, "AtomicBool")) return stop(r);
-    Iron_Type cell = { .kind = named_sync(t, "AtomicInt") ? IRON_TYPE_INT : IRON_TYPE_BOOL };
-    Val was = slot_get(r, at, IN_LOCK, &cell);
+    static const Iron_Type number_in = { .kind = IRON_TYPE_INT }, flag_in = { .kind = IRON_TYPE_BOOL };   /* (what its value was made of keeps the type: Run.terms) */
+    const Iron_Type *cell = named_sync(t, "AtomicInt") ? &number_in : &flag_in;
+    Val was = slot_get(r, at, IN_LOCK, cell);
     if (strcmp(m, "get") == 0 && argc == 0) return was;
     if (strcmp(m, "compare_and_set") == 0 && argc == 2) {
-        bool same = holds(r, compute(r, IRON_TOK_EQUALS, was, args[0], &cell));
+        bool same = holds(r, compute(r, IRON_TOK_EQUALS, was, args[0], cell));
         if (same) slot_put(r, at, IN_LOCK, args[1]);
         return truth_of(same);
     }
     bool sum = strcmp(m, "add") == 0;
     if (argc != 1 || (!sum && strcmp(m, "set") != 0 && strcmp(m, "swap") != 0)) return stop(r);
-    Val now = sum ? compute(r, IRON_TOK_PLUS, was, args[0], &cell) : args[0];
+    Val now = sum ? compute(r, IRON_TOK_PLUS, was, args[0], cell) : args[0];
     slot_put(r, at, IN_LOCK, now);
     return sum ? now : was;
 }
@@ -1800,23 +2274,41 @@ static void pair_wrote(Run *r, const Obj *o, const char *path, bool read);
 /* Whose name every turn comes to the object by; NULL: a turn made it. */
 static const Iron_Node *holder_of(const Obj *o) { return o->global ? o->global : o->outer; }
 
+/* What this way of the turn assumed until now. */
+static Assumed *keep_assumed(Run *r) {
+    const size_t count = arrlenu(r->assumed), bytes = (count + 1) * sizeof(Assumed);
+    Assumed *all = iron_arena_alloc(r->arena, bytes, _Alignof(Assumed));
+    if (!all) return NULL;
+    memset(all, 0, bytes);
+    for (size_t i = 0; i < count; i++) all[i] = r->assumed[i];
+    return all;
+}
+
+static uint64_t answers_of(const Write *w) {
+    uint64_t h = hash_u64(hash_u64(hash_u64(0x616e7377, w->turns.of), w->turns.from), w->turns.mask);
+    for (int i = 0; i < w->assumed_count; i++) h = hash_u64(hash_u64(h, w->assumed[i].key), (uint64_t)w->assumed[i].value << 1 | w->assumed[i].content);
+    return h;
+}
+
 static bool write_made(Run *r, const Obj *o, const char *path, Write *w) {
     *w = (Write){ .path = path, .global = holder_of(o), .call = r->call ? r->call : r->doing, .callee = r->callee, .global_name = o->global_name,
-                  .times = 1, .turn = r->turn, .way = (int)arrlen(r->followed), .assumed_count = (int)arrlen(r->assumed) };
-    size_t bytes = (size_t)(w->assumed_count + 1) * sizeof(Assumed);
-    w->assumed = iron_arena_alloc(r->arena, bytes, _Alignof(Assumed));
-    if (!w->assumed) return false;
-    memset(w->assumed, 0, bytes);
-    for (int i = 0; i < w->assumed_count; i++) w->assumed[i] = r->assumed[i];
-    return keep_locks(r, w);
+                  .times = 1, .turn = r->turn, .way = (int)arrlen(r->followed),
+                  .turns = r->turns, .assumed_count = (int)arrlen(r->assumed) };
+    w->assumed = keep_assumed(r);
+    if (w->assumed) w->answers = answers_of(w);
+    return w->assumed && keep_locks(r, w);
 }
 
 static bool counts_reads(const Run *r);
+static void not_followed(Run *r);
 
 /* A write of the slot, or of all of the object (NULL). */
 static void wrote(Run *r, int obj, const char *name) {
     const Obj *o = &r->objs[obj];
-    if (r->left || !o->shared || !holder_of(o) || r->in_main || (!r->call && !(o->global && counts_reads(r)))) return;
+    if (r->left || !o->shared || !holder_of(o) || r->in_main || (!r->call && !(o->global && counts_reads(r)))) {
+        if (!r->left && o->shared) not_followed(r);
+        return;
+    }
     r->wrote++;
     if (arrlen(r->writes) - r->written >= WRITES_MAX) {
         (void)stop(r);
@@ -1828,7 +2320,7 @@ static void wrote(Run *r, int obj, const char *name) {
         return;
     }
     for (ptrdiff_t i = r->written; i < arrlen(r->writes); i++)
-        if (strcmp(r->writes[i].path, path) == 0 && same_locks(r, &r->writes[i])) {
+        if (!r->writes[i].read && strcmp(r->writes[i].path, path) == 0 && same_locks(r, &r->writes[i])) {
             r->writes[i].times++;
             return;
         }
@@ -1836,12 +2328,81 @@ static void wrote(Run *r, int obj, const char *name) {
     if (write_made(r, o, path, &w)) arrput(r->writes, w);
 }
 
-/* A number, a string or a handle is read there. */
+static bool is_one_word(const Iron_Type *t) { return t && (is_scalar(t) || bare(t)->kind == IRON_TYPE_RC || bare(t)->kind == IRON_TYPE_WEAK_RC || bare(t)->kind == IRON_TYPE_ENUM); }
+
+/* The place `path` is read, a part of `o`, which every turn finds. */
+static void read_path(Run *r, const Obj *o, const char *path) {
+    if (strstr(path, ANY_ELEMENT)) return;
+    if (r->pair) {
+        pair_wrote(r, o, path, true);
+        return;
+    }
+    for (ptrdiff_t i = r->written; i < arrlen(r->writes); i++)
+        if (r->writes[i].read && strcmp(r->writes[i].path, path) == 0 && same_locks(r, &r->writes[i])) return;
+    Write w;
+    /* (what is left out is held against nothing) */
+    if (arrlen(r->writes) - r->written >= WRITES_MAX || !write_made(r, o, path, &w)) {
+        r->leaves = true;
+        return;
+    }
+    w.read = true;
+    arrput(r->writes, w);
+}
+
+/* The object that a read of `obj` looks at: one that a call or a loop was lent has what
+ * lies in the place it was lent from. NULL: none that others find. */
+static const Obj *read_from(const Run *r, int obj) {
+    for (int k = 0; k < 16 && !r->objs[obj].shared && r->objs[obj].read && r->objs[obj].base >= 0; k++) obj = r->objs[obj].base;
+    return r->objs[obj].shared && holder_of(&r->objs[obj]) ? &r->objs[obj] : NULL;
+}
+
+/* The slot is read: a number, a string, a handle, or what says how much there is in a
+ * list or a table ("#", which whoever adds something writes). */
+static void slot_read(Run *r, int obj, const char *name) {
+    if (!counts_reads(r) || r->left || r->in_main || r->declaring) return;
+    const Obj *o = read_from(r, obj);
+    if (o) read_path(r, o, path_of(r, o, name));
+}
+
 static void place_read(Run *r, Place p, const Iron_Type *type) {
-    if (!counts_reads(r) || p.local || r->left || r->in_main || r->declaring) return;
-    const Obj *o = &r->objs[p.at];
-    if (!o->shared || !o->global || !type || (!is_scalar(type) && bare(type)->kind != IRON_TYPE_RC)) return;
-    pair_wrote(r, o, path_of(r, o, p.name), true);
+    if (!counts_reads(r) || p.local) return;
+    if (*p.name == '[' && r->objs[p.at].list && !r->objs[p.at].fixed) slot_read(r, p.at, "#");
+    /* (Also of a list, an object or an enum: who uses a part of it finds it where it lies, and
+     * another turn may put another one there.) */
+    if (type) slot_read(r, p.at, p.name);
+}
+
+static void fields_read(Run *r, const Obj *o, const char *path, const Iron_ObjectDecl *od, int depth) {
+    for (int i = 0; od && od->generic_param_count == 0 && depth < 8 && i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        const Iron_Type *t = f && f->resolved_type ? f->resolved_type : f ? f->field_type_cached : NULL;
+        if (!t || !f->name) continue;
+        const char *at = joined(r, joined(r, path, "."), f->name);
+        read_path(r, o, at);
+        if (t->kind == IRON_TYPE_OBJECT && !t->object.elem && !orders(t)) fields_read(r, o, at, t->object.decl, depth + 1);
+    }
+}
+
+/* So many elements are read, and each is said. How many there are may only be told from what
+ * `main` left (from_main). */
+static int elements_read(Run *r, int len) {
+    if (len < 0 || len > LIST_MAX) {
+        r->two_names = true;
+        r->some_read |= r->pair != NULL;
+    }
+    return len < LIST_MAX ? len : LIST_MAX;
+}
+
+/* All of the value is read, to copy it. */
+static void value_read(Run *r, int obj) {
+    if (!counts_reads(r) || r->left || r->in_main || r->declaring) return;
+    const Obj *o = read_from(r, obj);
+    if (!o) return;
+    if (o->list && !o->fixed) read_path(r, o, path_of(r, o, "#"));
+    if (o->list)
+        for (int k = 0, n = elements_read(r, r->objs[obj].lost ? -1 : o->len); k < n && !r->left; k++) read_path(r, o, path_of(r, o, element_name(r, k)));
+    else if (o->whole) read_path(r, o, path_of(r, o, "#"));
+    else if (o->type) fields_read(r, o, o->path, o->type, 0);
 }
 
 /* Is the question settled by what is assumed? 1: yes, 0: no, -1: it is not. */
@@ -1874,9 +2435,26 @@ static int settled_by(const Assumed *all, ptrdiff_t count, uint64_t of, AskKind 
     return low > n ? 1 : high <= n ? 0 : -1;
 }
 
+static bool is_length(const Run *r, uint64_t key);
+
+/* The least that there is of what has the name `of`, `least` or what the turn says. */
+static long long more_than(const Turns *t, uint64_t of, long long least) {
+    if (of && t->of == of && t->over >= least) least = t->over + 1;
+    if (of && t->from == of && t->from_over >= least) least = t->from_over + 1;
+    return least;
+}
+
 static int settled(const Run *r, uint64_t of, AskKind ask, long long n) {
     const Assumed *all = r->worlds ? r->world : r->assumed;
-    return settled_by(all, arrlen(all), of, ask, n, r->turns_of && r->turns_of == of ? r->turns_over + 1 : LLONG_MIN);
+    const long long least = r->deep && is_length(r, of) ? 0 : LLONG_MIN;
+    return settled_by(all, arrlen(all), of, ask, n, more_than(&r->turns, of, least));
+}
+
+/* Is it how many there are of something, which is never less than none? */
+static bool is_length(const Run *r, uint64_t key) {
+    for (ptrdiff_t i = 0; i < arrlen(r->lengths); i++)
+        if (r->lengths[i] == key) return true;
+    return false;
 }
 
 /* The place that a question is about, when it is about nothing else. */
@@ -1897,11 +2475,156 @@ static bool is_free(const Run *r, About of) {
     return true;
 }
 
+static bool has_assumed(const Run *r, uint64_t key) {
+    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++)
+        if (r->assumed[i].key == key) return true;
+    return false;
+}
+
+/* The turn goes by what was answered about `of`, also where another turn was
+ * the one that asked. */
+static void knows_of(Run *r, uint64_t of) {
+    for (ptrdiff_t i = 0; i < arrlen(r->world); i++)
+        if (r->world[i].ask != ASK_YES && r->world[i].of == of && !has_assumed(r, r->world[i].key)) arrput(r->assumed, r->world[i]);
+}
+
+static bool are_so(Run *r, const Assumed *all, ptrdiff_t count);
+
+/* A question on the way to the loop: each answer is a way of its own. One that no
+ * number leads to is not followed further. */
+static bool assume_ahead(Run *r, uint64_t key, AskKind ask, uint64_t of, long long n, About place) {
+    if (!key) {
+        r->guessed = true;
+        key = name_of(70, (uint64_t)++r->readings, 1);
+        ask = ASK_YES;
+        place = about_place(key);
+    }
+    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++)
+        if (r->assumed[i].key == key) return r->assumed[i].value;
+    if (n == LLONG_MIN || n == LLONG_MAX) ask = ASK_YES;
+    const int known = ask == ASK_YES ? -1 : settled_by(r->assumed, arrlen(r->assumed), of, ask, n, is_length(r, of) ? 0 : LLONG_MIN);
+    if (known >= 0) return known;
+    const ptrdiff_t k = arrlen(r->assumed);
+    if (k >= PATH_ASKS) {
+        (void)stop(r);
+        return false;
+    }
+    Assumed a;
+    memset(&a, 0, sizeof(a));
+    a.key = key;
+    a.ask = ask;
+    a.of = of;
+    a.n = n;
+    a.raw = place.raw;
+    a.datum = place.datum;
+    a.mask = place.mask;
+    a.content = r->content;
+    a.there = r->there;
+    a.value = k >= arrlen(r->answers) || r->answers[k];
+    arrput(r->assumed, a);
+    if (arrlen(r->assumed) % 8 == 0 && !are_so(r, r->assumed, arrlen(r->assumed))) {
+        r->never = true;
+        (void)stop(r);
+    }
+    return a.value;
+}
+
+/* The place gets a value, another one for each `drawn` and `again`. */
+static void draw_value(Run *r, uint64_t place, int again) {
+    const Iron_TurnTerm t = hmget(r->terms, place);
+    const uint64_t h = hash_u64(hash_u64(hash_u64(0x64726177, place), (uint64_t)r->drawn), (uint64_t)again) >> 13;
+    long long n = t.kind == IRON_TERM_FLAG ? (long long)(h & 1) : (long long)(h % 23) - (t.kind == IRON_TERM_NUMBER && t.part != IRON_PART_ANY ? 4 : 0);
+    long long least = 0, most = LLONG_MAX;   /* (what the same clock said before and after it: in_their_order) */
+    for (ptrdiff_t i = 0; t.part == IRON_PART_ANY && t.path && i < arrlen(r->values); i++) {
+        const Iron_TurnTerm o = hmget(r->terms, r->values[i].key);
+        if (r->values[i].key == place || !o.path || strcmp(o.path, t.path) != 0) continue;
+        if (o.n < t.n && r->values[i].n > least) least = r->values[i].n;
+        if (o.n > t.n && r->values[i].n < most) most = r->values[i].n;
+    }
+    if (n < least) n = least + (long long)(h % 11);
+    if (n > most) n = most - (long long)(h % 11) > least ? most - (long long)(h % 11) : least;
+    for (ptrdiff_t i = 0; i < arrlen(r->values); i++)
+        if (r->values[i].key == place) {
+            r->values[i].n = n;
+            return;
+        }
+    arrput(r->values, ((Iron_TurnPinned){ .key = place, .n = n }));
+}
+
+/* What the answer is with these values: 1, 0; -1: that is not told. */
+static int answer_drawn(Run *r, uint64_t key, AskKind ask, uint64_t of, long long n) {
+    uint64_t *in = NULL;   /* stb_ds */
+    const uint64_t about = ask == ASK_YES ? key : of;
+    Iron_ClaimsMeet is = IRON_CLAIMS_NOT_TOLD;
+    if (iron_turn_term_places(r->terms, about, &in)) {
+        for (ptrdiff_t i = 0; i < arrlen(in); i++) {
+            bool has = false;
+            for (ptrdiff_t k = 0; k < arrlen(r->values) && !has; k++) has = r->values[k].key == in[i];
+            if (!has) draw_value(r, in[i], 0);
+        }
+        const Iron_TurnClaim c = { .of = about, .op = ask == ASK_EQUAL ? IRON_TOK_EQUALS : ask == ASK_LESS ? IRON_TOK_LESS : ask == ASK_MORE ? IRON_TOK_GREATER : IRON_TOK_EOF, .n = n, .value = true };
+        long long tries = 256;
+        is = iron_turn_claims_meet(r->terms, &c, 1, r->values, (int)arrlen(r->values), &tries);
+    }
+    arrfree(in);
+    return is == IRON_CLAIMS_MEET ? 1 : is == IRON_CLAIMS_NEVER ? 0 : -1;
+}
+
+/* Values with which the program comes this way, one place after the other; false:
+ * none were found. */
+static bool draw_values(Run *r, const Path *w) {
+    arrsetlen(r->values, 0);
+    for (ptrdiff_t i = 0; i < arrlen(w->assumed); i++) {
+        if (!w->about[i]) continue;
+        const ptrdiff_t had = arrlen(r->values);
+        for (int again = 1;; again++) {
+            bool so = true;
+            for (ptrdiff_t k = 0; k <= i && so; k++)
+                if (w->about[k]) so = answer_drawn(r, w->assumed[k].key, w->assumed[k].ask, w->assumed[k].of, w->assumed[k].n) == (int)w->assumed[k].value;
+            if (so) break;
+            if (again > 40) return false;
+            /* (the places of this question that no earlier one asked about, or all of them) */
+            bool fresh = false;
+            for (ptrdiff_t k = had; k < arrlen(r->values); k++) draw_value(r, r->values[k].key, again), fresh = true;
+            for (ptrdiff_t k = 0; k < arrlen(w->about[i]) && !fresh; k++) draw_value(r, w->about[i][k], again);
+        }
+    }
+    return true;
+}
+
+/* May this be the answer too, beside all that was answered until now? 0: no numbers
+ * make it so; -1: it is not told what it is about. (from_each_way) */
+static int may_be_so(Run *r, const Assumed *x, bool value);
+
+/* Where the turns are run from what one way left, both answers are only taken
+ * when it is told what the value is calculated from. `"abcdef".substring(0, 3).len()
+ * == 3` has one answer, and no place that could have another value is in it. */
+static bool may_be_any(const Run *r, uint64_t about, About place) {
+    if (!r->way || place.raw) return true;
+    uint64_t *in = NULL;   /* stb_ds */
+    const bool told = iron_turn_term_places(r->terms, about, &in);
+    arrfree(in);
+    return told;
+}
+
 /* A question about a value that is not known: the answer that this way of
  * the turn assumes. `of` and `n`: the value and the constant it is held
  * against, for one that is no ASK_YES. */
 static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long n, About place) {
+    const bool own = !key && r->deep && !r->worlds && !r->left && !r->declaring && !r->in_main;
+    if (own) {
+        /* What others left there, under a lock: the turn finds the one or the
+         * other, and no other turn knows which. What it writes after that is
+         * held against nothing, but the ways are followed to their end. */
+        key = name_of(62, (uint64_t)r->turn + 1, (uint64_t)arrlen(r->assumed) + 1);
+        ask = ASK_YES;
+        of = 0, n = 0;
+        place = about_place(key);
+        place.raw = false;
+    }
+    if (r->ahead && !r->left && !r->declaring) return assume_ahead(r, key, ask, of, n, place);
     if (!key || r->left || r->declaring || r->in_main) {
+        r->asks_more |= !key && !r->worlds && !r->in_main && !r->declaring;
         (void)stop(r);
         return false;
     }
@@ -1913,16 +2636,23 @@ static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long 
             return r->world[i].value;
         }
     bool ends = n == LLONG_MIN || n == LLONG_MAX;
+    if (r->way && r->worlds) {   /* (what was answered on the way to the loop is so) */
+        const Assumed *on = r->way->assumed;
+        for (ptrdiff_t i = 0; i < arrlen(on); i++)
+            if (on[i].key == key) return on[i].value;
+        const int is = ask == ASK_YES || ends ? -1 : settled_by(on, arrlen(on), of, ask, n, is_length(r, of) ? 0 : LLONG_MIN);
+        if (is >= 0) return is;
+    }
+    const int drawn = r->way && r->worlds && r->drawn ? answer_drawn(r, key, ends ? ASK_YES : ask, of, n) : -1;
     int known = ask == ASK_YES || ends ? -1 : settled(r, of, ask, n);
-    if (known >= 0) return known;
+    if (known >= 0) {
+        if (r->deep && r->worlds) knows_of(r, of);
+        return known;
+    }
     r->asks = true;
     r->unsaid |= !r->content;
     ptrdiff_t k = r->worlds ? arrlen(r->world) : arrlen(r->assumed);
-    int bits = r->worlds ? WORLD_BITS : WAYS_BITS;
-    if (r->worlds && (k >= bits || !is_free(r, place))) {
-        (void)stop(r);
-        return false;
-    }
+    int bits = r->worlds && r->way && r->drawn ? ASSUMED_MAX : r->worlds ? WORLD_BITS : r->bits;
     Assumed a;
     memset(&a, 0, sizeof(a));
     a.key = key;
@@ -1934,7 +2664,25 @@ static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long 
     a.mask = place.mask;
     a.content = r->content;
     a.there = r->there;
-    a.value = k >= bits || !((r->ways >> k) & 1);
+    a.own = own;
+    bool free = !r->worlds || drawn >= 0 || (is_free(r, place) && may_be_any(r, a.ask == ASK_YES ? key : of, place));
+    if (r->way && r->worlds && drawn < 0) {
+        /* (`v > 2` and then `v + 1 > 2`: the numbers that there may be tell which
+         * answers go together) */
+        const int yes = may_be_so(r, &a, true), no = may_be_so(r, &a, false);
+        if (yes == 0 && no == 0) {
+            (void)stop(r);
+            return false;
+        }
+        if (yes == 0 || no == 0) return yes != 0;
+        free |= yes > 0 && no > 0;
+    }
+    if (r->worlds && (k >= bits || !free)) {
+        (void)stop(r);
+        return false;
+    }
+    a.value = drawn >= 0 ? drawn : r->way && r->drawn ? !((hash_u64(key, (uint64_t)r->drawn) >> 9) & 1) : k >= bits || !((r->ways >> k) & 1);
+    r->asks_more |= k >= bits;
     arrput(r->assumed, a);
     if (r->worlds) arrput(r->world, a);
     return a.value;
@@ -1986,11 +2734,26 @@ static int counted_by(const Run *r, int obj) {
     return r->objs[obj].shared && !r->objs[obj].lost && !r->objs[obj].ended && r->objs[obj].path ? obj : -1;
 }
 
-static Val length_of(const Run *r, int obj) { return datum(name_of(10, hash_str(11, r->objs[obj].path) | 1, 1)); }
+static Val length_of(Run *r, int obj) {
+    const Val v = datum(key_of_length(r->objs[obj].path));
+    term_place(r, v.key, IRON_TERM_LENGTH, IRON_PART_LENGTH, &r->objs[obj], r->objs[obj].path, NULL);
+    if (!is_length(r, v.key)) arrput(r->lengths, v.key);
+    return any_number(r, obj, v);
+}
 
 /* Has the list, whose length is not known, an element with this number? */
 static bool has_element(Run *r, int obj, long long k) {
     if ((k == 0 || r->objs[obj].picked) && slot_in(r, obj, element_name(r, k))) return true;
+    const uint64_t as_many = r->objs[obj].picked ? r->objs[obj].as_many : 0;
+    if (as_many) {
+        /* A map has the entries that are named here, and it may be others. What
+         * is in those is not known: that way is left for its length alone. */
+        if (holds(r, compute(r, IRON_TOK_LESS, number(k), datum(as_many), NULL)) && !r->left) {
+            r->tired = true;
+            (void)stop(r);
+        }
+        return false;
+    }
     const int of = counted_by(r, obj);
     if (of < 0) {
         (void)stop(r);
@@ -2092,10 +2855,11 @@ static void bind(Run *r, const Iron_Node *decl, const char *name, Val v) {
         if (r->bindings[i].decl == decl && strcmp(r->bindings[i].name, name) == 0) {
             if (is_captured(r, decl, name)) (void)stop(r);
             r->bindings[i].v = r->bound = v;
+            r->bindings[i].born = ++r->born;
             r->bound_at = (int)i;
             return;
         }
-    arrput(r->bindings, ((Binding){ .decl = decl, .name = name, .v = v }));
+    arrput(r->bindings, ((Binding){ .decl = decl, .name = name, .v = v, .depth = r->depth, .born = ++r->born }));
     r->bound = v;
     r->bound_at = (int)arrlen(r->bindings) - 1;
 }
@@ -2138,6 +2902,11 @@ static void keep_frame(Run *r, int frame) {
     int end = frame + 1 < (int)arrlen(r->frames) ? r->frames[frame + 1].first : (int)arrlen(r->bindings);
     for (int i = f->first; i < end; i++) {
         arrput(e.bindings, r->bindings[i]);
+        if (r->ahead && r->bindings[i].is_place) {   /* (look_at: what is there now) */
+            const Place p = r->bindings[i].place;
+            const Slot *in = p.local || p.at < 0 ? NULL : slot_in(r, p.at, p.name);
+            arrlast(e.bindings).v = p.at < 0 ? unknown(0) : p.local ? binding_at(r, p.at)->v : in ? in->v : unknown(0);
+        }
         /* (the place of a `var` parameter may be a binding that is gone) */
         if (arrlast(e.bindings).is_place && arrlast(e.bindings).place.local) arrlast(e.bindings).place.at = -1;
     }
@@ -2185,6 +2954,10 @@ static int root_of(Run *r, const Iron_Symbol *sym, const Iron_Type *type) {
     o->reach = made_there(d) || (is_global(d) && !orders(behind(type))) ? REACH_SURE : REACH_UNKNOWN;
     o->lost = !r->joint && arrlen(r->held) > 0 && !stays(r, at);
     o = &r->objs[at];
+    if (r->others_ran && o->global && (d->kind != IRON_NODE_VAL_DECL || !is_scalar(type))) {
+        o->lost = true;
+        return at;
+    }
     Val was;
     if (from_declared(r, at, "", type, &was)) {
         slot_add(r, at, "", was);
@@ -2218,8 +2991,7 @@ typedef struct {
     Lock *held, *taken, *others;
     Deferred *defers;
     int turn, steps, depth, how, bound_at, held_before;
-    uint64_t turns_of;
-    long long turns_over;
+    Turns turns;
     int task_objs, oldest, own_from, readings;
     const Iron_Type *gives;
     bool gave, closures, left, tried;
@@ -2237,7 +3009,7 @@ static int loop_env(const Run *r) { return r->start.known ? r->start.env : -1; }
 /* Puts the turn aside, for another one or for an initializer. */
 static TurnState turn_aside(Run *r, int below) {
     TurnState t = { r->bindings, r->frames, r->assumed, r->held, r->taken, r->others, r->defers,
-                    r->turn, r->steps, r->depth, r->how, r->bound_at, r->held_before, r->turns_of, r->turns_over,
+                    r->turn, r->steps, r->depth, r->how, r->bound_at, r->held_before, r->turns,
                     r->task_objs, r->oldest, r->own_from, r->readings, r->gives, r->gave, r->closures, r->left, r->tried,
                     r->apart, r->ends, r->temps, r->redone, r->call, r->callee, r->result, r->bound };
     r->ends = NULL;
@@ -2254,8 +3026,8 @@ static TurnState turn_aside(Run *r, int below) {
     r->gives = NULL;
     r->gave = r->closures = r->left = r->tried = false;
     r->call = r->callee = NULL;
-    r->turns_of = 0;
-    arrput(r->frames, ((Frame){ .first = 0, .id = ++r->frame_ids, .below = below, .temps = (int)arrlen(r->temps) }));
+    r->turns = (Turns){ 0 };
+    arrput(r->frames, ((Frame){ .first = 0, .depth = r->depth, .id = ++r->frame_ids, .below = below, .temps = (int)arrlen(r->temps) }));
     return t;
 }
 
@@ -2277,7 +3049,7 @@ static void turn_back(Run *r, const TurnState *t) {
     r->held = t->held, r->taken = t->taken, r->others = t->others, r->defers = t->defers;
     r->turn = t->turn, r->steps = t->steps, r->depth = t->depth;
     r->how = t->how, r->bound_at = t->bound_at, r->held_before = t->held_before;
-    r->turns_of = t->turns_of, r->turns_over = t->turns_over;
+    r->turns = t->turns;
     r->gave = t->gave, r->closures = t->closures, r->left = t->left, r->tried = t->tried;
     r->call = t->call, r->callee = t->callee, r->result = t->result, r->bound = t->bound;
 }
@@ -2592,7 +3364,8 @@ static void write_place(Run *r, Place p, Val v, const Iron_Type *type) {
             (void)stop(r);
             return;
         }
-        if (!same_value(old, v)) r->oldest = -1;
+        /* (a name that the round of a loop declared is gone when it is done: #4251) */
+        if (!same_value(old, v) && !(r->round_names && p.at < IN_ENV && (p.at + 1 >= r->round_names || r->bindings[p.at].born > r->round_born))) r->oldest = -1;
         /* (one that the task, or what it calls, declared is its own) */
         const bool own = p.at < IN_ENV && p.at >= arrlast(r->frames).first;
         if (r->task_objs && !own && (v.kind > V_BOOL || old.kind > V_BOOL)) {
@@ -2636,7 +3409,7 @@ static bool is_plain(const Iron_Node *e, int depth) {
 /* The name of the value, as a part of that of another. */
 static uint64_t key_of(const Run *r, Val v) {
     switch (v.kind) {
-        case V_INT:  return name_of(4, 1, (uint64_t)v.n * 2 + 1);
+        case V_INT:  return key_of_number(v.n);
         case V_BOOL: return name_of(5, 1, (uint64_t)v.n + 1);
         case V_NULL: return 6;
         case V_UNKNOWN: return v.drawn ? 0 : v.negated ? name_of(7, v.key, 1) : v.key;
@@ -2659,6 +3432,19 @@ static Val negated(Val v) {
     if (v.kind == V_BOOL) v.n = !v.n;
     else v.negated = !v.negated;
     return v;
+}
+
+/* The name of `a op b`. */
+static uint64_t key_of_sum(Run *r, int op, Val a, Val b, const Iron_Type *type) {
+    const uint64_t x = asked_key(r, a), y = asked_key(r, b), key = name_of(100 + (uint64_t)op, x, y);
+    const Val both[2] = { a, b };
+    for (int i = 0; key && i < 2; i++) {
+        if (both[i].kind == V_INT) (void)term_number(r, both[i].n);
+        if (both[i].kind == V_UNKNOWN && both[i].literal && !both[i].real)
+            term_put(r, both[i].key, (Iron_TurnTerm){ .kind = IRON_TERM_CONSTANT, .n = (long long)(both[i].key >> 2) });
+    }
+    if (key) term_sum(r, key, op, x, y, type);
+    return key;
 }
 
 static Val compute(Run *r, int op, Val a, Val b, const Iron_Type *type) {
@@ -2687,19 +3473,51 @@ static Val compute(Run *r, int op, Val a, Val b, const Iron_Type *type) {
         const char *x = text_of(r, a, NULL, 0), *y = text_of(r, b, NULL, 0);
         if (x && y) return written(r, joined(r, x, y), strlen(x) + strlen(y));
     }
+    /* (`literal`: it is the same number as a Float32, so nothing was rounded until here) */
+    const bool small = type && type->kind == IRON_TYPE_FLOAT32;   /* (each step is rounded then) */
+    if (type && a.real && b.real && (small || (type->kind == IRON_TYPE_FLOAT && a.literal && b.literal))) {
+        const double x = small ? (double)(float)real_of(a) : real_of(a), y = small ? (double)(float)real_of(b) : real_of(b);
+        double is = op == IRON_TOK_PLUS ? x + y : op == IRON_TOK_MINUS ? x - y : op == IRON_TOK_STAR ? x * y : op == IRON_TOK_SLASH && y != 0 ? x / y : HUGE_VAL;
+        if (small && is > -(double)FLT_MAX && is < (double)FLT_MAX) is = (double)(float)is;
+        if (small ? is > -(double)FLT_MAX && is < (double)FLT_MAX : is > -DBL_MAX && is < DBL_MAX) return real(is);
+    }
+    Val sum;
+    if (type && type->kind == IRON_TYPE_INT && ((op == IRON_TOK_PLUS && b.kind == V_INT && added(a, b.n, &sum)) || (op == IRON_TOK_PLUS && a.kind == V_INT && added(b, a.n, &sum)) ||
+                                                (op == IRON_TOK_MINUS && b.kind == V_INT && b.n > LLONG_MIN && added(a, -b.n, &sum)))) {
+        const uint64_t key = key_of_sum(r, op, a, b, type);
+        if (sum.from) term_sum(r, sum.key, IRON_TOK_PLUS, sum.from, term_number(r, sum.n), type);
+        return r->deep ? sum : as_computed(sum, key);
+    }
+    /* Two that are so much more than the same number. */
+    if (r->deep && (op == IRON_TOK_EQUALS || op == IRON_TOK_LESS) && (a.from || b.from) && is_named_number(a) && is_named_number(b) &&
+        (a.from ? a.from : a.key) == (b.from ? b.from : b.key)) {
+        const long long x = a.from ? a.n : 0, y = b.from ? b.n : 0;
+        return truth_of(op == IRON_TOK_EQUALS ? x == y : x < y);
+    }
     /* Two strings or two numbers as they are written. */
     int told = op == IRON_TOK_EQUALS || op == IRON_TOK_LESS ? compared(a, b, op == IRON_TOK_LESS) : -1;
     if (told >= 0) return truth_of(told);
     if (op == IRON_TOK_EQUALS || op == IRON_TOK_LESS) {
         bool swap = a.kind == V_INT || a.literal;
         Val of = swap ? b : a, c = swap ? a : b;
-        uint64_t key = name_of(100 + (uint64_t)op, asked_key(r, a), asked_key(r, b));
+        About place = about(of);
+        long long less;
+        r->asks_more |= of.from && !r->deep && !r->in_main && !r->declaring;
+        if (r->deep && of.from && c.kind == V_INT && !__builtin_sub_overflow(c.n, of.n, &less) && less > LLONG_MIN && less < LLONG_MAX) {
+            /* `x + 1 < 3` is `x < 2` */
+            place = (About){ of.from, mask_of(of), of.from_raw };
+            of = unknown(of.from);
+            c = number(less);
+            a = swap ? c : of;
+            b = swap ? of : c;
+        }
+        uint64_t key = key_of_sum(r, op, a, b, type);
         if (of.kind == V_UNKNOWN && !of.literal && !of.negated && key &&
             (c.kind == V_INT || (c.literal && !c.real && op == IRON_TOK_EQUALS)))
             return truth_of(assume_of(r, key, op == IRON_TOK_EQUALS ? ASK_EQUAL : swap ? ASK_MORE : ASK_LESS, of.key,
-                                      c.kind == V_INT ? c.n : (long long)(c.key >> 2), about(of)));
+                                      c.kind == V_INT ? c.n : (long long)(c.key >> 2), place));
     }
-    return computed(name_of(100 + (uint64_t)op, asked_key(r, a), asked_key(r, b)), a, b);
+    return computed(key_of_sum(r, op, a, b, type), a, b);
 }
 
 static Val run_task(Run *r, const Iron_SpawnStmt *t);
@@ -2776,13 +3594,14 @@ static Val run_with(Run *r, const Iron_Node *call, Val f, const Val *recv, Iron_
                 if (b.v.kind == V_OBJ) b.v = viewed(r, b.v.obj);
             } else if ((!t || t->kind != IRON_TYPE_PTR) && !is_new(args[i])) b.v = passed(r, b.v, t && t->kind == IRON_TYPE_INTERFACE);
         }
+        if (!r->left && !b.is_place) waiting_end(r, b.v);
         arrput(bound, b);
     }
     Val result = unknown(0);
     if (!r->left) {
         bool top = r->call == NULL;
         if (top) r->call = call, r->callee = fn;
-        arrput(r->frames, ((Frame){ .first = (int)arrlen(r->bindings), .temps = (int)arrlen(r->temps), .id = ++r->frame_ids,
+        arrput(r->frames, ((Frame){ .first = (int)arrlen(r->bindings), .temps = (int)arrlen(r->temps), .depth = r->depth, .id = ++r->frame_ids,
                                     .below = fn->kind == IRON_NODE_LAMBDA ? f.frame : -1 }));
         for (ptrdiff_t i = 0; i < arrlen(bound); i++) arrput(r->bindings, bound[i]);
         if (fn->kind == IRON_NODE_LAMBDA) bind_own(r, ((const Iron_LambdaExpr *)fn)->captures, ((const Iron_LambdaExpr *)fn)->capture_count, f.own);
@@ -2953,7 +3772,10 @@ static bool part_of_span(Run *r, Span *s, Val a, Val b) {
 
 static void copy_span(Run *r, const Iron_Node *call, int obj, const Iron_Type *elem);
 static Val exact_copy(Run *r, Val v);
-static Val in_span(Run *r, const Span *s, long long k) { return slot_get(r, s->obj, element_name(r, s->from + k), s->elem); }
+static Val in_span(Run *r, const Span *s, long long k) {
+    if (is_one_word(s->elem)) slot_read(r, s->obj, element_name(r, s->from + k));
+    return slot_get(r, s->obj, element_name(r, s->from + k), s->elem);
+}
 
 /* A new list of them, each with all that is its own. */
 static Val listed(Run *r, const Span *s) {
@@ -3084,6 +3906,7 @@ static bool stage_of_numbers(Run *r, const Iron_MethodCallExpr *mc, int obj, con
     if (!is_long(r, obj, type->array.elem) || r->declaring || (reduce && !is_scalar(result))) return false;
     Iron_TurnNumbers *t = iron_turn_numbers_stage(r->table, fn, reduce ? 2 : 1);
     if (!t) return false;
+    not_followed(r);   /* (as in reads_told) */
     Iron_ListNumber *in = NULL, *gives = NULL, *out = NULL, sum = as_number(so_far);
     const Iron_NumberSource source = numbers_source(r);
     Iron_NumbersEnd end = iron_turn_numbers_each(t, &source, obj, type, reduce ? &sum : NULL, &in, &gives, &r->numbers);
@@ -3109,11 +3932,13 @@ static bool stage_of_numbers(Run *r, const Iron_MethodCallExpr *mc, int obj, con
 }
 
 /* What a round of a loop may leave behind. */
-typedef struct { ptrdiff_t assumed, taken, ends; int objs, wrote, events, oldest; } Trace;
+typedef struct { ptrdiff_t assumed, taken, ends; int objs, wrote, events, oldest, names, born; } Trace;
 
 static Trace trace_round(Run *r) {
-    Trace t = { arrlen(r->assumed), arrlen(r->taken), arrlen(r->ends), (int)arrlen(r->objs), r->wrote, r->events, r->oldest };
+    Trace t = { arrlen(r->assumed), arrlen(r->taken), arrlen(r->ends), (int)arrlen(r->objs), r->wrote, r->events, r->oldest, r->round_names, r->round_born };
     r->oldest = INT_MAX;
+    r->round_names = (int)arrlen(r->bindings) + 1;
+    r->round_born = r->born;
     return t;
 }
 
@@ -3123,6 +3948,7 @@ static bool left_nothing(Run *r, const Trace *t) {
     bool same = !r->left && r->oldest >= t->objs && r->wrote == t->wrote && r->events == t->events &&
                 arrlen(r->assumed) == t->assumed && arrlen(r->taken) == t->taken && arrlen(r->ends) == t->ends;
     if (t->oldest < r->oldest) r->oldest = t->oldest;
+    r->round_names = t->names, r->round_born = t->born;
     return same;
 }
 
@@ -3241,6 +4067,12 @@ static Val run_stage(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_
 /* What is known at once of the elements: a sum, or whether one is there. */
 static Val of_all(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_Type *elem, const Val *in) {
     int len = r->objs[obj].lost ? -1 : r->objs[obj].len;
+    if (!in) value_read(r, obj);
+    else if (counts_reads(r))   /* (`contains` is done where it finds the value) */
+        for (int k = 0, n = elements_read(r, len); k < n && !r->left; k++) {
+            slot_read(r, obj, element_name(r, k));
+            if (compared(slot_get(r, obj, element_name(r, k), elem), *in, false) != 0) break;
+        }
     Val all;
     if (on_numbers(r, mc, obj, in, false, &all)) return all;
     if (len < 0 || len > LIST_MAX) return unknown(0);
@@ -3285,7 +4117,7 @@ static uint64_t may_ask(Run *r, uint64_t what, int order, int questions) {
     uint64_t of = name_of(what, name_of(51, (uint64_t)order + 1, 1), r->worlds && !one ? (uint64_t)r->turn + 1 : 1);
     for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++)
         if (r->assumed[i].key == name_of(52, of, 1)) return of;
-    if ((int)(r->worlds ? arrlen(r->world) : arrlen(r->assumed)) + questions > (r->worlds ? WORLD_BITS : WAYS_BITS)) return 0;
+    if ((int)(r->worlds ? arrlen(r->world) : arrlen(r->assumed)) + questions > (r->worlds ? WORLD_BITS : r->bits)) return 0;
     for (int q = 1; r->worlds && q <= questions; q++)
         if (!is_free(r, about_place(name_of(52, of, (uint64_t)q)))) return 0;
     return of;
@@ -3371,8 +4203,10 @@ static Val first_entry(Run *r, int obj, const Iron_Type *type, const Iron_Type *
     const Val v = type ? lent_copy(r, slot_get(r, obj, FIRST_ENTRY, type), true) : unknown(0);
     r->objs[out].len = -1;
     r->objs[out].picked = true;
+    const int counts = counted_by(r, obj);
+    if (counts >= 0) r->objs[out].as_many = length_of(r, counts).key;
     arrput(r->objs[out].slots, ((Slot){ "[0]", v }));
-    const int of = named ? counted_by(r, obj) : -1;
+    const int of = named ? counts : -1;
     r->whole_used = true;
     for (ptrdiff_t i = 0; of >= 0 && i < arrlen(r->asked_for); i++) {
         const PathName is = r->asked_for[i];
@@ -3559,7 +4393,10 @@ static bool in_long_table(Run *r, const Iron_MethodCallExpr *mc, int obj, const 
 static Val run_builtin(Run *r, const Iron_MethodCallExpr *mc, Val recv, bool changes) {
     const Iron_Type *type = behind(type_of(mc->object));
     const char *m = mc->method;
-    if (recv.kind != V_REF && recv.kind != V_OBJ) return changes ? stop(r) : unknown(0);
+    if (recv.kind != V_REF && recv.kind != V_OBJ) {
+        r->two_names |= r->reads && !r->pair;   /* (what was read is not told here, as of a list under a lock) */
+        return changes ? stop(r) : unknown(0);
+    }
     int obj = recv.obj;
     Val args[3];
     if (mc->arg_count > 3) return stop(r);
@@ -3586,6 +4423,7 @@ static Val run_builtin(Run *r, const Iron_MethodCallExpr *mc, Val recv, bool cha
     const Iron_Type *part = list ? type->array.elem : type->kind != IRON_TYPE_OBJECT ? NULL : map ? type->object.elem2 : type->object.elem;
     if (!same_at_any_time(r, obj, part ? "[0]" : "", part)) return stop(r);
     Val moved;
+    if (!changes || list) slot_read(r, obj, "#");
     /* The entry or the element that is asked for, and is it surely that one? */
     const bool by_object = !list && is_table(type) && mc->arg_count && args[0].kind == V_OBJ && is_whole(r, obj);
     const bool others = !r->in_main && (r->objs[obj].shared || r->objs[obj].given);   /* (may have the table too) */
@@ -3619,6 +4457,7 @@ static Val run_builtin(Run *r, const Iron_MethodCallExpr *mc, Val recv, bool cha
         if (map && !o.shared && o.base < 0 && !slot_in(r, obj, name)) return (Val){ .kind = V_NULL };
         const Iron_Type *elem = list ? type->array.elem : type->object.elem2;
         if (o.len < 0 && !is_whole(r, obj)) asks_for(r, obj, name);
+        if (list && is_one_word(elem)) slot_read(r, obj, name);
         Val v = slot_get(r, obj, name, elem);
         /* That of a map gives a copy. In a list the element stays where it is,
          * and what keeps it makes the copy (copy_kept). */
@@ -3947,6 +4786,8 @@ static bool only_there(const Run *r) {
 
 /* `v`, of the type `t`, is copied here. Who keeps the copy asks for it next
  * (copied). */
+static int times_come(Run *r);
+
 static void copy_made(Run *r, const Iron_Node *call, Val v, const Iron_Type *t) {
     r->made_of = -1;
     if (r->left || !copies_out(r, t) || !holds_some(r, v) || r->left) return;
@@ -3956,6 +4797,7 @@ static void copy_made(Run *r, const Iron_Node *call, Val v, const Iron_Type *t) 
         (void)stop(r);
         return;
     }
+    value_read(r, v.obj);
     const Val own = exact_copy(r, v);
     if (r->left) return;
     const int around = r->own_from;
@@ -3964,7 +4806,9 @@ static void copy_made(Run *r, const Iron_Node *call, Val v, const Iron_Type *t) 
     r->own_changed = false;
     const Done was = done_before(r);
     copy_parts(r, call, own, t, 0);
-    if (did_nothing(r, &was, own.obj) && r->quiet && !r->in_main && !arrlen(r->world) && only_there(r)) arrput(*r->quiet, call);
+    if (did_nothing(r, &was, own.obj) && r->quiet && !r->in_main && !arrlen(r->world) && only_there(r) &&
+        (!r->start.known || times_come(r) == 1))   /* (another call may have something else there) */
+        arrput(*r->quiet, call);
     r->own_from = around;
     r->own_changed |= around && changed_around;
     r->made_of = v.obj;   /* (a block may have copied something itself) */
@@ -3995,6 +4839,16 @@ static Val read_out_of(Run *r) {
     return v;
 }
 
+/* `Time.now_ms()`: a whole number of the clock, and which clock; NULL: it is none. */
+static const char *clock_of(const Iron_Node *call) {
+    static const char *const names[] = { "now_ms", "now_ns", "unix_ms" };
+    const Iron_MethodCallExpr *mc = call->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)call : NULL;
+    const Iron_Node *of = mc ? without_address(mc->object) : NULL;
+    for (size_t i = 0; mc && mc->method && of && of->kind == IRON_NODE_IDENT && strcmp(((const Iron_Ident *)of)->name, "Time") == 0 && i < sizeof(names) / sizeof(*names); i++)
+        if (strcmp(mc->method, names[i]) == 0) return names[i];
+    return NULL;
+}
+
 /* What a function that is not followed gives: nothing happens in it when it
  * is `steady` and changes nothing of what it is given. One that `passes` gives
  * something else each time. */
@@ -4009,7 +4863,15 @@ static Val unseen(Run *r, const Iron_Node *call, const Iron_BorrowSummary *s, Ir
         key = name_of(15, key, key_of(r, eval_as(r, args[i], USE_UNSURE)));
     }
     if (r->left || !is_scalar(type_of(call))) return unknown(0);
-    return s->steady ? unknown(key) : read_out_of(r);
+    const Val v = s->steady ? unknown(key) : read_out_of(r);
+    /* (one number for all turns: what a turn reads of a clock is its own) */
+    /* A clock is never less than none, and may say any other number. What a function
+     * gives that was told a range, `Random.int_range(0, 1)`, may not. */
+    const char *clock = clock_of(call);
+    if (is_int(type_of(call)) && (s->steady || r->in_main))
+        term_put(r, v.key, clock ? (Iron_TurnTerm){ .kind = IRON_TERM_LENGTH, .part = IRON_PART_ANY, .type = type_of(call), .path = r->task_objs || r->beside ? NULL : clock, .n = r->readings }
+                                  : (Iron_TurnTerm){ .kind = IRON_TERM_NUMBER, .part = s->passes && argc == 0 ? IRON_PART_ANY : IRON_PART_VALUE, .type = type_of(call) });
+    return v;
 }
 
 /* `Hold(a, b)`: its `init` on a new object. */
@@ -4141,13 +5003,23 @@ static Val eval_method(Run *r, const Iron_Node *e) {
         args++, argc--;
     }
     if (orders_by_hand(type_of(object))) return object == mc->object ? by_hand(r, mc) : stop(r);
-    if (is_task(type_of(object))) return strcmp(mc->method, "take") == 0 && argc == 0 ? eval(r, without_address(object)) : stop(r);
+    if (is_task(type_of(object))) {
+        if (strcmp(mc->method, "take") != 0 || argc) return stop(r);
+        const Val v = eval(r, without_address(object));
+        if (!r->left) handle_moves(r, e, v);
+        return v;
+    }
     if (orders(type_of(object))) return object == mc->object ? lock_method(r, mc) : stop(r);
     ptrdiff_t temps = arrlen(r->temps);
     /* `copy` reads an element out of its list, as a name does. */
     bool read = mc->method && strcmp(mc->method, "copy") == 0 && lent_in_list(object);
     Val recv = eval_as(r, without_address(object), read || mc->moves_binding || mc->moves_payload || mc->moves_match_result ? USE_UNSURE : USE_LENT);
     if (r->left) return unknown(0);
+    /* `hs.pop()`, `hs.clear()`: what is taken out ends somewhere else, or here. */
+    if (arrlen(r->waiting) && has_tasks(type_of(object)) && strcmp(mc->method, "push") != 0 && strcmp(mc->method, "len") != 0) {
+        if (!takes_handle(r, mc, recv)) waiting_end(r, recv);
+        if (r->left) return unknown(0);
+    }
     /* A view of all of a list is the list, for as long as it is used. */
     if ((mc->intrinsic == IRON_INTR_LIST_VIEW || mc->intrinsic == IRON_INTR_LIST_VIEW_MUT) && argc == 0 &&
         (recv.kind == V_REF || recv.kind == V_OBJ) && r->objs[recv.obj].list && !r->objs[recv.obj].lost)
@@ -4275,6 +5147,25 @@ static bool is_built_in(const Iron_Ident *id) {
     return id->resolved_sym ? !id->resolved_sym->decl_node : strcmp(id->name, "range") == 0 || strcmp(id->name, "len") == 0;
 }
 
+/* `noise()` on the way to the loop, of a function that changes nothing and asks a
+ * clock: when the ways are too many it is passed over, and gives any number. (One
+ * that is told by what it is given, `less(n)`, is followed.) */
+static bool pass_value(Run *r, const Iron_Node *e, const Iron_Node *decl, Iron_Node *const *args, int argc, Val *v) {
+    const Iron_BorrowSummary *s = r->ahead && !r->declaring && is_scalar(type_of(e)) ? iron_borrow_summary_of(r->table, decl) : NULL;
+    if (!s || s->steady || !iron_borrow_only_passes(r->table, decl) || s->runs_unknown || s->unfollowed_call || s->locks || s->by_hand || s->touches_guarded ||
+        s->writes_globals || s->incomplete || s->calls_foreign || s->written_global_count > 0 || s->changed_global_count > 0) return false;
+    for (int i = 0; i < s->param_count; i++)
+        if (s->params[i].writes || s->params[i].changes || s->params[i].shared_writes || s->params[i].moves) return false;
+    for (int i = 0; i < argc; i++)
+        if (!is_scalar(type_of(args[i]))) return false;
+    r->passed = true;
+    if (!r->passes) return false;
+    for (int i = 0; i < argc; i++) (void)eval_as(r, args[i], USE_UNSURE);
+    *v = read_out_of(r);
+    if (is_int(type_of(e))) term_put(r, v->key, (Iron_TurnTerm){ .kind = IRON_TERM_NUMBER, .part = IRON_PART_VALUE, .type = type_of(e) });
+    return true;
+}
+
 static Val eval_call(Run *r, const Iron_Node *e, Use use) {
     const Iron_CallExpr *ce = (const Iron_CallExpr *)e;
     if (ce->desugared) return eval(r, ce->desugared);
@@ -4284,6 +5175,11 @@ static Val eval_call(Run *r, const Iron_Node *e, Use use) {
         long long n;
         if (v.kind == V_INT && iron_turn_converted(v.n, type_of(e), &n)) return number(n);
         const Iron_Type *t = type_of(e);
+        if (t && iron_type_is_float(t)) {   /* (it is rounded as the program does) */
+            const bool small = t->kind == IRON_TYPE_FLOAT32;
+            if (v.kind == V_INT) return real(small ? (double)(float)v.n : (double)v.n);
+            if (v.kind == V_UNKNOWN && v.real && (small || v.literal)) return real(small ? (double)(float)real_of(v) : real_of(v));
+        }
         return computed(name_of(20 + (t ? (uint64_t)t->kind : 0), asked_key(r, v), 1), v, v);
     }
     if (named_type(ce->callee)) return construct(r, e, ce->args, ce->arg_count);
@@ -4292,6 +5188,8 @@ static Val eval_call(Run *r, const Iron_Node *e, Use use) {
     if (decl) {
         if (decl->kind != IRON_NODE_FUNC_DECL) return stop(r);
         if (iron_borrow_decl_is_foreign(decl)) return unseen(r, e, iron_borrow_summary_of(r->table, decl), ce->args, ce->arg_count);
+        Val v;
+        if (pass_value(r, e, decl, ce->args, ce->arg_count, &v)) return v;
         return run_function(r, e, (Val){ .kind = V_FUNC, .func = decl, .frame = -1 }, NULL, ce->args, ce->arg_count);
     }
     const Iron_Ident *id = ce->callee && ce->callee->kind == IRON_NODE_IDENT ? (const Iron_Ident *)ce->callee : NULL;
@@ -4342,6 +5240,7 @@ static const char *payload_name(Run *r, const char *variant, int k) {
 static bool is_variant(Run *r, Val v, const char *name) {
     if (r->objs[v.obj].variant) return strcmp(r->objs[v.obj].variant, name) == 0;
     uint64_t of = r->objs[v.obj].shared ? hash_str(33, r->objs[v.obj].path) | 1 : 0, which = hash_str(34, name) | 1;
+    if (of) term_place(r, of, IRON_TERM_WORD, IRON_PART_VARIANT, &r->objs[v.obj], r->objs[v.obj].path, NULL);
     r->there = true;
     const bool is = assume_of(r, name_of(32, of, which), ASK_EQUAL, of, (long long)(which >> 2), about_place(of));
     r->there = false;
@@ -4397,14 +5296,15 @@ static bool is_dynamic_list(const Iron_Type *t) {
 
 static bool captured_own(Run *r, const Iron_CaptureEntry *c, int i, Val v, bool copied_now, int *own);
 
-static Val run_task(Run *r, const Iron_SpawnStmt *t) {
+/* `given`: one more than the object that has what it captured, when it was not started at once. */
+static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
     if (!t->body || r->declaring || r->frames == NULL || arrlen(r->frames) >= CALLS_MAX) return stop(r);
     if (t->pool_expr && t->pool_expr->kind != IRON_NODE_IDENT) return stop(r);
     /* It has a copy of a `val` that it names, which ends with it, and handles.
      * A `var` and a value of an interface it reads where they are. */
     Val copy = { .kind = V_NULL };
     const Iron_Type *copy_type = NULL;
-    int own = 0;
+    int own = given;
     for (int i = 0; i < t->capture_count; i++) {
         if (iron_borrow_copy_block_in(t->captures[i].type)) {
             const Iron_Symbol *of = t->captures[i].sym;
@@ -4431,9 +5331,7 @@ static Val run_task(Run *r, const Iron_SpawnStmt *t) {
     Val before = r->result;
     const Iron_Type *gave = r->gives;
     int task_objs = r->task_objs;
-    arrlast(r->frames).kept = true;
-    int around = arrlast(r->frames).id;
-    arrput(r->frames, ((Frame){ .first = (int)arrlen(r->bindings), .temps = (int)arrlen(r->temps), .id = ++r->frame_ids, .below = around }));
+    arrput(r->frames, ((Frame){ .first = (int)arrlen(r->bindings), .temps = (int)arrlen(r->temps), .depth = r->depth, .id = ++r->frame_ids, .below = around }));
     bind_own(r, t->captures, t->capture_count, own);
     r->task_objs = (int)arrlen(r->objs);
     r->result = (Val){ .kind = V_NULL };
@@ -4457,6 +5355,542 @@ static Val run_task(Run *r, const Iron_SpawnStmt *t) {
     ends_now(r, (const Iron_Node *)t, copy, copy_type);
     r->result = before;
     return r->left ? unknown(0) : handle;
+}
+
+/* A number, or a handle to a lock or an atomic: the task has its own (starts_later). */
+static bool goes_along(Val v) { return v.kind <= V_BOOL || ((v.kind == V_SYNC || v.kind == V_LOCK) && !v.may_be_null); }
+
+/* What the task captured ends before a handle that ends with the block `depth` does, or is
+ * another one in the next round by then. So it does not wait that long. (It has the number
+ * of a `val` as it was: starts_later.) */
+static bool handle_outlives(const Run *r, const Iron_SpawnStmt *t, int depth) {
+    if (depth < 0) depth = arrlast(r->frames).depth + 1;   /* (one with no handle may run until after the function) */
+    for (int i = 0; i < t->capture_count; i++) {
+        const Iron_Symbol *of = t->captures[i].sym;
+        const int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
+        if (at < 0 || binding_at((Run *)r, at)->is_place || binding_at((Run *)r, at)->depth <= depth) continue;
+        if (of->decl_node->kind == IRON_NODE_VAR_DECL || !goes_along(binding_at((Run *)r, at)->v)) return true;
+    }
+    return false;
+}
+
+/* Each `var` that the task reads or writes where it is, and that is no slot of an object.
+ * False: where one of them is, is not told. */
+static bool captured_names(Run *r, const Iron_SpawnStmt *t, OwnName **names) {
+    for (int i = 0; i < t->capture_count; i++) {
+        const Iron_Symbol *of = t->captures[i].sym;
+        if (!of || !of->decl_node) return false;
+        int at = binding_of(r, of);
+        const bool written = of->decl_node->kind == IRON_NODE_VAR_DECL || (of->decl_node->kind == IRON_NODE_PARAM && ((const Iron_Param *)of->decl_node)->is_var);
+        if (at == OUTSIDE || (at >= 0 && at < IN_ENV && !written)) continue;   /* (it has what goes along: starts_later) */
+        for (int k = 0; at >= 0 && at < IN_ENV && r->bindings[at].is_place && k < 8; k++) {
+            if (!r->bindings[at].place.local) break;
+            at = r->bindings[at].place.at;
+        }
+        if (at < 0 || at >= IN_ENV) return false;
+        if (r->bindings[at].is_place && !r->bindings[at].place.local) continue;
+        if (r->bindings[at].is_place) return false;
+        arrput(*names, ((OwnName){ at, r->bindings[at].decl }));
+    }
+    return true;
+}
+
+/* `if f.get() { return }` and then `val now = f.get()`, where a task sets `f`: it may do
+ * so between the two (#4215). On some ways (Run.turned) a task waits until a lock or an
+ * atomic was used once, twice, or for as long as nobody asks for it. */
+static bool starts_later(Run *r, const Iron_SpawnStmt *t, Val *handle) {
+    if (!r->ahead || (!r->turned && !r->scheduled) || r->task_objs || r->declaring || r->apart.on || r->left || !t->body || !arrlen(r->frames)) return false;
+    for (int i = 0; i < t->capture_count; i++)
+        if (iron_borrow_copy_block_in(t->captures[i].type) || ends_out(r, t->captures[i].type)) return false;
+    /* (A handle that ends waits for its task, also one that `h = spawn(..)` lets go of.) */
+    const Iron_Node *by = r->doing;
+    const bool alone = by == (const Iron_Node *)t && !t->handle_name;
+    const int depth = alone ? -1 : keeps_handle(r, (const Iron_Node *)t);
+    if (depth == 0) return false;
+    if (handle_outlives(r, t, depth)) return false;
+    r->may_wait = true;
+    OwnName *names = NULL;
+    if (r->scheduled && !captured_names(r, t, &names)) {
+        arrfree(names);
+        return false;
+    }
+    const int obj = new_obj(r, false);
+    r->objs[obj].task = true;
+    for (int i = 0; i < t->capture_count; i++) {
+        const Iron_Symbol *of = t->captures[i].sym;
+        const int at = of && of->decl_node && of->decl_node->kind != IRON_NODE_VAR_DECL ? binding_of(r, of) : NOT_KNOWN;
+        if (at < 0 || binding_at(r, at)->is_place || !goes_along(binding_at(r, at)->v)) continue;
+        const Slot has = { element_name(r, i), binding_at(r, at)->v };
+        arrput(r->objs[obj].slots, has);
+    }
+    *handle = (Val){ .kind = V_OBJ, .obj = obj };
+    arrput(r->waiting, ((Waiting){ .task = t, .around = arrlast(r->frames).id, .depth = depth, .obj = obj, .uses = r->turned < TURNED_MAX ? r->turned : INT_MAX, .names = names }));
+    r->one_order = true;
+    return true;
+}
+
+/* `j` of `j.h` and of `j.of.h`, where the objects have these as they are and not behind a handle:
+ * they end together. */
+static const Iron_Node *own_part_of(const Iron_Node *e) {
+    for (int k = 0; e && e->kind == IRON_NODE_FIELD_ACCESS && k < 8; k++) {
+        const Iron_Node *of = without_address(((const Iron_FieldAccess *)e)->object);
+        const Iron_Type *t = of ? type_of(of) : NULL;
+        if (!t || t->kind != IRON_TYPE_OBJECT) return NULL;
+        e = of;
+    }
+    return e;
+}
+
+/* The block at whose end the handle `e` ends, when the statement gives it a name, also one
+ * that had another handle (`k = h.take()`), or puts it into a list that has one; 0: that is
+ * not told. */
+static int keeps_handle(Run *r, const Iron_Node *e) {
+    const Iron_Node *by = r->doing;
+    if (by == e || (by && by->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)by)->init == e)) return r->depth;
+    if (by && by->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)by)->init == e) return r->depth;
+    const Iron_MethodCallExpr *mc = by && by->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)by : NULL;
+    const Iron_AssignStmt *as = by && by->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)by : NULL;
+    const bool gets = as && as->op == (Iron_OpKind)IRON_TOK_ASSIGN && as->value == e;
+    const Iron_Node *of = gets ? without_address(as->target) : mc && is_method(mc, "push", 1) && mc->args[0] == e ? without_address(mc->object) : NULL;
+    const bool list = of && is_dynamic_list(type_of(of));
+    of = own_part_of(of);
+    const Iron_Symbol *sym = of && of->kind == IRON_NODE_IDENT && (gets || list) ? ((const Iron_Ident *)of)->resolved_sym : NULL;
+    for (ptrdiff_t i = arrlen(r->bindings) - 1; sym && i >= arrlast(r->frames).first; i--)
+        if (r->bindings[i].decl == sym->decl_node && strcmp(r->bindings[i].name, sym->name) == 0) return r->bindings[i].is_place ? 0 : r->bindings[i].depth;
+    return 0;
+}
+
+/* The task that waits and has this handle, or the one that it was moved from; -1. */
+static ptrdiff_t waiting_of(const Run *r, Val v) {
+    for (int obj = v.kind == V_OBJ ? v.obj : -1, k = 0; obj >= 0 && k < 8; obj = r->objs[obj].base, k++)
+        for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++)
+            if (r->waiting[i].obj == obj) return i;
+    return -1;
+}
+
+static void starts_for(Run *r, ptrdiff_t at, int handle) {
+    const int obj = r->waiting[at].obj;
+    starts_now(r, at);
+    const Slot *s = r->left || handle == obj ? NULL : slot_in(r, obj, TASK_RESULT);
+    if (!s) return;
+    const Val gave = s->v;
+    Slot *own = slot_in(r, handle, TASK_RESULT);
+    if (own) own->v = gave;
+    else arrput(r->objs[handle].slots, ((Slot){ TASK_RESULT, gave }));
+}
+
+/* `val k = h.take()`, `jobs.push(h.take())`: the task is waited for where the new owner
+ * ends. Where that is not told it starts now, as it may. */
+static void handle_moves(Run *r, const Iron_Node *e, Val v) {
+    const ptrdiff_t at = waiting_of(r, v);
+    if (at < 0) return;
+    const int depth = r->doing == e ? 0 : keeps_handle(r, e);   /* (`h.take()` alone: it ends there) */
+    if (depth == 0 || handle_outlives(r, r->waiting[at].task, depth)) starts_for(r, at, v.obj);
+    else r->waiting[at].depth = depth, r->waiting[at].around = arrlast(r->frames).id;
+}
+
+/* `hs.pop()` and `hs.remove(0)` of a list of handles take one of them out (#4251). */
+static bool takes_one(const Iron_MethodCallExpr *mc) {
+    return is_dynamic_list(type_of(mc->object)) && is_task(bare(type_of(mc->object))->array.elem) && (is_method(mc, "pop", 0) || is_method(mc, "remove", 1));
+}
+
+/* Is it told which one that is? The others wait on. */
+static bool takes_handle(const Run *r, const Iron_MethodCallExpr *mc, Val of) {
+    return takes_one(mc) && of.kind == V_OBJ && !r->objs[of.obj].lost && !r->objs[of.obj].jumbled && r->objs[of.obj].len > 0;
+}
+
+/* The handle that was taken out has a new owner, or ends. */
+static void handle_out(Run *r, const Iron_Node *e, Val v) {
+    if (v.kind == V_OBJ && (r->objs[v.obj].task || waiting_of(r, v) >= 0)) handle_moves(r, e, v);
+    else while (arrlen(r->waiting) && !r->left) starts_now(r, 0);
+}
+
+/* One that waits and whose handle is in the value: the first one, or is it `which`? -1: none. */
+static ptrdiff_t waiting_in(Run *r, Val v, ptrdiff_t which) {
+    if (!arrlen(r->waiting) || leads(v) < 0) return -1;
+    const size_t n = arrlenu(r->objs);
+    unsigned char *seen = calloc(n ? n : 1, 1);
+    if (!seen) {
+        (void)stop(r);
+        return -1;
+    }
+    leads_to(r, v, seen);
+    ptrdiff_t found = -1;
+    for (size_t k = 0; k < n && found < 0; k++) {
+        const ptrdiff_t i = seen[k] ? waiting_of(r, (Val){ .kind = V_OBJ, .obj = (int)k }) : -1;
+        if (i >= 0 && (which < 0 || i == which)) found = i;
+    }
+    free(seen);
+    return found;
+}
+
+/* A call or a statement that is given the value may wait for the tasks whose handles are
+ * in it. So these start before that. */
+static void waiting_end(Run *r, Val v) {
+    for (ptrdiff_t i; !r->left && (i = waiting_in(r, v, -1)) >= 0;) starts_now(r, i);
+}
+
+/* ── Tasks that are interrupted ──────────────────────────────────────────── */
+
+/* Two tasks may wait for another moment each, and one may be interrupted between two of
+ * its steps (#4233). So on some ways (Run.scheduled) each task goes on step by step: before
+ * `main` uses a lock, an atomic or a channel, and where it waits for a task, each one that
+ * waits may take a step, or stay. Both are answers, like those of a condition.
+ *
+ * No task can be left in the middle and gone on with later. So it runs again from its start,
+ * alone: before each use that it made already, what was there then is put back (Waiting.log),
+ * and at the next one what is there now. After that use it goes on to the one that follows,
+ * and is left there.
+ *
+ * Most orders come to where another one was with the same there. They end at that place
+ * (was_here). */
+
+typedef struct Piece {
+    Waiting       w;
+    bool          lived;      /* the use that is new was made */
+    bool          paused;
+    bool          wrong;      /* something cannot be put back */
+    int           at;         /* in `log`: what was put back last */
+    int           base;       /* the objects from here on are its own */
+    int           readings;
+    Obj          *now;        /* stb_ds: what was there before it ran again */
+    Obj          *then;       /* stb_ds: what there is where it is left */
+    Lock         *above;      /* stb_ds: the locks that `main` holds */
+} Piece;
+
+static void free_snap(Obj *all) {
+    for (ptrdiff_t i = 0; i < arrlen(all); i++) arrfree(all[i].slots);
+    arrfree(all);
+}
+
+static void free_waiting(Waiting *w) {
+    for (ptrdiff_t i = 0; i < arrlen(w->log); i++) free_snap(w->log[i]);
+    arrfree(w->log);
+    arrfree(w->has);
+    arrfree(w->names);
+}
+
+/* The first `count` objects as they are, and what the `names` have, which lie in one more.
+ * `wrong`: one of them leads to another one. */
+static Obj *snap(Run *r, int count, const OwnName *names, bool *wrong) {
+    Obj *all = NULL;
+    for (int i = 0; i < count; i++) {
+        Obj o = r->objs[i];
+        Slot *own = NULL;
+        *wrong |= o.base >= count || o.keys > count;
+        for (ptrdiff_t k = 0; k < arrlen(o.slots); k++) {
+            *wrong |= object_of(o.slots[k].v) >= count;
+            arrput(own, o.slots[k]);
+        }
+        o.slots = own;
+        arrput(all, o);
+    }
+    Obj in;
+    memset(&in, 0, sizeof(in));
+    in.base = -1;
+    for (ptrdiff_t k = 0; k < arrlen(names); k++) {
+        if (names[k].at >= arrlen(r->bindings) || r->bindings[names[k].at].decl != names[k].decl) {
+            *wrong = true;
+            continue;
+        }
+        const Val v = r->bindings[names[k].at].v;
+        *wrong |= object_of(v) >= count;
+        arrput(in.slots, ((Slot){ element_name(r, k), v }));
+    }
+    arrput(all, in);
+    r->steps += count / 8 + 1;
+    return all;
+}
+
+static void put_back_snap(Run *r, const Obj *all, const OwnName *names) {
+    for (ptrdiff_t k = 0; k < arrlen(names) && k < arrlen(arrlast(all).slots); k++)
+        if (names[k].at < arrlen(r->bindings) && r->bindings[names[k].at].decl == names[k].decl) r->bindings[names[k].at].v = arrlast(all).slots[k].v;
+    for (ptrdiff_t i = 0; i + 1 < arrlen(all); i++) {
+        arrfree(r->objs[i].slots);
+        r->objs[i] = all[i];
+        r->objs[i].slots = NULL;
+        for (ptrdiff_t k = 0; k < arrlen(all[i].slots); k++) arrput(r->objs[i].slots, all[i].slots[k]);
+    }
+    r->made_of = -1;
+    r->oldest = -1;
+    r->came_between++;
+}
+
+/* Does the one that waits stay where it is? Each answer is a way of its own. */
+static bool stays_back(Run *r) {
+    const ptrdiff_t k = arrlen(r->assumed);
+    if (k >= PATH_ASKS) {
+        (void)stop(r);
+        return true;
+    }
+    Assumed a;
+    memset(&a, 0, sizeof(a));
+    a.key = name_of(71, (uint64_t)k + 1, 1);
+    a.ask = ASK_YES;
+    a.order = true;
+    a.value = k >= arrlen(r->answers) || r->answers[k];
+    arrput(r->assumed, a);
+    return a.value;
+}
+
+static int by_object(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+
+static bool is_in(const Lock *all, const Lock *l) {
+    for (ptrdiff_t i = 0; l && i < arrlen(all); i++)
+        if (one_lock(&all[i], l, true)) return true;
+    return false;
+}
+
+static ptrdiff_t waits_at(const Run *r, int obj) {
+    for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++)
+        if (r->waiting[i].obj == obj) return i;
+    return -1;
+}
+
+/* No program comes this way. */
+static void no_such_order(Run *r) {
+    r->never = true;
+    (void)stop(r);
+}
+
+static uint64_t way_value(Val v);
+static void takes_step(Run *r, ptrdiff_t at);
+
+/* `all`: what is there; but for what is in locks and atomics, of which one (`in`) is read.
+ * `in` < -1: all of it. */
+static uint64_t snap_hash(uint64_t h, const Obj *all, int in) {
+    for (ptrdiff_t i = 0; i < arrlen(all); i++) {
+        const Obj *o = &all[i];
+        h = hash_u64(hash_u64(hash_u64(h, (uint64_t)arrlen(o->slots)), (uint64_t)o->len), (uint64_t)o->head << 3 | o->jumbled << 2 | o->lost << 1 | o->ended);
+        h = hash_u64(hash_u64(hash_u64(h, (uint64_t)(uintptr_t)o->many), (uint64_t)(uintptr_t)o->type), (uint64_t)(uintptr_t)o->variant);
+        h = hash_u64(hash_u64(h, (uint64_t)o->again), (uint64_t)o->base);
+        for (ptrdiff_t k = 0; k < arrlen(o->slots); k++)
+            if (in < -1 || i == in || strcmp(o->slots[k].name, IN_LOCK) != 0) h = hash_u64(hash_u64(hash_u64(hash_str(h, o->slots[k].name), o->slots[k].v.kind), (uint64_t)o->slots[k].v.n), way_value(o->slots[k].v));
+    }
+    return h;
+}
+
+/* Was `main` here before with all of it the same: what is there, the answers, its names,
+ * and how far each task is, with what it found? Then every order that goes on from here was
+ * followed, since the last question is always the next one that is answered anew. */
+static bool was_here(Run *r, int until) {
+    if (arrlen(r->assumed) < arrlen(r->answers)) return false;   /* (this part is the same as that of the way before) */
+    uint64_t h = hash_u64(hash_u64(hash_u64(0x68657265, (uint64_t)r->uses_main), (uint64_t)(uintptr_t)r->doing), (uint64_t)(int64_t)until);
+    h = hash_u64(hash_u64(h, (uint64_t)r->readings), (uint64_t)arrlen(r->frames) << 32 | (uint64_t)r->came);
+    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++)
+        if (!r->assumed[i].order) h = hash_u64(hash_u64(h, r->assumed[i].key), r->assumed[i].value);
+    for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++) h = hash_u64(hash_u64(hash_u64(h, r->bindings[i].v.kind), (uint64_t)r->bindings[i].v.n), way_value(r->bindings[i].v));
+    h = snap_hash(h, r->objs, -2);
+    uint64_t tasks = 0;   /* (in which order they are listed is no matter) */
+    for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++) {
+        uint64_t t = hash_u64(hash_u64(0x7461736b, (uint64_t)r->waiting[i].obj), (uint64_t)arrlen(r->waiting[i].log));
+        tasks += hash_u64(t, r->waiting[i].found);
+    }
+    h = hash_u64(h, tasks);
+    if (hmgeti(r->orders_seen, h) >= 0) return true;
+    hmput(r->orders_seen, h, true);
+    return false;
+}
+
+/* One of those that wait takes a step, or none does: that is up to the scheduler. They go on
+ * until none does, and (`until` >= 0) until the one with this handle came to its end. `want`:
+ * the lock that is waited for. */
+static void tasks_go_on(Run *r, const Lock *want, int until) {
+    r->uses_main++;
+    while (!r->left) {
+        if (until >= 0 && waits_at(r, until) < 0) return;
+        bool must = until >= 0;
+        int *all = NULL;
+        for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++) {
+            arrput(all, r->waiting[i].obj);
+            must |= is_in(r->waiting[i].has, want);
+        }
+        if (arrlen(all) > 1) qsort(all, (size_t)arrlen(all), sizeof(int), by_object);
+        const ptrdiff_t count = arrlen(all);
+        int next = -1;
+        if (!r->any_answers && count && was_here(r, until)) no_such_order(r);
+        for (ptrdiff_t i = 0; i < count && next < 0 && !r->left; i++)
+            if ((must && i + 1 == count) || !stays_back(r)) next = all[i];
+        arrfree(all);
+        if (r->left || next < 0) return;
+        takes_step(r, waits_at(r, next));
+    }
+}
+
+/* A lock, an atomic or a channel is about to be used. */
+static void used_by_task(Run *r, const Lock *want) {
+    Piece *p = r->piece;
+    if (r->left || r->declaring) return;
+    if (p->at + 1 < (int)arrlen(p->w.log)) {
+        put_back_snap(r, p->w.log[++p->at], p->w.names);
+        return;
+    }
+    if (p->lived) {
+        p->paused = true;
+        p->wrong |= r->readings != p->readings;
+        p->then = snap(r, p->base, p->w.names, &p->wrong);
+        for (ptrdiff_t i = 0; i < arrlen(r->held); i++) arrput(p->w.has, r->held[i]);
+        (void)stop(r);
+        return;
+    }
+    if (p->now) {
+        put_back_snap(r, p->now, p->w.names);
+        free_snap(p->now);
+        p->now = NULL;
+    }
+    bool waits = is_in(p->above, want);
+    for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++) waits |= is_in(r->waiting[i].has, want);
+    if (waits) {
+        no_such_order(r);   /* (who holds the lock goes on before) */
+        return;
+    }
+    p->lived = true;
+    arrput(p->w.log, snap(r, p->base, p->w.names, &p->wrong));
+    p->w.found = snap_hash(p->w.found, arrlast(p->w.log), r->reads_now);
+    p->at++;
+}
+
+/* The task goes on, with its next use of a lock or an atomic and up to the one after that. */
+static void takes_step(Run *r, ptrdiff_t at) {
+    if (r->piece || r->apart.on) {
+        (void)stop(r);
+        return;
+    }
+    Piece p = { .w = r->waiting[at], .base = (int)arrlen(r->objs), .readings = r->readings, .above = r->held };
+    arrdel(r->waiting, at);
+    arrfree(p.w.has);
+    if (arrlen(p.w.log)) {
+        bool wrong = false;
+        p.now = snap(r, p.base, p.w.names, &wrong);
+        put_back_snap(r, p.w.log[0], p.w.names);
+    } else {
+        arrput(p.w.log, snap(r, p.base, p.w.names, &p.wrong));
+        p.w.found = snap_hash(0, p.w.log[0], -1);
+    }
+    Binding *bindings = NULL;
+    Frame *frames = NULL;
+    End *ends = NULL;
+    Temp *temps = NULL;
+    Deferred *defers = NULL;
+    for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++) arrput(bindings, r->bindings[i]);
+    for (ptrdiff_t i = 0; i < arrlen(r->frames); i++) arrput(frames, r->frames[i]);
+    for (ptrdiff_t i = 0; i < arrlen(r->ends); i++) arrput(ends, r->ends[i]);
+    for (ptrdiff_t i = 0; i < arrlen(r->temps); i++) arrput(temps, r->temps[i]);
+    for (ptrdiff_t i = 0; i < arrlen(r->defers); i++) arrput(defers, r->defers[i]);
+    const ptrdiff_t temps_before = arrlen(r->temps), taken = arrlen(r->taken), envs = arrlen(r->envs), captured = arrlen(r->captured), redone = arrlen(r->redone), stores = arrlen(r->stores);
+    const Run was = *r;
+    r->held = NULL;
+    r->piece = &p;
+    const Val done = task_done(r, p.w.task, p.w.around, p.w.obj + 1);
+    r->piece = NULL;
+    arrfree(r->held);
+    r->held = p.above;
+    const bool whole = !p.now && p.at + 1 >= (int)arrlen(p.w.log);   /* (it came to what it did last time) */
+    free_snap(p.now);
+    if (p.paused && !p.wrong && !r->never) {
+        arrfree(r->bindings);
+        arrfree(r->frames);
+        arrfree(r->ends);
+        arrfree(r->temps);
+        arrfree(r->defers);
+        r->bindings = bindings, r->frames = frames, r->ends = ends, r->temps = temps, r->defers = defers;
+        for (ptrdiff_t i = envs; i < arrlen(r->envs); i++) arrfree(r->envs[i].bindings);
+        arrsetlen(r->envs, envs);
+        arrsetlen(r->taken, taken);
+        arrsetlen(r->captured, captured);
+        arrsetlen(r->redone, redone);
+        ptrdiff_t kept = stores;
+        for (ptrdiff_t i = stores; i < arrlen(r->stores); i++)
+            if (r->stores[i].obj < p.base) r->stores[kept++] = r->stores[i];
+        arrsetlen(r->stores, kept);
+        for (ptrdiff_t i = p.base; i < arrlen(r->objs); i++) arrfree(r->objs[i].slots);
+        arrsetlen(r->objs, p.base);
+        put_back_snap(r, p.then, p.w.names);
+        r->left = r->tried = false;
+        r->depth = was.depth, r->how = was.how, r->bound_at = was.bound_at, r->held_before = was.held_before, r->task_objs = was.task_objs;
+        r->own_from = was.own_from, r->own_changed = was.own_changed, r->oldest = arrlen(p.w.names) ? -1 : was.oldest, r->gives = was.gives, r->gave = was.gave, r->closures = was.closures;
+        r->either = was.either, r->lending = was.lending, r->exact = was.exact, r->read_out = was.read_out, r->beside = was.beside;
+        r->call = was.call, r->callee = was.callee, r->doing = was.doing, r->round_of = was.round_of, r->turn = was.turn;
+        r->result = was.result, r->bound = was.bound, r->apart = was.apart, r->turns = was.turns;
+        arrput(r->waiting, p.w);
+    } else {
+        arrfree(bindings);
+        arrfree(frames);
+        arrfree(ends);
+        arrfree(temps);
+        arrfree(defers);
+        const Slot *s = r->left || !whole || done.kind != V_OBJ ? NULL : slot_in(r, done.obj, TASK_RESULT);
+        if (s) {
+            const Val gave = s->v;
+            arrput(r->objs[p.w.obj].slots, ((Slot){ TASK_RESULT, gave }));
+            /* What only the task had is gone, so that what is there does not depend on when it ran. */
+            bool kept = r->closures || arrlen(r->temps) > temps_before;
+            free_snap(snap(r, p.base, p.w.names, &kept));
+            for (ptrdiff_t i = stores; i < arrlen(r->stores); i++) kept |= r->stores[i].obj >= p.base;
+            for (ptrdiff_t i = p.base; !kept && i < arrlen(r->objs); i++) arrfree(r->objs[i].slots);
+            if (!kept) arrsetlen(r->objs, p.base), arrsetlen(r->taken, taken), r->made_of = -1;
+        } else {
+            (void)stop(r);
+        }
+        free_waiting(&p.w);
+    }
+    free_snap(p.then);
+}
+
+static void starts_now(Run *r, ptrdiff_t at) {
+    if (r->scheduled) {
+        tasks_go_on(r, NULL, r->waiting[at].obj);
+        return;
+    }
+    const Waiting w = r->waiting[at];
+    arrdel(r->waiting, at);
+    const Val done = task_done(r, w.task, w.around, w.obj + 1);
+    const Slot *s = r->left || done.kind != V_OBJ ? NULL : slot_in(r, done.obj, TASK_RESULT);
+    if (!s) {
+        (void)stop(r);
+        return;
+    }
+    const Val gave = s->v;
+    arrput(r->objs[w.obj].slots, ((Slot){ TASK_RESULT, gave }));
+}
+
+/* The last one that waits and whose handle ends with the block. What it uses may start
+ * others that wait (tasks_start), so they are looked for again after each. */
+static bool starts_last(Run *r, int depth) {
+    for (ptrdiff_t i = arrlen(r->waiting) - 1; i >= 0; i--)
+        if (r->waiting[i].depth >= depth && r->waiting[i].around == arrlast(r->frames).id) {
+            starts_now(r, i);
+            return true;
+        }
+    return false;
+}
+
+/* A lock or an atomic is about to be used. */
+static void tasks_start(Run *r, const Lock *want) {
+    if (r->scheduled) {
+        if (r->piece) used_by_task(r, want);
+        else if (!r->declaring && !r->apart.on) tasks_go_on(r, want, -1);
+        return;
+    }
+    for (ptrdiff_t i = 0; i < arrlen(r->waiting) && !r->left;)
+        if (r->waiting[i].uses-- > 0) i++;
+        else starts_now(r, i);
+}
+
+/* What tasks do in another order is only seen by who uses a lock, an atomic or a
+ * channel: nothing else is written by one and read by another (E0208). */
+static Val run_task(Run *r, const Iron_SpawnStmt *t) {
+    const int events = r->events;
+    not_followed(r);
+    r->tasks = true;
+    if (arrlen(r->frames)) arrlast(r->frames).kept = true;
+    Val v;
+    if (starts_later(r, t, &v)) return v;
+    v = task_done(r, t, arrlen(r->frames) ? arrlast(r->frames).id : -1, 0);
+    /* (Also when it changed nothing: what comes after it may, before the task reads it.
+     * That is no order of the turns of a loop, which is waited for: turns_in_order.) */
+    r->one_order |= r->events != events;
+    return v;
 }
 
 /* `val n = m.len()`, `val none = m == null`, before the loop: asked in a turn
@@ -4846,6 +6280,7 @@ static Val eval(Run *r, const Iron_Node *e) {
             if (((const Iron_MethodCallExpr *)e)->is_value_copy) return eval_as(r, ((const Iron_MethodCallExpr *)e)->object, use);
             ptrdiff_t from = arrlen(r->temps);
             Val v = eval_method(r, e);
+            if (arrlen(r->waiting) && !r->left && takes_one((const Iron_MethodCallExpr *)e)) handle_out(r, e, v);
             ptrdiff_t to = arrlen(r->temps);
             if (to > from && is_view(type_of(e))) return stop(r);
             if (runs_blocks(r, type_of(e)) && !r->left) {
@@ -4921,7 +6356,11 @@ static Val eval(Run *r, const Iron_Node *e) {
         case IRON_NODE_SPAWN: return run_task(r, (const Iron_SpawnStmt *)e);
         case IRON_NODE_AWAIT: {
             Val v = eval(r, ((const Iron_AwaitExpr *)e)->handle);
+            const ptrdiff_t later = r->left ? -1 : waiting_of(r, v);
+            if (later >= 0) starts_for(r, later, v.obj);
             Slot *s = r->left || v.kind != V_OBJ ? NULL : slot_in(r, v.obj, TASK_RESULT);
+            /* (It may have come to its end since its handle moved.) */
+            for (int k = 0, of = v.obj; !s && !r->left && v.kind == V_OBJ && k < 8 && (of = r->objs[of].base) >= 0; k++) s = slot_in(r, of, TASK_RESULT);
             if (!s) return stop(r);
             Val got = s->v;
             if (!runs_blocks(r, type_of(e))) return got;
@@ -5078,10 +6517,12 @@ static bool passing_visit(Iron_Visitor *v, Iron_Node *n) {
 }
 
 bool iron_borrow_only_passes(const Iron_BorrowSummaries *table, const Iron_Node *block) {
-    if (block->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)block)->body) return false;
+    Iron_Node *body = block->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)block)->body
+                    : block->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)block)->body : NULL;
+    if (!body) return false;
     BlockScan scan = { table, false };
     Iron_Visitor v = { &scan, passing_visit, NULL };
-    iron_ast_walk(((const Iron_MethodDecl *)block)->body, &v);
+    iron_ast_walk(body, &v);
     return !scan.ends;
 }
 
@@ -5437,6 +6878,7 @@ static bool rounds_of(Run *r, const Iron_ForStmt *f, Rounds *q) {
     q->list = eval_as(r, f->iterable, USE_UNSURE);
     q->elem = t->kind == IRON_TYPE_VIEW ? t->view.elem : t->array.elem;
     q->lent = t->kind == IRON_TYPE_VIEW;
+    if (!r->left && (q->list.kind == V_OBJ || q->list.kind == V_REF) && r->objs[q->list.obj].list && !r->objs[q->list.obj].fixed) slot_read(r, q->list.obj, "#");
     if (q->list.kind >= V_REF && !same_at_any_time(r, q->list.obj, "[0]", q->elem)) (void)stop(r);
     /* It goes over one of a fixed length as it was. */
     if (!r->left && !q->lent && q->list.kind == V_OBJ && r->objs[q->list.obj].fixed && (!r->objs[q->list.obj].shared || has_parts(q->elem)))
@@ -5452,6 +6894,7 @@ static Val element_at(Run *r, int obj, long long k, const Iron_Type *elem) {
         if (r->redone[i].obj == obj && strcmp(r->redone[i].name, name) == 0) return unknown(0);
     bool jumbled = r->objs[obj].jumbled;
     if (r->apart.on) r->objs[obj].jumbled = false;
+    if (is_one_word(elem)) slot_read(r, obj, name);
     Val v = slot_get(r, obj, name, elem);
     r->objs[obj].jumbled = jumbled;
     return v;
@@ -5552,7 +6995,12 @@ static bool fills(Run *r, const Iron_ForStmt *f, long long from, long long to) {
  * turn's own is read and written by `main` alone, before the turns. */
 static bool number_in(Run *r, Place p, const Iron_Type *type, Val *v) {
     const Obj *o = &r->objs[p.at];
-    if (o->ended || o->either || (!r->in_main && (o->shared || o->given))) return false;
+    read_there(r, p.at, p.name);
+    if (o->ended || o->either || (!r->in_main && (o->shared || o->given) && !r->outlasts)) return false;
+    if (o->shared && r->outlasts && is_scalar(type)) {
+        *v = unknown(0);
+        return true;
+    }
     *v = slot_get(r, p.at, p.name, type);
     return !r->left;
 }
@@ -5829,6 +7277,93 @@ static bool put_back(Run *r, const Iron_TurnNumbers *t, bool all) {
     return told;
 }
 
+typedef struct { bool outer, skips, lost; } LoopReads;   /* `outer`: it reads places of others; `skips`: it has a `continue` */
+
+/* `maybe`: a round may not come to it. */
+static void loop_reads(LoopReads *in, const Iron_Node *n, bool maybe) {
+    if (!n || in->lost) return;
+    switch ((int)n->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: case IRON_NODE_BREAK: return;
+        case IRON_NODE_CONTINUE: in->skips = true; return;
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+            in->lost |= !sym || (is_global(sym->decl_node) && maybe);
+            in->outer |= sym && is_global(sym->decl_node);
+            return;
+        }
+        case IRON_NODE_FIELD_ACCESS:
+            in->lost |= maybe;
+            in->outer = true;
+            loop_reads(in, ((const Iron_FieldAccess *)n)->object, maybe);
+            return;
+        case IRON_NODE_UNARY: loop_reads(in, ((const Iron_UnaryExpr *)n)->operand, maybe); return;
+        case IRON_NODE_BINARY: {
+            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)n;
+            loop_reads(in, b->left, maybe);
+            loop_reads(in, b->right, maybe || b->op == (Iron_OpKind)IRON_TOK_AND || b->op == (Iron_OpKind)IRON_TOK_OR);
+            return;
+        }
+        case IRON_NODE_CALL: {   /* (`range(n)`) */
+            const Iron_CallExpr *c = (const Iron_CallExpr *)n;
+            in->lost |= !builtin_range(n);
+            for (int i = 0; i < c->arg_count; i++) loop_reads(in, c->args[i], maybe);
+            return;
+        }
+        case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL: {
+            const Iron_Node *init = n->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)n)->init : ((const Iron_VarDecl *)n)->init;
+            in->lost |= !init || !is_scalar(type_of(init));
+            loop_reads(in, init, maybe);
+            return;
+        }
+        case IRON_NODE_ASSIGN:   /* (a handle that is given another object leads to other places in each round) */
+            in->lost |= !is_scalar(type_of(((const Iron_AssignStmt *)n)->target));
+            loop_reads(in, ((const Iron_AssignStmt *)n)->value, maybe);
+            loop_reads(in, ((const Iron_AssignStmt *)n)->target, maybe);
+            return;
+        case IRON_NODE_BLOCK:
+            for (int i = 0; i < ((const Iron_Block *)n)->stmt_count; i++) loop_reads(in, ((const Iron_Block *)n)->stmts[i], maybe);
+            return;
+        case IRON_NODE_IF: {
+            const Iron_IfStmt *f = (const Iron_IfStmt *)n;
+            loop_reads(in, f->condition, maybe);
+            loop_reads(in, f->body, true);
+            for (int i = 0; i < f->elif_count; i++) {
+                loop_reads(in, f->elif_conds[i], true);
+                loop_reads(in, f->elif_bodies[i], true);
+            }
+            loop_reads(in, f->else_body, true);
+            return;
+        }
+        case IRON_NODE_FOR:
+            in->lost |= ((const Iron_ForStmt *)n)->is_parallel || !builtin_range(((const Iron_ForStmt *)n)->iterable);
+            loop_reads(in, ((const Iron_ForStmt *)n)->iterable, maybe);
+            loop_reads(in, ((const Iron_ForStmt *)n)->body, true);
+            return;
+        case IRON_NODE_WHILE:
+            loop_reads(in, ((const Iron_WhileStmt *)n)->condition, maybe);
+            loop_reads(in, ((const Iron_WhileStmt *)n)->body, true);
+            return;
+        default: in->lost = true;
+    }
+}
+
+/* Is it told all that the loop reads, when it is calculated from here on? A place whose
+ * value is not known is not always asked for there, so the loop has nothing but names of
+ * the turn and numbers, or rounds were followed (`followed`) and each one reads the same
+ * places (`if k == 999 { t = self.p.n }` does not). */
+static bool reads_told(const Run *r, const Iron_Node *loop, bool followed) {
+    LoopReads in = { false, false, false };
+    if (!r->pair) return true;
+    if (loop->kind == IRON_NODE_FOR) {
+        in.lost = !builtin_range(((const Iron_ForStmt *)loop)->iterable);
+        loop_reads(&in, ((const Iron_ForStmt *)loop)->body, false);
+    } else {
+        loop_reads(&in, ((const Iron_WhileStmt *)loop)->condition, false);
+        loop_reads(&in, ((const Iron_WhileStmt *)loop)->body, false);
+    }
+    return !in.lost && (!in.outer || (followed && !in.skips));
+}
+
 /* The rest of a loop that only calculates with numbers: a `for` from the round
  * `from` on, or a `while`. `lasts`: it is too long to be followed node by node,
  * and so what it writes is better not known than the turn left. */
@@ -5838,9 +7373,892 @@ static bool calculates(Run *r, const Iron_Node *loop, long long from, long long 
     if (!t) return false;
     const Iron_NumberSource source = numbers_source(r);
     Iron_NumbersEnd end = iron_turn_numbers_run(t, &source, from, to, &r->numbers);
+    if (!reads_told(r, loop, true)) not_followed(r);
     bool done = !r->left && (end == IRON_NUMBERS_DONE || (end == IRON_NUMBERS_LOST && lasts)) && put_back(r, t, all);
     iron_turn_numbers_free(t);
     return done;
+}
+
+/* `copy { for k in range(200000) { self.p.n += k } }`: a turn is not followed
+ * through all of it. What the rounds until here wrote is known to be written, and
+ * what the others leave there is not known, so the turn goes on after the loop
+ * (#4173). Nothing of the loop is run for that: when it surely ends, each number
+ * that it may write is lost. A place of others that no round wrote yet may be
+ * written in one that was not followed, and then the turn is left. */
+static bool wrote_there(const Run *r, const char *path);
+
+static bool passed_over(Run *r, const Iron_Node *loop, long long from, long long to) {
+    if (r->left || r->declaring || r->in_main || (r->joint && !r->way) || r->apart.on || r->closures) return false;
+    Iron_TurnNumbers *t = iron_turn_numbers(r->table, loop);
+    if (!t) return false;
+    long long none = 0;
+    r->outlasts = true;
+    const Iron_NumberSource source = numbers_source(r);
+    bool done = iron_turn_numbers_run(t, &source, from, to, &none) == IRON_NUMBERS_LOST && !r->left;
+    r->outlasts = false;
+    if (!reads_told(r, loop, true)) not_followed(r);
+    Iron_NumberLeft *numbers = NULL;
+    Iron_ListLeft *lists = NULL;
+    iron_turn_numbers_left(t, &numbers, &lists);
+    for (ptrdiff_t i = 0; i < arrlen(lists); i++) {
+        done &= !lists[i].written || !r->objs[lists[i].obj].shared;
+        arrfree(lists[i].entries);
+    }
+    for (ptrdiff_t i = 0; done && i < arrlen(numbers); i++) {
+        const Iron_NumberPlace at = numbers[i].at;
+        if (!numbers[i].written || at.local || !r->objs[at.at].shared) continue;
+        const char *path = path_of(r, &r->objs[at.at], at.name);
+        bool before = false;
+        for (ptrdiff_t k = r->written; k < arrlen(r->writes) && !before; k++) before = strcmp(r->writes[k].path, path) == 0;
+        before |= r->way && wrote_there(r, path);
+        done = before;
+    }
+    arrfree(numbers);
+    arrfree(lists);
+    done = done && put_back(r, t, false);
+    iron_turn_numbers_free(t);
+    return done;
+}
+
+typedef struct { const Iron_Node *decl; const char *name; bool found; } NameScan;
+
+static bool name_visit(Iron_Visitor *v, Iron_Node *n) {
+    NameScan *s = v->ctx;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    s->found |= sym && sym->decl_node == s->decl && sym->name && strcmp(sym->name, s->name) == 0;
+    return !s->found;
+}
+
+static bool decl_visit(Iron_Visitor *v, Iron_Node *n) {
+    NameScan *s = v->ctx;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    s->found |= sym && sym->decl_node == s->decl;
+    return !s->found;
+}
+
+/* ── Late rounds of a long loop ──────────────────────────────────────────── */
+
+/* `for k in range(200000) { if k == 199999 { self.p.n += 1 } }` is not followed round
+ * by round. But what tells such a round from the others is in the program: conditions
+ * that its number alone decides (#4223). Rounds for which all of these come out alike
+ * are of one kind. Those of a kind that
+ *
+ *   - did nothing when one of them was followed, from what there is now, do nothing
+ *     now, when the number is named in nothing but these conditions (`idle`);
+ *   - only sets numbers of its own function, and reads (`only_counts`), leaves nothing
+ *     but these not known,
+ *
+ * are passed over, up to the next round of another kind. That one is followed. */
+typedef struct {
+    Run               *r;
+    const Iron_Node   *loop, *body;
+    const Iron_Node   *var;       /* the loop, or the declaration of what a `while` counts */
+    const char        *name;
+    const Iron_Node   *all[APART_MAX];   /* conditions, and the subjects of a `match` */
+    int                count;
+    const Iron_Node  **vals;      /* stb_ds: each `val` of the body */
+    const Iron_Node  **set;       /* stb_ds: names of which the body assigns something, but for what a `while` counts */
+    const Iron_Node  **numbers;   /* stb_ds: those that it assigns themselves */
+    const Iron_Node  **made;      /* stb_ds: names that it declares, but for a `val` */
+    const Iron_Node   *step;      /* `k += 1`, at the end of a `while` */
+    bool               elsewhere; /* the number is named outside of these */
+    bool               known;     /* they were looked for */
+    bool               off;       /* too many of them, or something in the body that is not told of */
+    uint64_t           idle[8], counts[8];
+    int                idles, counted;
+} Kinds;
+
+typedef enum { TOLD_NO, TOLD_YES, TOLD_NOT } Told;
+
+static bool among_nodes(const Iron_Node *const *set, const Iron_Node *n) {
+    for (ptrdiff_t i = 0; i < arrlen(set); i++)
+        if (set[i] == n) return true;
+    return false;
+}
+
+/* What the name has now, with nothing asked or read for it; false: that is not known. */
+static bool has_now(Run *r, const Iron_Node *e, Val *v, int depth) {
+    e = without_address(e);
+    if (!e || depth > 6) return false;
+    if (e->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+        if (!sym || !sym->decl_node || is_global(sym->decl_node)) return false;
+        for (int f = (int)arrlen(r->frames) - 1, end = (int)arrlen(r->bindings); f >= 0; f = -1)
+            for (int i = end - 1; i >= r->frames[f].first; i--)
+                if (r->bindings[i].decl == sym->decl_node && strcmp(r->bindings[i].name, sym->name) == 0) {
+                    if (r->bindings[i].is_place) return false;
+                    *v = r->bindings[i].v;
+                    return true;
+                }
+        return false;
+    }
+    if (e->kind != IRON_NODE_FIELD_ACCESS) return false;
+    const Iron_FieldAccess *f = (const Iron_FieldAccess *)e;
+    Val in;
+    if (!has_now(r, f->object, &in, depth + 1) || (in.kind != V_OBJ && in.kind != V_REF) || in.may_be_null || in.weak) return false;
+    for (int obj = in.obj, k = 0; obj >= 0 && k < 8; obj = r->objs[obj].base, k++) {
+        const Obj *o = &r->objs[obj];
+        if (o->lost || o->ended || o->jumbled) return false;
+        for (ptrdiff_t i = 0; i < arrlen(o->slots); i++)
+            if (strcmp(o->slots[i].name, f->field) == 0) {
+                *v = o->slots[i].v;
+                return !(o->shared && !r->joint);
+            }
+    }
+    return false;
+}
+
+/* Is the object that it reads one that each round makes? Then there is another one now. */
+static bool made_in_round(const Kinds *a, const Iron_Node *e) {
+    e = without_address(e);
+    while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX))
+        e = without_address(e->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)e)->object : ((const Iron_FieldAccess *)e)->object);
+    const Iron_Symbol *sym = e && e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
+    return sym && (among_nodes(a->vals, sym->decl_node) || among_nodes(a->made, sym->decl_node));
+}
+
+/* What the expression is in the round `k`, where the number of the round and what stays
+ * as it is say so. */
+static bool told_in_round(const Kinds *a, const Iron_Node *e, long long k, long long *n, int depth) {
+    if (!e || depth > 12) return false;
+    Run *r = a->r;
+    if (constant(e, n, 0)) return true;
+    switch ((int)e->kind) {
+        case IRON_NODE_BOOL_LIT: *n = ((const Iron_BoolLit *)e)->value; return true;
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (!d || !sym->name) return false;
+            if (d == a->var && strcmp(sym->name, a->name) == 0) {
+                *n = k;
+                return true;
+            }
+            if (among_nodes(a->set, d) || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL && d->kind != IRON_NODE_PARAM && d->kind != IRON_NODE_FOR)) return false;
+            if (among_nodes(a->vals, d)) return told_in_round(a, ((const Iron_ValDecl *)d)->init, k, n, depth + 1);
+            break;
+        }
+        case IRON_NODE_FIELD_ACCESS:
+            if (made_in_round(a, e)) return false;
+            break;
+        case IRON_NODE_UNARY: {
+            const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
+            if (u->op != (Iron_OpKind)IRON_TOK_NOT || !told_in_round(a, u->operand, k, n, depth + 1)) return false;
+            *n = !*n;
+            return true;
+        }
+        case IRON_NODE_METHOD_CALL: {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+            const Iron_Type *t = bare(type_of(mc->object));
+            Val v;
+            if (!t || t->kind != IRON_TYPE_ARRAY || !is_method(mc, "len", 0) || made_in_round(a, mc->object) || !has_now(r, mc->object, &v, 0) || v.kind != V_OBJ || r->objs[v.obj].lost || r->objs[v.obj].len < 0) return false;
+            *n = r->objs[v.obj].len;
+            return true;
+        }
+        case IRON_NODE_BINARY: {
+            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
+            long long x, y;
+            const int op = (int)b->op;
+            if (op == IRON_TOK_AND || op == IRON_TOK_OR) {
+                /* (one side may say it alone: `z > 0 and k == 99`, #4251) */
+                const bool all = op == IRON_TOK_AND, one = told_in_round(a, b->left, k, &x, depth + 1), two = told_in_round(a, b->right, k, &y, depth + 1);
+                if (!(one && two) && !(one && !x == all) && !(two && !y == all)) return false;
+                *n = one && two ? (all ? x && y : x || y) : !all;
+                return true;
+            }
+            if (!told_in_round(a, b->left, k, &x, depth + 1) || !told_in_round(a, b->right, k, &y, depth + 1)) return false;
+            if (op == IRON_TOK_EQUALS || op == IRON_TOK_NOT_EQUALS) {
+                const Iron_Type *t = type_of(b->left);
+                if (!is_int(t) && !(t && t->kind == IRON_TYPE_BOOL)) return false;
+                *n = (x == y) == (op == IRON_TOK_EQUALS);
+                return true;
+            }
+            if (!is_int(type_of(b->left))) return false;
+            switch (op) {
+                case IRON_TOK_LESS:       *n = x < y; return true;
+                case IRON_TOK_LESS_EQ:    *n = x <= y; return true;
+                case IRON_TOK_GREATER:    *n = x > y; return true;
+                case IRON_TOK_GREATER_EQ: *n = x >= y; return true;
+                default: return iron_turn_calculated(op, x, y, type_of(e), n);
+            }
+        }
+        default: return false;
+    }
+    Val v;
+    if (!has_now(r, e, &v, 0) || (v.kind != V_INT && v.kind != V_BOOL)) return false;
+    *n = v.n;
+    return true;
+}
+
+/* Of a `var`. */
+static const Iron_Type *number_type(const Iron_Node *d) {
+    const Iron_VarDecl *v = d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
+    return !v ? NULL : v->declared_type ? v->declared_type : v->init ? type_of(v->init) : NULL;
+}
+
+static bool is_bool(const Iron_Type *t) { return t && t->kind == IRON_TYPE_BOOL; }
+
+/* The `val`s of the body, and what it assigns. */
+static bool set_visit(Iron_Visitor *v, Iron_Node *n) {
+    Kinds *a = v->ctx;
+    if (n->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)n)->binding_count == 0 && ((const Iron_ValDecl *)n)->init) arrput(a->vals, n);
+    if (n->kind == IRON_NODE_ASSIGN && n != a->step) {
+        const Iron_Node *to = without_address(((const Iron_AssignStmt *)n)->target);
+        const bool itself = to && to->kind == IRON_NODE_IDENT;
+        while (to && (to->kind == IRON_NODE_FIELD_ACCESS || to->kind == IRON_NODE_INDEX))
+            to = without_address(to->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)to)->object : ((const Iron_FieldAccess *)to)->object);
+        const Iron_Symbol *sym = to && to->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)to)->resolved_sym : NULL;
+        if (sym && sym->decl_node) arrput(a->set, sym->decl_node);
+        if (itself && sym && sym->decl_node) arrput(a->numbers, sym->decl_node);
+        a->off |= sym && sym->decl_node == a->var;
+    }
+    if (n->kind == IRON_NODE_VAR_DECL || n->kind == IRON_NODE_FOR || (n->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)n)->binding_count)) {
+        arrput(a->set, n);
+        arrput(a->made, n);
+    }
+    /* (a lambda may be given another number, and a `var` argument may be assigned to) */
+    a->off |= n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_DEFER;
+    return true;
+}
+
+static bool is_number_pattern(const Iron_Node *p) {
+    long long n;
+    return p && p->kind == IRON_NODE_INT_LIT && iron_turn_literal(((const Iron_IntLit *)p)->value, &n);
+}
+
+/* The conditions that the number of the round tells, and whether it is named elsewhere. */
+static bool apart_visit(Iron_Visitor *v, Iron_Node *n) {
+    Kinds *a = v->ctx;
+    long long is;
+    if (n == a->step || (const Iron_Node *)n == NULL) return false;
+    if (n->kind == IRON_NODE_MATCH) {
+        const Iron_MatchStmt *m = (const Iron_MatchStmt *)n;
+        bool numbers = is_int(type_of(m->subject)) && told_in_round(a, m->subject, 1, &is, 0);
+        for (int i = 0; i < m->case_count && numbers; i++) numbers = m->cases[i]->kind == IRON_NODE_MATCH_CASE && is_number_pattern(((const Iron_MatchCase *)m->cases[i])->pattern);
+        if (!numbers) return true;
+        if (a->count < APART_MAX) a->all[a->count++] = n;
+        else a->off = true;
+        for (int i = 0; i < m->case_count; i++) iron_ast_walk(((const Iron_MatchCase *)m->cases[i])->body, v);
+        if (m->else_body) iron_ast_walk(m->else_body, v);
+        return false;
+    }
+    if (n->kind == IRON_NODE_BINARY && is_bool(type_of(n)) && told_in_round(a, n, 1, &is, 0)) {
+        if (a->count < APART_MAX) a->all[a->count++] = n;
+        else a->off = true;
+        return false;
+    }
+    /* (`val x = k * 2` says no more than where `x` is named) */
+    if (n->kind == IRON_NODE_VAL_DECL && among_nodes(a->vals, n) && is_int(type_of(((const Iron_ValDecl *)n)->init)) && told_in_round(a, ((const Iron_ValDecl *)n)->init, 1, &is, 0)) return false;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    if (sym && sym->decl_node == a->var) a->elsewhere = true;
+    if (sym && among_nodes(a->vals, sym->decl_node) && is_int(type_of(n)) && told_in_round(a, n, 1, &is, 0)) a->elsewhere = true;
+    return true;
+}
+
+/* Is the number of the round in it? */
+static bool names_it(const Kinds *a, const Iron_Node *e) {
+    NameScan s = { .decl = a->var, .name = a->name };
+    Iron_Visitor v = { &s, name_visit, NULL };
+    iron_ast_walk((Iron_Node *)e, &v);
+    return s.found;
+}
+
+static void look_for_apart(Kinds *a) {
+    if (a->known) return;
+    a->known = true;
+    Iron_Visitor set = { a, set_visit, NULL }, in = { a, apart_visit, NULL };
+    iron_ast_walk((Iron_Node *)a->body, &set);
+    if (!a->off) iron_ast_walk((Iron_Node *)a->body, &in);
+}
+
+/* Which case of the `match`, or what the condition says. */
+static bool answer_in_round(const Kinds *a, const Iron_Node *e, long long k, long long *n) {
+    if (e->kind != IRON_NODE_MATCH) return told_in_round(a, e, k, n, 0);
+    const Iron_MatchStmt *m = (const Iron_MatchStmt *)e;
+    long long is, of;
+    if (!told_in_round(a, m->subject, k, &is, 0)) return false;
+    *n = -1;
+    for (int i = 0; i < m->case_count && *n < 0; i++)
+        if (iron_turn_literal(((const Iron_IntLit *)((const Iron_MatchCase *)m->cases[i])->pattern)->value, &of) && of == is) *n = i;
+    return true;
+}
+
+/* What the conditions say in the round, as one number; 0: one of them is not told. */
+static uint64_t kind_of_round(const Kinds *a, long long k) {
+    uint64_t h = 0x6b696e64;
+    for (int i = 0; i < a->count; i++) {
+        long long is;
+        if (!answer_in_round(a, a->all[i], k, &is)) return 0;
+        h = hash_u64(h, (uint64_t)is);
+    }
+    return h | 1;
+}
+
+static bool is_kind(const uint64_t *of, int count, uint64_t kind) {
+    for (int i = 0; i < count; i++)
+        if (of[i] == kind) return true;
+    return false;
+}
+
+/* The numbers from around the loop that the expression names, as one. */
+static uint64_t outer_numbers(const Kinds *a, const Iron_Node *e, int depth) {
+    long long n = 0;
+    if (!e || depth > 12) return 1;
+    switch ((int)e->kind) {
+        case IRON_NODE_BINARY: return hash_u64(outer_numbers(a, ((const Iron_BinaryExpr *)e)->left, depth + 1), outer_numbers(a, ((const Iron_BinaryExpr *)e)->right, depth + 1));
+        case IRON_NODE_UNARY: return hash_u64(7, outer_numbers(a, ((const Iron_UnaryExpr *)e)->operand, depth + 1));
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+            if (sym && sym->decl_node == a->var) return 3;
+            if (sym && among_nodes(a->vals, sym->decl_node)) return hash_u64(5, outer_numbers(a, ((const Iron_ValDecl *)sym->decl_node)->init, depth + 1));
+            break;
+        }
+        default: break;
+    }
+    return told_in_round(a, e, 0, &n, 0) ? hash_u64(11, (uint64_t)n) : 13;
+}
+
+/* What the body names or reads that stays as it is while rounds are passed over: what
+ * they come to is up to all of it. */
+typedef struct { const Kinds *a; uint64_t key; } Leaves;
+
+static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
+    Leaves *s = v->ctx;
+    if (n->kind == IRON_NODE_IDENT || n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_METHOD_CALL)
+        s->key = hash_u64(hash_u64(s->key, (uint64_t)(uintptr_t)n), outer_numbers(s->a, n, 0));
+    return true;
+}
+
+/* The first round from `from` on that is of none of these kinds; `end`: there is none,
+ * -1: that is not told. */
+static long long next_apart(Kinds *a, const uint64_t *kinds, int count, long long from, long long end) {
+    Run *r = a->r;
+    uint64_t key = hash_u64(hash_u64((uint64_t)(uintptr_t)a->body, (uint64_t)from), (uint64_t)end);
+    for (int i = 0; i < count; i++) key = hash_u64(key, kinds[i]);
+    /* (the numbers from around the loop are not the same in each turn) */
+    for (int i = 0; i < a->count; i++) key = hash_u64(key, outer_numbers(a, a->all[i]->kind == IRON_NODE_MATCH ? ((const Iron_MatchStmt *)a->all[i])->subject : a->all[i], 0));
+    const ptrdiff_t at = hmgeti(r->apart_rounds, key);
+    if (at >= 0) return r->apart_rounds[at].value;
+    long long k = from;
+    for (; k < end; k++) {
+        r->apart_asked += a->count + 1;
+        if (r->apart_asked > APART_ALL) return -1;
+        const uint64_t kind = kind_of_round(a, k);
+        if (!kind || !is_kind(kinds, count, kind)) break;
+    }
+    hmput(r->apart_rounds, key, k);
+    return k;
+}
+
+/* Nothing happens where it is read, and it stops no program. `reads`: something that is
+ * not a name of the function. */
+static bool is_calm(Kinds *a, const Iron_Node *e, bool *reads, int depth) {
+    e = without_address(e);
+    if (!e || depth > 12) return false;
+    long long n;
+    switch ((int)e->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: case IRON_NODE_FLOAT_LIT: return true;
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+            if (!sym || !sym->decl_node) return false;
+            *reads |= is_global(sym->decl_node);
+            return true;
+        }
+        case IRON_NODE_FIELD_ACCESS: {
+            const Iron_Type *t = type_of(((const Iron_FieldAccess *)e)->object);
+            *reads = true;
+            return t && t->kind != IRON_TYPE_NULLABLE && is_calm(a, ((const Iron_FieldAccess *)e)->object, reads, depth + 1);
+        }
+        case IRON_NODE_UNARY: {
+            const Iron_OpKind op = ((const Iron_UnaryExpr *)e)->op;
+            return (op == (Iron_OpKind)IRON_TOK_NOT || op == (Iron_OpKind)IRON_TOK_MINUS) && is_calm(a, ((const Iron_UnaryExpr *)e)->operand, reads, depth + 1);
+        }
+        case IRON_NODE_BINARY: {
+            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
+            if (!is_scalar(type_of(b->left)) || is_string(type_of(b->left))) return false;
+            if ((b->op == (Iron_OpKind)IRON_TOK_SLASH || b->op == (Iron_OpKind)IRON_TOK_PERCENT) && is_int(type_of(e)) && (!constant(b->right, &n, 0) || n == 0)) return false;
+            if ((b->op == (Iron_OpKind)IRON_TOK_SHL || b->op == (Iron_OpKind)IRON_TOK_SHR) && (!constant(b->right, &n, 0) || n < 0)) return false;
+            return is_calm(a, b->left, reads, depth + 1) && is_calm(a, b->right, reads, depth + 1);
+        }
+        case IRON_NODE_METHOD_CALL: {   /* (`on.get()`: nobody else has to come between) */
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+            const Iron_Type *t = type_of(mc->object);
+            *reads = true;
+            if (t && bare(t)->kind == IRON_TYPE_ARRAY && is_method(mc, "len", 0)) return is_calm(a, mc->object, reads, depth + 1);
+            return a->r->joint && is_method(mc, "get", 0) && (named_sync(t, "AtomicInt") || named_sync(t, "AtomicBool")) && is_calm(a, mc->object, reads, depth + 1);
+        }
+        default: return false;
+    }
+}
+
+/* What the condition is in the round, also where a part of it is not told: `g.get() > i
+ * and k == 999`. */
+static Told condition_in_round(const Kinds *a, const Iron_Node *e, long long k, int depth) {
+    long long is;
+    if (told_in_round(a, e, k, &is, 0)) return is ? TOLD_YES : TOLD_NO;
+    const Iron_BinaryExpr *b = e->kind == IRON_NODE_BINARY ? (const Iron_BinaryExpr *)e : NULL;
+    if (!b || depth > 12 || (b->op != (Iron_OpKind)IRON_TOK_AND && b->op != (Iron_OpKind)IRON_TOK_OR)) return TOLD_NOT;
+    const Told x = condition_in_round(a, b->left, k, depth + 1), y = condition_in_round(a, b->right, k, depth + 1);
+    const Told ends = b->op == (Iron_OpKind)IRON_TOK_AND ? TOLD_NO : TOLD_YES;
+    return x == ends || y == ends ? ends : x == y ? x : TOLD_NOT;
+}
+
+/* Does the round `k` do nothing but to read, and to set numbers that are names of the function? */
+static bool only_counts(Kinds *a, const Iron_Node *s, long long k, bool *reads, int depth) {
+    if (!s) return true;
+    if (depth > 24) return false;
+    switch ((int)s->kind) {
+        case IRON_NODE_BLOCK:
+            for (int i = 0; i < ((const Iron_Block *)s)->stmt_count; i++)
+                if (!only_counts(a, ((const Iron_Block *)s)->stmts[i], k, reads, depth + 1)) return false;
+            return true;
+        case IRON_NODE_VAL_DECL: {
+            const Iron_ValDecl *d = (const Iron_ValDecl *)s;
+            return d->binding_count == 0 && d->init && is_scalar(type_of(d->init)) && !is_string(type_of(d->init)) && is_calm(a, d->init, reads, 0);
+        }
+        case IRON_NODE_VAR_DECL: {
+            const Iron_VarDecl *d = (const Iron_VarDecl *)s;
+            return d->init && is_scalar(type_of(d->init)) && !is_string(type_of(d->init)) && is_calm(a, d->init, reads, 0);
+        }
+        case IRON_NODE_ASSIGN: {
+            const Iron_AssignStmt *to = (const Iron_AssignStmt *)s;
+            const Iron_Node *target = without_address(to->target);
+            const Iron_Symbol *sym = target && target->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)target)->resolved_sym : NULL;
+            if (s == a->step) return true;
+            long long n;
+            const int op = to->op == (Iron_OpKind)IRON_TOK_ASSIGN ? IRON_TOK_ASSIGN : iron_turn_plain_operator(to->op);
+            if ((op == IRON_TOK_SLASH || op == IRON_TOK_PERCENT || op == IRON_TOK_SHL || op == IRON_TOK_SHR) && is_int(type_of(target)) && (!constant(to->value, &n, 0) || n <= 0)) return false;
+            return op != IRON_TOK_EOF && sym && sym->decl_node && !is_global(sym->decl_node) && is_scalar(type_of(target)) && !is_string(type_of(target)) && is_calm(a, to->value, reads, 0);
+        }
+        case IRON_NODE_IF: {
+            const Iron_IfStmt *f = (const Iron_IfStmt *)s;
+            if (f->is_comptime) return false;
+            for (int i = -1; i < f->elif_count; i++) {
+                const Iron_Node *c = i < 0 ? f->condition : f->elif_conds[i], *body = i < 0 ? f->body : f->elif_bodies[i];
+                if (!is_calm(a, c, reads, 0)) return false;
+                const Told is = condition_in_round(a, c, k, 0);
+                if (is != TOLD_NO && !only_counts(a, body, k, reads, depth + 1)) return false;
+                if (is == TOLD_YES) return true;
+            }
+            return only_counts(a, f->else_body, k, reads, depth + 1);
+        }
+        case IRON_NODE_CONTINUE: return a->step == NULL;
+        case IRON_NODE_FOR: {   /* (`continue` there is its own, and it ends) */
+            const Iron_ForStmt *f = (const Iron_ForStmt *)s;
+            const Iron_Node *q = f->is_parallel ? NULL : builtin_range(f->iterable);
+            const Iron_CallExpr *c = (const Iron_CallExpr *)q;
+            for (int i = 0; c && i < c->arg_count; i++)
+                if (!is_calm(a, c->args[i], reads, 0)) return false;
+            return c && only_counts(a, f->body, k, reads, depth + 1);
+        }
+        default: return false;
+    }
+}
+
+/* The numbers that the rounds set, while they are calculated. */
+typedef struct { const Iron_Node *decl; Binding *to; long long n; bool known; } Counted;
+enum { COUNTED_MAX = 8 };
+typedef struct { Counted all[COUNTED_MAX]; int count; long long left; bool over; } Counting;
+
+static bool number_of(const Kinds *a, Counting *c, const Iron_Node *e, long long k, long long *n, int depth) {
+    e = without_address(e);
+    if (!e || depth > 12 || c->left-- <= 0) return false;
+    const Iron_Symbol *sym = e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
+    for (int i = 0; sym && i < c->count; i++)
+        if (c->all[i].decl == sym->decl_node) {
+            *n = c->all[i].n;
+            return c->all[i].known;
+        }
+    if (sym && among_nodes(a->vals, sym->decl_node)) return number_of(a, c, ((const Iron_ValDecl *)sym->decl_node)->init, k, n, depth + 1);   /* (what it is made of may have changed: counts_all) */
+    const Iron_BinaryExpr *b = e->kind == IRON_NODE_BINARY ? (const Iron_BinaryExpr *)e : NULL;
+    const Iron_UnaryExpr *u = e->kind == IRON_NODE_UNARY ? (const Iron_UnaryExpr *)e : NULL;
+    if (u && u->op == (Iron_OpKind)IRON_TOK_NOT) {
+        if (!number_of(a, c, u->operand, k, n, depth + 1)) return false;
+        *n = !*n;
+        return true;
+    }
+    if (!b) return told_in_round(a, e, k, n, 0);
+    const int op = (int)b->op;
+    long long x, y;
+    const bool first = number_of(a, c, b->left, k, &x, depth + 1);
+    if (op == IRON_TOK_AND || op == IRON_TOK_OR) {
+        const bool ends = op == IRON_TOK_OR;
+        if (first && (x != 0) == ends) {
+            *n = ends;
+            return true;
+        }
+        const bool second = number_of(a, c, b->right, k, &y, depth + 1);
+        *n = second ? y != 0 : 0;
+        return second && (first || (y != 0) == ends);
+    }
+    if (!first || !number_of(a, c, b->right, k, &y, depth + 1)) return false;
+    const Iron_Type *t = type_of(b->left);
+    if (!is_int(t) && !(is_bool(t) && (op == IRON_TOK_EQUALS || op == IRON_TOK_NOT_EQUALS))) return false;
+    switch (op) {
+        case IRON_TOK_EQUALS:     *n = x == y; return true;
+        case IRON_TOK_NOT_EQUALS: *n = x != y; return true;
+        case IRON_TOK_LESS:       *n = x < y; return true;
+        case IRON_TOK_LESS_EQ:    *n = x <= y; return true;
+        case IRON_TOK_GREATER:    *n = x > y; return true;
+        case IRON_TOK_GREATER_EQ: *n = x >= y; return true;
+        default: return iron_turn_calculated(op, x, y, type_of(e), n);
+    }
+}
+
+/* Calculates the round `k`, of which only_counts said that it does nothing else. */
+static Go count_round(const Kinds *a, Counting *c, const Iron_Node *s, long long k) {
+    if (!s || c->over) return GO_ON;
+    long long n = 0;
+    if (c->left-- <= 0) c->over = true;
+    switch ((int)s->kind) {
+        case IRON_NODE_BLOCK:
+            for (int i = 0; i < ((const Iron_Block *)s)->stmt_count; i++)
+                if (count_round(a, c, ((const Iron_Block *)s)->stmts[i], k) != GO_ON) return GO_CONTINUE;
+            return GO_ON;
+        case IRON_NODE_VAL_DECL: return GO_ON;
+        case IRON_NODE_CONTINUE: return GO_CONTINUE;
+        case IRON_NODE_ASSIGN: {
+            const Iron_AssignStmt *to = (const Iron_AssignStmt *)s;
+            if (s == a->step) return GO_ON;
+            const Iron_Symbol *sym = ((const Iron_Ident *)without_address(to->target))->resolved_sym;
+            Counted *is = NULL;
+            for (int i = 0; i < c->count; i++)
+                if (c->all[i].decl == sym->decl_node) is = &c->all[i];
+            if (!is) {
+                c->over = true;
+                return GO_ON;
+            }
+            bool known = number_of(a, c, to->value, k, &n, 0);
+            if (known && to->op != (Iron_OpKind)IRON_TOK_ASSIGN) known = is->known && iron_turn_calculated(iron_turn_plain_operator(to->op), is->n, n, type_of(to->target), &n);
+            is->known = known;
+            is->n = n;
+            return GO_ON;
+        }
+        case IRON_NODE_IF: {
+            const Iron_IfStmt *f = (const Iron_IfStmt *)s;
+            for (int i = -1; i < f->elif_count; i++) {
+                if (!number_of(a, c, i < 0 ? f->condition : f->elif_conds[i], k, &n, 0)) {
+                    c->over = true;
+                    return GO_ON;
+                }
+                if (n) return count_round(a, c, i < 0 ? f->body : f->elif_bodies[i], k);
+            }
+            return count_round(a, c, f->else_body, k);
+        }
+        default: c->over = true; return GO_ON;
+    }
+}
+
+/* What the rounds from `k` to `next` set, when that can be calculated. */
+static bool counts_all(Kinds *a, long long k, long long next) {
+    Run *r = a->r;
+    Counting c = { .left = COUNT_ALL - r->count_used };
+    const long long had_left = c.left;
+    uint64_t key = hash_u64(hash_u64(hash_u64(0x636f756e74, (uint64_t)(uintptr_t)a->body), (uint64_t)k), (uint64_t)next);
+    for (ptrdiff_t i = 0; i < arrlen(a->vals); i++)   /* (one of something that changes later in the round) */
+        for (ptrdiff_t q = 0; q < arrlen(a->numbers); q++) {
+            NameScan s = { .decl = a->numbers[q], .name = "" };
+            Iron_Visitor v = { &s, decl_visit, NULL };
+            iron_ast_walk(((const Iron_ValDecl *)a->vals[i])->init, &v);
+            if (s.found) return false;
+        }
+    for (ptrdiff_t i = 0; i < arrlen(a->numbers); i++) {
+        const Iron_Node *d = a->numbers[i];
+        bool had = false;
+        for (int q = 0; q < c.count; q++) had |= c.all[q].decl == d;
+        if (had) continue;
+        Binding *to = NULL;
+        for (int q = (int)arrlen(r->bindings) - 1; q >= arrlast(r->frames).first && !to; q--)
+            if (r->bindings[q].decl == d) to = &r->bindings[q];
+        if (!to || to->is_place || to->v.kind > V_BOOL || c.count == COUNTED_MAX || (!is_int(number_type(d)) && !is_bool(number_type(d)))) return false;
+        const bool known = to->v.kind == V_INT || to->v.kind == V_BOOL;
+        c.all[c.count++] = (Counted){ d, to, known ? to->v.n : 0, known };
+        key = hash_u64(hash_u64(key, known), (uint64_t)(known ? to->v.n : 0));
+    }
+    for (int i = 0; i < a->count; i++) key = hash_u64(key, outer_numbers(a, a->all[i]->kind == IRON_NODE_MATCH ? ((const Iron_MatchStmt *)a->all[i])->subject : a->all[i], 0));
+    for (int i = (int)arrlen(r->bindings) - 1; i >= arrlast(r->frames).first; i--)   /* (any of them may be added) */
+        if (r->bindings[i].v.kind == V_INT || r->bindings[i].v.kind == V_BOOL) key = hash_u64(hash_u64(key, (uint64_t)(uintptr_t)r->bindings[i].decl), (uint64_t)r->bindings[i].v.n);
+    Leaves leaves = { a, key };
+    Iron_Visitor each = { &leaves, leaves_visit, NULL };
+    iron_ast_walk((Iron_Node *)a->body, &each);
+    key = leaves.key;
+    bool stored = c.count > 0;
+    for (int i = 0; i < c.count && stored; i++) {
+        const ptrdiff_t at = hmgeti(r->apart_rounds, hash_u64(key, (uint64_t)i * 2 + 1)), is = hmgeti(r->apart_rounds, hash_u64(key, (uint64_t)i * 2 + 2));
+        stored = at >= 0 && is >= 0;
+        if (stored) c.all[i].n = r->apart_rounds[at].value, c.all[i].known = r->apart_rounds[is].value;
+    }
+    for (long long q = k; q < next && !stored && !c.over; q++) (void)count_round(a, &c, a->body, q);
+    r->count_used += had_left - c.left;
+    if (c.over || c.left <= 0) return false;
+    for (int i = 0; i < c.count; i++) {
+        hmput(r->apart_rounds, hash_u64(key, (uint64_t)i * 2 + 1), c.all[i].n);
+        hmput(r->apart_rounds, hash_u64(key, (uint64_t)i * 2 + 2), c.all[i].known);
+        c.all[i].to->v = !c.all[i].known ? unknown(0) : is_bool(number_type(c.all[i].decl)) ? truth_of(c.all[i].n != 0) : number(c.all[i].n);
+        r->oldest = -1;
+    }
+    return true;
+}
+
+/* What the rounds that are passed over set is not known any more. */
+static bool lose_counts(Kinds *a) {
+    Run *r = a->r;
+    for (ptrdiff_t i = 0; i < arrlen(a->numbers); i++) {
+        const Iron_Node *d = a->numbers[i];
+        bool inside = false;
+        for (int k = (int)arrlen(r->bindings) - 1; k >= arrlast(r->frames).first; k--) {
+            Binding *b = &r->bindings[k];
+            if (b->decl != d) continue;
+            if (b->is_place && !b->place.local) return false;
+            Binding *to = b->is_place ? binding_at(r, b->place.at) : b;
+            if (to->v.kind > V_BOOL) return false;
+            to->v = unknown(0);
+            r->oldest = -1;
+            inside = true;
+            break;
+        }
+        /* (else it is a name of the body, or one of the function around a lambda) */
+        if (!inside && !(d->span.line >= a->body->span.line && d->span.line <= a->body->span.end_line)) return false;
+    }
+    return true;
+}
+
+/* Where the name or the field is now, with nothing asked or read for it. */
+static bool place_now(Run *r, const Iron_Node *e, Place *p, Val *v, int depth) {
+    e = without_address(e);
+    if (!e || depth > 6) return false;
+    if (e->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+        if (!sym || !sym->decl_node || !sym->name || is_global(sym->decl_node)) return false;
+        *p = (Place){ .local = true, .at = -1 };
+        for (int i = (int)arrlen(r->bindings) - 1; i >= arrlast(r->frames).first && p->at < 0; i--)
+            if (r->bindings[i].decl == sym->decl_node && strcmp(r->bindings[i].name, sym->name) == 0) p->at = i;
+        if (p->at < 0) return false;
+        if (r->bindings[p->at].is_place) *p = r->bindings[p->at].place;
+    } else {
+        const Iron_FieldAccess *f = e->kind == IRON_NODE_FIELD_ACCESS ? (const Iron_FieldAccess *)e : NULL;
+        Place in;
+        Val of;
+        if (!f || !place_now(r, f->object, &in, &of, depth + 1) || (of.kind != V_OBJ && of.kind != V_REF) || of.may_be_null || of.weak) return false;
+        *p = (Place){ .at = of.obj, .name = f->field };
+    }
+    if (p->local) {
+        *v = binding_at(r, p->at)->v;
+        return true;
+    }
+    for (int obj = p->at, k = 0; obj >= 0 && k < 8; obj = r->objs[obj].base, k++) {
+        const Obj *o = &r->objs[obj];
+        if (o->lost || o->ended || o->jumbled || o->shared) return false;   /* (and nobody else finds it) */
+        for (ptrdiff_t i = 0; i < arrlen(o->slots); i++)
+            if (strcmp(o->slots[i].name, p->name) == 0) {
+                *v = o->slots[i].v;
+                return true;
+            }
+    }
+    return false;
+}
+
+/* All that the body names and that is from around it. `told`: what it does is up to these
+ * and to nothing else. `own`: nobody else finds any of it. */
+typedef struct { const Kinds *a; uint64_t key; bool told, own; const Iron_Node **in; } PartNames;
+
+static bool part_visit(Iron_Visitor *v, Iron_Node *n) {
+    PartNames *s = v->ctx;
+    Run *r = s->a->r;
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_INDEX) s->told = s->own = false;
+    if (n->kind != IRON_NODE_IDENT && n->kind != IRON_NODE_FIELD_ACCESS) return true;
+    if (made_in_round(s->a, n)) return n->kind != IRON_NODE_FIELD_ACCESS;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    if (sym && sym->decl_node == s->a->var && s->a->loop->kind == IRON_NODE_FOR) return true;
+    if (sym && (sym->sym_kind == IRON_SYM_TYPE || sym->sym_kind == IRON_SYM_FUNCTION)) return true;
+    Place p;
+    Val is;
+    if (!place_now(r, n, &p, &is, 0)) {
+        /* (the name of an object from around the turn says nothing: what is copied from it ends the rounds) */
+        const bool object = sym && !is_scalar(type_of(n)) && binding_of(r, sym) == OUTSIDE;
+        s->told &= object;
+        s->own &= object;
+        return n->kind != IRON_NODE_FIELD_ACCESS;
+    }
+    s->key = hash_u64(hash_u64(hash_u64(s->key, (uint64_t)(uintptr_t)n), is.kind), is.kind <= V_BOOL ? hash_u64((uint64_t)is.n, is.key) : 0);
+    if (is_scalar(type_of(n))) arrput(s->in, n);
+    return true;
+}
+
+static void free_parts(Run *r) {
+    for (ptrdiff_t i = 0; i < hmlen(r->parts); i++) arrfree(r->parts[i].value);
+    hmfree(r->parts);
+}
+
+/* `o.n = k` and then `if o.n == 150000 { val c = b }`: what the number of the round does not
+ * tell is calculated, as in a loop that does nothing else (calculates), up to the first round
+ * that does (#4233). Nothing was done to what is there when it is found out which one that
+ * is, and then the rounds before it are run. */
+static long long calculated_part(Kinds *a, long long k, long long end) {
+    Run *r = a->r;
+    long long left = PART_ALL - r->part_used;
+    if (left <= 0 || !a->loop || (r->in_main && !r->ahead)) return k;
+    PartNames names = { a, hash_u64(hash_u64(hash_u64(0x70617274, (uint64_t)(uintptr_t)a->loop), (uint64_t)k), (uint64_t)end), true, true, NULL };
+    Iron_Visitor each = { &names, part_visit, NULL };
+    iron_ast_walk((Iron_Node *)a->body, &each);
+    if (a->loop->kind == IRON_NODE_WHILE) iron_ast_walk(((const Iron_WhileStmt *)a->loop)->condition, &each);
+    const ptrdiff_t at = names.told ? hmgeti(r->parts, names.key) : -1;
+    if (at >= 0) {
+        const PartLeft *in = r->parts[at].value;
+        const long long next = in[0].n;
+        arrfree(names.in);
+        for (ptrdiff_t i = 1; i < arrlen(in) && !r->left; i++) {
+            Place p;
+            Val was;
+            if (!place_now(r, in[i].at, &p, &was, 0)) {
+                (void)stop(r);
+                break;
+            }
+            write_place(r, p, !in[i].known ? unknown(0) : in[i].truth ? truth_of(in[i].n != 0) : number(in[i].n), NULL);
+        }
+        return next;
+    }
+    const long long had = left, from = a->loop->kind == IRON_NODE_FOR ? k : 0, to = a->loop->kind == IRON_NODE_FOR ? end : end - k;
+    const Iron_NumberSource source = numbers_source(r);
+    long long next = from;
+    PartLeft *gives = NULL;
+    Iron_TurnNumbers *t = iron_turn_numbers_part(r->table, a->loop);
+    if (t) next = iron_turn_numbers_until(t, &source, from, to, &left);
+    iron_turn_numbers_free(t);
+    if (r->left) next = from, r->left = false;   /* (it asked for something that the turn may never ask for) */
+    t = next > from && !r->left ? iron_turn_numbers_part(r->table, a->loop) : NULL;
+    bool told = names.told;
+    if (t) {
+        long long again = had;
+        told &= left >= 0;   /* (else it ended for its length) */
+        if (iron_turn_numbers_until(t, &source, from, next, &again) != next || !iron_turn_numbers_sure(t) || r->left || !put_back(r, t, false)) next = from;
+        left -= had - again;
+        Iron_NumberLeft *numbers = NULL;
+        Iron_ListLeft *lists = NULL;
+        iron_turn_numbers_left(t, &numbers, &lists);
+        for (ptrdiff_t i = 0; i < arrlen(lists); i++) {
+            told &= !lists[i].written;
+            arrfree(lists[i].entries);
+        }
+        arrput(gives, ((PartLeft){ .n = next - from + k }));
+        for (ptrdiff_t i = 0; i < arrlen(numbers); i++) {
+            const Iron_Node *of = NULL;
+            for (ptrdiff_t q = 0; numbers[i].written && q < arrlen(names.in) && !of; q++) {
+                Place p;
+                Val v;
+                if (place_now(r, names.in[q], &p, &v, 0) && p.local == numbers[i].at.local && p.at == numbers[i].at.at &&
+                    (p.local || strcmp(p.name, numbers[i].at.name) == 0)) of = names.in[q];
+            }
+            told &= !numbers[i].written || of;
+            if (of) arrput(gives, ((PartLeft){ .at = of, .known = numbers[i].known, .truth = numbers[i].truth, .n = numbers[i].n }));
+        }
+        arrfree(numbers);
+        arrfree(lists);
+        iron_turn_numbers_free(t);
+    } else {
+        next = from;
+        arrput(gives, ((PartLeft){ .n = k }));
+    }
+    r->part_used += had - left;
+    if (told && !r->left) hmput(r->parts, names.key, gives);
+    else arrfree(gives);
+    if (next > from && !names.own) {   /* (what is read there is not held against the others) */
+        not_followed(r);
+        r->cut_short = true;
+    }
+    arrfree(names.in);
+    return next - from + k;
+}
+
+/* The round to go on with from `k` on, when those before it are passed over; `k`: this
+ * one is followed. `may_lose`: it takes too long to follow them all. */
+static long long rounds_apart(Kinds *a, long long k, long long end, bool may_lose) {
+    Run *r = a->r;
+    look_for_apart(a);
+    if (r->left || r->apart.on || r->declaring || r->closures) return k;
+    if (a->off) return may_lose ? calculated_part(a, k, end) : k;
+    if (!a->elsewhere && a->idles) {
+        const long long next = next_apart(a, a->idle, a->idles, k, end);
+        if (next > k) return next;
+    }
+    if (!may_lose) return k;
+    const long long part = calculated_part(a, k, end);
+    if (part > k) {
+        a->idles = 0;
+        return part;
+    }
+    bool reads = false;
+    a->counted = 0;
+    long long next = k;
+    while (a->counted < (int)(sizeof(a->counts) / sizeof(*a->counts))) {
+        const uint64_t kind = kind_of_round(a, next);
+        if (!kind || is_kind(a->counts, a->counted, kind) || !only_counts(a, a->body, next, &reads, 0)) break;
+        a->counts[a->counted++] = kind;
+        next = next_apart(a, a->counts, a->counted, k, end);
+        if (next < 0) return k;
+        if (next >= end) break;
+    }
+    if (next <= k + 1 || (!counts_all(a, k, next) && !lose_counts(a))) return k;
+    a->idles = 0;   /* (that they did nothing was so with the numbers of before) */
+    if (reads) {
+        not_followed(r);
+        r->cut_short = true;   /* (others may come between, and were not tried there) */
+    }
+    return next;
+}
+
+/* The round `k` left everything as it was. `asked`: it used a lock or an atomic for that. */
+static void round_was_idle(Kinds *a, long long k, bool asked, ptrdiff_t used) {
+    look_for_apart(a);
+    const uint64_t kind = a->off || a->elsewhere ? 0 : kind_of_round(a, k);
+    if (!kind || is_kind(a->idle, a->idles, kind)) return;
+    if (asked && in_proof(a->r)) {
+        relies_on(a->r, used);
+    } else if (asked) {
+        not_followed(a->r);
+        a->r->cut_short = true;
+    }
+    if (a->idles < (int)(sizeof(a->idle) / sizeof(*a->idle))) a->idle[a->idles++] = kind;
+}
+
+/* `while k < 1000 { ...; k += 1 }`, where nothing else sets `k`. */
+static bool counts_up(const Iron_WhileStmt *w, Kinds *a) {
+    const Iron_Block *b = w->body && w->body->kind == IRON_NODE_BLOCK ? (const Iron_Block *)w->body : NULL;
+    const Iron_BinaryExpr *c = w->condition && w->condition->kind == IRON_NODE_BINARY ? (const Iron_BinaryExpr *)w->condition : NULL;
+    if (!b || !b->stmt_count || !c || (c->op != (Iron_OpKind)IRON_TOK_LESS && c->op != (Iron_OpKind)IRON_TOK_LESS_EQ) || c->left->kind != IRON_NODE_IDENT || !is_int(type_of(c->left))) return false;
+    const Iron_Symbol *sym = ((const Iron_Ident *)c->left)->resolved_sym;
+    const Iron_Node *last = b->stmts[b->stmt_count - 1];
+    const Iron_AssignStmt *to = last->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)last : NULL;
+    const Iron_Symbol *of = to && to->target->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)to->target)->resolved_sym : NULL;
+    long long by;
+    if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_VAR_DECL || is_global(sym->decl_node) || !of || of->decl_node != sym->decl_node ||
+        iron_turn_plain_operator(to->op) != IRON_TOK_PLUS || to->op == (Iron_OpKind)IRON_TOK_ASSIGN || !constant(to->value, &by, 0) || by != 1) return false;
+    a->var = sym->decl_node, a->name = sym->name, a->step = last;
+    return true;
+}
+
+/* Its rounds are passed over up to one that does more than to count. False: it is not
+ * known how often it runs. */
+static bool pass_rounds(Run *r, const Iron_WhileStmt *w, Kinds *a) {
+    const Iron_BinaryExpr *c = (const Iron_BinaryExpr *)w->condition;
+    Val now;
+    long long end;
+    look_for_apart(a);
+    if (a->off || !has_now(r, c->left, &now, 0) || now.kind != V_INT || !told_in_round(a, c->right, now.n, &end, 0) || names_it(a, c->right)) return false;
+    if (c->op == (Iron_OpKind)IRON_TOK_LESS_EQ && __builtin_add_overflow(end, 1, &end)) return false;
+    if (now.n >= end) return true;
+    const long long next = rounds_apart(a, now.n, end, true);
+    Binding *b = NULL;
+    for (int i = (int)arrlen(r->bindings) - 1; i >= arrlast(r->frames).first && !b; i--)
+        if (r->bindings[i].decl == a->var && !r->bindings[i].is_place) b = &r->bindings[i];
+    if (b && next != now.n) b->v = number(next), r->oldest = -1;
+    return true;
+}
+
+static void free_apart(Kinds *a) {
+    arrfree(a->vals);
+    arrfree(a->set);
+    arrfree(a->numbers);
+    arrfree(a->made);
 }
 
 /* May a round end the loop? `inner`: in a loop inside it, whose `break` is
@@ -5869,15 +8287,6 @@ static bool may_leave(const Iron_Node *s, bool inner) {
         case IRON_NODE_WHILE: return may_leave(((const Iron_WhileStmt *)s)->body, true);
         default: return false;
     }
-}
-
-typedef struct { const Iron_Node *decl; const char *name; bool found; } NameScan;
-
-static bool name_visit(Iron_Visitor *v, Iron_Node *n) {
-    NameScan *s = v->ctx;
-    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
-    s->found |= sym && sym->decl_node == s->decl && sym->name && strcmp(sym->name, s->name) == 0;
-    return !s->found;
 }
 
 /* Does the body of the loop name its variable? */
@@ -5966,7 +8375,7 @@ static void each_holder(Run *r, Packing *p, const int *to, int first) {
  * round began: those after them are gone. */
 static void pack(Run *r, int first, ptrdiff_t names) {
     const int count = (int)arrlen(r->objs);
-    if (!r->in_main || r->left || r->declaring || r->apart.on || r->task_objs || r->pair || arrlen(r->defers) ||
+    if (!r->in_main || r->left || r->declaring || r->apart.on || r->task_objs || r->pair || arrlen(r->defers) || arrlen(r->waiting) ||
         count - (r->packed > first ? r->packed : first) < PACK_AFTER)
         return;
     if (!r->closures && !arrlast(r->frames).kept)
@@ -6021,6 +8430,7 @@ static Go run_block(Run *r, const Iron_Node *body) {
     int depth = ++r->depth;
     ptrdiff_t held = arrlen(r->held);
     for (int i = 0; i < b->stmt_count && go == GO_ON && !r->left; i++) go = run_statement(r, b->stmts[i]);
+    while (!r->left && starts_last(r, depth)) {}
     /* What was deferred runs first, the last one first, with the locals and
      * the guards of the block still there (manual 4.9, 6.2). */
     while (!r->left && arrlen(r->defers) && arrlast(r->defers).depth >= depth) {
@@ -6181,10 +8591,10 @@ static void name_behind(Run *r, Val v, const char *path, const Iron_Node *decl, 
 }
 
 static void keep_start(Run *r) {
-    if (arrlen(r->held) || r->declaring || r->apart.on) return;
+    if ((arrlen(r->held) && !r->ahead) || r->declaring || r->apart.on) return;   /* (`work(m.lock().get())` has it until it is done) */
     ptrdiff_t made = arrlen(r->objs);
     for (ptrdiff_t i = 0; i < arrlen(r->objs); i++) made += arrlen(r->objs[i].slots);
-    if (made > START_MAX) return;
+    if (made > (r->ahead ? PATH_OBJS : START_MAX)) return;
     /* The names that the function of the loop has, those around it, and those
      * of its callers: a lambda it was given reads them. */
     for (int frame = (int)arrlen(r->frames) - 1; frame >= 0; frame--) keep_frame(r, frame);
@@ -6259,7 +8669,7 @@ static bool starts_plain(Run *r) {
         bool calls = false;
         Iron_Visitor v = { &calls, call_visit, NULL };
         iron_ast_walk(init, &v);
-        if (!calls) continue;
+        if (!calls && !copies_out(r, type_of(init))) continue;   /* (`val Z = Y` runs the `copy` block) */
         Iron_Symbol sym;
         memset(&sym, 0, sizeof(sym));
         sym.decl_node = (Iron_Node *)d;
@@ -6284,7 +8694,7 @@ static bool run_main(Run *r) {
     r->steps_max = STEPS_MAIN;
     r->numbers = NUMBERS_MAIN;
     r->joint = r->trusts = r->in_main = true;
-    r->reached = false;
+    r->reached = r->one_order = false;
     forget(r);
     if (starts_plain(r)) {
         forget(r);
@@ -6321,13 +8731,153 @@ static bool at_once(const Iron_Node *s, int depth) {
     return false;
 }
 
+typedef struct { Run *r; bool more; } MoreThanValues;
+
+/* Is something called, or made, that does more than to give a value? */
+static bool values_visit(Iron_Visitor *v, Iron_Node *n) {
+    MoreThanValues *m = v->ctx;
+    switch ((int)n->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: case IRON_NODE_STRING_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_NULL_LIT:
+        case IRON_NODE_IDENT: case IRON_NODE_BINARY: case IRON_NODE_UNARY: case IRON_NODE_FIELD_ACCESS: break;
+        case IRON_NODE_CALL: case IRON_NODE_CONSTRUCT: case IRON_NODE_METHOD_CALL: {
+            const Iron_Node *to = iron_borrow_call_target(m->r->table, n);
+            const Iron_BorrowSummary *s = to ? iron_borrow_summary_of(m->r->table, to) : NULL;
+            m->more |= !s || !(s->steady || s->passes) || s->runs_unknown || s->unfollowed_call;
+            for (int i = 0; s && i < s->param_count; i++)
+                m->more |= (s->params[i].writes || s->params[i].changes || s->params[i].shared_writes || s->params[i].moves) && !(i == 0 && to->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)to)->is_init);
+            break;
+        }
+        default: m->more = true;
+    }
+    return !m->more;
+}
+
+/* A loop over a number that is not known was followed for as many rounds as there
+ * are turns, and may have more. When all that a round does is to put values at the
+ * end of lists, `m.push(Item(i))`, these have more elements than that, and the
+ * first ones are known (Obj.as_many). */
+static bool many_more(Run *r, const Iron_ForStmt *f) {
+    const Iron_Block *b = f->body->kind == IRON_NODE_BLOCK ? (const Iron_Block *)f->body : NULL;
+    int lists[4], count = 0;
+    MoreThanValues m = { r, false };
+    Iron_Visitor v = { &m, values_visit, NULL };
+    for (int i = 0; b && i < b->stmt_count && !m.more; i++) {
+        const Iron_Node *s = b->stmts[i];
+        if (s->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)s)->init) {
+            iron_ast_walk(((const Iron_ValDecl *)s)->init, &v);
+            continue;
+        }
+        const Iron_MethodCallExpr *mc = s->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)s : NULL;
+        const Iron_Node *of = mc ? without_address(mc->object) : NULL;
+        const Iron_Type *t = of ? type_of(of) : NULL;
+        if (!of || of->kind != IRON_NODE_IDENT || !t || t->kind != IRON_TYPE_ARRAY || t->array.size >= 0 || mc->arg_count != 1 || strcmp(mc->method, "push") != 0 || count == 4) return false;
+        iron_ast_walk(mc->args[0], &v);
+        const Val list = eval(r, of);
+        if (r->left || list.kind != V_OBJ || r->objs[list.obj].shared || r->objs[list.obj].len < PATH_ROUNDS || r->objs[list.obj].lost || r->objs[list.obj].copies || r->objs[list.obj].many) return false;
+        lists[count++] = list.obj;
+    }
+    if (!b || m.more || count == 0) return false;
+    for (int i = 0; i < count; i++) {
+        Obj *o = &r->objs[lists[i]];
+        if (o->len < 0) return false;   /* (two of them put it there) */
+        const uint64_t key = name_of(71, (uint64_t)++r->readings, 1);
+        term_put(r, key, (Iron_TurnTerm){ .kind = IRON_TERM_LENGTH, .part = IRON_PART_ANY });
+        if (!is_length(r, key)) arrput(r->lengths, key);
+        const bool is = arrlen(r->assumed) >= arrlen(r->answers) || r->answers[arrlen(r->assumed)];   /* (said, and not asked: no other way comes of it) */
+        arrput(r->assumed, ((Assumed){ .key = name_of(100 + IRON_TOK_LESS, key_of_number(o->len), key), .of = key, .n = o->len, .ask = ASK_MORE, .value = is, .mask = bit_of(key), .datum = key, .raw = true }));
+        if (!is) {
+            r->never = true;
+            (void)stop(r);
+            return true;
+        }
+        o->as_many = key;
+        o->len = -1;
+    }
+    return true;
+}
+
+/* Which one of `count` turns runs as the one `at`. On the way to the loop the turns of
+ * another one, or of an earlier call, run one after the other. What they leave under
+ * a lock is up to which one is last (#4215). */
+static long long turned_round(int how, long long at, long long count) {
+    if (how == 1) return count - 1 - at;
+    if (how == 2) return (at + count / 2) % count;
+    return at == 0 ? count - 1 : at - 1;
+}
+
+/* `m.lock().set(k)`, `f.set(1)` and `val z = f.add(2)`: a round that only uses locks and atomics
+ * with a number that the round tells. The name of a `val` is used nowhere. NULL: another one. */
+static const Iron_MethodCallExpr *sync_step(const Kinds *a, const Iron_Node *s, const Iron_Node **of) {
+    const Iron_ValDecl *v = s && s->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)s)->binding_count ? (const Iron_ValDecl *)s : NULL;
+    const Iron_Node *e = without_address(v ? v->init : s);
+    if (!e || e->kind != IRON_NODE_METHOD_CALL) return NULL;
+    if (v) {
+        NameScan named = { .decl = s, .name = v->name };
+        Iron_Visitor in = { &named, name_visit, NULL };
+        iron_ast_walk((Iron_Node *)a->body, &in);
+        if (named.found) return NULL;
+    }
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+    const Iron_Node *on = without_address(mc->object);
+    if (!on || !mc->method || mc->arg_count != 1) return NULL;
+    if (strcmp(mc->method, "set") == 0 && on->kind == IRON_NODE_METHOD_CALL && is_lock(type_of(((const Iron_MethodCallExpr *)on)->object))) {
+        if (((const Iron_MethodCallExpr *)on)->arg_count) return NULL;
+        on = without_address(((const Iron_MethodCallExpr *)on)->object);
+    } else if (!(strcmp(mc->method, "set") == 0 || strcmp(mc->method, "add") == 0) || !(named_sync(type_of(on), "AtomicInt") || named_sync(type_of(on), "AtomicBool"))) {
+        return NULL;
+    }
+    *of = on;
+    return on && on->kind == IRON_NODE_IDENT ? mc : NULL;
+}
+
+/* Rounds from `k` on that only do such things, up to the last one, which is followed (#4251):
+ * nobody came between them, which is an order that they may have. What each of them adds to an
+ * atomic is added at once. 0: it is another loop. */
+static long long pass_syncs(Kinds *a, long long k, long long end) {
+    Run *r = a->r;
+    const Iron_Block *b = a->body && a->body->kind == IRON_NODE_BLOCK ? (const Iron_Block *)a->body : NULL;
+    if (!r->joint || r->in_main || r->left || r->apart.on || r->closures || !b || !b->stmt_count || b->stmt_count > 4 || end - k < 2) return 0;
+    look_for_apart(a);
+    if (a->off) return 0;
+    Place cell[4];
+    Val sum[4];
+    int sums = 0, used[4];
+    bool adds[4];
+    for (int i = 0; i < b->stmt_count; i++) {
+        const Iron_Node *of = NULL;
+        const Iron_MethodCallExpr *mc = sync_step(a, b->stmts[i], &of);
+        Val at;
+        long long by, total;
+        if (!mc || !told_in_round(a, mc->args[0], k, &by, 0)) return 0;
+        at = eval(r, of);   /* (a name) */
+        if (r->left || (at.kind != V_SYNC && at.kind != V_LOCK) || at.may_be_null) return 0;
+        used[i] = at.obj;
+        adds[i] = strcmp(mc->method, "add") == 0;
+        for (int q = 0; q < i; q++)   /* (`f.set(0)` and `f.add(1)` in one round: nothing adds up) */
+            if (used[q] == at.obj && (adds[q] || adds[i])) return 0;
+        if (!adds[i]) continue;
+        const Slot *is = slot_in(r, at.obj, IN_LOCK);
+        if (names_it(a, mc->args[0]) || !is || is->v.kind != V_INT || __builtin_mul_overflow(by, end - 1 - k, &total) || __builtin_add_overflow(is->v.n, total, &total)) return 0;
+        cell[sums] = (Place){ .at = at.obj, .name = IN_LOCK };
+        sum[sums++] = number(total);
+    }
+    for (int i = 0; i < sums; i++) slot_put(r, cell[i].at, cell[i].name, sum[i]);
+    not_followed(r);
+    r->cut_short = true;
+    return end - 1;
+}
+
+/* Are the first rounds followed, also where they could be calculated? What they read is said
+ * nowhere else. */
+static bool first_rounds(const Run *r) { return r->reads && !r->pair; }
+
 static Go run_loop(Run *r, const Iron_ForStmt *f) {
     const Iron_Node *s = (const Iron_Node *)f;
     Rounds q;
     ptrdiff_t held = arrlen(r->held), temps = arrlen(r->temps);
     const Iron_Type *table = over_table(f) ? bare(type_of(f->iterable)) : NULL;
     /* (A pair it reads is a copy, whose blocks the numbers do not run.) */
-    if (table && !runs_blocks(r, table) && !r->apart.on && calculates(r, s, 0, 0, false, false)) return GO_ON;
+    if (table && !runs_blocks(r, table) && !r->apart.on && !first_rounds(r) && (!in_proof(r) || reads_told(r, s, false)) && calculates(r, s, 0, 0, false, false)) return GO_ON;
     if (!rounds_of(r, f, &q)) {
         (void)stop(r);
         return GO_ON;
@@ -6346,11 +8896,15 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
     }
     int over = q.range ? -1 : q.table >= 0 ? q.table : q.list.obj;
     bool jumbled = !q.range && r->objs[q.list.obj].jumbled, counts = q.range && q.from.kind == V_INT && q.to.kind == V_INT;
+    long long turned = 0;   /* how many turns there are, which run in another order; 0: as they are */
+    if (r->turned && f->is_parallel && counts && !__builtin_sub_overflow(q.to.n, q.from.n, &turned) && turned > 1 && turned <= TURNS_MAX) counts = false;
+    else turned = 0;
     /* (a list of numbers, which another loop may have made long) */
     bool each = !q.range && q.table < 0 && q.list.kind != V_VIEW && r->objs[q.list.obj].len > ALIKE_AFTER && !jumbled && made < 0 && !f->var_name2;
     int named = -1, named_at = -1, steps = r->steps, tries = 0;
     const int before = (int)arrlen(r->objs), crowded = r->crowded, full = r->full;
     int gave = 0;
+    Kinds kinds = { .r = r, .loop = s, .body = f->body, .var = s, .name = f->var_name };
     Apart around;
     Go go = GO_ON;
     /* When a round may end the loop, it matters which one comes first. Each
@@ -6359,7 +8913,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
     int first = jumbled && !r->apart.on && may_leave(f->body, false) ? first_of(r, r->objs[q.list.obj].order, r->objs[q.list.obj].len) : -1;
     if (first >= 0) jumbled = false;
     apart_begin(r, jumbled, f->body, &around);
-    if (counts && !r->closures && at_once(f->body, 0) && calculates(r, s, q.from.n, q.to.n, false, false)) {
+    if (counts && !r->closures && at_once(f->body, 0) && !first_rounds(r) && (!in_proof(r) || reads_told(r, s, false)) && calculates(r, s, q.from.n, q.to.n, false, false)) {
         apart_end(r, jumbled, &around);
         return GO_ON;
     }
@@ -6367,6 +8921,10 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         Val v;
         size_t assumed = arrlenu(r->assumed);
         long long k = first < 0 ? round : round == 0 ? first : round <= first ? round - 1 : round;
+        if (turned) {
+            if (round == turned) break;
+            k = turned_round(r->turned, round, turned);
+        }
         if (first >= 0) {
             if (round >= r->objs[q.list.obj].len) break;
             v = lent_copy(r, entry_at(r, q.list.obj, k), false);
@@ -6374,9 +8932,24 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
             break;
         }
         if (r->left) break;
-        if (k >= ROUNDS_MAX && arrlenu(r->assumed) > assumed) {
+        if (r->ahead && k >= PATH_ROUNDS && arrlenu(r->assumed) > assumed) {
+            /* (the way may be one that no number leads to) */
+            if (!are_so(r, r->assumed, arrlen(r->assumed))) r->never = true;
+            else if (many_more(r, f)) break;
+            (void)stop(r);
+            break;
+        }
+        if (!r->ahead && k >= ROUNDS_MAX && arrlenu(r->assumed) > assumed) {
             r->tired = !r->left;
             (void)stop(r);
+        }
+        if (counts && k > 1 && !r->apart.on) {
+            const long long there = q.from.n + k, next = rounds_apart(&kinds, there, q.to.n, tries >= 2 && q.to.n - there > (r->steps_max - r->steps) / ((r->steps - steps) / k + 1));
+            if (next >= q.to.n) break;
+            if (next != there) {
+                k = round = next - q.from.n;
+                v = number(next);
+            }
         }
         if ((counts || each) && k > 1 && (tries < 2 || r->crowded != crowded)) {
             long long first_of_all = counts ? q.from.n : 0, end = counts ? q.to.n : r->objs[q.list.obj].len;
@@ -6384,10 +8957,19 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
             if (k == ALIKE_AFTER && counts && fills(r, f, first_of_all + k, end)) break;
             /* Too long: it is run at once when that says what it comes to,
              * and else when the rounds until here did not end it either. */
-            bool last = k >= ALIKE_AFTER || used > r->steps_max / 2;
+            bool last = k >= (r->way ? WAY_ROUNDS : ALIKE_AFTER) || used > r->steps_max / 2;
+            if (counts && k > 2 && rest > (r->steps_max - r->steps) / (used / k + 1)) {
+                const long long next = pass_syncs(&kinds, q.from.n + k, q.to.n);
+                if (next) {
+                    k = round = next - q.from.n;
+                    v = number(next);
+                    rest = 1;
+                }
+            }
             if (tries < 2 && (last || tries == 0) && rest > (r->steps_max - r->steps) / (used / k + 1)) {
                 tries += last ? 2 : 1;
                 if (calculates(r, s, first_of_all + k, end, last, false)) break;
+                if (last && passed_over(r, s, first_of_all + k, end)) break;
             }
             /* A map gets more places than are followed: the first time only
              * for an answer that has all, since it may end before that. */
@@ -6422,18 +9004,25 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         if (inner >= 0) r->objs[inner].looped++;
         const ptrdiff_t names = arrlen(r->bindings);
         r->round_of = f;
+        const int between = r->came_between;
+        const ptrdiff_t used_sync = sync_count(r);
         go = run_block(r, f->body);
         if (over >= 0) r->objs[over].looped--;
         if (inner >= 0) loop_done(r, inner);
         apart_round(r, jumbled, go == GO_BREAK || go == GO_RETURN);
-        bool same = left_nothing(r, &t);
+        const bool asked = r->joint && (r->events != t.events || arrlen(r->taken) != t.taken);
+        if (asked) t.events = r->events, t.taken = arrlen(r->taken);   /* (to ask alone changes nothing) */
+        bool idle = left_nothing(r, &t), same = idle && !asked;
         if (go == GO_BREAK || go == GO_RETURN) break;
+        if (!idle || between != r->came_between) kinds.idles = 0;
+        else if (counts && !r->left && !r->apart.on && q.to.n - q.from.n > 2) round_was_idle(&kinds, q.from.n + k, asked, used_sync);
         if (first >= 0 && !same) (void)stop(r);
         if (q.table >= 0 && r->objs[q.list.obj].picked && k + 1 >= arrlen(r->objs[q.list.obj].slots) && same) break;   /* (nothing is known of the other entries that it does not know of this one) */
         if (same && counts && named < 0) named = names_variable(f);
         if (same && counts && !named) break;
         pack(r, before, names);
     }
+    free_apart(&kinds);
     if (over >= 0) {
         r->objs[over].looped++;
         loop_done(r, over);
@@ -6447,22 +9036,269 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
     return go == GO_RETURN ? go : GO_ON;
 }
 
+typedef struct { Run *r; Val *in; bool more; } PutInto;   /* `in`: stb_ds */
+
+/* `out[i] = 1`, `out[i].step()`, `step(out[i])`: a turn may write an element of what
+ * a name around the loop has. */
+static void put_into(PutInto *p, const Iron_Node *e) {
+    bool element = false;
+    e = without_address(e);
+    while (e && (e->kind == IRON_NODE_INDEX || e->kind == IRON_NODE_FIELD_ACCESS)) {
+        element |= e->kind == IRON_NODE_INDEX;
+        e = without_address(e->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)e)->object : ((const Iron_FieldAccess *)e)->object);
+    }
+    const Iron_Type *t = bare(type_of(e));
+    const bool view = t && t->kind == IRON_TYPE_VIEW;   /* (also given to who writes in it) */
+    if ((!element && !view) || !e) return;
+    const Iron_Symbol *sym = e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
+    if (!sym || !sym->decl_node || !sym->name) {
+        p->more = true;
+        return;
+    }
+    const int at = is_global(sym->decl_node) ? OUTSIDE : binding_of(p->r, sym);
+    if (at >= 0) {
+        const Binding *b = binding_at(p->r, at);
+        const Place in = b->is_place ? b->place : (Place){ .local = true, .at = at };
+        const Val v = in.at < 0 ? unknown(0) : in.local ? binding_at(p->r, in.at)->v : ((Val){ .kind = V_OBJ, .obj = in.at });
+        if (leads(v) < 0) p->more = true;   /* (`v.slice(n, 3)`: it is not known of what) */
+        else arrput(p->in, v);
+    } else if (view) {
+        p->more = true;
+    } else {   /* (a global, a name that the function was given, or one of the turn) */
+        arrput(p->in, ((Val){ .kind = V_OBJ, .obj = root_of(p->r, sym, type_of(e)) }));
+    }
+}
+
+static bool put_into_visit(Iron_Visitor *v, Iron_Node *n) {
+    PutInto *p = v->ctx;
+    if (n->kind == IRON_NODE_ASSIGN) put_into(p, ((const Iron_AssignStmt *)n)->target);
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *c = (const Iron_MethodCallExpr *)n;
+        put_into(p, c->object);
+        for (int i = 0; i < c->arg_count; i++) put_into(p, c->args[i]);
+    }
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *c = (const Iron_CallExpr *)n;
+        for (int i = 0; i < c->arg_count; i++) put_into(p, c->args[i]);
+    }
+    return true;
+}
+
+/* What the turns may change is not known after the loop: all that a handle, a
+ * global or a lock leads to, and a list that they write elements of. The value
+ * of another name around the loop is the same (E0208). */
+static void turns_were_there(Run *r, const Iron_ForStmt *f) {
+    PutInto put = { .r = r };
+    Iron_Visitor v = { &put, put_into_visit, NULL };
+    if (f) iron_ast_walk(f->body, &v);
+    const size_t n = arrlenu(r->objs);
+    unsigned char *seen = put.more ? NULL : calloc(n ? n : 1, 1);
+    if (!seen) {
+        arrfree(put.in);
+        (void)stop(r);
+        return;
+    }
+    for (ptrdiff_t i = 0; i < arrlen(put.in); i++) leads_to(r, put.in[i], seen);
+    arrfree(put.in);
+    for (size_t i = 0; i < n; i++)
+        if (r->objs[i].heap || r->objs[i].shared || r->objs[i].by_hand) leads_to(r, (Val){ .kind = V_OBJ, .obj = (int)i }, seen);
+    for (size_t i = 0; i < n; i++) {
+        for (ptrdiff_t k = 0; k < arrlen(r->objs[i].slots); k++) {
+            const Val v = r->objs[i].slots[k].v;
+            if (v.kind == V_LOCK || v.kind == V_SYNC) leads_to(r, v, seen);
+        }
+    }
+    for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++)
+        if (r->bindings[i].v.kind == V_LOCK || r->bindings[i].v.kind == V_SYNC || r->bindings[i].v.kind == V_REF || r->bindings[i].v.kind == V_VIEW) leads_to(r, r->bindings[i].v, seen);
+    r->others_ran = true;
+    for (size_t i = 0; i < n; i++) {
+        if (!seen[i]) continue;
+        arrsetlen(r->objs[i].slots, 0);
+        r->objs[i].lost = true;
+        r->objs[i].whole = false;
+        r->objs[i].many = NULL;
+        r->objs[i].entries = NULL;
+        r->objs[i].as_many = 0;
+    }
+    free(seen);
+}
+
+static void keep_path(Run *r) {
+    Obj *objs = NULL;   /* (keep_start names them for the turns, and `main` goes on) */
+    for (ptrdiff_t i = 0; i < arrlen(r->objs); i++) {
+        Obj o = r->objs[i];
+        o.slots = copy_slots(o.slots);
+        arrput(objs, o);
+    }
+    const ptrdiff_t envs = arrlen(r->envs);
+    const Start was = r->start;
+    memset(&r->start, 0, sizeof(r->start));
+    keep_start(r);
+    Path p = { .start = r->start, .guessed = r->guessed, .others_ran = r->others_ran, .tasks = r->tasks, .held = arrlen(r->held) > 0 };
+    r->start = was;
+    if (!p.start.known) (void)stop(r);
+    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++) {
+        uint64_t *in = NULL;
+        const Assumed *x = &r->assumed[i];
+        if (x->order) continue;
+        if (!iron_turn_term_places(r->terms, x->ask == ASK_YES ? x->key : x->of, &in)) arrfree(in);
+        arrput(p.assumed, *x);
+        arrput(p.about, in);
+    }
+    arrput(*r->paths, p);
+    for (ptrdiff_t i = envs; i < arrlen(r->envs); i++) arrfree(r->envs[i].bindings);
+    arrsetlen(r->envs, envs);
+    for (ptrdiff_t i = 0; i < arrlen(r->objs); i++) arrfree(r->objs[i].slots);
+    arrfree(r->objs);
+    r->objs = objs;
+}
+
+static int times_come(Run *r);
+
+/* The turns of a loop one after the other, as they may run. When they use a lock or
+ * an atomic they may leave something else in another order, but not where nothing
+ * that was there before them ever changed under one (changed). */
+static Go turns_in_order(Run *r, const Iron_ForStmt *f) {
+    const int events = r->events, watched = r->watched;
+    const bool stirs = r->stirs;
+    r->watched = (int)arrlen(r->objs);
+    r->stirs = false;
+    r->beside++;
+    not_followed(r);   /* (in one order of many) */
+    const Go go = run_loop(r, f);
+    r->beside--;
+    r->one_order |= r->events != events && (r->stirs || r->left);
+    r->watched = watched;
+    r->stirs |= stirs;
+    return go;
+}
+
 static void came_to_loop(Run *r) {
     r->reached = true;
-    keep_start(r);
-    (void)stop(r);
+    if (r->scheduled && arrlen(r->waiting)) tasks_go_on(r, NULL, -1);
+    if (r->left) return;
+    if (!r->ahead) {
+        keep_start(r);
+        (void)stop(r);
+        return;
+    }
+    if (are_so(r, r->assumed, arrlen(r->assumed))) keep_path(r);
+    else r->never = true;
+    if (r->left || r->never) {
+        (void)stop(r);
+        return;
+    }
+    if ((r->at_home && !r->around) || (++r->came >= times_come(r) && times_come(r) > 0)) {
+        r->never = true;   /* (nothing more of this way matters) */
+        (void)stop(r);
+    } else {
+        /* (Turns that take no lock leave the same in each order, or they race here.) */
+        r->passed = true;
+        if (r->passes) turns_were_there(r, r->loop);
+        else (void)turns_in_order(r, r->loop);
+    }
+}
+
+/* Is it a name, a number, or a part or a sum of such? Nothing else happens then
+ * where it is read. */
+static bool only_reads(const Iron_Node *e, int depth) {
+    e = without_address(e);
+    if (!e || depth > 8) return false;
+    switch ((int)e->kind) {
+        case IRON_NODE_IDENT:
+        case IRON_NODE_INT_LIT: return true;
+        case IRON_NODE_FIELD_ACCESS: return only_reads(((const Iron_FieldAccess *)e)->object, depth + 1);
+        case IRON_NODE_BINARY: return only_reads(((const Iron_BinaryExpr *)e)->left, depth + 1) && only_reads(((const Iron_BinaryExpr *)e)->right, depth + 1);
+        case IRON_NODE_CALL: {   /* (`for x in m parallel` counts to `len(m)`) */
+            const Iron_CallExpr *c = (const Iron_CallExpr *)e;
+            const Iron_Type *t = c->arg_count == 1 ? bare(type_of(c->args[0])) : NULL;
+            const Iron_Ident *to = c->callee && c->callee->kind == IRON_NODE_IDENT ? (const Iron_Ident *)c->callee : NULL;
+            return t && t->kind == IRON_TYPE_ARRAY && to && strcmp(to->name, "len") == 0 && is_built_in(to) && only_reads(c->args[0], depth + 1);
+        }
+        case IRON_NODE_METHOD_CALL: {
+            const Iron_MethodCallExpr *c = (const Iron_MethodCallExpr *)e;
+            const Iron_Type *t = bare(type_of(c->object));
+            return t && t->kind == IRON_TYPE_ARRAY && c->arg_count == 0 && strcmp(c->method, "len") == 0 && only_reads(c->object, depth + 1);
+        }
+        default: return false;
+    }
+}
+
+typedef struct { const Run *r; bool leads; } LeadsHere;
+
+static bool leads_here_visit(Iron_Visitor *v, Iron_Node *n) {
+    LeadsHere *l = v->ctx;
+    l->leads |= n == (const Iron_Node *)l->r->loop;
+    const Iron_Node *to = n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ? iron_borrow_call_target(l->r->table, n) : NULL;
+    for (ptrdiff_t i = 0; to && i < arrlen(l->r->leading); i++) l->leads |= l->r->leading[i] == to;
+    return !l->leads;
+}
+
+/* The turns of another loop on the way are not run: they may ask much, and all
+ * that is said of it after is what they cannot change. */
+static bool pass_turns(Run *r, const Iron_ForStmt *f) {
+    LeadsHere l = { .r = r };
+    Iron_Visitor v = { &l, leads_here_visit, NULL };
+    if (r->by_value || r->by_global || r->apart.on || arrlen(r->held)) return false;
+    if (builtin_range(f->iterable)) {
+        const Iron_CallExpr *c = (const Iron_CallExpr *)f->iterable;
+        for (int i = 0; i < c->arg_count; i++)
+            if (!only_reads(c->args[i], 0)) return false;
+    } else if (!only_reads(f->iterable, 0)) {
+        return false;
+    }
+    iron_ast_walk(f->body, &v);
+    if (l.leads) return false;
+    r->passed = true;
+    if (!r->passes) return false;
+    turns_were_there(r, f);
+    return true;
+}
+
+/* Another list or a name is written through these. (No field or element is a view.) */
+static bool leads_elsewhere(const Iron_Type *t) {
+    t = bare(t);
+    return !t || iron_type_may_borrow(t) || t->kind == IRON_TYPE_FUNC;
+}
+
+/* `show(m, n)` on the way, of a function that gives nothing back and has no `var`
+ * parameter: like the turns of a loop, it changes what a handle, a global or a lock
+ * leads to and nothing else that is there after it. */
+static bool pass_call(Run *r, const Iron_Node *s) {
+    /* (a lambda that it is given, or finds, may write what it captured) */
+    if (s->kind != IRON_NODE_CALL || r->by_value || r->by_global || r->apart.on || arrlen(r->held) || arrlen(r->captured)) return false;
+    const Iron_CallExpr *c = (const Iron_CallExpr *)s;
+    const Iron_Node *to = iron_borrow_call_target(r->table, s);
+    const Iron_Type *gives = bare(type_of(s));
+    if (!to || to->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)to)->body || (gives && gives->kind != IRON_TYPE_VOID)) return false;
+    const Iron_FuncDecl *of = (const Iron_FuncDecl *)to;
+    if (of->param_count != c->arg_count) return false;
+    for (int i = 0; i < c->arg_count; i++)
+        if ((!only_reads(c->args[i], 0) && !is_scalar(type_of(c->args[i]))) || ((const Iron_Param *)of->params[i])->is_var || leads_elsewhere(type_of(c->args[i]))) return false;
+    for (ptrdiff_t i = 0; i < arrlen(r->leading); i++)
+        if (r->leading[i] == to) return false;
+    r->passed = true;
+    if (!r->passes) return false;
+    const ptrdiff_t temps = arrlen(r->temps);
+    for (int i = 0; i < c->arg_count; i++)
+        if (is_scalar(type_of(c->args[i]))) (void)eval(r, c->args[i]);
+    if (arrlen(r->temps) > temps) (void)stop(r);
+    if (!r->left) turns_were_there(r, NULL);
+    return true;
 }
 
 static Go run_one(Run *r, const Iron_Node *s) {
     r->made_of = -1;
+    if (r->ahead && pass_call(r, s)) return GO_ON;
     switch ((int)s->kind) {
         case IRON_NODE_BLOCK: return run_block(r, s);
         case IRON_NODE_VAL_DECL: {
             const Iron_ValDecl *d = (const Iron_ValDecl *)s;
             if (d->binding_count == 0) {
+                const Iron_Node *loop = (const Iron_Node *)r->round_of;   /* (a `copy` block that runs here may have loops too) */
                 Val v = kept(r, d->init);
                 if (r->left) return GO_ON;
-                bind(r, is_list_element(d) ? (const Iron_Node *)r->round_of : s, d->name, v);
+                bind(r, is_list_element(d) ? loop : s, d->name, v);
                 owns(r, s, v, d->declared_type ? d->declared_type : type_of(d->init));
                 return GO_ON;
             }
@@ -6511,8 +9347,19 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 return GO_ON;
             }
             if (a->op == (Iron_OpKind)IRON_TOK_ASSIGN) {
-                Val v = kept(r, a->value);
                 Place p;
+                Val old = { .kind = V_NULL };
+                const bool ends = has_tasks(type);
+                const Iron_Node *to = without_address(a->target);
+                const Iron_Node *whole = ends ? own_part_of(to) : NULL;
+                bool named = whole && whole->kind == IRON_NODE_IDENT && place_of(r, whole, &p) && p.local;
+                if (named && whole != to) named = place_of(r, to, &p);
+                if (named) old = read_place(r, p, type);
+                named &= old.kind == V_NULL || old.kind == V_OBJ;   /* (else it is not told which one was there) */
+                Val v = kept(r, a->value);
+                /* (the handle that was there ends then, which waits for its task) */
+                if (named) waiting_end(r, old);
+                else while (ends && arrlen(r->waiting) && !r->left) starts_now(r, 0);
                 if (place_of(r, a->target, &p)) write_place(r, p, v, type);
                 return GO_ON;
             }
@@ -6544,6 +9391,8 @@ static Go run_one(Run *r, const Iron_Node *s) {
             } else {
                 r->gives = type_of(value);
             }
+            for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++)   /* (also in a list) */
+                if (waiting_in(r, v, i) >= 0) r->waiting[i].around = WITH_CALLER;
             r->result = v;
             return GO_RETURN;
         }
@@ -6583,12 +9432,20 @@ static Go run_one(Run *r, const Iron_Node *s) {
             int steps = r->steps;
             long long numbers = r->numbers;   /* (a method of a long list goes over all of it) */
             bool tried = false;
+            int wait = 1, ask = 2;   /* (the round to ask in next, and how many pass when nothing came of it) */
             const int before = (int)arrlen(r->objs);
+            Kinds kinds = { .r = r, .loop = s, .body = w->body };
+            const bool rises = counts_up(w, &kinds);
             for (int k = 0; !r->left; k++) {
-                if (!tried && (k == ALIKE_AFTER || r->steps - steps > r->steps_max / 4 || numbers - r->numbers > NUMBERS_TURNS / 10)) {
+                if (!tried && (k == ALIKE_AFTER || r->steps - steps > r->steps_max / 4 || numbers - r->numbers > NUMBERS_SOON)) {
                     tried = true;
                     if (calculates(r, s, 0, 0, false, false)) break;
                 }
+                if (tried && k > 1 && !(rises && pass_rounds(r, w, &kinds)) && !r->left && k >= ask) {
+                    wait = calculated_part(&kinds, 0, LLONG_MAX) > 0 ? 1 : wait < ALIKE_AFTER ? wait * 2 : wait;
+                    ask = k + wait;
+                }
+                if (r->left) break;
                 ptrdiff_t held = arrlen(r->held), temps = arrlen(r->temps);
                 bool yes = holds(r, eval(r, w->condition));
                 if (r->left) break;
@@ -6597,9 +9454,13 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 const ptrdiff_t names = arrlen(r->bindings);
                 Go go = run_block(r, w->body);
                 if (go == GO_BREAK) break;
-                if (go == GO_RETURN) return go;
+                if (go == GO_RETURN) {
+                    free_apart(&kinds);
+                    return go;
+                }
                 pack(r, before, names);
             }
+            free_apart(&kinds);
             return GO_ON;
         }
         case IRON_NODE_FOR: {
@@ -6607,7 +9468,8 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 came_to_loop(r);
                 return GO_ON;
             }
-            return run_loop(r, (const Iron_ForStmt *)s);
+            if (r->ahead && ((const Iron_ForStmt *)s)->is_parallel && pass_turns(r, (const Iron_ForStmt *)s)) return GO_ON;
+            return ((const Iron_ForStmt *)s)->is_parallel ? turns_in_order(r, (const Iron_ForStmt *)s) : run_loop(r, (const Iron_ForStmt *)s);
         }
         case IRON_NODE_MATCH: {
             const Iron_MatchStmt *m = (const Iron_MatchStmt *)s;
@@ -6675,6 +9537,20 @@ static Go run_statement(Run *r, const Iron_Node *s) {
     /* A guard with no name ends with its expression. */
     if (!r->left && arrlen(r->held) > held) let_go(r, held, binds ? r->bound : unknown(0));
     all_end(r, s, temps);
+    /* (the task whose handle a call gave back is waited for where the handle is) */
+    for (ptrdiff_t i = 0; s->kind != IRON_NODE_RETURN && i < arrlen(r->waiting) && !r->left;) {
+        if (r->waiting[i].around != WITH_CALLER) {
+            i++;
+            continue;
+        }
+        const bool named = (s->kind == IRON_NODE_VAL_DECL || s->kind == IRON_NODE_VAR_DECL) && arrlen(r->bindings) > r->bound_at && r->bound_at >= 0 && waiting_in(r, r->bindings[r->bound_at].v, i) >= 0;
+        const Iron_MethodCallExpr *mc = s->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)s : NULL;
+        const Iron_AssignStmt *as = s->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)s : NULL;
+        const Iron_Node *e = mc && is_method(mc, "push", 1) ? mc->args[0] : as ? as->value : NULL;
+        const int depth = named ? r->depth : e && e->kind == IRON_NODE_CALL ? keeps_handle(r, e) : 0;
+        if (depth) r->waiting[i].depth = depth, r->waiting[i].around = arrlast(r->frames).id;
+        else starts_now(r, i), i = 0;
+    }
     r->held_before = around;
     r->doing = doing;
     return r->left ? GO_RETURN : go;
@@ -6688,7 +9564,7 @@ static void forget(Run *r) {
     arrsetlen(r->bindings, 0);
     arrsetlen(r->frames, 0);
     arrsetlen(r->assumed, 0);
-    arrput(r->frames, ((Frame){ .first = 0, .id = ++r->frame_ids, .below = -1 }));
+    arrput(r->frames, ((Frame){ .first = 0, .depth = r->depth, .id = ++r->frame_ids, .below = -1 }));
     arrsetlen(r->held, 0);
     arrsetlen(r->taken, 0);
     arrsetlen(r->others, 0);
@@ -6697,6 +9573,8 @@ static void forget(Run *r) {
     arrsetlen(r->twins, 0);
     arrsetlen(r->ends, 0);
     arrsetlen(r->redone, 0);
+    for (ptrdiff_t i = 0; i < arrlen(r->waiting); i++) free_waiting(&r->waiting[i]);
+    arrsetlen(r->waiting, 0);
     for (ptrdiff_t i = 0; i < arrlen(r->envs); i++) arrfree(r->envs[i].bindings);
     arrsetlen(r->envs, 0);
     arrsetlen(r->captured, 0);
@@ -6710,21 +9588,35 @@ static void forget(Run *r) {
     r->result = (Val){ .kind = V_NULL };
     r->left = r->tried = r->closures = r->gave = r->tired = false;
     r->call = r->callee = NULL;
-    r->turns_of = 0;
+    r->turns = (Turns){ 0 };
 }
+
+static long long turn_number(const Run *r);
 
 static void enter_turn(Run *r, const Rounds *q, Val v) {
     bind(r, (const Iron_Node *)r->loop, r->loop->var_name, v);
-    r->turns_of = 0;
+    r->turns = (Turns){ 0 };
     if (q->range && v.kind == V_INT && q->to.kind == V_UNKNOWN && !q->to.negated && v.n < LLONG_MAX) {
-        r->turns_of = q->to.key;
-        r->turns_over = v.n;
+        r->turns.of = q->to.key;
+        r->turns.over = v.n;
+        /* `range(n - 1)`: that many more of `n` */
+        if (q->to.from && !__builtin_sub_overflow(v.n, q->to.n, &r->turns.from_over) && r->turns.from_over < LLONG_MAX) r->turns.from = q->to.from;
     }
+    r->turns.mask = q->range ? mask_of(q->from) | mask_of(q->to) : 0;
+    if (q->range || q->list.kind == V_VIEW || r->objs[q->list.obj].len >= 0) return;
+    const int of = counted_by(r, q->list.obj);
+    if (of < 0) {
+        r->turns.mask = ~(uint64_t)0;
+        return;
+    }
+    r->turns.of = length_of(r, of).key;
+    r->turns.over = turn_number(r);
+    r->turns.mask = bit_of(r->turns.of);
 }
 
 /* Was each question taken both ways? (What a value holds need not be.) */
-static bool all_asked(const Assumed *a, int count) {
-    for (int i = WAYS_BITS; i < count; i++)
+static bool all_asked(const Run *r, const Assumed *a, int count) {
+    for (int i = r->bits; i < count; i++)
         if (!a[i].content) return false;
     return true;
 }
@@ -6785,23 +9677,27 @@ static bool run_turn(Run *r, long long *value) {
     Rounds q;
     Val v;
     const bool any = rounds_of(r, r->loop, &q);
+    r->first = any && q.range && q.from.kind == V_INT ? q.from.n : 0;
     if (any) r->counted = q.range && q.from.kind == V_INT && q.to.kind == V_INT;   /* (there may be none) */
     if (!any || !round_at(r, &q, r->turn, true, &v) || r->left) return false;
     arrsetlen(r->held, 0);
     arrsetlen(r->taken, 0);
     *value = v.kind == V_INT ? v.n : r->turn;
     r->counted = q.range ? q.from.kind == V_INT && q.to.kind == V_INT : q.list.kind == V_VIEW || r->objs[q.list.obj].len >= 0;
+    r->turn_count = !r->counted ? -1 : q.range ? (q.to.n > q.from.n ? (q.from.n < 0 && q.to.n > LLONG_MAX + q.from.n ? LLONG_MAX : q.to.n - q.from.n) : 0)
+                                   : q.list.kind == V_VIEW ? q.list.count : r->objs[q.list.obj].len;
     enter_turn(r, &q, v);
     r->written = (int)arrlen(r->writes);
     r->round_of = r->loop;
     (void)run_block(r, r->loop->body);
     r->total += r->steps;
     r->leaves |= r->left;
+    r->too_long |= r->left && r->steps > r->steps_max;
     for (ptrdiff_t i = r->written; !r->gave && i < arrlen(r->writes); i++) {
         for (int k = 0; k < r->writes[i].held_count; k++) r->writes[i].held[k].kept = !r->writes[i].held[k].path;
         for (int k = 0; k < r->writes[i].taken_count; k++) r->writes[i].taken[k].kept = !r->writes[i].taken[k].path;
     }
-    arrput(r->followed, ((Way){ r->turn, r->written, (int)arrlen(r->writes), !r->left && all_asked(r->assumed, (int)arrlen(r->assumed)), held_nothing(r->assumed, arrlen(r->assumed)), was_absent(r->assumed, arrlen(r->assumed)), r->left && (r->tired || r->steps > r->steps_max) }));
+    arrput(r->followed, ((Way){ r->turn, r->written, (int)arrlen(r->writes), !r->left && all_asked(r, r->assumed, (int)arrlen(r->assumed)), held_nothing(r->assumed, arrlen(r->assumed)), was_absent(r->assumed, arrlen(r->assumed)), r->left && (r->tired || r->steps > r->steps_max), r->deep ? keep_assumed(r) : NULL, (int)arrlen(r->assumed) }));
     return true;
 }
 
@@ -6823,11 +9719,1381 @@ static bool within(const Write *a, const Write *b) {
     return true;
 }
 
-/* How often the way writes the place. */
-static int writes_in(const Run *r, const Way *w, const char *path) {
+/* Is there a number for which all that the two assumed about it is so? Each
+ * turn that there is says that the loop has more than that many. */
+static bool some_number(const Run *r, const Write *a, const Write *b, uint64_t of) {
+    const Write *both[2] = { a, b };
+    long long low = is_length(r, of) ? 0 : LLONG_MIN, high = LLONG_MAX;
+    for (int w = 0; w < 2; w++) {
+        low = more_than(&both[w]->turns, of, low);
+        for (int i = 0; i < both[w]->assumed_count; i++) {
+            const Assumed *x = &both[w]->assumed[i];
+            if (x->ask == ASK_YES || x->of != of || (x->ask == ASK_EQUAL && !x->value)) continue;
+            /* (n is neither end of the numbers: assume_of) */
+            const long long from = x->ask == ASK_EQUAL ? x->n : x->ask == ASK_LESS ? (x->value ? LLONG_MIN : x->n) : (x->value ? x->n + 1 : LLONG_MIN);
+            const long long to = x->ask == ASK_EQUAL ? x->n : x->ask == ASK_LESS ? (x->value ? x->n - 1 : LLONG_MAX) : (x->value ? LLONG_MAX : x->n);
+            low = from > low ? from : low;
+            high = to < high ? to : high;
+        }
+    }
+    for (bool out = true; out && low <= high;) {
+        out = false;
+        for (int w = 0; w < 2 && !out; w++)
+            for (int i = 0; i < both[w]->assumed_count && !out; i++) {
+                const Assumed *x = &both[w]->assumed[i];
+                out = x->ask == ASK_EQUAL && x->of == of && !x->value && x->n == low;
+            }
+        if (out && low++ == high) return false;
+    }
+    return low <= high;
+}
+
+/* Is the question about the number that says how many turns there are? */
+static bool says(const Turns *t, const Assumed *x) { return x->ask != ASK_YES && x->of && (t->of == x->of || t->from == x->of); }
+
+/* Is the answer `x` of `a` one that the turn of `b` did not give? `if m.len() >
+ * i { val c = m[i] }`: each turn asks something else, about one number, and both
+ * can be so (#4164). That holds for the number itself, and what is so much more
+ * than it (Val.from): of `n * 2` and `n / 2` it is not told which numbers they can
+ * be, nor what they say of `n`. Nor of one that the function made or asked about
+ * before the loop (is_given). `apart`: the two can never both be right.
+ * `alone`: the other turn asked nothing of the kind. */
+static bool is_extra(const Run *r, const Assumed *x, const Write *a, const Write *b, bool *apart, bool *alone) {
+    bool number = x->ask != ASK_YES && (says(&a->turns, x) || says(&b->turns, x)), other = false;
+    for (int k = 0; k < b->assumed_count; k++) {
+        const Assumed *y = &b->assumed[k];
+        if (x->key == y->key) {
+            *apart |= x->value != y->value;
+            return false;
+        }
+        if (x->ask != ASK_YES && y->ask != ASK_YES && x->of == y->of) number = true;
+        else other |= (x->mask & y->mask) != 0;
+    }
+    const bool open = x->raw && is_open_number(r, x->datum);
+    other |= (number && !open) || (!says(&a->turns, x) && (a->turns.mask & x->mask)) || (!says(&b->turns, x) && (b->turns.mask & x->mask));
+    if (other || number || (x->content && x->value)) return other;
+    *alone |= open;
+    return !open;
+}
+
+/* Did the turn of `a` ask something about a number that the other one did not?
+ * The second reading weighs that. */
+static bool asked_else(const Write *a, const Write *b) {
+    for (int i = 0; i < a->assumed_count; i++) {
+        bool same = !a->assumed[i].raw;
+        for (int k = 0; k < b->assumed_count && !same; k++) same = a->assumed[i].key == b->assumed[k].key;
+        if (!same) return true;
+    }
+    return false;
+}
+
+/* Is each lock that is held at `a` held at `b` too? */
+static bool holds_no_more(const Write *a, const Write *b) {
+    for (int i = 0; i < a->held_count; i++) {
+        bool held = false;
+        for (int k = 0; k < b->held_count && !held; k++) held = same_name(&a->held[i], &b->held[k]) && a->held[i].read == b->held[k].read;
+        if (!held) return false;
+    }
+    return true;
+}
+
+/* Does the turn make the write whatever is so of the answers in `extra`? Each
+ * way of it on which the other ones are the same must come to the place, with no
+ * lock that it does not hold at this write: the last turn that lets go of a lock
+ * may go on without it. (`while M.lock().get() != i {}`
+ * waits for the other turns to be done, and comes there on every way that is
+ * followed. It asks once more in each round, so one of these ways has more answers
+ * than are taken both ways.) */
+static bool comes_anyway(const Run *r, const Write *w, const Write *other, const bool *extra) {
+    if (!r->deep || !all_asked(r, w->assumed, w->assumed_count)) return false;
+    ptrdiff_t first = w->way;   /* (the ways of a turn are followed one after the other) */
+    while (first > 0 && r->followed[first - 1].turn == w->turn) first--;
+    for (ptrdiff_t i = first; i < arrlen(r->followed) && r->followed[i].turn == w->turn; i++) {
+        const Way *o = &r->followed[i];
+        bool elsewhere = false, comes = false;
+        for (int k = 0; k < w->assumed_count && !elsewhere; k++)
+            for (int q = 0; !extra[k] && q < o->assumed_count; q++)
+                elsewhere |= o->assumed[q].key == w->assumed[k].key && o->assumed[q].value != w->assumed[k].value;
+        for (int k = o->first; k < o->end && !elsewhere && !comes; k++)
+            comes = strcmp(r->writes[k].path, w->path) == 0 && (w->read || !r->writes[k].read) && all_asked(r, r->writes[k].assumed, r->writes[k].assumed_count) &&
+                    holds_no_more(&r->writes[k], w) && can_meet(&r->writes[k], other);
+        if (!elsewhere && (!comes || !o->assumed)) return false;
+    }
+    return true;
+}
+
+/* The locks of the write, as can_meet asks about them. */
+static uint64_t locks_hash(const Write *w) {
+    uint64_t h = hash_u64((uint64_t)w->held_count, (uint64_t)w->taken_count);
+    for (int i = 0; i < w->held_count + w->taken_count; i++) {
+        const Lock *l = i < w->held_count ? &w->held[i] : &w->taken[i - w->held_count];
+        h = hash_u64(l->path ? hash_str(h, l->path) : hash_u64(hash_u64(h, (uint64_t)w->turn), (uint64_t)l->obj), (uint64_t)l->since);
+        h = hash_u64(h, (uint64_t)l->reach << 2 | (uint64_t)l->read << 1 | (uint64_t)l->kept);
+    }
+    return h;
+}
+
+/* One write is held against those of all other turns, which mostly have the same
+ * locks. */
+static bool writes_anyway(Run *r, const Write *w, const Write *other, const bool *extra) {
+    const uintptr_t at = (uintptr_t)w, from = (uintptr_t)r->writes;
+    if (at < from || at >= from + (size_t)arrlen(r->writes) * sizeof(*w)) return comes_anyway(r, w, other, extra);
+    uint64_t bits = 0;
+    for (int i = 0; i < w->assumed_count && i < ASSUMED_MAX; i++) bits |= (uint64_t)extra[i] << i;
+    const uint64_t key = hash_u64(hash_u64(hash_u64(locks_hash(other), bits), (uint64_t)((at - from) / sizeof(*w))), 1);
+    const ptrdiff_t known = hmgeti(r->comes, key);
+    if (known >= 0) return r->comes[known].value;
+    const bool comes = comes_anyway(r, w, other, extra);
+    hmput(r->comes, key, comes);
+    return comes;
+}
+
+/* Is all that `a` assumed and `b` did not so beside it, or no matter to `a`? */
+static bool agrees(Run *r, const Write *a, const Write *b, bool *alone) {
+    bool extra[ASSUMED_MAX] = { false }, any = false, apart = false;
+    if (a->assumed_count > ASSUMED_MAX) return false;
+    for (int i = 0; i < a->assumed_count; i++) any |= extra[i] = is_extra(r, &a->assumed[i], a, b, &apart, alone);
+    return !apart && (!any || writes_anyway(r, a, b, extra));
+}
+
+/* Does `a` make the write whatever it found under a lock? `M.lock().set(1)` and
+ * then `if M.lock().get() == 0 { n += 1 }`: no turn leaves a 0 there, which is not
+ * told here, so the write is held against nothing. */
+static bool whatever_was_left(Run *r, const Write *a, const Write *b) {
+    bool left[ASSUMED_MAX] = { false }, any = false;
+    for (int i = 0; i < a->assumed_count; i++) {
+        if (!a->assumed[i].own) continue;
+        if (i >= ASSUMED_MAX) return false;
+        any = left[i] = true;
+    }
+    return !any || (a->assumed_count <= ASSUMED_MAX && writes_anyway(r, a, b, left));
+}
+
+/* Is there a number for each that either of them asked about? `for i in range(n)
+ * { if n - 1 <= i { ... } }`: that n is 1 is no answer beside turn 1. */
+static bool possible(const Run *r, const Write *a, const Write *b) {
+    for (int w = 0; w < 2; w++) {
+        const Write *of = w ? b : a;
+        for (int i = 0; i < of->assumed_count; i++)
+            if (of->assumed[i].ask != ASK_YES && !some_number(r, a, b, of->assumed[i].of)) return false;
+        /* (`for i in range(n / 2) { if n < 0 { ... } }`: what the one says of the other is not told) */
+        for (int i = 0; r->deep && i < of->assumed_count; i++)
+            if ((of->turns.mask & of->assumed[i].mask) && !says(&of->turns, &of->assumed[i])) return false;
+    }
+    return true;
+}
+
+/* ── Numbers for which all of it is so ───────────────────────────────────── */
+
+/* What the program does with a function: whether it calls it once, and what two of
+ * its parameters are given. */
+typedef struct {
+    Run             *r;
+    const Iron_Node *of;         /* the function or the method */
+    const char      *name;
+    int              named, calls, inside;   /* `named`: also where it is no call; `inside`: loops, lambdas and tasks around what is visited */
+    int              lambdas;    /* ... of these the lambdas */
+    bool             kept;       /* a call is in a lambda */
+    bool             repeated;
+    const Iron_Node *call;       /* the last one */
+    int              first, second;    /* two parameters, ... */
+    bool             together;   /* ... that a call gives values with something in common */
+    int              depth;
+} Callers;
+
+typedef struct { const Iron_Node **decls; int depth; } Sources;   /* stb_ds */
+
+/* The variables that an argument is calculated from. */
+static bool sources_visit(Iron_Visitor *v, Iron_Node *n) {
+    Sources *s = v->ctx;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    long long k;
+    if (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL && d->kind != IRON_NODE_PARAM && d->kind != IRON_NODE_FOR) || constant(n, &k, 0)) return true;
+    for (ptrdiff_t i = 0; i < arrlen(s->decls); i++)
+        if (s->decls[i] == d) return true;
+    arrput(s->decls, d);
+    Iron_Node *init = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init
+                    : d->kind == IRON_NODE_FOR ? ((const Iron_ForStmt *)d)->iterable : NULL;
+    if (init && s->depth++ < 16) iron_ast_walk(init, v);
+    return true;
+}
+
+static bool has_source(const Sources *s, const Iron_Node *d) {
+    for (ptrdiff_t i = 0; i < arrlen(s->decls); i++)
+        if (s->decls[i] == d) return true;
+    return false;
+}
+
+/* `k = n` and `m.push(n)`: what a variable was given later. */
+static bool given_visit(Iron_Visitor *v, Iron_Node *n) {
+    Sources *s = v->ctx;
+    const Iron_AssignStmt *to = n->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)n : NULL;
+    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    const Iron_Node *of = without_address(to ? to->target : mc ? mc->object : NULL);
+    while (of && (of->kind == IRON_NODE_FIELD_ACCESS || of->kind == IRON_NODE_INDEX))
+        of = without_address(of->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)of)->object : ((const Iron_FieldAccess *)of)->object);
+    const Iron_Symbol *sym = of && of->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)of)->resolved_sym : NULL;
+    if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_VAR_DECL || !has_source(s, sym->decl_node)) return true;
+    Iron_Visitor names = { s, sources_visit, NULL };
+    if (to) iron_ast_walk(to->value, &names);
+    for (int i = 0; mc && i < mc->arg_count; i++) iron_ast_walk(mc->args[i], &names);
+    return true;
+}
+
+static void sources_of(const Iron_Node *home, Iron_Node *e, Sources *s) {
+    Iron_Visitor names = { s, sources_visit, NULL }, later = { s, given_visit, NULL };
+    iron_ast_walk(e, &names);
+    for (ptrdiff_t had = -1; home && had != arrlen(s->decls);) {
+        had = arrlen(s->decls);
+        iron_ast_walk((Iron_Node *)home, &later);
+    }
+}
+
+typedef struct { const Sources *a, *b; bool a_named, b_named; } BothNamed;
+
+static bool both_visit(Iron_Visitor *v, Iron_Node *n) {
+    BothNamed *t = v->ctx;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    if (sym && sym->decl_node) t->a_named |= has_source(t->a, sym->decl_node), t->b_named |= has_source(t->b, sym->decl_node);
+    return true;
+}
+
+typedef struct { const Sources *a, *b; bool held; } HeldTogether;
+
+/* `if k >= n { work(n, k) }` */
+static bool held_visit(Iron_Visitor *v, Iron_Node *n) {
+    HeldTogether *h = v->ctx;
+    if (n->kind == IRON_NODE_BINARY && !h->held) {
+        BothNamed t = { h->a, h->b, false, false };
+        Iron_Visitor names = { &t, both_visit, NULL };
+        iron_ast_walk(n, &names);
+        h->held = t.a_named && t.b_named;
+    }
+    return !h->held;
+}
+
+static bool are_apart(Run *r, const Iron_Node *home, const Iron_Node *a, const Iron_Node *b, int depth);
+
+/* May the two arguments, of a call in `home`, have to do with each other? They may
+ * when both were calculated from one variable, or from two that change: these
+ * may have changed together. So they may where the function compares the two. */
+static bool have_in_common(Run *r, const Iron_Node *home, Iron_Node *a, Iron_Node *b, int depth) {
+    Sources x = { NULL, 0 }, y = { NULL, 0 };
+    sources_of(home, a, &x);
+    sources_of(home, b, &y);
+    bool common = false;
+    for (ptrdiff_t i = 0; i < arrlen(x.decls) && !common; i++)
+        for (ptrdiff_t k = 0; k < arrlen(y.decls) && !common; k++) {
+            const Iron_Node *p = x.decls[i], *q = y.decls[k];
+            common = p == q || (p->kind == IRON_NODE_VAR_DECL && q->kind == IRON_NODE_VAR_DECL) ||
+                     (p->kind == IRON_NODE_PARAM && q->kind == IRON_NODE_PARAM && !are_apart(r, home, p, q, depth + 1));
+        }
+    if (!common && arrlen(x.decls) && arrlen(y.decls) && home) {
+        HeldTogether h = { &x, &y, false };
+        Iron_Visitor v = { &h, held_visit, NULL };
+        iron_ast_walk((Iron_Node *)home, &v);
+        common = h.held;
+    }
+    arrfree(x.decls);
+    arrfree(y.decls);
+    return common;
+}
+
+static bool runs_again(const Iron_Node *n) { return is_loop(n) || n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN; }
+
+/* The declaration that has the node. */
+static const Iron_Node *home_of(const Run *r, const Iron_Node *n) {
+    const Iron_Span at = n->span;
+    for (int i = 0; r->program && i < r->program->decl_count; i++) {
+        const Iron_Node *d = r->program->decls[i];
+        if (d && d->span.filename == at.filename && d->span.line <= at.line && d->span.end_line >= at.line &&
+            (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL)) return d;
+    }
+    return NULL;
+}
+
+static bool callers_visit(Iron_Visitor *v, Iron_Node *n) {
+    Callers *c = v->ctx;
+    c->inside += runs_again(n);
+    c->lambdas += n->kind == IRON_NODE_LAMBDA;
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Ident *id = (const Iron_Ident *)n;
+        c->named += id->resolved_sym ? id->resolved_sym->decl_node == c->of : strcmp(id->name, c->name) == 0;
+    }
+    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    const bool method = c->of->kind == IRON_NODE_METHOD_DECL;
+    const Iron_Node *to = mc || n->kind == IRON_NODE_CALL ? iron_borrow_call_target(c->r->table, n) : NULL;
+    /* (one through an interface may be of this method) */
+    if (method && mc && mc->method && strcmp(mc->method, c->name) == 0 && (!to || to == c->of || to->kind != IRON_NODE_METHOD_DECL)) c->named++;
+    if (to != c->of) return true;
+    c->calls++;
+    c->call = n;
+    c->repeated |= c->inside > 0;
+    c->kept |= c->lambdas > 0;
+    if (c->first < 0 || c->second < 0) return true;
+    const Iron_CallExpr *call = mc ? NULL : (const Iron_CallExpr *)n;
+    const int count = mc ? mc->arg_count : call->arg_count;
+    Iron_Node **args = mc ? mc->args : call->args;
+    c->together |= (mc && mc->receiver_is_arg) || c->first >= count || c->second >= count || c->depth > 8 ||
+                   have_in_common(c->r, home_of(c->r, n), args[c->first], args[c->second], c->depth);
+    return true;
+}
+
+static void callers_after(Iron_Visitor *v, Iron_Node *n) {
+    ((Callers *)v->ctx)->inside -= runs_again(n);
+    ((Callers *)v->ctx)->lambdas -= n->kind == IRON_NODE_LAMBDA;
+}
+
+static void look_for_calls(const Run *r, Callers *c) {
+    Iron_Visitor v = { c, callers_visit, callers_after };
+    for (int i = 0; i < r->program->decl_count; i++)
+        if (r->program->decls[i]) iron_ast_walk(r->program->decls[i], &v);
+}
+
+enum { MANY_TIMES = 1000 };
+
+/* Does the program run the method where it does not say so? `==` calls `eq`, and a
+ * value that ends its `drop` block. */
+static bool called_by_itself(const Iron_Node *of, const char *name) {
+    static const char *const names[] = { "init", "drop", "copy", "eq", "equals", "hash", "compare", "less", "to_string", "next", "iter", "get", "set" };
+    const Iron_MethodDecl *m = of->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)of : NULL;
+    if (m && (m->is_init || m->is_drop || m->is_copy)) return true;
+    for (size_t i = 0; m && i < sizeof(names) / sizeof(*names); i++)
+        if (strcmp(name, names[i]) == 0) return true;
+    return false;
+}
+
+typedef struct { const Iron_ForStmt *loop; int in; bool inside; } InClosure;
+
+static bool closure_visit(Iron_Visitor *v, Iron_Node *n) {
+    InClosure *c = v->ctx;
+    c->inside |= n == (const Iron_Node *)c->loop && c->in > 0;
+    c->in += n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN;
+    return true;
+}
+
+static void closure_after(Iron_Visitor *v, Iron_Node *n) { ((InClosure *)v->ctx)->in -= n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN; }
+
+/* Is the loop in a lambda or a task of the function? How often that runs, and with
+ * what, is not said by who calls the function. */
+static bool in_closure(const Run *r, const Iron_Node *home) {
+    InClosure c = { .loop = r->loop };
+    Iron_Visitor v = { &c, closure_visit, closure_after };
+    iron_ast_walk((Iron_Node *)home, &v);
+    return c.inside;
+}
+typedef struct { const Iron_Node *of; int times; } Times;   /* stb_ds */
+
+/* How often the program runs the function at the most. One that nothing calls is
+ * never run. */
+static int times_run(Run *r, const Iron_Node *of, Times **known, int depth) {
+    const char *name = of->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)of)->method_name : ((const Iron_FuncDecl *)of)->name;
+    if (!name || depth > 16 || called_by_itself(of, name)) {
+        r->by_global = true;   /* (it is not looked up who does) */
+        return MANY_TIMES;
+    }
+    for (ptrdiff_t i = 0; i < arrlen(*known); i++)
+        if ((*known)[i].of == of) return (*known)[i].times;
+    const ptrdiff_t at = arrlen(*known);
+    arrput(*known, ((Times){ of, MANY_TIMES }));   /* (one that calls itself) */
+    int times = of->kind == IRON_NODE_FUNC_DECL && strcmp(name, "main") == 0;
+    for (int i = 0; i < r->program->decl_count; i++) {
+        Iron_Node *d = r->program->decls[i];
+        if (!d) continue;
+        Callers c = { .r = r, .of = of, .name = name, .first = -1, .second = -1 };
+        Iron_Visitor v = { &c, callers_visit, callers_after };
+        iron_ast_walk(d, &v);
+        if (!c.named && !c.calls) continue;
+        const bool plain = d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL;
+        r->by_global |= !plain;
+        r->by_value |= c.named != c.calls || c.kept;
+        const int around = plain && d != of ? times_run(r, d, known, depth + 1) : MANY_TIMES;
+        if (around == 0) continue;
+        times = c.named != c.calls || c.repeated || around >= MANY_TIMES || c.calls >= MANY_TIMES || times >= MANY_TIMES ? MANY_TIMES : times + c.calls * around;
+    }
+    if (times > MANY_TIMES) times = MANY_TIMES;
+    (*known)[at].times = times;
+    return times;
+}
+
+/* How often it comes to the loop at the most. When that is once, what `main` left
+ * there is all that the turns ever find. */
+static int times_come(Run *r) {
+    if (r->reached_once >= 0) return r->reached_once;
+    r->reached_once = MANY_TIMES;
+    const Iron_Node *home = home_of(r, (const Iron_Node *)r->loop);
+    BeforeLoop b = { .loop = r->loop };
+    Iron_Visitor v = { &b, find_loop_visit, find_loop_after };
+    if (home) iron_ast_walk((Iron_Node *)home, &v);
+    r->around = b.around != NULL;
+    if (!b.found) return MANY_TIMES;
+    Times *known = NULL;
+    const int times = times_run(r, home, &known, 0);
+    for (ptrdiff_t i = 0; i < arrlen(known); i++) arrput(r->leading, known[i].of);
+    arrfree(known);
+    if (in_closure(r, home)) r->by_value = true;
+    else if (!b.around) r->reached_once = times;
+    return r->reached_once;
+}
+
+static bool comes_once(Run *r) { return times_come(r) == 1; }
+
+static int parameter_of(const Iron_Node *home, const Iron_Node *decl) {
+    const bool method = home->kind == IRON_NODE_METHOD_DECL;
+    Iron_Node **params = method ? ((const Iron_MethodDecl *)home)->params : ((const Iron_FuncDecl *)home)->params;
+    const int count = method ? ((const Iron_MethodDecl *)home)->param_count : ((const Iron_FuncDecl *)home)->param_count;
+    const int first = method ? iron_method_recv_count((const Iron_MethodDecl *)home) : 0;
+    for (int i = first; i < count; i++)
+        if (params[i] == decl) return i - first;
+    return -1;
+}
+
+/* May the callers of `home` give any two values for the two parameters? `work(m,
+ * m.len())` and `work(f, not f)` do not. */
+static bool are_apart(Run *r, const Iron_Node *home, const Iron_Node *a, const Iron_Node *b, int depth) {
+    const uint64_t key = hash_u64((uint64_t)(uintptr_t)a, (uint64_t)(uintptr_t)b);
+    const ptrdiff_t known = hmgeti(r->apart_of, key);
+    if (known >= 0) return r->apart_of[known].value;
+    hmput(r->apart_of, key, false);
+    if (!home || depth > 8) return false;
+    Callers c = { .r = r, .of = home, .first = parameter_of(home, a), .second = parameter_of(home, b), .depth = depth };
+    c.name = home->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)home)->method_name : ((const Iron_FuncDecl *)home)->name;
+    if (c.first < 0 || c.second < 0 || !c.name) return false;
+    look_for_calls(r, &c);
+    const bool apart = !c.together && c.named == c.calls;   /* (else the function is a value, and who calls it is not looked up) */
+    hmput(r->apart_of, key, apart);
+    return apart;
+}
+
+/* May what lies at the two places of one parameter be any two values? It may for
+ * two elements of a list. Two fields of one object may have been made of one
+ * number. */
+static bool lie_apart(const Iron_TurnTerm *a, const Iron_TurnTerm *b) {
+    const char *p = a->path, *q = b->path;
+    size_t n = 0, at = 0;
+    for (; p[n] && p[n] == q[n]; n++)
+        if (p[n] == '[') at = n + 1;
+        else if (p[n] == ']') at = 0;
+    if ((!p[n] && q[n] == '[' && a->part == IRON_PART_LENGTH) || (!q[n] && p[n] == '[' && b->part == IRON_PART_LENGTH)) return true;
+    return at > 0 && p[n] && q[n];
+}
+
+typedef struct {
+    Run        *r;
+    const char *name;
+    const Iron_Node **vals;   /* stb_ds: those that are calculated from it */
+    bool        named;
+    bool        before;       /* only what is before the loop */
+} MoreThanSums;
+
+static bool names_visit(Iron_Visitor *v, Iron_Node *n) {
+    MoreThanSums *m = v->ctx;
+    if (n->kind == IRON_NODE_IDENT && strcmp(((const Iron_Ident *)n)->name, m->name) == 0) m->named = true;
+    return !m->named;
+}
+
+static bool shows(const Iron_Node *e) {
+    if (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_STRING_LIT || e->kind == IRON_NODE_INT_LIT) return true;
+    const Iron_InterpString *s = e->kind == IRON_NODE_INTERP_STRING ? (const Iron_InterpString *)e : NULL;
+    for (int i = 0; s && i < s->part_count; i++)
+        if (!s->parts[i] || !shows(s->parts[i])) return false;
+    return s != NULL;
+}
+
+static bool more_visit(Iron_Visitor *v, Iron_Node *n) {
+    MoreThanSums *m = v->ctx;
+    const Iron_Span at = m->r->loop->span;
+    if (n == (const Iron_Node *)m->r->loop || m->named) return false;
+    if (m->before && !is_loop(n) && n->kind != IRON_NODE_BLOCK && (n->span.line > at.line || (n->span.line == at.line && n->span.col >= at.col))) return true;
+    if (n->kind == IRON_NODE_VAL_DECL && calculated_from(m->r, ((const Iron_ValDecl *)n)->init, false, 0)) {
+        MoreThanSums in = { .r = m->r, .name = m->name };
+        Iron_Visitor names = { &in, names_visit, NULL };
+        iron_ast_walk(((const Iron_ValDecl *)n)->init, &names);
+        if (in.named) arrput(m->vals, n);
+        return false;
+    }
+    /* `println("{most}")` */
+    const Iron_CallExpr *c = n->kind == IRON_NODE_CALL ? (const Iron_CallExpr *)n : NULL;
+    const Iron_Ident *to = c && c->callee && c->callee->kind == IRON_NODE_IDENT ? (const Iron_Ident *)c->callee : NULL;
+    if (to && (strcmp(to->name, "println") == 0 || strcmp(to->name, "print") == 0) && !iron_borrow_call_target(m->r->table, n) && c->arg_count == 1 && shows(c->args[0])) return false;
+    if (n->kind == IRON_NODE_IDENT && strcmp(((const Iron_Ident *)n)->name, m->name) == 0) m->named = true;
+    return !m->named;
+}
+
+/* Is the name, before the loop and in the loops around it, only calculated with? */
+static bool only_calculated(Run *r, const Iron_Node *home, const Iron_Node *around, const char *name, int depth) {
+    if (depth > 8) return false;
+    MoreThanSums m = { .r = r, .name = name, .before = true };
+    Iron_Visitor v = { &m, more_visit, NULL };
+    iron_ast_walk((Iron_Node *)home, &v);
+    m.before = false;
+    if (around && !m.named) iron_ast_walk((Iron_Node *)around, &v);
+    bool only = !m.named;
+    for (ptrdiff_t i = 0; only && i < arrlen(m.vals); i++) only = only_calculated(r, home, around, ((const Iron_ValDecl *)m.vals[i])->name, depth + 1);
+    arrfree(m.vals);
+    return only;
+}
+
+/* `val m = load()`: a list or a map that another function filled. (Of a number,
+ * `val n = limit()`, it may well be one that is always the same.) */
+static bool is_filled(const Run *r, const Iron_Node *d) {
+    const Iron_ValDecl *v = d->kind == IRON_NODE_VAL_DECL && !is_global(d) ? (const Iron_ValDecl *)d : NULL;
+    if (!v || v->binding_count || !v->init || v->init->kind != IRON_NODE_CALL) return false;
+    const Iron_Node *to = iron_borrow_call_target(r->table, v->init);
+    const Iron_Type *t = type_of(v->init);
+    return to && to->kind == IRON_NODE_FUNC_DECL && t && ((t->kind == IRON_TYPE_ARRAY && t->array.size < 0) || is_table(t));
+}
+
+/* May any value be there? It may for a parameter that the function names before
+ * the loop for nothing but to calculate other numbers from it, whose names it does
+ * no more with, and for what is in a list that another function filled. (is_given
+ * is for what is not calculated at all.) */
+static bool any_may_be_given(Run *r, const Iron_Node *d) {
+    const bool filled = d && is_filled(r, d);
+    if (!d || (!filled && (d->kind != IRON_NODE_PARAM || ((const Iron_Param *)d)->is_var))) return false;
+    const char *name = filled ? ((const Iron_ValDecl *)d)->name : ((const Iron_Param *)d)->name;
+    if (!name) return false;
+    for (ptrdiff_t i = 0; i < arrlen(r->calculated); i++)
+        if (r->calculated[i].decl == d) return !r->calculated[i].changes;
+    const Iron_Node *home = home_of(r, (const Iron_Node *)r->loop);
+    BeforeLoop b = { .loop = r->loop };
+    Iron_Visitor v = { &b, find_loop_visit, find_loop_after };
+    if (home) iron_ast_walk((Iron_Node *)home, &v);
+    const bool any = b.found && only_calculated(r, home, b.around, name, 0);
+    arrput(r->calculated, ((Used){ .decl = d, .name = name, .changes = !any }));
+    return any;
+}
+
+/* The value at the way `path` from `v`, among the objects that `main` left. */
+static bool value_at(const Start *s, Val v, const char *path, int depth, Val *out) {
+    while (*path == '#' && (!path[1] || strchr(".[#", path[1]))) path++;   /* (a mark: shared_at) */
+    if (!*path) {
+        *out = v;
+        return true;
+    }
+    if ((v.kind != V_REF && v.kind != V_OBJ) || v.weak || depth > 16) return false;
+    for (int obj = v.obj, k = 0; obj >= 0 && obj < arrlen(s->objs) && k < 8; obj = s->objs[obj].base, k++) {
+        const Obj *o = &s->objs[obj];
+        if (o->lost || o->jumbled || o->ended) return false;
+        for (ptrdiff_t i = 0; i < arrlen(o->slots); i++) {
+            const char *name = o->slots[i].name, *p = path;
+            if (*name != '[' && *name != '#' && *p++ != '.') continue;
+            const size_t n = strlen(name);
+            if (n && strncmp(p, name, n) == 0 && (!p[n] || p[n] == '.' || p[n] == '[' || p[n] == '#')) return value_at(s, o->slots[i].v, p + n, depth + 1, out);
+        }
+        const char *end = *path == '[' ? strchr(path, ']') : NULL;
+        if (o->many && end && !end[1] && path[1] >= '0' && path[1] <= '9') {
+            const long long at = strtoll(path + 1, NULL, 10);
+            if (at >= o->many_count || !o->many[at].known) return false;
+            *out = number(o->many[at].n);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* What `main` left at the place: is it known? */
+static bool left_by_main(const Run *r, const Iron_TurnTerm *t, long long *n) {
+    const Start *s = &r->was;
+    if (!s->known || !t->decl || !t->path || strncmp(t->path, "outer ", 6) != 0) return false;
+    for (int env = s->env, k = 0; env >= 0 && k < 16; k++) {
+        const Env *e = NULL;
+        for (ptrdiff_t i = 0; i < arrlen(s->envs) && !e; i++)
+            if (s->envs[i].id == env) e = &s->envs[i];
+        if (!e) return false;
+        env = e->below;
+        for (ptrdiff_t i = arrlen(e->bindings) - 1; i >= 0; i--) {
+            const Binding *b = &e->bindings[i];
+            const size_t length = b->name ? strlen(b->name) : 0;
+            if (b->decl != t->decl || !length || strncmp(t->path + 6, b->name, length) != 0) continue;
+            Val v;
+            if (b->is_place || !value_at(s, b->v, t->path + 6 + length, 0, &v)) return false;
+            if (t->part == IRON_PART_THERE) *n = v.kind != V_NULL;
+            else if (t->part == IRON_PART_LENGTH || t->part == IRON_PART_VARIANT) {
+                if ((v.kind != V_OBJ && v.kind != V_REF) || s->objs[v.obj].lost) return false;
+                const Obj *o = &s->objs[v.obj];
+                if (t->part == IRON_PART_LENGTH ? !o->list || o->len < 0 : !o->variant) return false;
+                *n = t->part == IRON_PART_LENGTH ? o->len : (long long)((hash_str(34, o->variant) | 1) >> 2);
+            } else if (v.kind == V_INT || v.kind == V_BOOL) *n = v.n;
+            else if (v.kind == V_UNKNOWN && v.literal && !v.real) *n = (long long)(v.key >> 2);
+            else return false;
+            return !(t->part == IRON_PART_THERE && (v.kind == V_UNKNOWN || v.may_be_null));
+        }
+    }
+    return false;
+}
+
+typedef struct {
+    Iron_TurnClaim   claims[2 * ASSUMED_MAX + 8];
+    int              count;
+    uint64_t        *places;    /* stb_ds */
+    uint64_t         mask;      /* of what the claims are about */
+    bool             all;       /* nothing is left out that has to do with that */
+} Claims;
+
+static void claim(Claims *c, uint64_t of, int op, long long n, bool value, bool turns) {
+    if (c->count == (int)(sizeof(c->claims) / sizeof(*c->claims))) {
+        c->all = false;
+        return;
+    }
+    for (int i = 0; i < c->count; i++) {
+        Iron_TurnClaim *was = &c->claims[i];
+        if (was->of != of || was->op != op || was->value != value || was->turns != turns) continue;
+        if (was->n == n) return;
+        if (op != IRON_TOK_GREATER && op != IRON_TOK_LESS) continue;
+        /* (each turn says that there are more than its own number, and so does each round before the loop) */
+        if ((op == IRON_TOK_GREATER) == value) was->n = n > was->n ? n : was->n;
+        else was->n = n < was->n ? n : was->n;
+        return;
+    }
+    c->claims[c->count++] = (Iron_TurnClaim){ .of = of, .op = op, .n = n, .value = value, .turns = turns };
+}
+
+/* Is it told what the answer is about? */
+static bool claim_answer(Run *r, Claims *c, const Assumed *x) {
+    if (x->order) return true;
+    const uint64_t of = x->ask == ASK_YES ? x->key : x->of;
+    if (!iron_turn_term_places(r->terms, of, &c->places)) return false;
+    claim(c, of, x->ask == ASK_EQUAL ? IRON_TOK_EQUALS : x->ask == ASK_LESS ? IRON_TOK_LESS : x->ask == ASK_MORE ? IRON_TOK_GREATER : IRON_TOK_EOF, x->n, x->value, false);
+    c->mask |= x->mask;
+    return true;
+}
+
+/* All that is so when the two turns are there and make their writes. `extra`:
+ * the answers of each that are not told of, and that the other one did not give. */
+static void claims_of(Run *r, const Write *a, const Write *b, Claims *c, bool extra[2][ASSUMED_MAX]) {
+    const Write *both[2] = { a, b };
+    bool out[2][ASSUMED_MAX] = { { false } };
+    c->all = true;
+    for (int w = 0; w < 2; w++) {
+        for (int i = 0; i < both[w]->assumed_count; i++) out[w][i] = !claim_answer(r, c, &both[w]->assumed[i]);
+        const Turns *t = &both[w]->turns;
+        if (t->of && iron_turn_term_places(r->terms, t->of, &c->places)) claim(c, t->of, IRON_TOK_GREATER, t->over, true, true);
+        else if (t->from && iron_turn_term_places(r->terms, t->from, &c->places)) claim(c, t->from, IRON_TOK_GREATER, t->from_over, true, true);
+        else if (t->mask) c->all = false;
+    }
+    /* (what `most` was calculated from is another place, of which a question that is not told may be) */
+    for (ptrdiff_t i = 0; i < arrlen(c->places); i++) {
+        const Iron_TurnTerm t = hmget(r->terms, c->places[i]);
+        c->mask |= t.part == IRON_PART_THERE ? bit_of(key_of_place(t.path)) : bit_of(c->places[i]);
+    }
+    for (int w = 0; w < 2; w++)
+        for (int i = 0; i < both[w]->assumed_count; i++) {
+            const Assumed *x = &both[w]->assumed[i];
+            if (!out[w][i]) continue;
+            c->all &= !(x->mask & c->mask);
+            bool same = false;
+            for (int k = 0; k < both[!w]->assumed_count; k++) {
+                const Assumed *y = &both[!w]->assumed[k];
+                same |= x->key == y->key && x->value == y->value;
+                c->all &= x->key != y->key || x->value == y->value;
+                c->all &= x->key == y->key || !(x->mask & y->mask) || (x->content && x->value) || (y->content && y->value);
+            }
+            extra[w][i] = !same && !(x->content && x->value);
+        }
+}
+
+/* The same answers are weighed again for each two turns and each order of them. */
+static Iron_ClaimsMeet meeting(Run *r, const Claims *c, const Iron_TurnPinned *pinned, long long *tries) {
+    uint64_t h = hash_u64(0x6d656574, (uint64_t)arrlen(pinned));
+    for (int i = 0; i < c->count; i++)
+        h = hash_u64(hash_u64(hash_u64(h, c->claims[i].of), (uint64_t)c->claims[i].n), (uint64_t)c->claims[i].op * 4 + c->claims[i].turns * 2u + c->claims[i].value);
+    for (ptrdiff_t i = 0; i < arrlen(pinned); i++) h = hash_u64(hash_u64(hash_u64(h, pinned[i].key), (uint64_t)pinned[i].n), pinned[i].as);
+    const ptrdiff_t at = hmgeti(r->tried_before, h);
+    if (at >= 0) return (Iron_ClaimsMeet)r->tried_before[at].value;
+    const Iron_ClaimsMeet is = iron_turn_claims_meet(r->terms, c->claims, c->count, pinned, (int)arrlen(pinned), tries);
+    if (*tries > 0) hmput(r->tried_before, h, (int)is);
+    return is;
+}
+
+/* The number of claims has to be small enough for them. */
+static bool few_enough(const Write *a, const Write *b) { return a->assumed_count <= ASSUMED_MAX && b->assumed_count <= ASSUMED_MAX; }
+
+/* Is it proved that no number, length or flag makes all of it so? `val last = n -
+ * 1`, `for i in range(last) { if n == 2 { ... } }`: there is no second turn then. */
+static bool never_so(Run *r, const Write *a, const Write *b) {
+    Claims c = { .count = 0 };
+    bool extra[2][ASSUMED_MAX] = { { false } };
+    if (!few_enough(a, b)) return false;
+    claims_of(r, a, b, &c, extra);
+    const bool never = c.count && meeting(r, &c, NULL, &r->tries) == IRON_CLAIMS_NEVER;
+    arrfree(c.places);
+    return never;
+}
+
+/* Which of the two asked about the place: a bit for each. */
+static unsigned asked_by(const Run *r, const Write *a, const Write *b, uint64_t place) {
+    unsigned by = 0;
+    for (int w = 0; w < 2; w++) {
+        const Write *of = w ? b : a;
+        uint64_t *places = NULL;
+        for (int i = 0; i < of->assumed_count; i++)
+            if (!iron_turn_term_places(r->terms, of->assumed[i].ask == ASK_YES ? of->assumed[i].key : of->assumed[i].of, &places)) continue;
+        for (ptrdiff_t i = 0; i < arrlen(places); i++) by |= places[i] == place ? 1u << w : 0;
+        arrfree(places);
+    }
+    return by;
+}
+
+/* ── The ways to the loop ────────────────────────────────────────────────── */
+
+/* `var most = n * 2` and `most += 1`, `val n = limit()`, a list that the function
+ * filled: what is there when the turns start is not said by one declaration
+ * (#4187). So the function is run from its start up to the loop, with parameters
+ * that may be anything, and `main` too, with clocks that may say anything. A
+ * condition on the way is taken both ways. Each way ends with what is there then,
+ * as a value or as what it was calculated from, and with the answers that it was
+ * taken for. */
+
+static void free_paths(Path **all) {
+    for (ptrdiff_t i = 0; i < arrlen(*all); i++) {
+        Start *s = &(*all)[i].start;
+        for (ptrdiff_t k = 0; k < arrlen(s->objs); k++) arrfree(s->objs[k].slots);
+        for (ptrdiff_t k = 0; k < arrlen(s->envs); k++) arrfree(s->envs[k].bindings);
+        arrfree(s->objs);
+        arrfree(s->envs);
+        arrfree(s->twins);
+        arrfree(s->stores);
+        arrfree((*all)[i].assumed);
+        for (ptrdiff_t k = 0; k < arrlen((*all)[i].about); k++) arrfree((*all)[i].about[k]);
+        arrfree((*all)[i].about);
+        for (ptrdiff_t k = 0; k < hmlen((*all)[i].at); k++) arrfree((*all)[i].at[k].value.in);
+        hmfree((*all)[i].at);
+    }
+    arrfree(*all);
+}
+
+/* May all of it be so at once? What is not told of is taken to be. */
+static bool are_so(Run *r, const Assumed *all, ptrdiff_t count) {
+    Claims c = { .count = 0 };
+    for (ptrdiff_t i = 0; i < count; i++) (void)claim_answer(r, &c, &all[i]);
+    long long tries = TRIED_ALL / 100;
+    const bool never = c.count && iron_turn_claims_meet(r->terms, c.claims, c.count, NULL, 0, &tries) == IRON_CLAIMS_NEVER;
+    arrfree(c.places);
+    return !never;
+}
+
+/* Goes from `answers` to the next way: the last question that was answered with yes
+ * is answered with no. */
+static bool next_path(Run *r) {
+    ptrdiff_t asked = arrlen(r->assumed);
+    while (asked > 0 && !r->assumed[asked - 1].value) asked--;
+    if (asked == 0) return false;
+    arrsetlen(r->answers, 0);
+    for (ptrdiff_t i = 0; i < asked; i++) arrput(r->answers, i + 1 < asked && r->assumed[i].value);
+    return true;
+}
+
+/* The answer to the question `i` on the way `k` of those that are looked at when not
+ * all are: no to all, then no to all but one, yes to all but one, and any. */
+static bool other_answer(int k, int i, bool order) {
+    /* (Of very many orders some at random show more than the first ones of them. The one that
+     * waits stays in half of the cases, in three of four or in seven of eight.) */
+    if (order) return ((hash_u64(hash_u64(0x6f72646572, (uint64_t)k), (uint64_t)i) >> 17) & 7) >= (uint64_t)(4 >> k % 3);
+    if (k == 0) return false;
+    if (k <= 16) return i == k - 1;
+    if (k <= 32) return i != k - 17;
+    return (hash_u64(hash_u64(0x77617973, (uint64_t)k), (uint64_t)i) >> 17) & 1;
+}
+
+/* Does the initializer read, or call something that may read, what another one may
+ * have changed? */
+static bool reads_state_visit(Iron_Visitor *v, Iron_Node *n) {
+    MoreThanValues *m = v->ctx;
+    const Iron_Node *to = n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ? iron_borrow_call_target(m->r->table, n) : NULL;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    m->more |= (to && !iron_borrow_decl_is_foreign(to)) || (sym && sym->decl_node && is_global(sym->decl_node));
+    return !m->more;
+}
+
+/* What the globals are declared with, one after the other (manual 5.2), where that
+ * changes another one: `val Z = bump()` (#4203). Those before it are what they were
+ * declared with (starts_plain). */
+static void run_initializers(Run *r) {
+    bool stirred = false;
+    for (int i = 0; i < r->program->decl_count && !r->left; i++) {
+        const Iron_Node *d = r->program->decls[i];
+        const Iron_ValDecl *val = d && d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+        const Iron_VarDecl *var = d && d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
+        Iron_Node *init = val ? val->init : var ? var->init : NULL;
+        if (!init || iron_borrow_decl_is_foreign(d) || iron_stdlib_origin_classify(d->span.filename) == 1) continue;
+        MoreThanValues m = { r, false };
+        Iron_Visitor v = { &m, reads_state_visit, NULL };
+        iron_ast_walk(init, &v);
+        if (!m.more) continue;
+        Iron_Symbol sym;
+        memset(&sym, 0, sizeof(sym));
+        sym.decl_node = (Iron_Node *)d;
+        sym.name = val ? val->name : var->name;
+        Val made;
+        if ((val && val->binding_count) || !sym.name) {
+            (void)stop(r);
+            return;
+        }
+        if (!stirred && declared_of(r, &sym, &made)) continue;
+        stirred = true;
+        const Iron_Type *t = type_of(init);
+        const Val is = kept(r, init);
+        (void)taken_up(r, is);
+        consumed(r, init, 0, arrlen(r->temps));
+        if (r->left || arrlen(r->temps)) {
+            (void)stop(r);
+            return;
+        }
+        const int at = root_of(r, &sym, t);
+        if (!is_scalar(t)) {   /* (which objects it has is not told) */
+            arrsetlen(r->objs[at].slots, 0);
+            r->objs[at].lost = true;
+        } else {
+            slot_put(r, at, "", is);
+        }
+    }
+}
+
+static bool all_paths(Run *r, const Iron_Node *fn, Path **out) {
+    Iron_Node *body = fn->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)fn)->body : ((const Iron_FuncDecl *)fn)->body;
+    if (!body) return false;
+    bool told = true;
+    long long steps = 0;
+    r->paths = out;
+    arrsetlen(r->answers, 0);
+    r->numbers = NUMBERS_WAYS;   /* (for all of them) */
+    long long most = STEPS_PATHS;
+    int other = -1;
+    for (int k = 0;; k++) {
+        if (other < 0 && (k == (r->scheduled ? ORDERS_MAIN : PATHS_MAX) || steps > most)) {
+            /* The last questions were answered both ways, and the first ones only with
+             * yes. Some other ways show a race that these have not. */
+            told = false;
+            other = 0;
+            most = steps + (r->scheduled ? STEPS_PATHS : STEPS_PATHS / 2);
+        }
+        if (other >= 0) {
+            if (other == (r->scheduled ? ORDERS_OTHER : PATHS_OTHER) || steps > most) break;
+            arrsetlen(r->answers, 0);
+            for (int i = 0; i < PATH_ASKS; i++) arrput(r->answers, other_answer(other, i, r->scheduled));
+            other++;
+        }
+        forget(r);
+        const int events = r->events;
+        r->guessed = r->never = r->one_order = r->others_ran = r->tasks = false;
+        r->came = r->uses_main = 0;
+        r->any_answers = other >= 0;
+        if (r->stirred_first && !r->at_home) run_initializers(r);
+        if (r->left) (void)0;
+        else if (r->at_home) (void)run_block(r, body);
+        else (void)run_function(r, fn, (Val){ .kind = V_FUNC, .func = fn, .frame = -1 }, NULL, NULL, 0);
+        steps += r->steps + 16;
+        /* (Who called the function may have started a task, which changes what a lock or an
+         * atomic has after it was asked for the first time. The ways of `main` have that.) */
+        r->asked_again |= r->at_home && r->events - events > 1;
+        told &= (!r->left || r->never) && !r->one_order;
+        r->any_order |= r->one_order;
+        if (other < 0 && !next_path(r)) break;
+    }
+    r->paths = NULL;
+    hmfree(r->orders_seen);
+    forget(r);
+    return told;
+}
+
+/* Are these all the ways from the start of `fn`? When the turns of the loops
+ * before this one ask too much, or do what another order may do otherwise, they
+ * are passed over. */
+static bool follow_paths(Run *r, const Iron_Node *fn, Path **out) {
+    r->passes = r->passed = r->any_order = false;
+    if (all_paths(r, fn, out)) return true;
+    const bool passed = r->passed;
+    if (!r->at_home && r->any_order) {
+        for (r->turned = 1; r->turned <= TURNED_MAX; r->turned++) (void)all_paths(r, fn, &r->in_order);
+        r->turned = 0;
+        if (r->may_wait) {
+            r->scheduled = true;
+            (void)all_paths(r, fn, &r->in_order);
+            r->scheduled = false;
+        }
+    }
+    if (!passed) return false;
+    if (r->at_home) free_paths(out);
+    else {
+        /* (the ways of the program as it stands first) */
+        for (ptrdiff_t i = 0; i < arrlen(r->in_order); i++) arrput(*out, r->in_order[i]);
+        arrfree(r->in_order);
+        r->in_order = *out, *out = NULL;
+    }
+    r->passes = true;
+    const bool told = all_paths(r, fn, out);
+    r->passes = false;
+    return told;
+}
+
+static void ways_to_loop(Run *r) {
+    if (r->paths_known) return;
+    r->paths_known = true;
+    r->path_tries = TRIED_PATHS;
+    const Iron_Node *home = home_of(r, (const Iron_Node *)r->loop), *fn = NULL;
+    for (int i = 0; i < r->program->decl_count && !fn; i++) {
+        const Iron_FuncDecl *f = (const Iron_FuncDecl *)r->program->decls[i];
+        if (f && f->kind == IRON_NODE_FUNC_DECL && f->name && strcmp(f->name, "main") == 0 && f->param_count == 0) fn = (const Iron_Node *)f;
+    }
+    if (!home || !fn) return;
+    const Run was = *r;
+    const bool meets = *r->meets;
+    r->quiet = NULL;
+    r->worlds = false, r->deep = true, r->pair = NULL;
+    memset(&r->start, 0, sizeof(r->start));
+    r->joint = r->trusts = r->in_main = r->ahead = true;
+    r->steps_max = STEPS_MAIN;
+    forget(r);
+    r->ahead = false;
+    r->stirred_first = !starts_plain(r);
+    free_start(r);
+    r->ahead = true;
+    (void)times_come(r);
+    r->main_told = follow_paths(r, fn, &r->from_main) && !r->by_global;
+    if (home != fn && !in_closure(r, home)) {
+        r->at_home = true;
+        r->trusts = false;   /* (what globals hold when it is called is not known) */
+        r->home_told = follow_paths(r, home, &r->from_home);
+    }
+    r->joint = was.joint, r->trusts = was.trusts, r->in_main = was.in_main, r->ahead = r->at_home = false;
+    r->steps_max = was.steps_max, r->numbers = was.numbers, r->quiet = was.quiet;
+    r->unsure = was.unsure, r->set_by_hand = was.set_by_hand, r->asks = was.asks, r->content = was.content, r->there = was.there;
+    r->leaves = was.leaves, r->ended = was.ended, r->unsaid = was.unsaid, r->told = was.told, r->cut_short = was.cut_short;
+    r->vague = was.vague, r->vague_paths = was.vague_paths, r->wrote = was.wrote, r->events = was.events, r->reached = was.reached;
+    r->asks_more = was.asks_more, r->asks_apart = was.asks_apart, r->whole_used = was.whole_used, r->tired = was.tired;
+    r->total = was.total, r->turn = was.turn, r->counted = was.counted, r->turn_count = was.turn_count;
+    r->worlds = was.worlds, r->deep = was.deep, r->ways = was.ways, r->pair = was.pair;
+    r->start = was.start;
+    const Turns turns = was.turns;
+    *r->meets = meets;
+    forget(r);
+    r->turns = turns;
+}
+
+typedef enum { LEFT_KNOWN, LEFT_AS_IT_WAS, LEFT_UNKNOWN } LeftThere;
+
+/* What the value says of the part `t` of it. */
+static LeftThere value_left(Run *r, const Start *s, Val v, const Iron_TurnTerm *t, Iron_TurnPinned *is) {
+    uint64_t *in = NULL;
+    uint64_t as = v.kind == V_UNKNOWN && !v.literal ? v.key : 0;
+    if (t->part == IRON_PART_THERE) {
+        is->n = v.kind != V_NULL;
+        as = v.kind == V_UNKNOWN ? name_of(3, v.key, 1) : v.may_be_null ? v.key : 0;
+        if ((v.kind == V_UNKNOWN || v.may_be_null) && !as) return LEFT_UNKNOWN;
+    } else if (t->part == IRON_PART_LENGTH || t->part == IRON_PART_VARIANT) {
+        if ((v.kind != V_OBJ && v.kind != V_REF) || s->objs[v.obj].lost) return LEFT_UNKNOWN;
+        const Obj *o = &s->objs[v.obj];
+        as = t->part == IRON_PART_LENGTH && o->list && o->len < 0 ? o->as_many : 0;
+        if (!as && (t->part == IRON_PART_LENGTH ? !o->list || o->len < 0 : !o->variant)) return LEFT_UNKNOWN;
+        is->n = as ? 0 : t->part == IRON_PART_LENGTH ? o->len : (long long)((hash_str(34, o->variant) | 1) >> 2);
+    } else if (v.kind == V_INT || v.kind == V_BOOL) is->n = v.n;
+    else if (v.kind == V_UNKNOWN && v.literal && !v.real) is->n = (long long)(v.key >> 2);
+    else if (!as) return LEFT_UNKNOWN;
+    if (as && v.kind == V_UNKNOWN && v.negated) {
+        const uint64_t key = name_of(100 + IRON_TOK_EQUALS, as, key_of_number(0));
+        term_sum(r, key, IRON_TOK_EQUALS, as, term_number(r, 0), NULL);
+        as = key;
+    }
+    const bool told = !as || iron_turn_term_places(r->terms, as, &in);
+    arrfree(in);
+    is->as = as;
+    return told ? LEFT_KNOWN : LEFT_UNKNOWN;
+}
+
+/* What a global has there. */
+static LeftThere look_at_global(Run *r, const Start *s, const Iron_TurnTerm *t, Iron_TurnPinned *is) {
+    const Obj *of = NULL;
+    size_t length = 0;
+    for (ptrdiff_t i = 0; i < arrlen(s->objs); i++) {
+        const Obj *o = &s->objs[i];
+        const size_t n = o->root && o->global && o->global_name ? strlen(o->global_name) : 0;
+        if (!n || strncmp(t->path, o->global_name, n) != 0 || (t->path[n] && !strchr(".[#", t->path[n]))) continue;
+        if (of) return LEFT_UNKNOWN;   /* (two modules have the name) */
+        of = o;
+        length = n;
+    }
+    Val v;
+    if (!of || of->lost) return LEFT_UNKNOWN;
+    for (ptrdiff_t i = 0; i < arrlen(of->slots); i++)
+        if (!*of->slots[i].name) return value_at(s, of->slots[i].v, t->path + length, 0, &v) ? value_left(r, s, v, t, is) : LEFT_UNKNOWN;
+    return LEFT_UNKNOWN;
+}
+
+/* What is at the place when the way comes to the loop? A parameter, and what it
+ * leads to, has what the caller gave when nothing was written there. */
+static LeftThere look_at(Run *r, const Path *p, const Iron_TurnTerm *t, Iron_TurnPinned *is) {
+    const Start *s = &p->start;
+    if (!t->decl && t->path && t->part != IRON_PART_ANY && strncmp(t->path, "outer ", 6) != 0) return look_at_global(r, s, t, is);
+    if (!t->decl || !t->path || strncmp(t->path, "outer ", 6) != 0) return t->part == IRON_PART_ANY ? LEFT_AS_IT_WAS : LEFT_UNKNOWN;
+    for (int env = s->env, k = 0; env >= 0 && k < 16; k++) {
+        const Env *e = NULL;
+        for (ptrdiff_t i = 0; i < arrlen(s->envs) && !e; i++)
+            if (s->envs[i].id == env) e = &s->envs[i];
+        if (!e) break;
+        env = e->below;
+        for (ptrdiff_t i = arrlen(e->bindings) - 1; i >= 0; i--) {
+            const Binding *b = &e->bindings[i];
+            const size_t length = b->name ? strlen(b->name) : 0;
+            Val v;
+            if (b->decl != t->decl || !length || strncmp(t->path + 6, b->name, length) != 0) continue;
+            if (!value_at(s, b->v, t->path + 6 + length, 0, &v)) return LEFT_UNKNOWN;
+            return value_left(r, s, v, t, is);
+        }
+    }
+    if (t->decl->kind != IRON_NODE_PARAM || ((const Iron_Param *)t->decl)->is_var || p->start.env < 0) return LEFT_UNKNOWN;
+    /* (written by another name, too) */
+    const char *end = strrchr(t->path, '.');
+    for (ptrdiff_t i = 0; i < arrlen(s->stores); i++)
+        if (*s->stores[i].name == '[' || (end && strcmp(end + 1, s->stores[i].name) == 0)) return LEFT_UNKNOWN;
+    for (ptrdiff_t i = 0; i < arrlen(s->objs); i++)
+        if (s->objs[i].shared && s->objs[i].outer == t->decl && s->objs[i].lost) return LEFT_UNKNOWN;
+    return LEFT_AS_IT_WAS;
+}
+
+typedef struct { uint64_t key; unsigned by; } Base;   /* a place, and which of the turns asked about it (a bit for each) */
+
+/* In a function that calls itself, what the inner call has is made of what the
+ * outer one has, and both have one name: `n` is `n - 1`. */
+static bool names_itself(const Iron_TurnPinned *pinned, const Base *base) {
+    for (ptrdiff_t i = 0; i < arrlen(base); i++)
+        for (ptrdiff_t k = 0; k < arrlen(pinned); k++)
+            if (base[i].key == pinned[k].key) return true;
+    return false;
+}
+
+static const AtPlace *left_on(Run *r, Path *p, uint64_t place) {
+    ptrdiff_t at = hmgeti(p->at, place);
+    if (at < 0) {
+        const Iron_TurnTerm t = hmget(r->terms, place);
+        AtPlace is = { .is = { .key = place } };
+        is.left = look_at(r, p, &t, &is.is);
+        if (is.left != LEFT_UNKNOWN) (void)iron_turn_term_places(r->terms, is.left == LEFT_AS_IT_WAS ? place : is.is.as, &is.in);
+        hmput(p->at, place, is);
+        at = hmgeti(p->at, place);
+    }
+    return &p->at[at].value;
+}
+
+/* Do both turns make their write when the program comes to the loop this way?
+ * `home`: the parameters of the function may be any two values that no call makes
+ * of one. NEVER is said only when all is told of this way. */
+/* A clock never says less than it did before: `u > t` may be so, for `val u =
+ * Time.now_ms()` after `val t = Time.now_ms()`, and `t > u` never is. That of the day,
+ * `unix_ms`, may be set to any time at any moment, so it may say anything beside any
+ * other (#4223). False: how the two go together is not told. */
+static bool in_their_order(Run *r, Claims *c, uint64_t x, uint64_t y) {
+    const Iron_TurnTerm a = hmget(r->terms, x), b = hmget(r->terms, y);
+    if (!a.path || !b.path || a.n == b.n) return false;
+    if (strcmp(a.path, "unix_ms") == 0 || strcmp(b.path, "unix_ms") == 0) return true;
+    if (strcmp(a.path, b.path) != 0) return false;
+    const uint64_t first = a.n < b.n ? x : y, second = first == x ? y : x, key = name_of(100 + IRON_TOK_LESS, second, first);
+    term_sum(r, key, IRON_TOK_LESS, second, first, NULL);
+    claim(c, key, IRON_TOK_EOF, 0, false, false);
+    return true;
+}
+
+static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by, Path *p, bool home) {
+    Claims c = *claims;
+    Base *base = NULL;     /* stb_ds: what the places were calculated from */
+    Iron_TurnPinned *pinned = NULL;
+    bool told = true, open = !p->guessed;
+    c.places = NULL;
+    uint64_t *lost = NULL;   /* stb_ds: places of which it is not known what is there */
+    for (ptrdiff_t i = 0; i < arrlen(claims->places); i++) {
+        const Iron_TurnTerm t = hmget(r->terms, claims->places[i]);
+        const AtPlace *at = left_on(r, p, claims->places[i]);
+        const LeftThere left = (LeftThere)at->left;
+        if (left == LEFT_UNKNOWN || (left == LEFT_AS_IT_WAS && !home && t.part != IRON_PART_ANY)) {
+            told = false;
+            arrput(lost, claims->places[i]);
+            continue;
+        }
+        if (left == LEFT_KNOWN) arrput(pinned, at->is);
+        for (ptrdiff_t k = 0; k < arrlen(at->in); k++) arrput(base, ((Base){ at->in[k], by[i] }));
+    }
+    /* (what is said of the others may never be so all the same: `m[9]`, of a list of eight) */
+    const int count = c.count;
+    c.count = arrlen(lost) ? 0 : count;
+    for (int i = 0; arrlen(lost) && i < count; i++) {
+        uint64_t *in = NULL;
+        bool known = iron_turn_term_places(r->terms, c.claims[i].of, &in);
+        for (ptrdiff_t k = 0; k < arrlen(in); k++)
+            for (ptrdiff_t q = 0; q < arrlen(lost); q++) known &= in[k] != lost[q];
+        arrfree(in);
+        if (known) c.claims[c.count++] = c.claims[i];
+    }
+    arrfree(lost);
+    for (ptrdiff_t i = 0; i < arrlen(base); i++) c.mask |= bit_of(base[i].key);
+    /* (mostly the turns alone say enough) */
+    bool circle = names_itself(pinned, base);
+    if (circle || (c.count && meeting(r, &c, pinned, &r->path_tries) == IRON_CLAIMS_NEVER)) {
+        arrfree(base);
+        arrfree(pinned);
+        arrfree(c.places);
+        return circle ? IRON_CLAIMS_NOT_TOLD : IRON_CLAIMS_NEVER;
+    }
+    /* What was answered on the way about these. */
+    bool taken[PATH_ASKS + 8] = { false };
+    for (bool more = true; more;) {
+        more = false;
+        for (ptrdiff_t i = 0; i < arrlen(p->assumed) && i < PATH_ASKS + 8; i++) {
+            const Assumed *x = &p->assumed[i];
+            const uint64_t *in = p->about[i];
+            if (taken[i] || !in) continue;
+            bool about = false;
+            for (ptrdiff_t k = 0; k < arrlen(in) && !about; k++)
+                for (ptrdiff_t q = 0; q < arrlen(base) && !about; q++) about = in[k] == base[q].key;
+            if (about) {
+                taken[i] = more = true;
+                (void)claim_answer(r, &c, x);
+                for (ptrdiff_t k = 0; k < arrlen(in); k++) arrput(base, ((Base){ in[k], 3 }));
+            }
+        }
+    }
+    for (ptrdiff_t i = 0; i < arrlen(p->assumed) && i < PATH_ASKS + 8 && told; i++) {
+        if (!taken[i] && (p->assumed[i].mask & c.mask) && !p->about[i]) open = false;   /* (it may say otherwise) */
+    }
+    circle |= names_itself(pinned, base);
+    c.all &= told;
+    /* Each number may be there, whatever the others are. */
+    uint64_t *clocks = NULL;   /* stb_ds */
+    bool rests = true, ordered = true;
+    for (ptrdiff_t i = 0; i < arrlen(base) && open && c.all; i++) {
+        bool before = false;
+        for (ptrdiff_t k = 0; k < i && !before; k++)
+            if (base[k].key == base[i].key) before = true;
+        if (before) continue;
+        const Iron_TurnTerm t = hmget(r->terms, base[i].key);
+        if (t.part == IRON_PART_ANY) {
+            for (ptrdiff_t k = 0; k < arrlen(clocks); k++) ordered &= in_their_order(r, &c, clocks[k], base[i].key);
+            arrput(clocks, base[i].key);
+            for (ptrdiff_t k = 0; k < arrlen(pinned); k++) rests &= !pinned[k].as || iron_turn_term_only_rest(r->terms, pinned[k].as, base[i].key);
+            for (int k = 0; k < c.count; k++) rests &= iron_turn_term_only_rest(r->terms, c.claims[k].of, base[i].key);
+            continue;
+        }
+        open = home && t.decl && t.decl->kind == IRON_NODE_PARAM && !((const Iron_Param *)t.decl)->is_var;
+        for (ptrdiff_t k = 0; k < i && open; k++) {
+            const Iron_TurnTerm o = hmget(r->terms, base[k].key);
+            if (base[k].key == base[i].key || o.part == IRON_PART_ANY) continue;
+            open = o.decl != t.decl ? are_apart(r, home_of(r, (const Iron_Node *)r->loop), o.decl, t.decl, 0) : (base[k].by & base[i].by) != 0 || lie_apart(&o, &t);
+        }
+    }
+    open &= ordered || rests;
+    arrfree(clocks);
+    Iron_ClaimsMeet is = !c.count || circle ? IRON_CLAIMS_NOT_TOLD : meeting(r, &c, pinned, &r->path_tries);
+    if (is == IRON_CLAIMS_MEET && (!open || !c.all)) is = IRON_CLAIMS_NOT_TOLD;
+    arrfree(base);
+    arrfree(pinned);
+    arrfree(c.places);
+    return is;
+}
+
+/* Many writes of two turns have the same answers. (That there is the later turn says
+ * that there is the other one.) */
+static uint64_t answers_of_both(const Write *a, const Write *b) {
+    const uint64_t x = a->answers ? a->answers : answers_of(a), y = b->answers ? b->answers : answers_of(b);
+    const Turns *t = a->turns.over > b->turns.over ? &a->turns : &b->turns;
+    return hash_u64(hash_u64(hash_u64(hash_u64(0x70617468, x), y), (uint64_t)t->over), (uint64_t)t->from_over);
+}
+
+/* What on_some_path said of two such writes; NOT_TOLD: nothing, or it was not asked. */
+static Iron_ClaimsMeet said_before(Run *r, const Write *a, const Write *b) {
+    const ptrdiff_t at = r->on_paths ? hmgeti(r->on_paths, answers_of_both(a, b)) : -1;
+    return at < 0 ? IRON_CLAIMS_NOT_TOLD : (Iron_ClaimsMeet)r->on_paths[at].value;
+}
+
+/* On which ways does the turn alone never make its write (2)? 1: it may, 0: that was
+ * not looked up. Of many turns few pairs are left then. */
+static unsigned char *alone_on(Run *r, const Write *w, bool home) {
+    const uint64_t key = hash_u64(hash_u64(answers_of_both(w, w), 0x616c6f6e), home);
+    const ptrdiff_t at = hmgeti(r->alone, key);
+    if (at >= 0) return r->alone[at].value;
+    unsigned char *is = iron_arena_alloc(r->arena, (size_t)arrlen(home ? r->from_home : r->from_main) + 1, 1);
+    if (is) memset(is, 0, (size_t)arrlen(home ? r->from_home : r->from_main) + 1);
+    hmput(r->alone, key, is);
+    return is;
+}
+
+static bool never_alone(Run *r, const Write *w, Path *p, bool home, unsigned char *known) {
+    if (!known) return false;
+    if (!*known) {
+        Claims c = { .count = 0 };
+        bool extra[2][ASSUMED_MAX] = { { false } };
+        unsigned *by = NULL;   /* stb_ds */
+        claims_of(r, w, w, &c, extra);
+        for (ptrdiff_t i = 0; i < arrlen(c.places); i++) arrput(by, 3u);
+        r->path_tries -= 4 + 2 * (long long)c.count;
+        const bool never = on_path(r, &c, by, p, home) == IRON_CLAIMS_NEVER;
+        *known = never && r->path_tries > 0 ? 2 : 1;
+        arrfree(by);
+        arrfree(c.places);
+    }
+    return *known == 2;
+}
+
+/* Is there a way to the loop on which both turns make their write? `never`: it is
+ * proved for each that there is that they do not. */
+static bool on_some_path(Run *r, const Claims *c, const Write *a, const Write *b, bool *never) {
+    const uint64_t key = answers_of_both(a, b);
+    const ptrdiff_t known = hmgeti(r->on_paths, key);
+    if (known >= 0) {
+        const int is = r->on_paths[known].value;
+        if (is == IRON_CLAIMS_NEVER) *never = r->not_ever = true;
+        return is == IRON_CLAIMS_MEET;
+    }
+    unsigned *by = NULL;   /* stb_ds, beside the places */
+    for (ptrdiff_t i = 0; i < arrlen(c->places); i++) arrput(by, asked_by(r, a, b, c->places[i]));
+    Iron_ClaimsMeet meets = IRON_CLAIMS_NOT_TOLD;
+    for (int home = 0; home < 2 && meets == IRON_CLAIMS_NOT_TOLD; home++) {
+        Path *all = home ? r->from_home : r->from_main;
+        bool none = arrlen(all) > 0 && (home ? r->home_told : r->main_told);   /* (else the program never comes to the loop) */
+        unsigned char *one = alone_on(r, a, home), *other = alone_on(r, b, home);
+        for (ptrdiff_t i = 0; i < arrlen(all) && r->path_tries > 0 && meets == IRON_CLAIMS_NOT_TOLD; i++) {
+            r->path_tries--;
+            if (never_alone(r, a, &all[i], home, one ? one + i : NULL) || never_alone(r, b, &all[i], home, other ? other + i : NULL)) continue;
+            r->path_tries -= 4 + 2 * (long long)c->count;
+            const Iron_ClaimsMeet is = on_path(r, c, by, &all[i], home);
+            if (is == IRON_CLAIMS_MEET) meets = is;
+            none &= is == IRON_CLAIMS_NEVER;
+        }
+        if (none && r->path_tries > 0) meets = IRON_CLAIMS_NEVER;
+    }
+    arrfree(by);
+    if (r->path_tries > 0) hmput(r->on_paths, key, (int)meets);
+    if (meets == IRON_CLAIMS_NEVER) *never = r->not_ever = true;
+    return meets == IRON_CLAIMS_MEET;
+}
+
+/* Does the loop have no more turns than `most`, on any way to it? `t`: what one of
+ * the turns says of how many there are. */
+static bool turns_there(Run *r, const Turns *t, int most) {
+    if (r->turn_count >= 0) return r->turn_count <= most;
+    Write last = { .turns = *t };
+    if (__builtin_add_overflow(t->from_over, most - t->over, &last.turns.from_over)) return false;
+    last.turns.over = most;
+    Claims c = { .count = 0 };
+    bool extra[2][ASSUMED_MAX] = { { false } }, never = false;
+    if (t->of) claims_of(r, &last, &last, &c, extra);
+    if (c.count) (void)on_some_path(r, &c, &last, &last, &never);
+    arrfree(c.places);
+    return never;
+}
+
+/* Is each turn followed that the loop may have? Of a later one nothing is said. */
+static bool all_followed(Run *r, const Turns *t) {
+    if (r->beyond < 0) {
+        const bool all = turns_there(r, t, TURNS_MAX), deep = !all && turns_there(r, t, TURNS_DEEP);
+        r->turns_max = deep ? TURNS_DEEP : TURNS_MAX;
+        for (int most = deep ? TURNS_MAX + 32 : 8; (all || deep) && most < r->turns_max; most += most < 32 ? most : 32) {   /* (each turn more costs steps) */
+            if (!turns_there(r, t, most)) continue;
+            r->turns_max = most;
+            break;
+        }
+        r->beyond = !all && !deep;
+    }
+    return !r->beyond;
+}
+
+/* The two would race if a caller gave other values, and no way to the loop has any
+ * with which they do. Of other writes of these turns that may not be told, and then
+ * the first two that were found stand for them: the finding is only taken back when
+ * all that the turns write was held against each other (Run.proved). */
+static void set_aside(Run *r, const Write *a, const Write *b) {
+    if (!r->withheld) r->aside[0] = *a, r->aside[1] = *b;
+    r->withheld = r->asks_apart = true;
+}
+
+/* Are there values for which both turns make their write, whatever each of them
+ * asked about (#4173)? `if x.id == 1`, in turn 0 of the first element and in turn 1
+ * of the second. Each place is one that a caller may give any value (any_may_be_given),
+ * or that `main` left with a value that is known. Where the loop is come to once,
+ * a known value is the only one; else another call may give another one. */
+static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
+    Claims c = { .count = 0 };
+    bool extra[2][ASSUMED_MAX] = { { false } }, meet = false;
+    if (!few_enough(a, b) || (r->tries <= 0 && r->on_paths && hmgeti(r->on_paths, answers_of_both(a, b)) >= 0 && said_before(r, a, b) == IRON_CLAIMS_NOT_TOLD)) return false;
+    if (r->tries <= 0 && r->path_tries <= 0) return false;
+    claims_of(r, a, b, &c, extra);
+    bool never = false;
+    if (c.count) meet = on_some_path(r, &c, a, b, &never);
+    if (never && !all_followed(r, &a->turns)) never = r->not_ever = false;   /* (a later turn may meet one of these) */
+    if (!meet && (r->tries <= 0 || (never && r->withheld))) {
+        arrfree(c.places);
+        return false;
+    }
+    r->tries -= 8 + (long long)a->assumed_count * b->assumed_count;
+    for (int known = 1; known >= 0 && c.all && c.count && !meet; known--) {
+        Iron_TurnPinned *pinned = NULL;
+        bool open = true;
+        Iron_TurnTerm *given = NULL;   /* stb_ds */
+        for (ptrdiff_t i = 0; i < arrlen(c.places) && open; i++) {
+            const Iron_TurnTerm t = hmget(r->terms, c.places[i]);
+            Iron_TurnPinned p = { .key = c.places[i] };
+            if (known && left_by_main(r, &t, &p.n)) {
+                arrput(pinned, p);
+                continue;
+            }
+            /* (what a function filled it with is the same the next time) */
+            open = any_may_be_given(r, t.decl) && (known || !is_filled(r, t.decl) || !left_by_main(r, &t, &p.n));
+            const unsigned by = asked_by(r, a, b, c.places[i]);
+            for (ptrdiff_t k = 0; k < arrlen(given) && open; k++)
+                open = given[k].decl != t.decl ? are_apart(r, home_of(r, (const Iron_Node *)r->loop), given[k].decl, t.decl, 0)
+                                               : ((unsigned)given[k].n & by) != 0 || lie_apart(&given[k], &t);
+            Iron_TurnTerm one = t;
+            one.n = by;
+            arrput(given, one);
+        }
+        arrfree(given);
+        meet = open && meeting(r, &c, pinned, &r->tries) == IRON_CLAIMS_MEET;
+        const bool only = arrlen(pinned) > 0 && comes_once(r) && !r->was_ordered;
+        arrfree(pinned);
+        if (only) break;
+    }
+    for (int w = 0; w < 2 && meet; w++) {
+        const Write *of = w ? b : a;
+        bool any = false;
+        for (int i = 0; i < of->assumed_count; i++) any |= extra[w][i];
+        if (!any) continue;
+        r->tries -= 1 << r->bits;
+        meet = writes_anyway(r, of, w ? a : b, extra[w]);
+    }
+    arrfree(c.places);
+    return meet;
+}
+
+/* Is it proved of each way to the loop that the two do not write together there?
+ * `val few = less(n)`, which gives 0 or 1, `for i in range(few) { if n != i { ... } }`. */
+static bool never_on_paths(Run *r, const Write *a, const Write *b) {
+    if ((!a->assumed_count && !b->assumed_count && !a->turns.of) || !few_enough(a, b)) return false;
+    ways_to_loop(r);
+    Claims c = { .count = 0 };
+    bool extra[2][ASSUMED_MAX] = { { false } }, never = false;
+    claims_of(r, a, b, &c, extra);
+    if (c.count) (void)on_some_path(r, &c, a, b, &never);
+    arrfree(c.places);
+    /* (The first ones stand for all those that are not followed. A late turn stands for itself.) */
+    return never && (a->turn >= r->turns_max || b->turn >= r->turns_max || all_followed(r, &a->turns));
+}
+
+/* May what the two assumed be so at once? Where both assumed the same it may,
+ * where they asked of one number, and where only one of them asked: `if i == 0 {
+ * if n > 3 { val c = b } } else { val c = b }`. (Of a flag that one asked and
+ * another flag that the other one asked it is not told.) */
+static bool share_answers(Run *r, const Write *a, const Write *b) {
+    bool first = false, second = false;
+    if (possible(r, a, b) &&
+        ((within(a, b) && within(b, a)) || (r->deep && agrees(r, a, b, &first) && agrees(r, b, a, &second) && !(first && second))))
+        return !never_so(r, a, b);
+    return r->weighs && sum_of_answers(r, a, b);
+}
+
+/* How often the way writes the place, or reads it. */
+static int writes_in(const Run *r, const Way *w, const char *path, bool read) {
     int times = 0;
     for (int i = w->first; i < w->end; i++)
-        if (strcmp(r->writes[i].path, path) == 0) times += r->writes[i].times;
+        if (r->writes[i].read == read && strcmp(r->writes[i].path, path) == 0) times += r->writes[i].times;
     return times;
 }
 
@@ -6835,18 +11101,18 @@ static int writes_in(const Run *r, const Way *w, const char *path) {
  * every other way it makes it as well, or writes nothing in its stead. */
 static bool only_whether(const Run *r, const Write *w) {
     if (w->assumed_count == 0) return true;
-    if (!all_asked(w->assumed, w->assumed_count)) return false;
+    if (!all_asked(r, w->assumed, w->assumed_count)) return false;
     const bool empty = held_nothing(w->assumed, w->assumed_count);
     const Way *own = &r->followed[w->way];
     for (ptrdiff_t i = 0; i < arrlen(r->followed); i++) {
         const Way *o = &r->followed[i];
-        if (o->turn != w->turn || o == own || (o->empty && !empty) || writes_in(r, o, w->path)) continue;
+        if (o->turn != w->turn || o == own || (o->empty && !empty) || writes_in(r, o, w->path, w->read)) continue;
         /* (Where the value is null and the turn does nothing for as long as it
          * is followed, as in a long loop that takes a lock, it is taken to do
          * nothing. So it is where only its length kept it from its end.) */
         if (!o->whole && !o->tired && !(o->absent && !was_absent(w->assumed, w->assumed_count))) return false;
         for (int k = o->first; k < o->end; k++)
-            if (writes_in(r, own, r->writes[k].path) < writes_in(r, o, r->writes[k].path)) return false;
+            if (r->writes[k].read == w->read && writes_in(r, own, r->writes[k].path, w->read) < writes_in(r, o, r->writes[k].path, w->read)) return false;
     }
     return true;
 }
@@ -6863,10 +11129,19 @@ static bool asks_type(const Write *w) {
  * assumed the same, or when a global is written by its name, which is one
  * place on every way to it: where one assumed no more than the other. (Two
  * that each assumed something else may never both be right.) */
-static bool both_happen(const Run *r, const Write *a, const Write *b) {
+static bool both_happen(Run *r, const Write *a, const Write *b) {
     if (asks_type(a) || asks_type(b) || in_doubt(r, a) || in_doubt(r, b)) return false;
-    if (strcmp(a->path, a->global_name) == 0) return within(a, b) || within(b, a);
-    return within(a, b) && within(b, a) && only_whether(r, a) && only_whether(r, b);
+    if (strcmp(a->path, a->global_name) == 0)
+        return (within(a, b) || within(b, a)) && whatever_was_left(r, a, b) && whatever_was_left(r, b, a);
+    /* (what is taken back is looked for once: set_aside) */
+    if (r->withheld && said_before(r, a, b) == IRON_CLAIMS_NEVER && all_followed(r, &a->turns)) {
+        r->not_ever = true;
+        return false;
+    }
+    if (!share_answers(r, a, b) || !only_whether(r, a) || !only_whether(r, b)) return false;
+    const bool never = never_on_paths(r, a, b);
+    if (never && a->turn < r->turns_max && b->turn < r->turns_max) set_aside(r, a, b);
+    return !never;
 }
 
 /* The place as the message has it. */
@@ -6947,7 +11222,7 @@ static bool world_clash(Run *r, long long *values, Write *a, Write *b) {
             ptrdiff_t at = shgeti(last, r->writes[i].path);
             for (int k = at >= 0 ? last[at].value : -1; !found && k >= 0; k--) {
                 const Write *o = &r->writes[k], *w = &r->writes[i];
-                if (o->turn == w->turn || o->global != w->global || strcmp(o->path, w->path) != 0 || !can_meet(o, w)) continue;
+                if (o->turn == w->turn || (o->read && w->read) || o->global != w->global || strcmp(o->path, w->path) != 0 || !can_meet(o, w)) continue;
                 *a = *o;
                 *b = *w;
                 found = true;
@@ -6960,8 +11235,8 @@ static bool world_clash(Run *r, long long *values, Write *a, Write *b) {
 }
 
 static void in_every_world(Run *r, long long *values, Iron_TurnClash **out) {
-    Write a, b, one, other;
-    bool any = false;
+    Write a, b, one, other, out_of[2];
+    bool any = false, never = false;   /* `never`: in a world that no way to the loop leads to, `out_of` */
     long long first = 0, second = 0;
     r->worlds = true;
     r->total = r->ways = 0;
@@ -6969,13 +11244,20 @@ static void in_every_world(Run *r, long long *values, Iron_TurnClash **out) {
     do {
         if (!world_clash(r, values, &one, &other)) {
             if (held_nothing(r->world, arrlen(r->world))) continue;
-            any = false;
+            any = never = false;
             break;
+        }
+        if (never_so(r, &one, &other)) continue;   /* (what is answered here is never so where there are two) */
+        if (never_on_paths(r, &one, &other)) {
+            if (!never) out_of[0] = one, out_of[1] = other;
+            never = true;
+            continue;
         }
         if (!any) a = one, b = other, first = values[a.turn], second = values[b.turn];
         any = true;
     } while (next_world(r));
     if (any) report(r, &a, &b, first, second, out);
+    else if (never) set_aside(r, &out_of[0], &out_of[1]);
     r->worlds = false;
 }
 
@@ -6999,10 +11281,16 @@ static void in_every_world(Run *r, long long *values, Iron_TurnClash **out) {
 typedef struct { const char *path; int times; bool read; } Count;
 
 /* Where the turn that comes in between may have waited. */
-typedef struct { const char *path; int events; bool read; } Stop;
+typedef struct { const char *path; int events, held; bool read; } Stop;
 
 typedef struct Pair {
     int      turns;          /* that there are, PAIR_TURNS at the most */
+    bool     chosen;         /* these are not the first ones, but `pick` */
+    long long pick[PAIR_TURNS];
+    int      picked;
+    long long *after;        /* stb_ds, with `chosen`: turns that ran to their end before all of these */
+    long long now;           /* ... the one that does, -1 */
+    int      broke;          /* ... and the first of them that did not get there, -1 */
     Rounds   rounds;
     Val      of[PAIR_TURNS];
     int      inner;          /* the turn that comes in between; -1: none */
@@ -7015,10 +11303,13 @@ typedef struct Pair {
     Stop    *stops;          /* stb_ds, with `reads`: where the inner one could have waited so far */
     bool     in_inner, waits, met;
     Write    waiting, second;
+    long long last;          /* the last of the turns that were there in this run, ... */
+    Turns    most;           /* ... and what it says of how many there are */
     PathMap *shared;         /* stb_ds: the places the turns may write, a bit for each turn, and those they read, READ_BY on */
     Count   *log;            /* stb_ds: what the turn wrote */
     Count   *log_before;     /* stb_ds: the same, before a loop without an order */
     bool     waited, had_met;
+    struct Orders *orders;   /* one turn runs from pause to pause (in_every_order); NULL */
 } Pair;
 
 /* What came out of one way to answer. */
@@ -7031,7 +11322,13 @@ typedef struct {
 
 enum { READ_BY = 8 };
 
-static bool counts_reads(const Run *r) { return r->pair && r->pair->reads; }
+/* Which turn of the loop it is. */
+static long long turn_number(const Run *r) {
+    const Pair *p = r->pair;
+    return !p || !p->chosen ? r->turn : p->now >= 0 ? p->now : p->pick[r->turn];
+}
+
+static bool counts_reads(const Run *r) { return r->pair ? r->pair->reads : r->reads; }
 
 /* Does another turn than this one do something to the place that its write, or
  * its read, meets? */
@@ -7042,13 +11339,13 @@ static bool others_meet(const Pair *p, int by, int turn, bool read) {
 }
 
 /* The place was not one to wait at yet, since the turn last used a lock, an
- * atomic or a channel. */
+ * atomic or a channel, or let go of a lock. */
 static bool stops_anew(Run *r, const char *path, bool read) {
     Pair *p = r->pair;
     if (!p->reads) return true;
     for (ptrdiff_t i = 0; i < arrlen(p->stops); i++)
-        if (p->stops[i].events == r->events && p->stops[i].read == read && strcmp(p->stops[i].path, path) == 0) return false;
-    arrput(p->stops, ((Stop){ path, r->events, read }));
+        if (p->stops[i].events == r->events && p->stops[i].held == (int)arrlen(r->held) && p->stops[i].read == read && strcmp(p->stops[i].path, path) == 0) return false;
+    arrput(p->stops, ((Stop){ path, r->events, (int)arrlen(r->held), read }));
     return true;
 }
 
@@ -7058,12 +11355,28 @@ static int times_in(const Count *log, const char *path) {
     return 0;
 }
 
+/* Did the turn write the place until now? */
+static bool wrote_there(const Run *r, const char *path) { return times_in(r->pair->log, path) > 0; }
+
+/* Where a turn that is followed from pause to pause stands (in_every_order). */
+typedef enum { PAUSE_START, PAUSE_EVENT, PAUSE_WRITE, PAUSE_END, PAUSE_LOST } PauseKind;
+
+static void pauses(Run *r, PauseKind kind, const Lock *want, const Obj *o, const char *path);
+static void wrote_in_order(Run *r, const Obj *o, const char *path);
+static void read_in_order(Run *r, const Obj *o, const char *path);
+
 static void pair_wrote(Run *r, const Obj *o, const char *path, bool read) {
     Pair *p = r->pair;
     ptrdiff_t at = 0;
     while (at < arrlen(p->log) && (p->log[at].read != read || strcmp(p->log[at].path, path) != 0)) at++;
     if (at < arrlen(p->log)) p->log[at].times++;
     else if (at < WRITES_MAX) arrput(p->log, ((Count){ path, 1, read }));
+    if (p->orders) {
+        if (!read) wrote_in_order(r, o, path);
+        if (!read && !r->apart.on) pauses(r, PAUSE_WRITE, NULL, o, path);
+        if (read) read_in_order(r, o, path);
+        return;
+    }
     if (p->in_inner) {
         ptrdiff_t s = shgeti(p->shared, path);
         if (!others_meet(p, s < 0 ? 0 : p->shared[s].value, r->turn, read) || !stops_anew(r, path, read) || p->writes++ != p->wait_at)
@@ -7107,8 +11420,13 @@ static void rounds_end(Run *r, bool sure) {
 }
 
 static void turn_body(Run *r, int turn) {
+    Pair *p = r->pair;
     r->turn = turn;
-    enter_turn(r, &r->pair->rounds, r->pair->of[turn]);
+    enter_turn(r, &p->rounds, p->of[turn]);
+    if (turn_number(r) > p->last) {
+        p->last = turn_number(r);
+        p->most = r->turns;
+    }
     r->round_of = r->loop;
     (void)run_block(r, r->loop->body);
     r->total += r->steps + 1;
@@ -7118,6 +11436,7 @@ static void turn_body(Run *r, int turn) {
 static void run_inner(Run *r) {
     Pair *p = r->pair;
     Lock *held = NULL, *mine = NULL;
+    r->came_between++;
     for (ptrdiff_t i = 0; i < arrlen(r->held); i++) arrput(held, r->held[i]);
     TurnState outer = turn_aside(r, loop_env(r));
     r->others = held;
@@ -7134,10 +11453,30 @@ static void run_inner(Run *r) {
     if (!p->waits) (void)stop(r);
 }
 
-static void comes_between(Run *r) {
+static void comes_between(Run *r, const Lock *want) {
     Pair *p = r->pair;
+    if (arrlen(r->waiting) || r->piece) tasks_start(r, want);
+    if (p && p->orders) {
+        pauses(r, PAUSE_EVENT, want, NULL, NULL);
+        return;
+    }
     if (!p || p->in_inner || p->inner < 0 || p->waits || r->left || r->declaring) return;
     if (++p->events == p->cut) run_inner(r);
+}
+
+/* A turn runs to its end before those that are held against each other. */
+static bool run_first(Run *r, long long number) {
+    Pair *p = r->pair;
+    const Val was = p->of[0];
+    if (!round_at(r, &p->rounds, number, !r->drawn, &p->of[0]) || r->left) return false;
+    TurnState none = turn_aside(r, loop_env(r));
+    p->now = number;
+    turn_body(r, 0);
+    p->now = -1;
+    const bool whole = !r->left;
+    turn_back(r, &none);
+    p->of[0] = was;
+    return whole;
 }
 
 /* A new state, before any turn. */
@@ -7146,12 +11485,21 @@ static bool begin_run(Run *r) {
     forget(r);
     from_start(r);
     p->events = p->writes = 0;
+    p->last = -1;
     arrsetlen(p->stops, 0);
     p->in_inner = p->waits = p->met = false;
     if (!rounds_of(r, r->loop, &p->rounds)) return false;
     r->counted = p->rounds.range ? p->rounds.from.kind == V_INT && p->rounds.to.kind == V_INT : p->rounds.list.kind == V_VIEW || r->objs[p->rounds.list.obj].len >= 0;
-    for (p->turns = 0; p->turns < PAIR_TURNS; p->turns++)
-        if (!round_at(r, &p->rounds, p->turns, true, &p->of[p->turns])) break;
+    p->now = -1;
+    if (p->chosen) p->inner = -1;
+    for (ptrdiff_t i = 0; p->chosen && i < arrlen(p->after); i++)
+        if (!run_first(r, p->after[i])) {
+            p->broke = (int)i;
+            return false;
+        }
+    if (p->chosen) arrsetlen(p->log, 0);
+    for (p->turns = 0; p->turns < (p->chosen ? p->picked : PAIR_TURNS); p->turns++)
+        if (!round_at(r, &p->rounds, p->chosen ? p->pick[p->turns] : p->turns, !r->drawn, &p->of[p->turns])) break;
     return !r->left;
 }
 
@@ -7230,6 +11578,14 @@ static bool look_at_turns(Run *r, World *w) {
     return false;
 }
 
+/* Two turns collided, after others or beside them. Are there as many turns for
+ * what was answered? `if at == n - 1`, where each turn took its number `at` under
+ * a lock: of two turns none finds that a third one was there before it. */
+static bool all_there(Run *r) {
+    const Write is = { .turns = r->pair->most, .assumed = r->world, .assumed_count = (int)arrlen(r->world) };
+    return (!r->deep || possible(r, &is, &is)) && !never_so(r, &is, &is);
+}
+
 /* The turns `outer` and `inner`, after `before` others, and with `between`
  * of them in the middle. False: no more. */
 static bool run_against(Run *r, World *w, int outer, int inner, int before, int between) {
@@ -7256,11 +11612,13 @@ static bool run_against(Run *r, World *w, int outer, int inner, int before, int 
             arrsetlen(p->log, 0);
             events = p->events;
             if (!p->waits) break;
+            r->some_read |= at == PAIR_USES - 1;
             r->cut_short |= at == PAIR_WRITES - 1 && !p->reads;   /* (what it writes after that is held against nothing) */
-            if (!p->met) continue;
+            if (!p->met || !all_there(r)) continue;
             bool known = false;
             for (ptrdiff_t i = 0; i < arrlen(w->clashes); i += 2) known |= strcmp(w->clashes[i].path, p->second.path) == 0;
             if (known) continue;
+            if (p->chosen) p->waiting.turns = p->second.turns = p->most;   /* (as many as ran by then: from_way) */
             bool swap = p->waiting.turn > p->second.turn;
             arrput(w->clashes, swap ? p->second : p->waiting);
             arrput(w->clashes, swap ? p->waiting : p->second);
@@ -7317,6 +11675,7 @@ static void run_worlds(Run *r, bool reads, Iron_TurnClash **out) {
     r->worlds = r->joint = true;
     r->total = r->ways = 0;
     r->steps_max = STEPS_PAIR;
+    r->some_read = false;
     arrsetlen(r->world, 0);
     long long values[PAIR_TURNS];
     bool every = true, ended;
@@ -7340,11 +11699,17 @@ static void run_worlds(Run *r, bool reads, Iron_TurnClash **out) {
             if (!sure && (asks_type(a) || asks_type(b) || may_deny(a->assumed, a->assumed_count) || may_deny(b->assumed, b->assumed_count))) continue;
             if (!sure && holds_one(a->assumed, a->assumed_count) && meets_no_other(all, &all[i], a)) continue;   /* (in_doubt) */
             if (!sure && strcmp(a->path, a->global_name) == 0) sure = within(a, b) || within(b, a);
-            else if (!sure) sure = ended && within(a, b) && within(b, a) && in_no_other_place(all, &all[i], a->turn, a->path) &&
+            else if (!sure) sure = ended && share_answers(r, a, b) && in_no_other_place(all, &all[i], a->turn, a->path) &&
                                    in_no_other_place(all, &all[i], b->turn, b->path);
-            if (sure) report(r, a, b, values[a->turn], values[b->turn], out);
+            if (!sure) continue;
+            report(r, a, b, values[a->turn], values[b->turn], out);
+            if (arrlen(*out)) r->met[0] = *a, r->met[1] = *b;
         }
+    r->none_met = reads && ended && !r->cut_short && !r->some_read ? pair.turns : 0;
     for (ptrdiff_t i = 0; i < arrlen(all); i++) {
+        if (arrlen(all[i].clashes)) r->none_met = 0;
+        for (int t = 0; t < pair.turns; t++)
+            if (!all[i].whole[t]) r->none_met = 0;
         for (int t = 0; t < PAIR_TURNS; t++) arrfree(all[i].alone[t]);
         arrfree(all[i].clashes);
     }
@@ -7357,21 +11722,35 @@ static void run_worlds(Run *r, bool reads, Iron_TurnClash **out) {
     r->worlds = r->joint = false;
 }
 
+/* Takes back what run_worlds reported of `met` when no way to the loop leads there. */
+static void take_back(Run *r, const Write *met, Iron_TurnClash **out) {
+    if (!arrlen(*out) || !never_on_paths(r, &met[0], &met[1])) return;
+    set_aside(r, &met[0], &met[1]);
+    arrsetlen(*out, 0);
+}
+
 /* When other code changes a lock, an atomic or a global that the turns ask,
  * any value may be there when the loop starts. Many of them never are: a
  * count of free places is not set to what makes the turns collide. So the
- * turns must collide from the declared values as well. */
+ * turns must collide from the declared values as well. Where they do then is what
+ * is told: it may be another element of the list (`P[y]`, `y` read under a lock). */
 static void against_each_other(Run *r, bool reads, Iron_TurnClash **out) {
     Iron_TurnClash *found = NULL, *again = NULL;
     r->unsure = r->set_by_hand = false;
     run_worlds(r, reads, &found);
-    if (arrlen(found) && r->unsure) {
+    const Write met[2] = { r->met[0], r->met[1] };
+    /* (The second reading knows what is so much more than the first value, and
+     * so more of what never is there.) */
+    const bool declared = r->unsure || r->deep;
+    if (arrlen(found) && declared) {
         r->trusts = true;
         run_worlds(r, reads, &again);
         r->trusts = false;
     }
-    if (arrlen(found) && (!r->unsure || (arrlen(again) && again[0].global == found[0].global && strcmp(again[0].name, found[0].name) == 0)))
-        arrput(*out, found[0]);
+    if (arrlen(found) && (!declared || (arrlen(again) && again[0].global == found[0].global && strcmp(again[0].name, found[0].name) == 0)))
+        arrput(*out, declared ? again[0] : found[0]);
+    take_back(r, met, out);
+    if (declared) take_back(r, r->met, out);
     arrfree(found);
     arrfree(again);
 }
@@ -7383,70 +11762,1505 @@ static void against_after_main(Run *r, bool reads, Iron_TurnClash **out) {
     const bool unsaid = r->unsaid;
     r->unsaid = false;
     run_worlds(r, reads, out);
+    r->cut_short |= arrlen(*out) > 0;   /* (one that is taken back ended it) */
+    take_back(r, r->met, out);
     if (!reads) {
         r->ended |= !r->cut_short;
-        r->told = !r->cut_short && !r->unsaid;
+        r->told = !r->cut_short && !r->unsaid && times_come(r) == 1;   /* (this is what the first call finds) */
     }
     r->unsaid = unsaid || (r->unsaid && !reads);
     r->trusts = false;
 }
 
+static bool never_together(Run *r);
+
 static void turn_against_turn(Run *r, Iron_TurnClash **out) {
     bool main_known = run_main(r);
     if (main_known) against_after_main(r, false, out);
     bool leaves = r->leaves;
-    if (main_known && !arrlen(*out)) against_after_main(r, true, out);
+    if (main_known && !arrlen(*out)) {
+        against_after_main(r, true, out);
+        r->none_after_main = r->none_met;
+    }
+    if (main_known && !arrlen(*out) && !r->was.known) {
+        r->was = r->start;
+        r->was_ordered = r->one_order;
+        memset(&r->start, 0, sizeof(r->start));
+    }
     if (main_known) free_start(r);
     if (arrlen(*out) || !leaves) return;
     against_each_other(r, false, out);
+    if (arrlen(*out) && never_together(r)) arrsetlen(*out, 0);
     if (!arrlen(*out)) against_each_other(r, true, out);
+    if (arrlen(*out) && never_together(r)) arrsetlen(*out, 0);
 }
 
 /* ── The loop ────────────────────────────────────────────────────────────── */
 
+/* A turn that is never looked at is one after the first TURNS_MAX, or TURNS_DEEP: `if i
+ * >= 300`. The numbers that the program names say which of these do something else
+ * than the ones before them (#4203). */
+
+typedef struct { long long *numbers; } Named;
+
+static bool named_visit(Iron_Visitor *v, Iron_Node *n) {
+    Named *in = v->ctx;
+    long long is;
+    if (n->kind != IRON_NODE_INT_LIT || !iron_turn_literal(((const Iron_IntLit *)n)->value, &is) || is < 2 || arrlen(in->numbers) >= LATE_MAX) return true;
+    for (ptrdiff_t i = 0; i < arrlen(in->numbers); i++)
+        if (in->numbers[i] == is) return true;
+    arrput(in->numbers, is);
+    return true;
+}
+
+/* `number`: what the loop variable is. */
+static void late_turn(Run *r, long long number) {
+    long long turn;
+    if (__builtin_sub_overflow(number, r->first, &turn) || turn < TURNS_MAX || (r->turn_count >= 0 && turn >= r->turn_count) || turn >= INT_MAX || arrlen(r->late) >= LATE_MAX) return;
+    for (ptrdiff_t i = 0; i < arrlen(r->late); i++)
+        if (r->late[i] == turn) return;
+    arrput(r->late, turn);
+}
+
+/* What the number `i` of a turn alone says that the expression is; false: it is up to more. */
+static bool told_by_turn(const Iron_ForStmt *loop, const Iron_Node *e, long long i, long long *n, int depth) {
+    if (!e || depth > 8) return false;
+    if (e->kind == IRON_NODE_INT_LIT) return constant(e, n, 0);
+    if (e->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+        const Iron_Node *d = sym ? sym->decl_node : NULL;
+        if (d == (const Iron_Node *)loop && sym->name && strcmp(sym->name, loop->var_name) == 0) {
+            *n = i;
+            return true;
+        }
+        const Iron_ValDecl *v = d && d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+        return v && v->binding_count == 0 && told_by_turn(loop, v->init, i, n, depth + 1);
+    }
+    const Iron_BinaryExpr *b = e->kind == IRON_NODE_BINARY ? (const Iron_BinaryExpr *)e : NULL;
+    long long x, y;
+    if (!b || !is_int(type_of(b->left)) || !told_by_turn(loop, b->left, i, &x, depth + 1) || !told_by_turn(loop, b->right, i, &y, depth + 1)) return false;
+    switch ((int)b->op) {
+        case IRON_TOK_EQUALS:     *n = x == y; return true;
+        case IRON_TOK_NOT_EQUALS: *n = x != y; return true;
+        case IRON_TOK_LESS:       *n = x < y; return true;
+        case IRON_TOK_LESS_EQ:    *n = x <= y; return true;
+        case IRON_TOK_GREATER:    *n = x > y; return true;
+        case IRON_TOK_GREATER_EQ: *n = x >= y; return true;
+        default: return iron_turn_calculated((int)b->op, x, y, type_of(e), n);
+    }
+}
+
+typedef struct { const Iron_ForStmt *loop; const Iron_Node *all[ASKED_MAX]; int count; } Asked;
+
+static bool asked_visit(Iron_Visitor *v, Iron_Node *n) {
+    Asked *in = v->ctx;
+    const Iron_Type *t = n->kind == IRON_NODE_BINARY ? type_of(n) : NULL;
+    long long is;
+    if (t && t->kind == IRON_TYPE_BOOL && in->count < ASKED_MAX && !constant(n, &is, 0) && told_by_turn(in->loop, n, 1, &is, 0)) in->all[in->count++] = n;
+    return true;
+}
+
+/* `if i * i > 100000`: no number of the program is near the first such turn. Where the
+ * number of the turn alone tells its conditions, the first two turns for which they
+ * are told like that, and not as in others, are looked at (#4215). */
+static void turns_apart(Run *r) {
+    Asked in = { .loop = r->loop };
+    Iron_Visitor v = { &in, asked_visit, NULL };
+    if (!builtin_range(r->loop->iterable)) return;
+    iron_ast_walk(r->loop->body, &v);
+    if (!in.count) return;
+    struct { uint32_t key; int value; } *seen = NULL;   /* stb_ds: how many turns have these answers */
+    const long long most = ASKED_ALL / in.count;
+    for (long long t = 0; t < most && (r->turn_count < 0 || t < r->turn_count) && arrlen(r->late) < LATE_MAX / 2; t++) {
+        uint32_t answers = 0;
+        long long i, is;
+        if (__builtin_add_overflow(r->first, t, &i)) break;
+        for (int k = 0; k < in.count; k++) answers |= (uint32_t)(!told_by_turn(r->loop, in.all[k], i, &is, 0) ? 2 : is != 0) << (2 * k);
+        const int before = hmget(seen, answers);
+        if (before >= 2) continue;
+        hmput(seen, answers, before + 1);
+        late_turn(r, i);
+    }
+    hmfree(seen);
+}
+
+static void late_turns(Run *r) {
+    if (r->late_known) return;
+    r->late_known = true;
+    if (r->turn_count >= 0 && r->turn_count <= TURNS_MAX) return;
+    turns_apart(r);
+    Named in = { NULL };
+    Iron_Visitor v = { &in, named_visit, NULL };
+    const Iron_Node *home = home_of(r, (const Iron_Node *)r->loop);
+    iron_ast_walk(r->loop->body, &v);
+    if (home) iron_ast_walk((Iron_Node *)home, &v);
+    for (int i = 0; r->program && i < r->program->decl_count; i++) {
+        Iron_Node *d = r->program->decls[i];
+        if (d && !iron_borrow_decl_is_foreign(d) && iron_stdlib_origin_classify(d->span.filename) != 1) iron_ast_walk(d, &v);
+    }
+    const long long *n = in.numbers;
+    if (r->turn_count >= 0)
+        for (int k = 1; k <= 2; k++) late_turn(r, r->first + r->turn_count - k);
+    for (ptrdiff_t i = 0; i < arrlen(n); i++)
+        for (int by = -2; by <= 2; by++) late_turn(r, n[i] + by);
+    for (ptrdiff_t i = 0; i < arrlen(n); i++) {   /* `i % 300 == 299`, `i * 2 > 600`, `i / 100 == 3` */
+        long long is;
+        if (n[i] < INT_MAX) late_turn(r, 2 * n[i] - 1), late_turn(r, 2 * n[i]), late_turn(r, 2 * n[i] + 1);
+        late_turn(r, n[i] / 2), late_turn(r, n[i] / 2 + 1);
+        for (ptrdiff_t k = 0; k < i; k++)
+            if (!__builtin_mul_overflow(n[i], n[k], &is)) late_turn(r, is), late_turn(r, is + 1 - (is == LLONG_MAX));
+    }
+    arrfree(in.numbers);
+}
+
+static long long *value_of_turn(Run *r, long long *values, int turn) {
+    for (ptrdiff_t i = 0; turn >= r->turns_max && i < arrlen(r->late); i++)
+        if (r->late[i] == turn) return &r->late_value[i];
+    return &values[turn < TURNS_DEEP ? turn : 0];
+}
+
+/* The turn after this one that is looked at, -1: none. */
+static int next_turn(Run *r, int turn) {
+    if (turn + 1 < r->turns_max) return turn + 1;
+    int next = -1;
+    if (r->beyond == 0) return -1;   /* (there are no more than those) */
+    late_turns(r);
+    for (ptrdiff_t i = 0; i < arrlen(r->late); i++)
+        if (r->late[i] > turn && (next < 0 || r->late[i] < next)) next = (int)r->late[i];
+    return next;
+}
+
 /* Each turn on its own, a few ways of it. */
+/* `work(W(p), W(p))`: each of two turns that copy `a` and `b` writes `a.p.n` and `b.p.n`, and
+ * these are one place. So may two locks be two, that are parameters. Which it is, `main` says
+ * (from_main). Only the last part of the two names has to be the same. Two parts of one place,
+ * `a.p.xs[1]` and how many there are, are two whatever `main` gives. */
+typedef struct { const char *path, *global; size_t part; int turn; bool wrote, turns, paths; } Twin;
+typedef struct { char *key; Twin value; } TwinMap;
+
+static void look_for_twins(Run *r, TwinMap **all, const Write *w) {
+    const char *last = w->path, *part = w->path;
+    for (const char *p = w->path; *p; p++)
+        if (*p == '.' || *p == '[' || *p == '#') last = *p == '.' ? p : "[", part = p;
+    const size_t before = (size_t)(part - w->path);
+    const ptrdiff_t at = shgeti(*all, last);
+    if (at < 0) {
+        shput(*all, last, ((Twin){ .path = w->path, .part = before, .global = w->global_name, .turn = w->turn, .wrote = !w->read }));
+        return;
+    }
+    Twin *is = &(*all)[at].value;
+    is->wrote |= !w->read;
+    is->turns |= is->turn != w->turn;
+    is->paths |= strcmp(is->path, w->path) != 0 && !(is->part == before && strncmp(is->path, w->path, before) == 0 && strcmp(is->global, w->global_name) == 0);
+    r->two_names |= is->wrote && is->turns && is->paths;
+}
+
+/* Is it only by locks that may be others that the two do not meet? */
+static bool by_other_locks(const Write *a, const Write *b) {
+    for (int i = 0; i < a->held_count; i++)
+        for (int k = 0; k < b->held_count; k++)
+            if (same_name(&a->held[i], &b->held[k]) && one_lock(&a->held[i], &b->held[k], false)) return false;
+    return true;
+}
+
 static void on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
     int *next = NULL;        /* stb_ds, beside `writes`: an earlier one of the same place, or -1 */
     PathMap *last = NULL;    /* stb_ds */
-    for (r->turn = 0; r->turn < TURNS_MAX && r->total < STEPS_LOOP; r->turn++) {
+    TwinMap *alike = NULL;  /* stb_ds */
+    hmfree(r->comes);
+    const long long most = r->long_turns ? 3LL * STEPS_LONG : r->deep ? STEPS_DEEP : STEPS_LOOP;
+    int turns = 0;           /* of the first ones, that were followed */
+    for (int t = 0; t >= 0 && r->total < (t < r->turns_max ? most : 2 * most); t = next_turn(r, t)) {
+        r->turn = t;
         int first = (int)arrlen(r->writes);
         r->ways = 0;
-        if (!run_turn(r, &values[r->turn])) {
+        if (!run_turn(r, value_of_turn(r, values, r->turn))) {
             r->leaves |= r->turn == 0;   /* (what the loop goes over may be known from what `main` did) */
             break;
         }
         const ptrdiff_t way = arrlen(r->followed) - 1;
-        while (other_way(r, arrlen(r->assumed), WAYS_BITS) && run_turn(r, &values[r->turn])) {}
+        if (r->weighs && r->turn == 0) (void)all_followed(r, &r->turns);
+        bool more = other_way(r, arrlen(r->assumed), r->bits);
+        while (more && (!r->deep || r->total < (r->turn < r->turns_max ? most : 2 * most)) && run_turn(r, value_of_turn(r, values, r->turn))) more = other_way(r, arrlen(r->assumed), r->bits);
+        if (r->deep && more) {   /* what it does on the other ways is not known */
+            r->proved = false;
+            arrsetlen(r->writes, first);
+            break;
+        }
         bool whole = true;
         for (ptrdiff_t i = way; i < arrlen(r->followed); i++) whole &= r->followed[i].whole;
         r->ended |= whole;
+        r->proved &= whole;
         for (ptrdiff_t i = first; i < arrlen(r->writes); i++) {
             const Write *w = &r->writes[i];
             ptrdiff_t at = shgeti(last, w->path);
             int before = at >= 0 ? last[at].value : -1;
             arrput(next, before);
             shput(last, w->path, (int)i);
+            if (r->reads) look_for_twins(r, &alike, w);
             for (int k = before; k >= 0; k = next[k]) {
                 const Write *o = &r->writes[k];
-                if (o->turn == w->turn || o->global != w->global || strcmp(o->global_name, w->global_name) != 0 ||
-                    !can_meet(o, w) || !both_happen(r, o, w))
+                if (o->turn == w->turn || (o->read && w->read) || o->global != w->global || strcmp(o->global_name, w->global_name) != 0) continue;
+                if (!can_meet(o, w)) {
+                    r->two_names |= r->reads && by_other_locks(o, w);
                     continue;
-                report(r, o, w, values[o->turn], values[w->turn], out);
+                }
+                r->not_ever = false;
+                if (!both_happen(r, o, w)) {
+                    r->proved &= r->not_ever;
+                    const bool apart = asked_else(o, w) || asked_else(w, o);
+                    r->asks_more |= !r->deep && apart;
+                    r->asks_apart |= apart || o->assumed_count || w->assumed_count;
+                    continue;
+                }
+                report(r, o, w, *value_of_turn(r, values, o->turn), *value_of_turn(r, values, w->turn), out);
                 break;
             }
         }
+        turns += t < r->turns_max;
     }
-    r->ended |= r->turn < 2 && r->counted;
+    r->ended |= turns < 2 && r->counted;
+    r->proved &= turns > 0 && r->total < STEPS_DEEP && (!r->weighs || all_followed(r, &r->turns));
+    hmfree(r->comes);
     shfree(last);
+    shfree(alike);
     arrfree(next);
 }
 
+static void start_over(Run *r) {
+    arrsetlen(r->writes, 0);
+    arrsetlen(r->followed, 0);
+    r->total = 0;
+}
+
+static void each_on_its_own(Run *r, long long *values, Iron_TurnClash **out) {
+    on_their_own(r, values, out);
+    /* A later turn may have asked for an entry of what an earlier one copied. */
+    for (ptrdiff_t named = 0, k = 0; k < 2 && !arrlen(*out) && r->whole_used && arrlen(r->asked_for) > named; k++) {
+        named = arrlen(r->asked_for);
+        start_over(r);
+        on_their_own(r, values, out);
+    }
+}
+
+static void read_deep(Run *r, bool deep) {
+    r->deep = deep;
+    r->bits = deep ? WAYS_DEEP : WAYS_BITS;
+}
+
+/* One turn writes what another one only reads (#4251): the same, with the reads of each
+ * turn. What is said of the loop (Run.told and the others) is about what it writes. */
+static void once_more(Run *r, bool reads, long long *values, Iron_TurnClash **out) {
+    const bool ended = r->ended, unsaid = r->unsaid, told = r->told, leaves = r->leaves, apart = r->asks_apart, proved = r->proved, withheld = r->withheld, more = r->asks_more;
+    const Iron_Node ***quiet = r->quiet;
+    r->quiet = NULL;
+    r->reads = reads;
+    r->asks_more = false;
+    for (int deep = 0; deep < 2 && !arrlen(*out) && (!deep || r->asks_more); deep++) {
+        read_deep(r, deep);
+        start_over(r);
+        each_on_its_own(r, values, out);
+    }
+    read_deep(r, false);
+    if (!arrlen(*out) && r->asks && !r->long_turns) in_every_world(r, values, out);
+    r->reads = false;
+    r->quiet = quiet;
+    r->ended = ended, r->unsaid = unsaid, r->told = told, r->leaves = leaves, r->asks_apart = apart, r->proved = proved, r->withheld = withheld, r->asks_more = more;
+}
+
+static void reads_on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
+    r->too_long = false;
+    once_more(r, true, values, out);
+    if (arrlen(*out) || !r->too_long) return;
+    r->long_turns = true;
+    r->steps_max = STEPS_LONG;
+    for (int reads = 0; reads < 2 && !arrlen(*out); reads++) once_more(r, reads, values, out);
+    r->steps_max = STEPS_TURN;
+    r->long_turns = false;
+}
+
+static bool never_together(Run *r);
+typedef struct { Run *r; bool may, looks; } MayRunBlocks;
+
+/* May a statement of the loop run a block, or a function of the program that does? And does one
+ * call a built-in method of a field, `b.p.xs.len()`? Only then is the answer asked for. */
+static bool may_run_visit(Iron_Visitor *v, Iron_Node *n) {
+    MayRunBlocks *m = v->ctx;
+    const Iron_Node *to = n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ? iron_borrow_call_target(m->r->table, n) : NULL;
+    m->may |= runs_blocks(m->r, type_of(n)) || (to ? !iron_borrow_decl_is_foreign(to) : n->kind == IRON_NODE_CALL);
+    const Iron_Node *of = n->kind == IRON_NODE_METHOD_CALL ? without_address(((const Iron_MethodCallExpr *)n)->object) : NULL;
+    m->looks |= of && (of->kind == IRON_NODE_FIELD_ACCESS || of->kind == IRON_NODE_INDEX) && (!to || iron_borrow_decl_is_foreign(to));
+    return true;
+}
+
+typedef struct { Run *r; const Iron_Node **seen; bool plain; } PlainSteps;   /* `seen` (stb_ds): functions and blocks that were looked at */
+
+/* A number that the turn alone tells: of its own number, of the round of a loop over a range, and literals. */
+static bool plain_number(const Run *r, const Iron_Node *e, int depth) {
+    e = without_address(e);
+    if (!e || depth > 8) return false;
+    switch ((int)e->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: return true;
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            return d && d->kind == IRON_NODE_FOR && (d == (const Iron_Node *)r->loop || !((const Iron_ForStmt *)d)->is_parallel) && is_int(type_of(e));
+        }
+        case IRON_NODE_UNARY: return plain_number(r, ((const Iron_UnaryExpr *)e)->operand, depth + 1);
+        case IRON_NODE_BINARY: return plain_number(r, ((const Iron_BinaryExpr *)e)->left, depth + 1) && plain_number(r, ((const Iron_BinaryExpr *)e)->right, depth + 1);
+        default: return false;
+    }
+}
+
+/* `println`, and not the value of a name. */
+static bool calls_built_in(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    const Iron_Node *of = n->kind == IRON_NODE_CALL && !iron_borrow_call_target(table, n) ? ((const Iron_CallExpr *)n)->callee : NULL;
+    const Iron_Symbol *sym = of && of->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)of)->resolved_sym : NULL;
+    return sym && sym->sym_kind == IRON_SYM_FUNCTION && !is_task(type_of(n));
+}
+
+/* It comes to no place that another turn has, so whether it is done is the same to them. */
+static bool own_visit(Iron_Visitor *v, Iron_Node *n) {
+    PlainSteps *s = v->ctx;
+    switch ((int)n->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: case IRON_NODE_STRING_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_NULL_LIT:
+        case IRON_NODE_INTERP_STRING: case IRON_NODE_UNARY: case IRON_NODE_BINARY: case IRON_NODE_BLOCK: case IRON_NODE_IF:
+        case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL: case IRON_NODE_ASSIGN: case IRON_NODE_TYPE_ANNOTATION:
+            break;
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+            s->plain &= sym && (sym->sym_kind == IRON_SYM_FUNCTION || (sym->decl_node && !is_global(sym->decl_node) && is_scalar(type_of(n))));
+            break;
+        }
+        case IRON_NODE_CALL: s->plain &= calls_built_in(s->r->table, n); break;
+        default: s->plain = false;
+    }
+    return s->plain;
+}
+
+static bool is_own(Run *r, const Iron_Node *e) {
+    PlainSteps s = { r, NULL, true };
+    Iron_Visitor in = { &s, own_visit, NULL };
+    if (e) iron_ast_walk((Iron_Node *)e, &in);
+    return s.plain;
+}
+
+/* Does the turn come to the same places whatever the others do in the meantime? Only then is it
+ * enough to run each two of them against each other. Nothing but these kinds of steps, here, in
+ * the functions that it calls and in the blocks of its values. */
+static bool plain_visit(Iron_Visitor *v, Iron_Node *n) {
+    PlainSteps *s = v->ctx;
+    if (!s->plain) return false;
+    const Iron_Node **run = s->r->blocks ? iron_borrow_operand_blocks_of(type_of(n)) : NULL;
+    const Iron_Node *to = NULL;
+    switch ((int)n->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: case IRON_NODE_STRING_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_NULL_LIT:
+        case IRON_NODE_INTERP_STRING: case IRON_NODE_UNARY: case IRON_NODE_FIELD_ACCESS: case IRON_NODE_IDENT:
+        case IRON_NODE_BLOCK: case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL: case IRON_NODE_ASSIGN: case IRON_NODE_RETURN:
+        case IRON_NODE_PARAM: case IRON_NODE_TYPE_ANNOTATION: case IRON_NODE_ARRAY_LIT: case IRON_NODE_RC:
+            break;
+        case IRON_NODE_CONSTRUCT: to = iron_borrow_call_target(s->r->table, n); break;
+        case IRON_NODE_BINARY: {   /* (the right side of `and` may not be come to) */
+            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)n;
+            if (b->op == (Iron_OpKind)IRON_TOK_AND || b->op == (Iron_OpKind)IRON_TOK_OR) s->plain = plain_number(s->r, n, 0);
+            break;
+        }
+        case IRON_NODE_INDEX: s->plain = plain_number(s->r, ((const Iron_IndexExpr *)n)->index, 0); break;
+        case IRON_NODE_IF: {
+            const Iron_IfStmt *f = (const Iron_IfStmt *)n;
+            s->plain = plain_number(s->r, f->condition, 0);
+            for (int i = 0; i < f->elif_count; i++) s->plain &= plain_number(s->r, f->elif_conds[i], 0);
+            s->plain |= !f->elif_count && is_own(s->r, f->body) && is_own(s->r, f->else_body);
+            break;
+        }
+        case IRON_NODE_FOR: {
+            const Iron_ForStmt *f = (const Iron_ForStmt *)n;
+            const Iron_CallExpr *c = f->iterable && f->iterable->kind == IRON_NODE_CALL ? (const Iron_CallExpr *)f->iterable : NULL;
+            s->plain = !f->is_parallel;
+            for (int i = 0; c && i < c->arg_count; i++) s->plain &= plain_number(s->r, c->args[i], 0);
+            if (!c) s->plain &= is_own(s->r, f->body);   /* (how many rounds there are is up to the others) */
+            break;
+        }
+        case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: {
+            /* (a lock or an atomic gives a number, which no step here asks for; a channel may wait) */
+            if (n->kind == IRON_NODE_METHOD_CALL && orders(type_of(((const Iron_MethodCallExpr *)n)->object))) {
+                s->plain = !named_sync(type_of(((const Iron_MethodCallExpr *)n)->object), "Channel");
+                break;
+            }
+            to = iron_borrow_call_target(s->r->table, n);
+            const Iron_Node *of = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->callee : NULL;
+            if (!to && of) s->plain = calls_built_in(s->r->table, n);
+            for (int i = 0; i < (of ? ((const Iron_CallExpr *)n)->arg_count : ((const Iron_MethodCallExpr *)n)->arg_count); i++) {
+                const Iron_Node *arg = of ? ((const Iron_CallExpr *)n)->args[i] : ((const Iron_MethodCallExpr *)n)->args[i];
+                /* (which element or entry is asked for) */
+                if (!of && !to && is_scalar(type_of(arg))) s->plain &= plain_number(s->r, arg, 0) || arg->kind == IRON_NODE_STRING_LIT;
+                s->plain &= !arg || bare(type_of(arg)) == NULL || bare(type_of(arg))->kind != IRON_TYPE_FUNC;
+            }
+            break;
+        }
+        default: s->plain = false;
+    }
+    for (ptrdiff_t i = -1; i < arrlen(run) && s->plain; i++) {
+        const Iron_Node *in = i < 0 ? to : run[i];
+        const Iron_Node *body = !in ? NULL
+                                : in->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)in)->body
+                                : in->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)in)->body : NULL;
+        if (!in || iron_borrow_decl_is_foreign(in)) continue;
+        if (!body) {
+            s->plain = false;
+            break;
+        }
+        if (among_nodes(s->seen, in)) continue;
+        arrput(s->seen, in);
+        Iron_Visitor at = { s, plain_visit, NULL };
+        iron_ast_walk((Iron_Node *)body, &at);
+    }
+    return s->plain;
+}
+
+static bool has_plain_steps(Run *r) {
+    PlainSteps s = { r, NULL, true };
+    Iron_Visitor in = { &s, plain_visit, NULL };
+    iron_ast_walk(r->loop->body, &in);
+    arrfree(s.seen);
+    return s.plain;
+}
+
+/* Is it told of each turn what it writes and what it reads, so that a loop in which no two
+ * of them were seen to meet has no race? Every turn was followed on its own to its end, and no
+ * two that do something to one place were taken apart by what they ask; or every order of
+ * their steps was, from each way to the loop, or each two turns were run against each other
+ * from what `main` surely leaves there and nothing that they do is up to a third one. */
+static bool all_is_told(Run *r, long long *values) {
+    if (!r->blocks) return true;
+    MayRunBlocks m = { r, false, false };
+    Iron_Visitor in = { &m, may_run_visit, NULL };
+    iron_ast_walk(r->loop->body, &in);
+    if (!m.may || !m.looks) return !m.may;
+    Iron_TurnClash *none = NULL;
+    const bool more = r->asks_more, apart = r->asks_apart, leaves = r->leaves, unsaid = r->unsaid, ended = r->ended, proved = r->proved, withheld = r->withheld, told = r->told, cut = r->cut_short;
+    const Iron_Node ***quiet = r->quiet;
+    r->quiet = NULL;
+    r->asks_more = r->asks_apart = r->leaves = r->cut_short = r->two_names = false;
+    r->reads = true;
+    start_over(r);
+    each_on_its_own(r, values, &none);
+    r->reads = false;
+    const bool all = !arrlen(none) && !r->asks_more && !r->asks_apart && !r->leaves && !r->two_names && !r->cut_short && r->turn_count >= 0 && r->turn_count <= TURNS_MAX;
+    arrfree(none);
+    r->quiet = quiet;
+    r->asks_more = more, r->asks_apart = apart, r->leaves = leaves, r->unsaid = unsaid, r->ended = ended, r->proved = proved, r->withheld = withheld, r->told = told, r->cut_short = cut;
+    if (all) return true;
+    if (r->none_after_main && r->turn_count >= 0 && r->turn_count <= r->none_after_main && has_plain_steps(r)) return true;
+    return never_together(r);
+}
+
+/* The turns with one answer for all of them, and in one state. */
+static void together(Run *r, long long *values, Iron_TurnClash **out) {
+    const bool leaves = r->leaves;
+    if (!arrlen(*out) && r->asks) in_every_world(r, values, out);
+    r->leaves = leaves;
+    if (!arrlen(*out) && (leaves || r->asks || r->vague)) turn_against_turn(r, out);
+}
+
+/* ── From each way to the loop ───────────────────────────────────────────── */
+
+/* The readings before this one follow each turn on its own, with nothing told of
+ * what others leave in a lock or an atomic, or the first PAIR_TURNS from what a
+ * `main` left of which all is known. Here two turns are run against each other from
+ * what each way to the loop left (#4203), after turns that change what they find.
+ * Which two is looked up: those that write one place. They race when there are
+ * values for which the program comes that way and gets the answers. */
+
+/* Are there values for which the program comes this way? */
+static bool way_is_possible(Run *r, Path *w) {
+    if (w->possible) return w->possible > 0;
+    w->possible = -1;
+    for (ptrdiff_t i = 0; i < arrlen(w->assumed); i++) {
+        if (!w->about[i]) continue;   /* (it is not told of what it was calculated, and taken to be so) */
+        Claims c = { .count = 0, .all = true };
+        unsigned *by = NULL;
+        (void)claim_answer(r, &c, &w->assumed[i]);
+        for (ptrdiff_t k = 0; k < arrlen(c.places); k++) arrput(by, 3u);
+        const bool is = on_path(r, &c, by, w, false) == IRON_CLAIMS_MEET;
+        arrfree(by);
+        arrfree(c.places);
+        if (!is) return false;
+    }
+    w->possible = 1;
+    return true;
+}
+
+/* May what was answered be so when the program comes this way, with as many turns
+ * as ran? */
+static bool so_on_way(Run *r, Path *w, const Turns *turns) {
+    const Write is = { .turns = *turns, .assumed = r->world, .assumed_count = (int)arrlen(r->world) };
+    if (!few_enough(&is, &is) || asks_type(&is) || may_deny(is.assumed, is.assumed_count) || !way_is_possible(r, w)) return false;
+    for (int i = 0; i < is.assumed_count; i++)   /* (`x > 1.5`: of such two it is not told whether both can be so) */
+        for (ptrdiff_t k = 0; is.assumed[i].ask == ASK_YES && k < arrlen(w->assumed); k++)
+            if ((is.assumed[i].mask & w->assumed[k].mask) && !w->about[k]) return false;
+    Claims c = { .count = 0 };
+    bool extra[2][ASSUMED_MAX] = { { false } };
+    unsigned *by = NULL;   /* stb_ds */
+    claims_of(r, &is, &is, &c, extra);
+    for (ptrdiff_t i = 0; i < arrlen(c.places); i++) arrput(by, 3u);
+    const bool so = c.all && (c.count == 0 || on_path(r, &c, by, w, false) == IRON_CLAIMS_MEET);
+    arrfree(by);
+    arrfree(c.places);
+    return so;
+}
+
+static int may_be_so(Run *r, const Assumed *x, bool value) {
+    Claims c = { .count = 0, .all = true };
+    Assumed is = *x;
+    is.value = value;
+    unsigned *by = NULL;   /* stb_ds */
+    int may = -1;
+    if (arrlen(r->world) < ASSUMED_MAX && claim_answer(r, &c, &is)) {
+        for (ptrdiff_t i = 0; i < arrlen(r->world); i++) (void)claim_answer(r, &c, &r->world[i]);
+        for (ptrdiff_t i = 0; i < arrlen(c.places); i++) arrput(by, 3u);
+        may = !c.all ? -1 : on_path(r, &c, by, (Path *)r->way, false) != IRON_CLAIMS_NEVER;
+    }
+    arrfree(by);
+    arrfree(c.places);
+    return may;
+}
+
+typedef struct { const char *path; long long turn; bool read; } Writer;
+
+/* What one start is looked at with: `wrote`, all that any turn wrote until now, and
+ * whether a turn wrote more after others than it does alone (`stirs`). */
+typedef struct { long long *setters; Writer *wrote; bool stirs, any; int most; } Looks;   /* stb_ds; `any`: a turn left something else under a lock, or began to */
+
+/* The turn `k` of those that are looked at, without the ones that ran before; -1: none. */
+static long long nth_turn(const Run *r, int k) {
+    const Pair *p = r->pair;
+    const ptrdiff_t late = arrlen(r->late);
+    for (long long t = 0; t < WAY_TURNS + arrlen(p->after) + late; t++) {
+        const ptrdiff_t of = t - WAY_TURNS - arrlen(p->after);
+        const long long is = of < 0 ? t : r->late[of];
+        bool ran = false;
+        for (ptrdiff_t i = 0; i < arrlen(p->after) && !ran; i++) ran = p->after[i] == is;
+        if (!ran && k-- == 0) return is;
+    }
+    return -1;
+}
+
+/* The turns that were picked, against each other. */
+static bool picked_meet(Run *r, Path *w, Iron_TurnClash **out) {
+    Pair *p = r->pair;
+    World is;
+    memset(&is, 0, sizeof(is));
+    run_pairs(r, &is);
+    for (ptrdiff_t i = 0; i + 1 < arrlen(is.clashes) && !arrlen(*out); i += 2) {
+        const Write *a = &is.clashes[i], *b = &is.clashes[i + 1];
+        if (!so_on_way(r, w, &a->turns)) continue;
+        const Val x = p->of[a->turn], y = p->of[b->turn];
+        report(r, a, b, x.kind == V_INT ? x.n : p->pick[a->turn], y.kind == V_INT ? y.n : p->pick[b->turn], out);
+    }
+    for (int t = 0; t < PAIR_TURNS; t++) arrfree(is.alone[t]);
+    arrfree(is.clashes);
+    return arrlen(*out) > 0;
+}
+
+/* Runs each turn alone after `p->after`, and those that write one place against each
+ * other. `looks->setters`: the turns that leave something else under a lock. They are looked
+ * for when nothing ran before (`first`), and one may come between the two. */
+static bool turns_from_way(Run *r, Path *w, bool first, Looks *looks, Iron_TurnClash **out) {
+    Pair *p = r->pair;
+    long long **setters = &looks->setters;
+    Writer *all = NULL;      /* stb_ds */
+    uint64_t *left = NULL;   /* stb_ds, beside `setters` */
+    long long two[WAY_PAIRS][2];
+    int pairs = 0;
+    p->broke = -1;
+    long long there = LLONG_MAX;   /* no turn from here on */
+    for (int k = 0, looked = 0; (first || pairs < WAY_PAIRS) && r->total < STEPS_PAIRS; k++) {
+        const long long t = nth_turn(r, k);
+        if (t < 0) break;
+        if (t < TURNS_MAX && looked++ >= looks->most) continue;
+        if (t >= there) continue;
+        p->pick[0] = t;
+        p->picked = 1;
+        if (!begin_run(r)) break;
+        if (p->turns < 1) {
+            there = t;
+            continue;
+        }
+        r->watched = (int)arrlen(r->objs) + 1;
+        r->stirs = false;
+        r->stirred = 0;
+        const bool whole = run_whole(r, 0, -1, 0);
+        r->watched = 0;
+        looks->any |= r->stirs;
+        if (first && r->stirs && whole && arrlen(*setters) < WAY_AFTER) {
+            bool known = false;
+            for (ptrdiff_t i = 0; i < arrlen(left); i++) known |= left[i] == r->stirred;
+            if (!known) {
+                arrput(left, r->stirred);
+                arrput(*setters, t);
+            }
+        }
+        for (ptrdiff_t i = 0; i < arrlen(p->log); i++) {
+            bool with = false;
+            for (ptrdiff_t q = arrlen(all) - 1; q >= 0 && !with && pairs < WAY_PAIRS; q--) {
+                with = all[q].turn != t && !(all[q].read && p->log[i].read) && strcmp(all[q].path, p->log[i].path) == 0;
+                for (int m = 0; with && m < pairs; m++) with = two[m][0] != all[q].turn || two[m][1] != t;
+                if (with) two[pairs][0] = all[q].turn, two[pairs++][1] = t;
+            }
+            if (arrlen(all) < WRITES_MAX) arrput(all, ((Writer){ p->log[i].path, t, p->log[i].read }));
+            if (p->log[i].read) continue;
+            bool known = false;
+            for (ptrdiff_t q = 0; q < arrlen(looks->wrote) && !known; q++) known = looks->wrote[q].turn == t && strcmp(looks->wrote[q].path, p->log[i].path) == 0;
+            looks->stirs |= !known && !first;
+            if (!known && arrlen(looks->wrote) < WRITES_MAX) arrput(looks->wrote, ((Writer){ p->log[i].path, t, false }));
+        }
+        arrsetlen(p->log, 0);
+    }
+    arrfree(all);
+    arrfree(left);
+    bool found = false;
+    if (first) {   /* (the first ones: what one of them writes only after another is not in `all`) */
+        p->picked = PAIR_TURNS;
+        for (int i = 0; i < PAIR_TURNS; i++) p->pick[i] = i;
+        found = picked_meet(r, w, out);
+    }
+    for (int m = 0; m < pairs && !found && r->total < STEPS_PAIRS; m++) {
+        p->picked = 2;
+        for (int i = 0; i < 2; i++) p->pick[i] = two[m][i];
+        found = picked_meet(r, w, out);
+        for (ptrdiff_t k = 0; k < arrlen(*setters) && !found && r->total < STEPS_PAIRS; k++) {
+            if (!first || (*setters)[k] == two[m][0] || (*setters)[k] == two[m][1]) continue;
+            p->picked = 3;
+            p->pick[2] = (*setters)[k];
+            found = picked_meet(r, w, out);
+        }
+    }
+    return found;
+}
+
+/* ── Every order of the steps ────────────────────────────────────────────── */
+
+/* What runs above is one turn in the middle of another one. A race for which a turn
+ * is interrupted twice, or for which two of them take turns, is not among these
+ * (#4215). So each turn is cut into steps: it pauses before it uses a lock or an
+ * atomic, and before it writes what every turn finds. Between two pauses nothing
+ * that it does is up to the others, or it races there. The orders of the steps are
+ * then looked through, those with few changes from one turn to another first.
+ *
+ * No turn can be left in the middle and gone on with later. So a step is found by
+ * running the turn once more from its start, alone, with what the others had done
+ * by then put there at each pause (`Step.in`). It does the same again until the last
+ * pause, since nothing else tells it what others do. What there is at a pause
+ * (`Cells`) is what differs from what the way to the loop left. What is no change of
+ * a slot is not told by these, and a turn that made one is not followed further. */
+
+/* What is in a slot that is not what it was at the start of the loop. */
+typedef struct { int obj; const char *name; Val v; } Cell;
+typedef struct { Cell *all; uint64_t hash; } Cells;   /* `all`: stb_ds, by `obj` and `name` */
+
+typedef struct {
+    int       turn, from;    /* of Orders.turns; the step before it, -1 */
+    int       in, out;       /* of Orders.cells: what it found, and what there is at its pause */
+    PauseKind kind;          /* the pause it ends with */
+    bool      takes;         /* it waits for the lock `want` */
+    Lock      want;
+    Lock     *held;          /* arena */
+    int       held_count;
+    Write     write;
+    Turns     turns;
+    Write    *reads;         /* arena: what it surely read on the way to its pause */
+    int       read_count;
+} Step;
+
+typedef struct { const char *path; int held; } Stood;
+typedef struct { const char *path; long long turn; int obj; bool read; const Lock *held; int held_count; } Seen;   /* `turn`: of the loop; `held`: arena */
+typedef struct { const char *path; int held, obj; const Lock *locks; } SeenNow;   /* `locks`: the `held` ones, arena */
+
+/* How far each turn is, and what there is. */
+typedef struct { int at[ORDER_TURNS]; int cells, last; } Order;
+
+typedef struct Orders {
+    long long   turns[ORDER_TURNS];
+    long long   value[ORDER_TURNS];   /* what the loop variable is */
+    int         count;
+    bool        proves;      /* it is asked whether no two turns meet at all */
+    Cells      *cells;       /* stb_ds */
+    Step       *steps;       /* stb_ds */
+    struct { uint64_t key; int value; } *cells_of;    /* stb_ds: by their hash */
+    struct { uint64_t key; int value; } *step_of;     /* stb_ds: by the step before and what it found */
+    /* The turn that runs: */
+    int        *given;       /* stb_ds: what is put there at each pause */
+    int         pauses;
+    Stood      *stood;       /* stb_ds: where it paused since it last used a lock or an atomic */
+    ptrdiff_t   stores;
+    bool        done;
+    Step        made;
+    Write      *read_now;    /* stb_ds: read since the last pause */
+    /* For never_together: */
+    Seen       *seen;        /* stb_ds: what turns read and write of what each of them finds */
+    SeenNow    *reads;       /* stb_ds: read since it last used a lock or an atomic */
+    int        *copies;      /* stb_ds: objects that were copied as a whole */
+    int        *asked;       /* stb_ds: the locks and the atomics that the turn used, each time */
+    int        *relied;      /* stb_ds: those that rounds ask which were passed over: nobody may change one (round_was_idle) */
+    bool        putting;     /* put_cells looks at the slots, and no turn */
+    bool        open;        /* something was not followed, so that no two turns met says nothing */
+} Orders;
+
+/* The same for whoever reads it. */
+static bool same_there(Val a, Val b) {
+    if (same_value(a, b)) return true;
+    if (a.kind != b.kind || a.may_be_null != b.may_be_null || (a.may_be_null && a.key != b.key)) return false;
+    switch ((int)a.kind) {
+        case V_INT: case V_BOOL: return a.n == b.n;
+        case V_NULL: return true;
+        case V_UNKNOWN: return a.key == b.key && a.negated == b.negated && a.literal == b.literal && a.real == b.real && a.n == b.n && a.drawn == b.drawn;
+        case V_FUNC: return a.func == b.func && a.frame == b.frame && a.count == b.count && a.own == b.own;
+        case V_VIEW: return a.obj == b.obj && a.n == b.n && a.count == b.count;
+        default: return a.obj == b.obj && a.weak == b.weak;
+    }
+}
+
+/* Is all of the object but its slots what it was? */
+static bool same_but_slots(const Obj *a, const Obj *b) {
+    return a->lost == b->lost && a->ended == b->ended && a->len == b->len && a->room == b->room && a->head == b->head && a->jumbled == b->jumbled &&
+           a->many == b->many && a->many_count == b->many_count && a->base == b->base && a->type == b->type && a->keys == b->keys && a->order == b->order &&
+           a->entries == b->entries && a->entry_count == b->entry_count && a->variant == b->variant && a->shared == b->shared && a->path == b->path &&
+           a->whole == b->whole && a->again == b->again && a->picked == b->picked && a->task == b->task;
+}
+
+static int by_place(const void *x, const void *y) {
+    const Cell *a = x, *b = y;
+    return a->obj != b->obj ? (a->obj < b->obj ? -1 : 1) : strcmp(a->name, b->name);
+}
+
+static const Slot *slot_of(const Obj *o, const char *name) {
+    for (ptrdiff_t i = 0; i < arrlen(o->slots); i++)
+        if (o->slots[i].name == name || strcmp(o->slots[i].name, name) == 0) return &o->slots[i];
+    return NULL;
+}
+
+static const Cell *cell_of(const Cells *c, int obj, const char *name) {
+    for (ptrdiff_t i = 0; i < arrlen(c->all); i++)
+        if (c->all[i].obj == obj && strcmp(c->all[i].name, name) == 0) return &c->all[i];
+    return NULL;
+}
+
+/* What there is now, as an index of Orders.cells; -1: that is not told. */
+static int cells_now(Run *r, Orders *o) {
+    const int count = (int)arrlen(r->start.objs);
+    for (ptrdiff_t i = o->stores; i < arrlen(r->stores); i++)
+        if (r->stores[i].obj >= count || is_vague(r->stores[i].name) || strcmp(r->stores[i].name, ANY_ELEMENT) == 0) return -1;
+    Cells c = { NULL, 0x63656c6c };
+    bool told = true;
+    for (int i = 0; i < count && told; i++) {
+        const Obj *was = &r->start.objs[i], *is = &r->objs[i];
+        told = same_but_slots(was, is);
+        for (ptrdiff_t k = 0; k < arrlen(was->slots) && told; k++) told = slot_of(is, was->slots[k].name) != NULL;
+        for (ptrdiff_t k = 0; k < arrlen(is->slots) && told; k++) {
+            const Slot *s = &is->slots[k], *before = slot_of(was, s->name);
+            if (before && same_there(before->v, s->v)) continue;
+            bool stored = !is->shared || before;   /* (else it may only have been read until now) */
+            for (ptrdiff_t q = o->stores; q < arrlen(r->stores) && !stored; q++) stored = r->stores[q].obj == i && strcmp(r->stores[q].name, s->name) == 0;
+            if (!stored) continue;
+            o->open |= !is->shared && strcmp(s->name, IN_LOCK) != 0;
+            const ValKind kind = s->v.kind;
+            told = kind == V_UNKNOWN || kind == V_INT || kind == V_BOOL || kind == V_NULL || (kind == V_REF && s->v.obj < count);
+            arrput(c.all, ((Cell){ i, s->name, s->v }));
+        }
+    }
+    if (told && arrlen(c.all)) qsort(c.all, (size_t)arrlen(c.all), sizeof(Cell), by_place);
+    for (ptrdiff_t i = 0; i < arrlen(c.all); i++) {
+        const Val v = c.all[i].v;
+        c.hash = hash_str(hash_u64(c.hash, (uint64_t)c.all[i].obj), c.all[i].name);
+        c.hash = hash_u64(hash_u64(hash_u64(hash_u64(c.hash, v.kind), (uint64_t)v.n), v.kind == V_UNKNOWN || v.may_be_null ? v.key : 0), (uint64_t)(v.kind == V_REF ? v.obj : 0) << 2 | v.negated << 1 | v.may_be_null);
+    }
+    const ptrdiff_t at = told ? hmgeti(o->cells_of, c.hash) : -1;
+    if (!told || at >= 0) {
+        arrfree(c.all);
+        return told ? o->cells_of[at].value : -1;
+    }
+    arrput(o->cells, c);
+    hmput(o->cells_of, c.hash, (int)arrlen(o->cells) - 1);
+    return (int)arrlen(o->cells) - 1;
+}
+
+/* What the others did until now is there. */
+static void put_cells(Run *r, Orders *o, int cells) {
+    o->putting = true;
+    TurnState turn = turn_aside(r, -1);
+    const Cells to = o->cells[cells];
+    for (ptrdiff_t i = 0; i < arrlen(to.all) && !r->left; i++) {
+        const Slot *s = slot_in(r, to.all[i].obj, to.all[i].name);
+        if (!s || !same_there(s->v, to.all[i].v)) r->came_between++, slot_put(r, to.all[i].obj, to.all[i].name, to.all[i].v);
+    }
+    for (int i = 0; i < (int)arrlen(r->start.objs) && !r->left; i++)   /* (it is again what it was) */
+        for (ptrdiff_t k = 0; k < arrlen(r->start.objs[i].slots) && !r->left; k++) {
+            const Slot was = r->start.objs[i].slots[k];
+            const Slot *s = slot_in(r, i, was.name);
+            if (s && !same_there(s->v, was.v) && !cell_of(&to, i, was.name)) r->came_between++, slot_put(r, i, was.name, was.v);
+        }
+    const bool there = !r->left && cells_now(r, o) == cells;
+    turn_back(r, &turn);
+    o->putting = false;
+    if (!there) (void)stop(r);
+}
+
+/* Is it asked that no order of the steps has a race? (never_together) */
+static bool in_proof(const Run *r) { return r->pair && r->pair->orders && r->pair->orders->proves; }
+
+static void used_sync_now(Run *r, int obj) {
+    if (in_proof(r)) arrput(r->pair->orders->asked, obj);
+}
+static ptrdiff_t sync_count(const Run *r) { return in_proof(r) ? arrlen(r->pair->orders->asked) : 0; }
+
+/* Rounds that ask the same as one that did nothing do nothing either, as long as all that
+ * it asked stays what it is. */
+static void relies_on(Run *r, ptrdiff_t from) {
+    Orders *o = r->pair->orders;
+    for (ptrdiff_t i = from; i < arrlen(o->asked); i++) {
+        bool known = o->asked[i] >= (int)arrlen(r->start.objs);   /* (its own) */
+        for (ptrdiff_t k = 0; k < arrlen(o->relied) && !known; k++) known = o->relied[k] == o->asked[i];
+        if (!known) arrput(o->relied, o->asked[i]);
+    }
+}
+
+static void not_followed(Run *r) {
+    if (r->pair && r->pair->orders) r->pair->orders->open = true;
+}
+
+/* The locks that are held now, in the arena. */
+static const Lock *held_now(Run *r) {
+    const size_t size = (size_t)arrlen(r->held) * sizeof(Lock);
+    Lock *all = size ? iron_arena_alloc(r->arena, size, _Alignof(Lock)) : NULL;
+    if (all) memcpy(all, r->held, size);
+    return all;
+}
+
+static bool are_locks(const Lock *a, const Lock *b, int count) {
+    for (int i = 0; i < count; i++)
+        if (a[i].obj != b[i].obj || a[i].read != b[i].read) return false;
+    return true;
+}
+
+static void seen(Orders *o, const char *path, long long turn, int obj, bool read, const Lock *held, int held_count) {
+    if (!held) held_count = 0;
+    for (ptrdiff_t i = 0; i < arrlen(o->seen); i++)
+        if (o->seen[i].turn == turn && o->seen[i].read == read && strcmp(o->seen[i].path, path) == 0 &&
+            o->seen[i].held_count == held_count && are_locks(o->seen[i].held, held, held_count)) return;
+    if (arrlen(o->seen) >= 4 * WRITES_MAX) o->open = true;
+    else arrput(o->seen, ((Seen){ path, turn, obj, read, held, held_count }));
+}
+
+/* Does a lock that both hold keep the one out while the other one is there? Only one that
+ * was there before the loop, and that is surely the same. */
+static bool kept_apart(const Run *r, const Seen *a, const Seen *b) {
+    for (int i = 0; i < a->held_count; i++)
+        for (int k = 0; k < b->held_count; k++)
+            if (a->held[i].obj == b->held[k].obj && a->held[i].obj < (int)arrlen(r->start.objs) && !(a->held[i].read && b->held[k].read)) return true;
+    return false;
+}
+
+/* What is in a lock or an atomic is only read where the turn has just paused. */
+static void read_there(Run *r, int obj, const char *name) {
+    Orders *o = r->pair ? r->pair->orders : NULL;
+    if (!o || !o->proves || o->putting || r->left || !r->objs[obj].shared || strcmp(name, IN_LOCK) == 0) return;
+    if (obj >= (int)arrlen(r->start.objs) || is_vague(name)) o->open = true;
+    else {
+        /* (a place that is read again and again under the same locks is one) */
+        const char *path = path_of(r, &r->objs[obj], name);
+        const int held = (int)arrlen(r->held);
+        const SeenNow *was = arrlen(o->reads) ? &arrlast(o->reads) : NULL;
+        if (was && was->obj == obj && was->held == held && strcmp(was->path, path) == 0 && (!held || (was->locks && are_locks(was->locks, r->held, held)))) return;
+        arrput(o->reads, ((SeenNow){ path, held, obj, held_now(r) }));
+    }
+}
+
+/* Each of its parts is read then, and some of them maybe later (Obj.base). */
+static void copied_whole(Run *r, int obj) {
+    Orders *o = r->pair ? r->pair->orders : NULL;
+    if (!o || !o->proves || !r->objs[obj].shared) return;
+    for (ptrdiff_t i = 0; i < arrlen(o->copies); i++)
+        if (o->copies[i] == obj) return;
+    arrput(o->copies, obj);
+}
+
+/* A place is only said to be read by nobody else when nothing but handles lead to the
+ * object that has it: a value that lies in another one, or in a list, is read with that. */
+static bool behind_handles(const Run *r, const Orders *o, int obj) {
+    const Obj *is = obj >= 0 && obj < (int)arrlen(r->start.objs) ? &r->start.objs[obj] : NULL;
+    if (!is || is->list || !is->type || is->whole || is->keys || is->entries || is->variant) return false;
+    for (ptrdiff_t i = 0; i < arrlen(o->copies); i++)
+        if (o->copies[i] == obj) return false;
+    for (ptrdiff_t i = 0; i < arrlen(r->start.objs); i++) {
+        if (r->start.objs[i].base == obj) return false;
+        for (ptrdiff_t k = 0; k < arrlen(r->start.objs[i].slots); k++)
+            if (r->start.objs[i].slots[k].v.kind == V_OBJ && r->start.objs[i].slots[k].v.obj == obj) return false;
+    }
+    for (ptrdiff_t i = 0; i < arrlen(r->start.envs); i++)
+        for (ptrdiff_t k = 0; k < arrlen(r->start.envs[i].bindings); k++)
+            if (r->start.envs[i].bindings[k].v.kind == V_OBJ && r->start.envs[i].bindings[k].v.obj == obj) return false;
+    return true;
+}
+
+static void wrote_in_order(Run *r, const Obj *o, const char *path) {
+    Orders *all = r->pair->orders;
+    if (r->apart.on || r->declaring || strchr(path, '?')) all->open = true;
+    if (all->proves) seen(all, path, r->pair->now, (int)(o - r->objs), false, held_now(r), (int)arrlen(r->held));
+}
+
+/* A place that the turn reads on the way from one pause to the next. */
+static void read_in_order(Run *r, const Obj *o, const char *path) {
+    Orders *all = r->pair->orders;
+    if (all->proves || all->putting || all->done || r->left || r->declaring || r->apart.on || arrlen(all->read_now) >= READS_STEP) return;
+    for (ptrdiff_t i = 0; i < arrlen(all->read_now); i++)
+        if (strcmp(all->read_now[i].path, path) == 0 && same_locks(r, &all->read_now[i])) return;
+    Write w;
+    if (!write_made(r, o, path, &w)) return;
+    w.read = true;
+    arrput(all->read_now, w);
+}
+
+/* A place that the turn read since it last used a lock or an atomic, and did not
+ * write too: another turn may write it at once. (Where it did, the two were seen to
+ * meet at the write, or do not.) */
+static void reads_done(Run *r, Orders *o) {
+    for (ptrdiff_t i = 0; i < arrlen(o->reads); i++) {
+        bool wrote = false;
+        for (ptrdiff_t k = 0; k < arrlen(o->stood) && !wrote; k++) wrote = o->stood[k].held <= o->reads[i].held && strcmp(o->stood[k].path, o->reads[i].path) == 0;
+        if (!wrote) seen(o, o->reads[i].path, r->pair->now, o->reads[i].obj, true, o->reads[i].locks, o->reads[i].held);
+    }
+    arrsetlen(o->reads, 0);
+}
+
+/* The turn comes to a pause. When it was there before, it goes on with what the
+ * others did meanwhile. */
+static void pauses(Run *r, PauseKind kind, const Lock *want, const Obj *o, const char *path) {
+    Orders *all = r->pair->orders;
+    if (r->left || r->declaring || all->done) return;
+    if (kind != PAUSE_WRITE && all->proves) reads_done(r, all);
+    if (kind == PAUSE_EVENT) arrsetlen(all->stood, 0);
+    else if (kind == PAUSE_WRITE) {
+        for (ptrdiff_t i = 0; i < arrlen(all->stood); i++)
+            if (all->stood[i].held <= (int)arrlen(r->held) && strcmp(all->stood[i].path, path) == 0) return;   /* (what others find is the same as there) */
+        arrput(all->stood, ((Stood){ path, (int)arrlen(r->held) }));
+    }
+    if (++all->pauses < (int)arrlen(all->given)) {
+        arrsetlen(all->read_now, 0);
+        put_cells(r, all, all->given[all->pauses]);
+        return;
+    }
+    Step *s = &all->made;
+    all->done = true;
+    s->out = cells_now(r, all);
+    s->turns = r->turns;
+    s->takes = want != NULL;
+    if (want) s->want = *want;
+    s->held_count = (int)arrlen(r->held);
+    s->held = s->held_count ? iron_arena_alloc(r->arena, (size_t)s->held_count * sizeof(Lock), _Alignof(Lock)) : NULL;
+    if (s->held) memcpy(s->held, r->held, (size_t)s->held_count * sizeof(Lock));
+    const bool made = (kind != PAUSE_WRITE || write_made(r, o, path, &s->write)) && (s->held || !s->held_count);
+    s->kind = made && s->out >= 0 ? kind : PAUSE_LOST;
+    const size_t reads = (size_t)arrlen(all->read_now);
+    s->reads = reads ? iron_arena_alloc(r->arena, reads * sizeof(Write), _Alignof(Write)) : NULL;
+    if (s->reads) memcpy(s->reads, all->read_now, reads * sizeof(Write));
+    s->read_count = s->reads ? (int)reads : 0;
+    if (kind != PAUSE_END) (void)stop(r);
+}
+
+/* The step of the turn after `from`, when it finds `cells`; an index of Orders.steps. */
+static int step_after(Run *r, Orders *o, int from, int cells) {
+    Pair *p = r->pair;
+    const uint64_t key = hash_u64(hash_u64(0x73746570, (uint64_t)from), (uint64_t)cells);
+    const ptrdiff_t known = hmgeti(o->step_of, key);
+    if (known >= 0) return o->step_of[known].value;
+    const int turn = o->steps[from].turn;
+    arrsetlen(o->given, 0);
+    arrput(o->given, cells);
+    for (int s = from; o->steps[s].from >= 0; s = o->steps[s].from) arrins(o->given, 0, o->steps[s].in);
+    arrsetlen(o->stood, 0);
+    arrsetlen(o->reads, 0);
+    arrsetlen(o->read_now, 0);
+    arrsetlen(o->asked, 0);
+    o->pauses = 0;
+    o->done = false;
+    o->made = (Step){ .turn = turn, .from = from, .in = cells, .out = -1, .kind = PAUSE_LOST };
+    arrsetlen(p->after, 0);
+    arrsetlen(p->log, 0);
+    p->picked = 0;
+    Val v;
+    if (begin_run(r) && round_at(r, &p->rounds, o->turns[turn], !r->drawn, &v) && !r->left) {
+        o->stores = arrlen(r->stores);
+        o->value[turn] = v.kind == V_INT ? v.n : o->turns[turn];
+        TurnState none = turn_aside(r, loop_env(r));
+        p->now = o->turns[turn];
+        put_cells(r, o, o->given[0]);
+        if (!r->left) {
+            r->turn = turn;
+            enter_turn(r, &p->rounds, v);
+            r->round_of = r->loop;
+            (void)run_block(r, r->loop->body);
+            pauses(r, PAUSE_END, NULL, NULL, NULL);
+        }
+        p->now = -1;
+        const int steps = r->steps;
+        turn_back(r, &none);
+        r->ordered += steps;
+    }
+    r->ordered += 16 + arrlen(r->objs) / 4;
+    arrsetlen(p->log, 0);
+    o->open |= o->made.kind == PAUSE_LOST;
+    arrput(o->steps, o->made);
+    hmput(o->step_of, key, (int)arrlen(o->steps) - 1);
+    return (int)arrlen(o->steps) - 1;
+}
+
+/* Does the turn wait for a lock that another one holds? */
+static bool waits(const Run *r, Orders *o, const Order *is, int turn) {
+    const Step *s = &o->steps[is->at[turn]];
+    const int count = (int)arrlen(r->start.objs);
+    for (int t = 0; s->takes && t < o->count; t++)
+        for (int i = 0; t != turn && i < o->steps[is->at[t]].held_count; i++) {
+            const Lock *held = &o->steps[is->at[t]].held[i];
+            if ((!held->path && held->obj >= count) || (!s->want.path && s->want.obj >= count)) continue;   /* (one that the turn made) */
+            if (!one_lock(held, &s->want, true)) continue;
+            o->open |= held->obj != s->want.obj;   /* (it is not told whether they are one) */
+            return true;
+        }
+    return false;
+}
+
+/* Two turns are about to write one place: `turn`, and which one? -1: none. */
+static int writes_with(const Orders *o, const Order *is, int turn, int after) {
+    const Step *s = &o->steps[is->at[turn]];
+    for (int t = after; s->kind == PAUSE_WRITE && t < o->count; t++) {
+        const Step *with = &o->steps[is->at[t]];
+        if (t != turn && with->kind == PAUSE_WRITE && with->write.global == s->write.global && strcmp(with->write.path, s->write.path) == 0) return t;
+    }
+    return -1;
+}
+
+/* Does the turn of `s` still hold the locks that it had at the read, so that nobody who is
+ * about to write came after it let one go? */
+static bool still_held(const Step *s, const Write *read) {
+    for (int i = 0; i < read->held_count; i++) {
+        bool held = false;
+        for (int k = 0; k < s->held_count && !held; k++) held = s->held[k].obj == read->held[i].obj;
+        if (!held) return false;
+    }
+    return true;
+}
+
+static bool said_in_order(Run *r, Path *w, const Orders *o, const Order *is, int x, const Write *at_x, int y, const Write *at_y, Iron_TurnClash **out) {
+    int last = -1;   /* the last one of the loop that did something here */
+    for (int t = 0; t < o->count; t++)
+        if (o->steps[is->at[t]].from >= 0 && (last < 0 || o->turns[t] > o->turns[last])) last = t;
+    if (last < 0 || !so_on_way(r, w, &o->steps[is->at[last]].turns)) return false;
+    const bool swap = o->turns[x] > o->turns[y];
+    report(r, swap ? at_y : at_x, swap ? at_x : at_y, o->value[swap ? y : x], o->value[swap ? x : y], out);
+    return arrlen(*out) > 0;
+}
+
+/* One turn is about to write what another one reads (#4251): on the way to its pause, while
+ * the writer already stood there, or before, with nothing done since then that the writer
+ * could have waited for. `turn` made the last step. */
+static bool read_in_order_races(Run *r, Path *w, const Orders *o, const Order *is, int turn, Iron_TurnClash **out) {
+    const Step *own = &o->steps[is->at[turn]];
+    for (int t = 0; t < o->count; t++) {
+        const Step *with = &o->steps[is->at[t]];
+        if (t == turn) continue;
+        for (int i = 0; with->kind == PAUSE_WRITE && i < own->read_count; i++)
+            if (own->reads[i].global == with->write.global && strcmp(own->reads[i].path, with->write.path) == 0 &&
+                said_in_order(r, w, o, is, turn, &own->reads[i], t, &with->write, out)) return true;
+        for (int i = 0; own->kind == PAUSE_WRITE && i < with->read_count; i++)
+            if (with->reads[i].global == own->write.global && strcmp(with->reads[i].path, own->write.path) == 0 && still_held(with, &with->reads[i]) &&
+                said_in_order(r, w, o, is, turn, &own->write, t, &with->reads[i], out)) return true;
+    }
+    return false;
+}
+
+static bool race_in_order(Run *r, Path *w, const Orders *o, const Order *is, int turn, Iron_TurnClash **out) {
+    if (read_in_order_races(r, w, o, is, turn, out)) return true;
+    for (int with = writes_with(o, is, turn, 0); with >= 0; with = writes_with(o, is, turn, with + 1)) {
+        int last = -1;   /* the last one of the loop that did something here */
+        for (int t = 0; t < o->count; t++)
+            if (o->steps[is->at[t]].from >= 0 && (last < 0 || o->turns[t] > o->turns[last])) last = t;
+        if (!so_on_way(r, w, &o->steps[is->at[last]].turns)) continue;
+        const int a = o->turns[turn] < o->turns[with] ? turn : with, b = a == turn ? with : turn;
+        report(r, &o->steps[is->at[a]].write, &o->steps[is->at[b]].write, o->value[a], o->value[b], out);
+        if (arrlen(*out)) return true;
+    }
+    return false;
+}
+
+static uint64_t order_hash(const Orders *o, const Order *is) {
+    uint64_t h = hash_u64(0x6f72646572, (uint64_t)is->cells);
+    for (int t = 0; t < o->count; t++) h = hash_u64(h, (uint64_t)is->at[t]);
+    return h;
+}
+
+/* The turn is one of those whose steps are looked at. */
+static void add_turn(Run *r, Orders *o, long long turn) {
+    if (o->count >= ORDER_TURNS) return;
+    for (int i = 0; i < o->count; i++)
+        if (o->turns[i] == turn) return;
+    o->turns[o->count] = turn;
+    arrput(o->steps, ((Step){ .turn = o->count, .from = -1, .kind = PAUSE_START }));
+    /* (One that does nothing for others, and asks nothing of them, is left out.) */
+    const int start = (int)arrlen(o->steps) - 1, first = step_after(r, o, start, 0);
+    const Step *s = &o->steps[first];
+    if (s->kind == PAUSE_LOST || (s->kind == PAUSE_END && s->out == 0 && !s->read_count)) return;
+    o->steps[start].out = 0;
+    o->count++;
+}
+
+/* Every turn of the loop; when it is not told how many there are, or there are too
+ * many, that says so (`open`). */
+static void add_all_turns(Run *r, Orders *o) {
+    Pair *p = r->pair;
+    long long turns = -1;
+    arrsetlen(p->after, 0);
+    p->picked = 0;
+    if (begin_run(r)) {
+        const Rounds *q = &p->rounds;
+        if (!q->range) turns = q->list.kind == V_VIEW ? q->list.count : r->objs[q->list.obj].jumbled ? -1 : r->objs[q->list.obj].len;
+        else if (q->from.kind == V_INT && q->to.kind == V_INT && __builtin_sub_overflow(q->to.n, q->from.n, &turns)) turns = -1;
+        else if (q->from.kind == V_INT && q->to.kind == V_INT && turns < 0) turns = 0;
+    }
+    o->open |= turns < 0 || turns > WAY_TURNS;
+    for (long long t = 0; t < turns && !o->open; t++) {
+        o->open |= o->count == ORDER_TURNS;
+        add_turn(r, o, t);
+    }
+}
+
+static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash **out) {
+    Pair *p = r->pair;
+    const bool proves = !looks;
+    if (r->ordered >= (proves ? STEPS_PROOF : STEPS_ORDERS)) return false;
+    Orders o;
+    memset(&o, 0, sizeof(o));
+    p->orders = &o;
+    arrput(o.cells, ((Cells){ NULL, 0x63656c6c }));
+    hmput(o.cells_of, (uint64_t)0x63656c6c, 0);
+    o.proves = proves;
+    const int most = o.proves ? ORDERS_ALL : ORDERS_MAX;
+    const long long end = proves ? STEPS_PROOF : r->ordered + STEPS_ORDER;
+    r->steps_max = STEPS_ONE;
+    if (o.proves) add_all_turns(r, &o);
+    for (ptrdiff_t i = 0; looks && i < arrlen(looks->setters); i++) add_turn(r, &o, looks->setters[i]);
+    for (ptrdiff_t i = 0; looks && i < arrlen(looks->wrote); i++) add_turn(r, &o, looks->wrote[i].turn);
+    for (int k = 0; looks && k < WAY_TURNS + arrlen(r->late); k++) {
+        arrsetlen(p->after, 0);
+        const long long t = nth_turn(r, k);
+        if (t >= 0) add_turn(r, &o, t);
+    }
+    /* `now`: as many changes from one turn to another as were made until now; `then`: one more. */
+    Order *now = NULL, *then = NULL;   /* stb_ds */
+    struct { uint64_t key; bool value; } *seen = NULL;   /* stb_ds */
+    Order first = { .cells = 0, .last = -1 };
+    for (ptrdiff_t s = 0; s < arrlen(o.steps); s++)
+        if (o.steps[s].from < 0 && o.steps[s].turn < o.count) first.at[o.steps[s].turn] = (int)s;
+    arrput(now, first);
+    int states = 0;
+    bool found = false;
+    while (arrlen(now) && !found && o.count > (o.proves ? 0 : 1) && !(o.proves && o.open)) {   /* (in the proof one that only reads is no turn of these) */
+        while (arrlen(now) && !found && states < most && r->ordered < end) {
+            const Order is = arrpop(now);
+            for (int t = 0; t < o.count && !found; t++) {
+                const PauseKind kind = o.steps[is.at[t]].kind;
+                if (kind == PAUSE_END || waits(r, &o, &is, t)) continue;
+                const int s = step_after(r, &o, is.at[t], is.cells);
+                if (o.steps[s].kind == PAUSE_LOST) continue;
+                Order next = is;
+                next.at[t] = s;
+                next.cells = o.steps[s].out;
+                next.last = t;
+                const uint64_t key = order_hash(&o, &next);
+                if (hmgeti(seen, key) >= 0) continue;
+                hmput(seen, key, true);
+                states++;
+                found = o.proves ? writes_with(&o, &next, t, 0) >= 0 : race_in_order(r, w, &o, &next, t, out);
+                if (t == is.last || is.last < 0) arrput(now, next);
+                else arrput(then, next);
+            }
+        }
+        if (states >= most || r->ordered >= end) break;
+        Order *none = now;
+        now = then;
+        then = none;
+        arrsetlen(then, 0);
+    }
+    /* Not one way is left to look at, and nobody reads what another one writes. */
+    bool never = o.proves && !found && !o.open && states < most && r->ordered < end;
+    for (ptrdiff_t i = 0; i < arrlen(o.seen) && never; i++)
+        for (ptrdiff_t k = 0; k < arrlen(o.seen) && never && o.seen[i].read; k++)
+            never = o.seen[k].read || o.seen[k].turn == o.seen[i].turn || strcmp(o.seen[k].path, o.seen[i].path) != 0 || kept_apart(r, &o.seen[i], &o.seen[k]);
+    for (ptrdiff_t i = 0; i < arrlen(o.relied) && never; i++)
+        for (ptrdiff_t k = 0; k < arrlen(o.cells) && never; k++) never = !cell_of(&o.cells[k], o.relied[i], IN_LOCK);
+    for (ptrdiff_t i = 0; i < arrlen(o.seen) && never; i++) never = o.seen[i].read || behind_handles(r, &o, o.seen[i].obj);
+    hmfree(seen);
+    arrfree(now);
+    arrfree(then);
+    for (ptrdiff_t i = 0; i < arrlen(o.cells); i++) arrfree(o.cells[i].all);
+    arrfree(o.cells);
+    arrfree(o.steps);
+    arrfree(o.given);
+    arrfree(o.stood);
+    arrfree(o.seen);
+    arrfree(o.reads);
+    arrfree(o.read_now);
+    arrfree(o.copies);
+    arrfree(o.asked);
+    arrfree(o.relied);
+    hmfree(o.cells_of);
+    hmfree(o.step_of);
+    arrsetlen(p->after, 0);
+    p->orders = NULL;
+    r->steps_max = STEPS_PAIR;
+    return never;
+}
+
+/* The next answers for all that the turns ask: first each of them both ways, for as
+ * long as there are few, and then those that values of the clocks on the way give. */
+static bool next_values(Run *r, const Path *w) {
+    if (!r->drawn && next_world(r)) return true;
+    if (!r->drawn && !arrlen(r->world)) return false;   /* (nothing is asked) */
+    while (r->drawn < WAY_VALUES) {
+        r->drawn++;
+        arrsetlen(r->world, 0);
+        if (draw_values(r, w)) return true;
+    }
+    return false;
+}
+
+static void from_way(Run *r, Path *w, bool reads, long long *steps, Iron_TurnClash **out) {
+    Pair pair;
+    memset(&pair, 0, sizeof(pair));
+    pair.chosen = true;
+    pair.now = -1;
+    r->pair = &pair;
+    r->way = w;
+    r->start = w->start;
+    r->others_ran = w->others_ran;
+    r->ways = r->drawn = 0;
+    arrsetlen(r->world, 0);
+    do {
+        Looks looks = { .most = WAY_TURNS };
+        r->total = 0;
+        arrsetlen(pair.after, 0);
+        bool found = turns_from_way(r, w, true, &looks, out);
+        const int count = (int)arrlen(looks.setters);
+        for (int i = 0; i < count && !found; i++) {
+            arrsetlen(pair.after, 0);
+            arrput(pair.after, looks.setters[i]);
+            found = turns_from_way(r, w, false, &looks, out);
+        }
+        /* (Where no turn does anything else after one of these, two of them tell little.) */
+        looks.most = WAY_FEW;
+        for (int i = 0; i < count * count && count > 1 && looks.stirs && !found; i++) {
+            if (i / count == i % count) continue;
+            arrsetlen(pair.after, 0);
+            arrput(pair.after, looks.setters[i / count]);
+            arrput(pair.after, looks.setters[i % count]);
+            found = turns_from_way(r, w, false, &looks, out);
+        }
+        /* Many of them, as far as they come to their end. */
+        for (int many = looks.stirs ? 2 : 4; many <= (arrlen(looks.wrote) ? TURNS_MAX : WAY_TURNS) && count > 0 && !found; many *= looks.stirs ? 2 : 4) {
+            arrsetlen(pair.after, 0);
+            for (int t = 0; t < many; t++) arrput(pair.after, t);
+            found = turns_from_way(r, w, false, &looks, out);
+            if (found || pair.broke < 0) continue;
+            const int all = pair.broke;
+            arrsetlen(pair.after, all);
+            found = turns_from_way(r, w, false, &looks, out);
+            if (found || all < 3) break;
+            arrsetlen(pair.after, all - 2);   /* (these may have been all that there are) */
+            found = turns_from_way(r, w, false, &looks, out);
+            break;
+        }
+        if (!found && looks.any) {
+            pair.reads = reads;
+            in_every_order(r, w, &looks, out);
+            pair.reads = false;
+        }
+        /* What one of them only reads, with no turn before them: the orders above have the rest. */
+        if (reads && !arrlen(*out) && arrlen(looks.wrote)) {
+            Looks again = { .most = WAY_TURNS };
+            arrsetlen(pair.after, 0);
+            pair.reads = true;
+            (void)turns_from_way(r, w, true, &again, out);
+            pair.reads = false;
+            arrfree(again.setters);
+            arrfree(again.wrote);
+        }
+        arrfree(looks.setters);
+        arrfree(looks.wrote);
+        *steps -= r->total + 64;
+    } while (!arrlen(*out) && *steps > 0 && next_values(r, w));
+    r->drawn = 0;
+    shfree(pair.shared);
+    arrfree(pair.log);
+    arrfree(pair.log_before);
+    arrfree(pair.stops);
+    arrfree(pair.after);
+    r->pair = NULL;
+    r->way = NULL;
+    forget(r);
+    memset(&r->start, 0, sizeof(r->start));   /* (it is the way's) */
+    r->others_ran = false;
+}
+
+/* What is in a value beside its kind and `n`. */
+static uint64_t way_value(Val v) {
+    if (v.kind == V_UNKNOWN || v.may_be_null) return hash_u64(hash_u64(v.key, (uint64_t)v.negated), (uint64_t)v.obj);
+    return hash_u64(hash_u64(hash_u64((uint64_t)v.obj, (uint64_t)(uintptr_t)v.func), (uint64_t)v.count), (uint64_t)v.frame);
+}
+
+/* What the way left, and what was answered on it, as one number. */
+static uint64_t way_hash(const Path *w) {
+    uint64_t h = hash_u64(hash_u64(0x776179, w->others_ran), (uint64_t)arrlen(w->start.objs));
+    for (ptrdiff_t i = 0; i < arrlen(w->assumed); i++) h = hash_u64(hash_u64(h, w->assumed[i].key), w->assumed[i].value);
+    for (ptrdiff_t i = 0; i < arrlen(w->start.objs); i++) {
+        const Obj *o = &w->start.objs[i];
+        h = hash_u64(hash_u64(hash_u64(h, (uint64_t)arrlen(o->slots)), (uint64_t)o->len), (uint64_t)o->head << 3 | o->jumbled << 2 | o->lost << 1 | o->ended);
+        h = hash_u64(hash_u64(hash_u64(h, (uint64_t)(uintptr_t)o->many), (uint64_t)(uintptr_t)o->type), (uint64_t)(uintptr_t)o->variant);
+        for (ptrdiff_t k = 0; k < arrlen(o->slots); k++) {
+            const Val v = o->slots[k].v;
+            h = hash_u64(hash_u64(hash_u64(hash_str(h, o->slots[k].name), v.kind), (uint64_t)v.n), way_value(v));
+        }
+    }
+    for (ptrdiff_t i = 0; i < arrlen(w->start.envs); i++)
+        for (ptrdiff_t k = 0; k < arrlen(w->start.envs[i].bindings); k++) {
+            const Val v = w->start.envs[i].bindings[k].v;
+            h = hash_u64(hash_u64(hash_u64(h, v.kind), (uint64_t)v.n), way_value(v));
+        }
+    return h;
+}
+
+static void from_each_way(Run *r, Iron_TurnClash **out) {
+    ways_to_loop(r);
+    free_start(r);
+    const Iron_Node ***quiet = r->quiet;
+    r->quiet = NULL;   /* (what a block does not do on one way it may do on another) */
+    long long steps;
+    r->worlds = r->joint = r->trusts = true;
+    r->steps_max = STEPS_PAIR;
+    Path **ways = NULL;   /* stb_ds */
+    struct { uint64_t key; bool value; } *known = NULL;   /* stb_ds: the turns of another loop may have left the same in each order */
+    for (int k = 0; k < 2; k++) {
+        Path *all = k ? r->in_order : r->from_main;
+        for (ptrdiff_t i = 0; i < arrlen(all); i++) {
+            const uint64_t h = way_hash(&all[i]);
+            if (all[i].guessed || all[i].held || hmgeti(known, h) >= 0) continue;
+            hmput(known, h, true);
+            arrput(ways, &all[i]);
+        }
+    }
+    /* What the turns only read is asked in a second pass (#4251): it takes more steps and more values,
+     * and two turns that write one place are not to go unseen for that. */
+    for (int reads = 0; reads < 2 && !arrlen(*out); reads++) {
+        steps = STEPS_WAYS;
+        r->ordered = 0;
+        for (ptrdiff_t i = 0; i < arrlen(ways) && steps > 0 && !arrlen(*out); i++) {
+            /* (one that asks much leaves something for those after it) */
+            const long long after = arrlen(ways) - i, share = steps / (after < WAYS_SHARE ? after : WAYS_SHARE);
+            long long here = share;
+            from_way(r, ways[i], reads, &here, out);
+            steps -= share - here;
+        }
+    }
+    arrfree(ways);
+    hmfree(known);
+    r->worlds = r->joint = r->trusts = false;
+    r->steps_max = STEPS_TURN;
+    r->quiet = quiet;
+    arrsetlen(r->world, 0);
+}
+
+/* The turns from what `main` left, where two names may be of one thing (Run.two_names). This only
+ * adds findings. */
+static void from_main(Run *r, bool each_way, Iron_TurnClash **out) {
+    const bool ended = r->ended, unsaid = r->unsaid, told = r->told, leaves = r->leaves, apart = r->asks_apart, withheld = r->withheld, more = r->asks_more;
+    const Iron_Node ***quiet = r->quiet;
+    r->quiet = NULL;
+    r->leaves = false;
+    turn_against_turn(r, out);
+    if (!arrlen(*out) && each_way) from_each_way(r, out);
+    r->quiet = quiet;
+    r->ended = ended, r->unsaid = unsaid, r->told = told, r->leaves = leaves, r->asks_apart = apart, r->withheld = withheld, r->asks_more = more;
+}
+
+/* What makes the turns collide may be a value that no caller puts there: `on.get() ==
+ * 2`, where `on` is 0 and is set to 1 (against_each_other). Where every way of `main` to
+ * the loop is told, every order of the steps of all turns is followed from each, with
+ * every answer. When no two turns are ever about to write one place, and none reads
+ * what another one writes, they do not race. A task that was started before the loop is no
+ * turn of it, and may do so all the same. Anything that is not followed to its end
+ * leaves the error where it is. */
+static bool never_together(Run *r) {
+    if (r->together_known) return r->together_never;
+    r->together_known = true;
+    if (!r->program || !iron_borrow_whole_program(r->program)) return false;
+    ways_to_loop(r);
+    bool never = r->main_told && arrlen(r->from_main) > 0;
+    for (ptrdiff_t i = 0; i < arrlen(r->from_main) && never; i++) never = !r->from_main[i].guessed && !r->from_main[i].held && !r->from_main[i].others_ran && !r->from_main[i].tasks;
+    if (!never) return false;
+    const Start start = r->start;
+    const bool worlds = r->worlds, joint = r->joint, trusts = r->trusts, leaves = r->leaves, asks = r->asks, unsaid = r->unsaid, more = r->asks_more;
+    const int steps_max = r->steps_max, total = r->total, wrote = r->wrote;
+    const long long ordered = r->ordered;
+    const Iron_Node ***quiet = r->quiet;
+    struct Pair *around = r->pair;
+    const bool meets = *r->meets;
+    Renewed *renewed = r->renewed;
+    r->renewed = NULL;   /* (what was said of blocks that are not run elsewhere) */
+    Pair pair;
+    memset(&pair, 0, sizeof(pair));
+    pair.chosen = true;
+    r->quiet = NULL;
+    r->pair = &pair;
+    r->worlds = r->joint = r->trusts = true;
+    r->ordered = 0;
+    for (ptrdiff_t i = 0; i < arrlen(r->from_main) && never; i++) {
+        pair.now = -1;
+        r->way = &r->from_main[i];
+        r->start = r->way->start;
+        r->ways = r->drawn = 0;
+        arrsetlen(r->world, 0);
+        do never = in_every_order(r, &r->from_main[i], NULL, NULL);
+        while (never && next_world(r));
+    }
+    shfree(pair.shared);
+    arrfree(pair.log);
+    arrfree(pair.after);
+    r->pair = around;
+    r->way = NULL;
+    forget(r);
+    arrsetlen(r->world, 0);
+    r->start = start;
+    r->quiet = quiet;
+    r->worlds = worlds, r->joint = joint, r->trusts = trusts, r->leaves = leaves, r->asks = asks, r->unsaid = unsaid, r->asks_more = more;
+    r->steps_max = steps_max, r->total = total, r->wrote = wrote, r->ordered = ordered;
+    for (ptrdiff_t i = 0; i < arrlen(r->renewed); i++) arrfree(r->renewed[i].fields);
+    arrfree(r->renewed);
+    r->renewed = renewed;
+    *r->meets = meets;
+    r->together_never = never;
+    return never;
+}
+
 bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
-                          Iron_Arena *arena, Iron_TurnClash **out, const Iron_Node ***quiet) {
+                          Iron_Arena *arena, Iron_TurnClash **out, const Iron_Node ***quiet, bool *all) {
     if (!loop || !loop->body || !loop->iterable) return false;
     Run r;
     memset(&r, 0, sizeof(r));
+    bool meets = false;
+    r.meets = &meets;
     r.made_of = -1;
+    r.bits = WAYS_BITS;
+    r.tries = TRIED_ALL;
+    r.reached_once = r.beyond = -1;
     r.table = table;
     r.program = program;
     r.loop = loop;
@@ -7455,20 +13269,57 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     r.blocks = iron_borrow_operand_any_blocks();
     r.steps_max = STEPS_TURN;
     r.numbers = NUMBERS_TURNS;
-    long long values[TURNS_MAX];
-    on_their_own(&r, values, out);
-    /* A later turn may have asked for an entry of what an earlier one copied. */
-    for (ptrdiff_t named = 0, k = 0; k < 2 && !arrlen(*out) && r.whole_used && arrlen(r.asked_for) > named; k++) {
-        named = arrlen(r.asked_for);
-        arrsetlen(r.writes, 0);
-        arrsetlen(r.followed, 0);
-        r.total = 0;
-        on_their_own(&r, values, out);
+    long long values[TURNS_DEEP];
+    bool proved = false, looked = false;
+    r.turns_max = TURNS_MAX;
+    each_on_its_own(&r, values, out);
+    if (!arrlen(*out) && r.asks_more && (r.wrote || meets)) {
+        read_deep(&r, true);
+        start_over(&r);
+        each_on_its_own(&r, values, out);
+        read_deep(&r, false);
     }
+    r.asks_more = false;
     bool leaves = r.leaves;
-    if (!arrlen(*out) && r.asks) in_every_world(&r, values, out);
+    together(&r, values, out);
     r.leaves = leaves;
-    if (!arrlen(*out) && (leaves || r.asks || r.vague)) turn_against_turn(&r, out);
+    if (!arrlen(*out) && r.asks_more && (r.wrote || meets)) {
+        read_deep(&r, true);
+        together(&r, values, out);
+        read_deep(&r, false);
+    }
+    if (!arrlen(*out) && r.asks_apart && (r.wrote || meets)) {
+        const bool ended = r.ended, unsaid = r.unsaid;
+        read_deep(&r, true);
+        r.weighs = true;
+        r.tries = TRIED_ALL;
+        ways_to_loop(&r);
+        r.proved = true;
+        start_over(&r);
+        each_on_its_own(&r, values, out);
+        r.weighs = false;
+        read_deep(&r, false);
+        r.ended = ended, r.unsaid = unsaid;
+        r.told |= r.proved && !arrlen(*out);
+        proved = r.proved;
+    }
+    if (!arrlen(*out) && (!proved || r.asked_again) && (r.leaves || r.asks_apart) && (r.wrote || meets)) {
+        const bool ended = r.ended, unsaid = r.unsaid, told = r.told;
+        looked = true;
+        from_each_way(&r, out);
+        r.ended = ended, r.unsaid = unsaid, r.told = told;
+    }
+    if (!arrlen(*out) && (r.wrote || meets)) {
+        reads_on_their_own(&r, values, out);
+        if (!arrlen(*out) && r.two_names) from_main(&r, !looked, out);
+    }
+    if (!arrlen(*out) && r.withheld && !r.proved) report(&r, &r.aside[0], &r.aside[1], *value_of_turn(&r, values, r.aside[0].turn), *value_of_turn(&r, values, r.aside[1].turn), out);
+    /* (What a turn asks may be what no order leaves there: `if z > 0 { val q = b }`, where only that
+     * copy would make the number that `z` is of `b.p` more than 0, #4251.) */
+    if (arrlen(*out) && never_together(&r)) arrsetlen(*out, 0);
+    if (all) *all = !arrlen(*out) && all_is_told(&r, values);
+    free_start(&r);
+    r.start = r.was;
     free_start(&r);
     forget(&r);
     for (ptrdiff_t i = 0; i < arrlen(r.made); i++) arrfree(r.made[i].slots);
@@ -7480,6 +13331,7 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     arrfree(r.world);
     arrfree(r.stores);
     arrfree(r.redone);
+    arrfree(r.waiting);
     arrfree(r.envs);
     arrfree(r.ends);
     arrfree(r.temps);
@@ -7499,6 +13351,24 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     arrfree(r.taken);
     arrfree(r.used);
     arrfree(r.asked_for);
+    arrfree(r.lengths);
+    arrfree(r.open);
+    arrfree(r.given);
+    arrfree(r.calculated);
+    hmfree(r.terms);
+    hmfree(r.tried_before);
+    hmfree(r.apart_of);
+    free_paths(&r.from_main);
+    free_paths(&r.from_home);
+    free_paths(&r.in_order);
+    arrfree(r.late);
+    arrfree(r.values);
+    arrfree(r.answers);
+    arrfree(r.leading);
+    hmfree(r.apart_rounds);
+    free_parts(&r);
+    hmfree(r.alone);
+    hmfree(r.on_paths);
     /* Where a turn asked more than whether there is anything, it may be for an
      * answer that two turns were not taken to share that nothing was found. */
     return r.told || (r.ended && !r.unsaid);
@@ -7512,7 +13382,9 @@ static bool hash_visit(Iron_Visitor *v, Iron_Node *n) {
     Iron_Arena scratch = iron_arena_create(8192);
     Iron_TurnClash *found = NULL;
     const Iron_Node **quiet = NULL;
-    h->h = hash_u64(h->h, iron_borrow_turn_run(h->table, h->program, (const Iron_ForStmt *)n, &scratch, &found, &quiet));
+    bool all = false;
+    h->h = hash_u64(h->h, iron_borrow_turn_run(h->table, h->program, (const Iron_ForStmt *)n, &scratch, &found, &quiet, &all));
+    h->h = hash_u64(h->h, all);
     for (ptrdiff_t i = 0; i < arrlen(quiet); i++) h->h = hash_u64(hash_u64(h->h, quiet[i]->span.line), quiet[i]->span.col);
     arrfree(quiet);
     h->h = hash_u64(h->h, (uint64_t)arrlen(found));

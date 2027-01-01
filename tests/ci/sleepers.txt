@@ -19,6 +19,7 @@ tests/fuzz/pf_http.py 1
 tests/fuzz/pf_mathlib.py 2
 tests/fuzz/pf_net.py 2
 tests/fuzz/pf_ws.py 1
+tests/fuzz/turn_reads_fuzz.py 1
 tests/fuzz/turn_unknown_fuzz.py 1
 tests/http/conformance.c 2
 tests/integration/c_cache_smoke.sh 3
