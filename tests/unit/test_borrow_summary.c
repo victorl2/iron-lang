@@ -117,6 +117,72 @@ void test_handle_items_are_read_and_printed(void) {
                              iron_borrow_summary_text(s, &arena));
 }
 
+/* A pointer into the value of an interface place, and the fields that keep
+ * one (#2278): read from a stub's line and printed the same. */
+#define SHAPES \
+    "object Cell { val v: Int }\n" \
+    "interface Shape { func cell() -> *Cell }\n" \
+    "object Circle impl Shape { val c: Cell\n func cell() -> *Cell { return self.c } }\n" \
+    "func mk(n: Int) -> Shape { return Circle(Cell(n)) }\n"
+
+void test_payload_items_are_read_and_printed(void) {
+    Iron_BorrowResult *res = analyze(
+        "object Cell { val v: Int }\n"
+        "object H { val n: Int }\n"
+        "//iron:summary into(h.a>result), into(h.xs[2].b[].c>k.p), into(global g.a>result), reads(h), "
+        "reads-late(k.p), passes(k.p), sets(k.q), leaves-stale(k.q), shares(k.q), takes(k.q), stores(k.q), returns(k.q), leaves-stale(k.r>k.s), outlives(k.s), revalues(k)\n"
+        "extern func mix(var h: H, var k: H) -> *Cell\n"
+        "func main() {}\n",
+        STDLIB_FILE);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const Iron_BorrowSummary *s = summary(res, "mix");
+    TEST_ASSERT_EQUAL_INT(3, s->into_count);
+    TEST_ASSERT_EQUAL_UINT64(3u, s->own_fields_known);
+    TEST_ASSERT_FALSE(iron_borrow_summary_is_default(s));
+    TEST_ASSERT_EQUAL_STRING("into(global g.a>result), into(h.a>result), into(h.xs[2].b[].c>k.p), reads(h), "
+                             "reads-late(k.p), passes(k.p), sets(k.q), leaves-stale(k.q), shares(k.q), takes(k.q), stores(k.q), returns(k.q), leaves-stale(k.r>k.s), outlives(k.s), revalues(k)",
+                             iron_borrow_summary_text(s, &arena));
+}
+
+void test_payload_items_are_inferred(void) {
+    Iron_BorrowResult *res = analyze(
+        SHAPES
+        "object H { var a: Shape\n var p: ?*Cell\n init() { self.a = mk(1)\n self.p = null } }\n"
+        "var g: Shape = mk(1)\n"
+        "func get(var h: H) -> *Cell { return h.a.cell() }\n"
+        "func through(var h: H) -> *Cell { return get(h) }\n"
+        "func global() -> *Cell { return g.cell() }\n"
+        "func mark(var h: H) { h.p = h.a.cell() }\n"
+        "func read(var h: H) -> Int { val q = h.p\n if q != null { return q.v }\n return 0 }\n"
+        "func late(var h: H) -> Int { h.a = mk(2)\n return read(h) }\n"
+        "func copies(var h: H) -> Int { val q = h.p\n h.a = mk(2)\n if q != null { return q.v }\n return 0 }\n"
+        "func turns(var h: H) { h.a = mk(2) }\n"
+        "func fresh(var h: H) { h.a = mk(2)\n h.p = h.a.cell() }\n"
+        "func again(var h: H, k: Int) { if k == 0 { return }\n fresh(h) }\n"
+        "func puts(var h: H) { val q = h.p\n h.p = null\n h.p = q }\n"
+        "func gives(var h: H, var o: H) { h.p = o.a.cell()\n o.a = mk(2) }\n"
+        "func takes(var h: H, var o: H) { h.p = o.p }\n"
+        "func hands(var h: H) -> ?*Cell { return h.p }\n"
+        "func looks(var h: H) -> Bool { return h.p == null }\n"
+        "func other(var h: H, k: Int) { if k > 0 { h.p = null } }\n"
+        "func main() {}\n",
+        "t.iron");
+    static const struct { const char *name, *text; } want[] = {
+        { "get", "into(h.a>result)" }, { "through", "into(h.a>result)" }, { "global", "into(global g>result)" },
+        { "mark", "into(h.a>h.p)" },   { "mark", "sets(h.p)" },          { "read", "reads(h.p)" },
+        { "copies", "reads-late(h.p)" }, { "turns", "leaves-stale(h.a>h.p), revalues(h)" },
+        { "fresh", "into(h.a>h.p)" }, { "again", "revalues(h)" }, { "puts", "passes(h.p), sets(h.p)" },
+        { "fresh", "stores(h.p), revalues(h)" }, { "gives", "outlives(h.p)" }, { "takes", "takes(h.p)" }, { "hands", "returns(h.p)" },
+        { "late", "reads-late(h.p)" }, { "looks", "reads(h)" },          { "other", "reads(h)" },
+    };
+    for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+        const char *text = iron_borrow_summary_text(summary(res, want[i].name), &arena);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, want[i].text), text);
+    }
+    TEST_ASSERT_NULL(strstr(iron_borrow_summary_text(summary(res, "other"), &arena), "sets"));
+    TEST_ASSERT_NULL(strstr(iron_borrow_summary_text(summary(res, "again"), &arena), "leaves-stale"));
+}
+
 void test_handle_items_are_inferred(void) {
     Iron_BorrowResult *res = analyze(
         "object Cell { var v: Int\n init(v: Int) { self.v = v } }\n"
@@ -769,6 +835,14 @@ static void expect_rejected(const char *hint, const char *message_part) {
 
 void test_malformed_items(void) {
     expect_rejected("", "states nothing");
+    expect_rejected("into(a)", "invalid item `into(a)`");
+    expect_rejected("into(a.>result)", "invalid item `into(a.>result)`");
+    expect_rejected("into(a[x]>result)", "invalid item `into(a[x]>result)`");
+    expect_rejected("into(a>result.f)", "invalid item `into(a>result.f)`");
+    expect_rejected("sets(a)", "invalid item `sets(a)`");
+    expect_rejected("reads(a.)", "invalid item `reads(a.)`");
+    expect_rejected("passes(a)", "invalid item `passes(a)`");
+    expect_rejected("revalues(a.f)", "invalid item `revalues(a.f)`");
     expect_rejected("a>result,", "empty item");
     expect_rejected("a>result,, b>result", "empty item");
     expect_rejected("keeps(a)", "unknown item `keeps(a)`");
@@ -1802,6 +1876,8 @@ int main(void) {
     RUN_TEST(test_a_method_that_assigns_a_field_writes_the_global_it_is_called_on);
     RUN_TEST(test_writes_and_lent_are_read_and_printed);
     RUN_TEST(test_handle_items_are_read_and_printed);
+    RUN_TEST(test_payload_items_are_read_and_printed);
+    RUN_TEST(test_payload_items_are_inferred);
     RUN_TEST(test_handle_items_are_inferred);
     RUN_TEST(test_fixed_ways_are_inferred);
     RUN_TEST(test_parts_and_choices_are_inferred);

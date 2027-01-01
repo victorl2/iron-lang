@@ -1,0 +1,24 @@
+-- B3 (#1826): the callee changes the list and then assigns the global. The
+-- change is of the object the loop is over; only what comes after the
+-- assignment is of another one.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var h: shared G = shared G()
+
+func wipe_and_move() {
+    h.list = []
+    h = shared G()
+}
+
+//iron:borrow
+func main() {
+    val k = h
+    for x in k.list {
+        wipe_and_move()
+        println("{x}")
+    }
+}

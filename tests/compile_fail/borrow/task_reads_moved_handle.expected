@@ -1,0 +1,1 @@
+error[E0376]: `world` is freed while task `u`, which uses a pointer into it, may be running
