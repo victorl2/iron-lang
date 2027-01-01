@@ -30,6 +30,15 @@ static Iron_String take_message(char *message) {
     return s;
 }
 
+/* The same for a string the bridge gives with its length: it may hold zero
+ * bytes, which end what str_c reads. */
+static Iron_String take_bytes(char *bytes, int64_t len) {
+    if (!bytes) return str_c(NULL);
+    Iron_String s = iron_string_from_cstr(bytes, (size_t)len);
+    iron_ml_string_free(bytes);
+    return s;
+}
+
 static Iron_MlHandleResult handle_result(IronMlStatus st, IronMlTensor *t, char *message) {
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(t) : 0;
@@ -604,6 +613,93 @@ Iron_MlStatusResult Iron_mlnative_remove_hook(int64_t t, int64_t id) {
     return status_result(st, message);
 }
 
+#define AS_NODE(h) ((IronMlNode *)(intptr_t)(h))
+
+static Iron_MlHandleResult hook_result(IronMlStatus st, int64_t id, char *message) {
+    Iron_MlHandleResult r;
+    r.v0 = st == IRON_ML_OK ? id : -1;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_grad_fn(int64_t t) {
+    char *message = NULL;
+    IronMlNode *n = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_grad_fn(AS_TENSOR(t), &n, &message));
+    Iron_MlHandleResult r;
+    r.v0 = (int64_t)(intptr_t)n;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+void Iron_mlnative_node_release(int64_t n) { iron_ml_node_release(AS_NODE(n)); }
+
+Iron_String Iron_mlnative_node_name(int64_t n) { return take_message(iron_ml_node_name(AS_NODE(n))); }
+
+Iron_MlHandlesResult Iron_mlnative_node_next_functions(int64_t n) {
+    char *message = NULL;
+    IronMlNode **items = NULL;
+    int64_t count = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_node_next_functions(AS_NODE(n), &items, &count, &message));
+    Iron_MlHandlesResult r;
+    r.v0 = Iron_List_int64_t_create_with_capacity(count > 0 ? count : 1);
+    if (st == IRON_ML_OK) {
+        for (int64_t i = 0; i < count; i++) r.v0.items[i] = HANDLE(items[i]);
+        r.v0.count = count;
+    }
+    r.v1 = st;
+    r.v2 = take_message(message);
+    if (items) iron_ml_nodes_free(items);
+    return r;
+}
+
+/* As register_hook: the bridge owns k from its call on, and a refused call
+ * is not made. */
+Iron_MlHandleResult Iron_mlnative_node_register_hook(int64_t n, bool post, Iron_Closure hook) {
+    char *message = NULL;
+    int64_t id = -1;
+    Iron_Closure *k = callback_keep(hook);
+    if (!k) return hook_result(IRON_ML_ERR_OUT_OF_MEMORY, -1, NULL);
+    if (abi_refused(&message)) callback_release(k);
+    IronMlStatus st = ABI_GATED(iron_ml_node_register_hook(AS_NODE(n), post ? 1 : 0, callback_call, k,
+                                                           callback_release, &id, &message));
+    return hook_result(st, id, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_node_remove_hook(int64_t n, bool post, int64_t id) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_node_remove_hook(AS_NODE(n), post ? 1 : 0, id, &message));
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_register_post_accumulate_grad_hook(int64_t t, Iron_Closure hook) {
+    char *message = NULL;
+    int64_t id = -1;
+    Iron_Closure *k = callback_keep(hook);
+    if (!k) return hook_result(IRON_ML_ERR_OUT_OF_MEMORY, -1, NULL);
+    if (abi_refused(&message)) callback_release(k);
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_register_post_accumulate_grad_hook(
+        AS_TENSOR(t), callback_call, k, callback_release, &id, &message));
+    return hook_result(st, id, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_remove_post_accumulate_grad_hook(int64_t t, int64_t id) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_remove_post_accumulate_grad_hook(AS_TENSOR(t), id, &message));
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_queue_callback(Iron_Closure callback) {
+    char *message = NULL;
+    Iron_Closure *k = callback_keep(callback);
+    if (!k) return status_result(IRON_ML_ERR_OUT_OF_MEMORY, NULL);
+    if (abi_refused(&message)) callback_release(k);
+    IronMlStatus st = ABI_GATED(iron_ml_queue_callback(callback_call, k, callback_release, &message));
+    return status_result(st, message);
+}
+
 /* forward runs during the call: it is borrowed, not kept. */
 Iron_MlHandlesResult Iron_mlnative_function_apply(Iron_Closure forward, Iron_Closure backward,
                                                   Iron_List_int64_t inputs) {
@@ -633,6 +729,16 @@ Iron_MlHandlesResult Iron_mlnative_call_inputs(int64_t c) {
     IronMlTensor **items = NULL;
     int64_t n = 0;
     IronMlStatus st = ABI_GATED(iron_ml_call_inputs(AS_CALL(c), &items, &n, &message));
+    Iron_MlHandlesResult r = handles_result(st, items, n, message);
+    if (items) iron_ml_handles_free(items);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_call_outputs(int64_t c) {
+    char *message = NULL;
+    IronMlTensor **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_call_outputs(AS_CALL(c), &items, &n, &message));
     Iron_MlHandlesResult r = handles_result(st, items, n, message);
     if (items) iron_ml_handles_free(items);
     return r;
@@ -711,7 +817,7 @@ Iron_MlValueResult Iron_mlnative_call_data(int64_t c, Iron_String key, int64_t w
     Iron_MlValueResult r;
     r.v0 = i;
     r.v1 = f;
-    r.v2 = take_message(s);
+    r.v2 = take_bytes(s, s_len);
     r.v3 = st == IRON_ML_OK && kind == IRON_ML_DATA_NONE ? -1 : st;
     r.v4 = take_message(message);
     return r;
@@ -814,12 +920,13 @@ Iron_MlValueResult Iron_mlnative_input_archive_read_value(int64_t a, Iron_String
     int64_t i = 0;
     double f = 0.0;
     char *s = NULL;
+    int64_t s_len = 0;
     IronMlStatus st = ABI_GATED(iron_ml_input_archive_read_value(AS_IN_ARC(a), STR_ARG(key), (int32_t)kind,
-                                                       &i, &f, &s, &message));
+                                                       &i, &f, &s, &s_len, &message));
     Iron_MlValueResult r;
     r.v0 = st == IRON_ML_OK ? i : 0;
     r.v1 = st == IRON_ML_OK ? f : 0.0;
-    r.v2 = take_message(s);
+    r.v2 = take_bytes(s, s_len);
     r.v3 = st;
     r.v4 = take_message(message);
     return r;
@@ -1245,6 +1352,271 @@ Iron_MlStatusResult Iron_mlnative_grad_scaler_load_state(int64_t s, double scale
                                                                growth_interval, growth_tracker, &message));
     return status_result(st, message);
 }
+
+/* ── ml_jit.iron ─────────────────────────────────────────────────────── */
+
+#define AS_IVALUE(h) ((IronMlIValue *)(intptr_t)(h))
+#define AS_SCRIPT(h) ((IronMlScriptModule *)(intptr_t)(h))
+
+static Iron_MlHandleResult object_result(IronMlStatus st, void *h, char *message) {
+    Iron_MlHandleResult r;
+    r.v0 = st == IRON_ML_OK ? (int64_t)(intptr_t)h : 0;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+/* An Iron list of value handles as an array of pointers (the caller
+ * frees it); NULL for an empty list or when out of memory (*ok false). */
+static IronMlIValue **ivalue_array(Iron_List_int64_t items, bool *ok) {
+    *ok = true;
+    if (items.count <= 0) return NULL;
+    IronMlIValue **arr = (IronMlIValue **)malloc(sizeof(IronMlIValue *) * (size_t)items.count);
+    if (!arr) {
+        *ok = false;
+        return NULL;
+    }
+    for (int64_t k = 0; k < items.count; k++) arr[k] = AS_IVALUE(items.items[k]);
+    return arr;
+}
+
+static Iron_MlHandleResult out_of_memory_result(void) {
+    Iron_MlHandleResult r;
+    r.v0 = 0;
+    r.v1 = IRON_ML_ERR_OUT_OF_MEMORY;
+    r.v2 = str_c("out of memory");
+    return r;
+}
+
+/* n value handles from the bridge's array (freed here) into an Iron list. */
+static Iron_List_int64_t ivalue_list(IronMlIValue **items, int64_t n) {
+    Iron_List_int64_t l = Iron_List_int64_t_create_with_capacity(n > 0 ? n : 1);
+    for (int64_t k = 0; items && k < n; k++) l.items[k] = HANDLE(items[k]);
+    l.count = items ? n : 0;
+    if (items) iron_ml_ivalues_free(items);
+    return l;
+}
+
+Iron_MlHandleResult Iron_mlnative_ivalue_new(int64_t kind, int64_t i, double f, Iron_String s, int64_t t) {
+    char *message = NULL;
+    IronMlIValue *v = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_ivalue_new((int32_t)kind, i, f, STR_ARG(s), AS_TENSOR(t), &v, &message));
+    return object_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_ivalue_new_sequence(int64_t kind, Iron_List_int64_t items) {
+    char *message = NULL;
+    IronMlIValue *v = NULL;
+    bool ok;
+    IronMlIValue **arr = ivalue_array(items, &ok);
+    if (!ok) return out_of_memory_result();
+    IronMlStatus st = ABI_GATED(iron_ml_ivalue_new_sequence((int32_t)kind, arr, items.count, &v, &message));
+    free(arr);
+    return object_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_ivalue_new_dict(Iron_List_int64_t keys, Iron_List_int64_t values) {
+    char *message = NULL;
+    IronMlIValue *v = NULL;
+    if (keys.count != values.count) {
+        Iron_MlHandleResult r;
+        r.v0 = 0;
+        r.v1 = IRON_ML_ERR_ARGUMENT;
+        r.v2 = str_c("as many keys as values are given");
+        return r;
+    }
+    bool ok_k, ok_v;
+    IronMlIValue **ks = ivalue_array(keys, &ok_k);
+    IronMlIValue **vs = ivalue_array(values, &ok_v);
+    if (!ok_k || !ok_v) {
+        free(ks);
+        free(vs);
+        return out_of_memory_result();
+    }
+    IronMlStatus st = ABI_GATED(iron_ml_ivalue_new_dict(ks, vs, keys.count, &v, &message));
+    free(ks);
+    free(vs);
+    return object_result(st, v, message);
+}
+
+void Iron_mlnative_ivalue_release(int64_t v) { iron_ml_ivalue_release(AS_IVALUE(v)); }
+
+int64_t Iron_mlnative_ivalue_kind(int64_t v) { return iron_ml_ivalue_kind(AS_IVALUE(v)); }
+
+Iron_String Iron_mlnative_ivalue_describe(int64_t v, int64_t what) {
+    char *s = iron_ml_ivalue_describe(AS_IVALUE(v), (int32_t)what);
+    Iron_String r = str_c(s);
+    if (s) iron_ml_string_free(s);
+    return r;
+}
+
+Iron_MlValueResult Iron_mlnative_ivalue_scalar(int64_t v, int64_t want) {
+    char *message = NULL;
+    int64_t i = 0;
+    double f = 0.0;
+    char *s = NULL;
+    int64_t s_len = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_ivalue_scalar(AS_IVALUE(v), (int32_t)want, &i, &f, &s, &s_len, &message));
+    Iron_MlValueResult r;
+    r.v0 = i;
+    r.v1 = f;
+    r.v2 = take_bytes(s, s_len);
+    r.v3 = st;
+    r.v4 = take_message(message);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_ivalue_tensor(int64_t v) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_ivalue_tensor(AS_IVALUE(v), &t, &message));
+    return handle_result(st, t, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_ivalue_elements(int64_t v) {
+    char *message = NULL;
+    IronMlIValue **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_ivalue_elements(AS_IVALUE(v), &items, &n, &message));
+    Iron_MlHandlesResult r;
+    r.v0 = ivalue_list(st == IRON_ML_OK ? items : NULL, n);
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+Iron_MlDictItemsResult Iron_mlnative_ivalue_dict_items(int64_t v) {
+    char *message = NULL;
+    IronMlIValue **keys = NULL, **values = NULL;
+    int64_t n = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_ivalue_dict_items(AS_IVALUE(v), &keys, &values, &n, &message));
+    Iron_MlDictItemsResult r;
+    r.v0 = ivalue_list(st == IRON_ML_OK ? keys : NULL, n);
+    r.v1 = ivalue_list(st == IRON_ML_OK ? values : NULL, n);
+    r.v2 = st;
+    r.v3 = take_message(message);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_script_load(Iron_String path, int64_t device_type, int64_t device_index) {
+    char *message = NULL;
+    IronMlScriptModule *m = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_script_load(STR_ARG(path), (int32_t)device_type, device_index, &m, &message));
+    return object_result(st, m, message);
+}
+
+void Iron_mlnative_script_release(int64_t m) { iron_ml_script_release(AS_SCRIPT(m)); }
+
+Iron_MlHandleResult Iron_mlnative_script_run_method(int64_t m, Iron_String name, Iron_List_int64_t inputs) {
+    char *message = NULL;
+    IronMlIValue *v = NULL;
+    bool ok;
+    IronMlIValue **arr = ivalue_array(inputs, &ok);
+    if (!ok) return out_of_memory_result();
+    IronMlStatus st = ABI_GATED(iron_ml_script_run_method(AS_SCRIPT(m), STR_ARG(name), arr, inputs.count, &v,
+                                                          &message));
+    free(arr);
+    return object_result(st, v, message);
+}
+
+Iron_MlStringResult Iron_mlnative_script_method_names(int64_t m) {
+    char *message = NULL;
+    char *names = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_script_method_names(AS_SCRIPT(m), &names, &message));
+    Iron_MlStringResult r;
+    r.v0 = take_message(names);
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_script_attr(int64_t m, Iron_String name, bool try_) {
+    char *message = NULL;
+    IronMlIValue *v = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_script_attr(AS_SCRIPT(m), STR_ARG(name), try_ ? 1 : 0, &v, &message));
+    return object_result(st, v, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_script_setattr(int64_t m, Iron_String name, int64_t v) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_script_setattr(AS_SCRIPT(m), STR_ARG(name), AS_IVALUE(v), &message));
+    return status_result(st, message);
+}
+
+Iron_MlNamedHandlesResult Iron_mlnative_script_named_tensors(int64_t m, bool buffers, bool recurse) {
+    char *message = NULL, *names = NULL;
+    IronMlTensor **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_script_named_tensors(AS_SCRIPT(m), buffers ? 1 : 0, recurse ? 1 : 0, &names,
+                                                             &items, &n, &message));
+    Iron_MlNamedHandlesResult r = named_result(st, (void *const *)items, n, names, message);
+    if (items) iron_ml_handles_free(items);
+    return r;
+}
+
+Iron_MlNamedHandlesResult Iron_mlnative_script_named_children(int64_t m, bool recurse) {
+    char *message = NULL, *names = NULL;
+    IronMlScriptModule **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_script_named_children(AS_SCRIPT(m), recurse ? 1 : 0, &names, &items, &n,
+                                                              &message));
+    Iron_MlNamedHandlesResult r = named_result(st, (void *const *)items, n, names, message);
+    if (items) iron_ml_script_modules_free(items);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_script_train(int64_t m, bool on) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_script_train(AS_SCRIPT(m), on ? 1 : 0, &message));
+    return status_result(st, message);
+}
+
+bool Iron_mlnative_script_is_training(int64_t m) { return iron_ml_script_is_training(AS_SCRIPT(m)) != 0; }
+
+Iron_MlStatusResult Iron_mlnative_script_to(int64_t m, bool has_device, int64_t device_type, int64_t device_index,
+                                            bool has_dtype, int64_t dtype) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_script_to(AS_SCRIPT(m), has_device ? 1 : 0, (int32_t)device_type,
+                                                  device_index, has_dtype ? 1 : 0, (int32_t)dtype, &message));
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_script_save(int64_t m, Iron_String path) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_script_save(AS_SCRIPT(m), STR_ARG(path), &message));
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_pickle_load(Iron_String path, int64_t device_type, int64_t device_index) {
+    char *message = NULL;
+    IronMlIValue *v = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_pickle_load(STR_ARG(path), (int32_t)device_type, device_index, &v, &message));
+    return object_result(st, v, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_pickle_save(int64_t v, Iron_String path) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_pickle_save(AS_IVALUE(v), STR_ARG(path), &message));
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_script_transform(int64_t m, int64_t what) {
+    char *message = NULL;
+    IronMlScriptModule *out = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_script_transform(AS_SCRIPT(m), (int32_t)what, &out, &message));
+    return object_result(st, out, message);
+}
+
+Iron_String Iron_mlnative_script_type_name(int64_t m) {
+    char *s = iron_ml_script_type_name(AS_SCRIPT(m));
+    Iron_String r = str_c(s);
+    if (s) iron_ml_string_free(s);
+    return r;
+}
+
+bool Iron_mlnative_graph_executor_optimize(void) { return iron_ml_graph_executor_optimize() != 0; }
+
+void Iron_mlnative_set_graph_executor_optimize(bool on) { iron_ml_set_graph_executor_optimize(on ? 1 : 0); }
 
 #include "iron_ml_ops_glue.h"
 

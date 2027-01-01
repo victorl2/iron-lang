@@ -1282,9 +1282,9 @@ static bool emit_optional_cast(Iron_StrBuf *sb, IronLIR_Instr *instr,
     if (src->kind == IRON_TYPE_NULLABLE && dst->kind != IRON_TYPE_NULLABLE) {
         const char *lent = emit_lent_optional(fn, ctx, instr->cast.value);
         if (lent) {
-            /* (One captured by a lambda or a task may be a row lent out of
-             * a list in columns, read there as a captured `var` is.) */
-            const char *row = strncmp(lent, "_e->", 4) == 0 ? column_object(ctx, dst) : NULL;
+            /* (It may be a row lent out of a list in columns, read there
+             * as a `var` parameter is.) */
+            const char *row = column_object(ctx, dst);
             if (row)
                 iron_strbuf_appendf(sb, "Iron_List_%s_read_ref((%s *)&IRON_LENT_PLACE(%s)->value)", row, row, lent);
             else
@@ -2658,6 +2658,26 @@ static void emit_read_place(Iron_StrBuf *sb, EmitCtx *ctx, Iron_Type *type,
     iron_strbuf_appendf(sb, ")");
 }
 
+/* The parameter that `vid` reads or is the slot of, when it is an object
+ * given by value that borrows its argument: the caller's place, which may
+ * be a row lent out of a list in columns. 0 for any other value. */
+static IronLIR_ValueId emit_lent_object(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_ValueId vid) {
+    IronLIR_Instr *in = emit_def_instr(fn, vid);
+    if (in && in->kind == IRON_LIR_LOAD) {
+        vid = in->load.ptr;
+        in = emit_def_instr(fn, vid);
+    }
+    if (in) {
+        ptrdiff_t pa = in->kind == IRON_LIR_ALLOCA && ctx->param_alias_ids
+            ? hmgeti(ctx->param_alias_ids, vid) : -1;
+        if (pa < 0) return 0;
+        vid = ctx->param_alias_ids[pa].value;
+    }
+    if (vid == IRON_LIR_VALUE_INVALID || vid > (IronLIR_ValueId)fn->param_count) return 0;
+    return fn->param_is_lent && fn->param_is_lent[vid - 1] &&
+           column_object(ctx, fn->params[vid - 1].type) ? vid : 0;
+}
+
 static bool emit_lent_row_field(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                                 IronLIR_ValueId obj, const char *field, IronLIR_BlockId block) {
     Iron_Type *t = emit_get_value_type(fn, obj);
@@ -2668,7 +2688,12 @@ static bool emit_lent_row_field(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
     IronLIR_Instr *slot = in && in->kind == IRON_LIR_LOAD ? emit_def_instr(fn, in->load.ptr) : in;
     bool ref_slot = slot && slot->kind == IRON_LIR_ALLOCA &&
                     (slot->alloca.reference_param || hmgeti(ctx->capture_alias_map, slot->id) >= 0);
-    if (!pointer && !ref_slot && !(fn->is_mut_receiver_method && obj == 1)) return false;
+    /* (a by-value parameter that borrows its argument, and the value of one
+     * that is an optional, #3240) */
+    bool lent = !pointer && (emit_lent_object(fn, ctx, obj) ||
+                             (emit_is_optional_unwrap(fn, in) &&
+                              emit_lent_optional(fn, ctx, in->cast.value)));
+    if (!pointer && !ref_slot && !lent && !(fn->is_mut_receiver_method && obj == 1)) return false;
     /* (An init writes a value that is being made, which is a row of no
      * list yet.) */
     if (ctx->in_init_method && obj == 1) return false;
@@ -2681,6 +2706,10 @@ static bool emit_lent_row_field(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         emit_expr_to_buf(sb, obj, fn, ctx, block, 0);
         iron_strbuf_appendf(sb, t->ptr.is_unchecked ? ")" : ").addr");
     } else {
+        /* (The parameter points to a const object, as the receiver of a
+         * readonly method does.) */
+        if (lent || (fn->is_mut_receiver_method && fn->is_readonly && obj == 1))
+            iron_strbuf_appendf(sb, "(%s *)", name);
         emit_receiver_addr(sb, fn, ctx, obj, block);
     }
     iron_strbuf_appendf(sb, ")");
@@ -2768,6 +2797,13 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
     const char *lent = emit_lent_optional(fn, ctx, vid);
     if (lent) {
         iron_strbuf_appendf(sb, "IRON_LENT_PLACE(%s)", lent);
+        return;
+    }
+    /* The address names the row that was lent, if one was: the value read
+     * through it (emit_val) lies elsewhere. */
+    IronLIR_ValueId object = emit_lent_object(fn, ctx, vid);
+    if (object) {
+        iron_strbuf_appendf(sb, "%s", emit_vname(object));
         return;
     }
     {
@@ -5577,6 +5613,9 @@ static const char *view_text(EmitCtx *ctx, const char *fmt, ...) {
     return out;
 }
 
+/* `how` of the rows of a sort_by, whose order is in `_from` (#4113). */
+#define VIEW_ROWS_SORTED 4
+
 /* The places in the bytes of a value of type `t` that a view may be left with
  * when another value is written there: the String, whose short text lies in
  * itself, and the bounded vector whose elements own memory. Writes, with
@@ -5665,8 +5704,11 @@ bool emit_view_rows_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const char *ba
     }
     if (sb && (text || any)) {
         emit_indent(sb, ind);
-        iron_strbuf_appendf(sb, "IRON_VIEW_ROWS_CHECK(%s, %s, %s, %d);\n", base, count, lv,
-                            how | (any ? 1 : 0));
+        if (how == VIEW_ROWS_SORTED)
+            iron_strbuf_appendf(sb, "IRON_VIEW_ROWS_SORT_CHECK(%s, %s, %s, %d, _from);\n", base, count, lv, any ? 1 : 0);
+        else
+            iron_strbuf_appendf(sb, "IRON_VIEW_ROWS_CHECK(%s, %s, %s, %d);\n", base, count, lv,
+                                how | (any ? 1 : 0));
     }
     return text || any;
 }
@@ -5759,6 +5801,59 @@ bool emit_view_left_rows(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Type
     return true;
 }
 
+/* `_ls->sort_by(key)` with the keys in `_keys` (#4113). What moves is the
+ * rows, or each column of a list kept in columns, or the order of a list of
+ * interface values, whose values stay where they are. The views of
+ * bytes that move are asked for first, in every column; a view of more
+ * elements than the bounded vector that came has, after the move
+ * (emit_view_left_rows). */
+static void emit_sort_by(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Type *lt, const char *key_c) {
+    const Iron_Type *et = lt->array.elem;
+    bool split = et->kind == IRON_TYPE_INTERFACE;
+    const char *count = split ? "_ls->_order_count" : "_ls->count";
+    emit_indent(sb, ind);
+    iron_strbuf_appendf(sb,
+        "size_t *_from = iron_sort_by_order(%s, _ls->%s, _keys.items, _keys.count, "
+        "sizeof(*_keys.items), iron_sort_cmp_%s);\n", count, split ? "_tracked" : "items", key_c);
+    emit_indent(sb, ind);
+    iron_strbuf_appendf(sb, "if (_from) {\n");
+    int columns = emit_list_has_columns(ctx, lt) ? emit_soa_column_count(ctx, et->object.decl) : 0;
+    for (int soa = columns > 0; soa >= 0; soa--) {
+        int in = ind + 1 + (columns > 0), parts = soa ? columns : 1;
+        if (columns > 0) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, soa ? "if (_ls->soa) {\n" : "} else {\n");
+        }
+        for (int step = 0; step < 3; step++)
+            for (int f = 0; f < parts; f++) {
+                const Iron_Type *t = soa ? emit_soa_column_type(ctx, et->object.decl, f) : et;
+                const char *base = soa ? view_text(ctx, "_c%d", f) : split ? "_ls->_order" : "_ls->items";
+                if (step == 0 && soa) {
+                    emit_indent(sb, in);
+                    iron_strbuf_appendf(sb, "__auto_type _c%d = %s_col%d(_ls);\n", f,
+                                        emit_type_to_c(lt, ctx), f);
+                }
+                if (step == 0 && !split)
+                    emit_view_rows_check(sb, in, ctx, base, count, t, view_text(ctx, "%s[0]", base),
+                                         VIEW_ROWS_SORTED, 0);
+                if (step == 1) {
+                    emit_indent(sb, in);
+                    iron_strbuf_appendf(sb, "iron_sort_by_move(_from, %s, %s, sizeof(*%s));\n", base, count, base);
+                }
+                if (step == 2 && !split && t && emit_may_run_under_view_pin(ctx))
+                    emit_view_left_rows(sb, in, ctx, t, base, count);
+            }
+    }
+    if (columns > 0) {
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "}\n");
+    }
+    emit_indent(sb, ind + 1);
+    iron_strbuf_appendf(sb, "iron_mem_free(_from);\n");
+    emit_indent(sb, ind);
+    iron_strbuf_appendf(sb, "}\n");
+}
+
 /* Emit `list.contains(v)` / `list.sort()` inline when `instr` is a call to
  * Iron_List_<T>_contains / _sort on a dynamic list. Returns false when the
  * call is something else. */
@@ -5799,18 +5894,11 @@ static bool emit_list_contains_or_sort(Iron_StrBuf *sb, IronLIR_Instr *instr,
     if (is_sort && instr->call.arg_count == 2) {
         IronLIR_ValueId keys = instr->call.args[1];
         Iron_Type *kt = emit_get_value_type(fn, keys);
-        bool split = et->kind == IRON_TYPE_INTERFACE;
-        const char *rows = split ? "_order" : "items";
-        const char *count = split ? "_order_count" : "count";
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "%s _keys = ", emit_type_to_c(kt, ctx));
         emit_expr_to_buf(sb, keys, fn, ctx, ctx->current_block_id, 0);
         iron_strbuf_appendf(sb, ";\n");
-        emit_indent(sb, ind + 1);
-        iron_strbuf_appendf(sb,
-            "iron_sort_by(_ls->%s, _ls->%s, sizeof(*_ls->%s), _ls->%s, "
-            "_keys.items, _keys.count, sizeof(*_keys.items), iron_sort_cmp_%s);\n",
-            rows, count, rows, split ? "_tracked" : "items", emit_type_to_c(kt->array.elem, ctx));
+        emit_sort_by(sb, ind + 1, ctx, lt, emit_type_to_c(kt->array.elem, ctx));
     } else if (is_sort) {
         if (is_str) {
             emit_indent(sb, ind + 1);
@@ -6447,11 +6535,9 @@ const char *emit_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
         return "NULL";
     }
     char name[300];
-    /* `weak rc T` renders like `rc T` but releases with the weak count. */
-    snprintf(name, sizeof(name), "__cell_drop_%s%s",
-             t->kind == IRON_TYPE_WEAK_RC ? "weak_" : "", tc);
-    /* `rc T` renders as `Iron_T*`: keep the thunk name an identifier. */
-    for (char *q = name; *q; q++) if (*q == '*' || *q == ' ') *q = '_';
+    /* The C type does not tell `weak T` from `shared T`, nor one lock from
+     * another: the name is the one that does. */
+    snprintf(name, sizeof(name), "__cell_drop_%s", emit_elem_c_escaped(ctx, t));
     if (shgeti(ctx->cell_drop_fns, name) < 0) {
         char *key = iron_arena_strdup(ctx->arena, name, strlen(name));
         if (!key) iron_oom_abort("emit_c.c:emit_cell_drop_fn");
@@ -8035,6 +8121,64 @@ static bool emit_hold_takes(IronLIR_Func *fn, IronLIR_ValueId key) {
     for (int bi = 0; bi < fn->block_count; bi++)
         for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++)
             if (iron_lir_hold_yield_key(fn, fn->blocks[bi]->instrs[ii]) == key) return true;
+    return false;
+}
+
+/* Whether `a` and `b` read one place, in code where nothing between the two
+ * reads writes a slot of the function: the same value, or the same fields
+ * and elements of the same slot. */
+static bool emit_reads_same_place(IronLIR_Func *fn, IronLIR_ValueId a, IronLIR_ValueId b, int depth) {
+    if (a == b) return true;
+    IronLIR_Instr *x = emit_def_instr(fn, a), *y = emit_def_instr(fn, b);
+    if (!x || !y || x->kind != y->kind || depth > 32) return false;
+    switch ((int)x->kind) {
+    case IRON_LIR_CONST_INT: return x->const_int.value == y->const_int.value;
+    case IRON_LIR_LOAD:      return emit_reads_same_place(fn, x->load.ptr, y->load.ptr, depth + 1);
+    case IRON_LIR_GET_FIELD:
+        return x->field.field && y->field.field && strcmp(x->field.field, y->field.field) == 0 &&
+               emit_reads_same_place(fn, x->field.object, y->field.object, depth + 1);
+    case IRON_LIR_GET_INDEX:
+        return emit_reads_same_place(fn, x->index.array, y->index.array, depth + 1) &&
+               emit_reads_same_place(fn, x->index.index, y->index.index, depth + 1);
+    default: return false;
+    }
+}
+
+/* Whether the call `guard` is made for lends the element it guards, of a
+ * list that may be kept in columns, as a row to code that reads it in the
+ * columns (iron_row_lend, emit_lent_object): a function of the program or
+ * of a library, or a function value. No copy of the element is read then,
+ * and nothing is recorded of one (#3240). A function written in C, and the
+ * hash and the comparison of a table, read the bytes that were gathered.
+ * The calls are those up to the end of the guard, in its block; a guard
+ * that ends in another block keeps its record. */
+static bool emit_row_is_read_in_columns(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *guard) {
+    IronLIR_ValueId el = guard->call.args[0], key = guard->call.args[1];
+    bool started = false, lent = false;
+    for (int bi = 0; bi < fn->block_count && !started; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *call = fn->blocks[bi]->instrs[ii];
+            if (call == guard) { started = true; continue; }
+            if (!started || call->kind != IRON_LIR_CALL) continue;
+            IronLIR_Instr *ref = emit_def_instr(fn, call->call.func_ptr);
+            const char *name = call->call.func_decl ? call->call.func_decl->name
+                               : ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+            if (name && strcmp(name, "$lent_unguard") == 0 && call->call.arg_count == 1 &&
+                call->call.args[0] == key) return lent;
+            if (name && name[0] == '$') continue;       /* (another keep) */
+            for (int i = 0; i < call->call.arg_count; i++) {
+                IronLIR_ValueId a = call->call.args[i];
+                IronLIR_Instr *cast = emit_def_instr(fn, a);
+                if (cast && cast->kind == IRON_LIR_CAST) a = cast->cast.value;
+                if (!emit_reads_same_place(fn, a, el, 0)) continue;
+                if (!call->call.args_by_addr || !call->call.args_by_addr[i]) return false;
+                if (name) {
+                    IronLIR_Func *cf = emit_find_ir_func(ctx, name);
+                    if (!cf || (!cf->is_library_decl && (cf->is_extern || cf->block_count == 0))) return false;
+                }
+                lent = true;
+            }
+        }
     return false;
 }
 
@@ -12188,7 +12332,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     bool single = emit_type_lent_single(ctx, gt);
                     bool in_place = !converted && !instr->call.of_loop_copy && iron_type_lent_part(gt) &&
                                     !emit_hold_takes(fn, instr->call.args[1]);
-                    if (converted || single)
+                    if (converted || (single && !(in_place && emit_row_is_read_in_columns(fn, ctx, instr))))
                         emit_converted_row_record(sb, fn, ctx, col_el, IRON_LIR_VALUE_INVALID, gt,
                                                   instr->call.args[1], single,
                                                   converted && !instr->call.lent_copies && emit_type_lent_listed(ctx, gt),

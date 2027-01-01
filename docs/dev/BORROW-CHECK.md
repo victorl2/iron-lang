@@ -391,8 +391,9 @@ the list under the loop were all accepted and stop at the list's
 run-time check; after, the 155 are rejected and the 145 near misses are
 accepted and run.
 
-Not closed, and the owner's to decide with #1740: in the loop rule, a
-function value whose function the code that runs it cannot see. An
+The loop rule leaves a documented gap (#1740, decided 2026-12-14). It
+does not follow a call through a function value when the caller cannot
+see which function it invokes. An
 element of a list of functions (`fs[0](it)`), the result of a call
 (`each(make())`), a `var`, a field, a global, and a parameter of a lambda
 bound to a `val` (`val r = func(f: func() -> Void) { f() }`, then
@@ -2767,7 +2768,7 @@ expression that may run a block which changes a list a `for` loop or a
 lent element holds is E0377 at that expression, once for each block in a
 function (`block_changes`, `report_block`):
 
-```
+```text
 error[E0377]: this value may be copied, replaced or ended here, which runs the `drop` block of `Res`: it changes list `items`, while a `for` loop over it is running
 ```
 
@@ -3111,7 +3112,7 @@ writes an outer binding. `E0208` reads the body alone, and it did not
 see through a `shared` handle: `method_call_mutates` took the type of the
 receiver, found a handle and not an object, and answered no. So
 
-```
+```text
 val ledger = shared Ledger()
 for i in range(100000) parallel {
     ledger.add(i)
@@ -3177,7 +3178,7 @@ of one spawn in a loop, and the checks are the ones that pair has:
 **Turns that run one at a time.** `prog_fuzz_sync` writes a `shared Map`
 from every turn under a lock that holds something else:
 
-```
+```text
 val lk = Mutex(0)
 for i in range(20) parallel {
     val g = lk.lock()
@@ -3277,7 +3278,7 @@ every mode (#2215): the next section.
 `E0208` and `check_turns` both leave a write of it alone. Nothing looked
 at what else the body does with `xs`:
 
-```
+```text
 for i in range(20000) parallel {
     out[i] = out[0] + " and more text to allocate {i}"
 }
@@ -3371,7 +3372,7 @@ and not a second time as a use.
 The rule above follows one root binding. When the list is in a `shared`
 object, another binding may hold the same object:
 
-```
+```text
 val board = shared Board()
 val again = board
 for i in range(20000) parallel {
@@ -3443,7 +3444,7 @@ and none had `view_mut`, `spare`, `commit` or `free`. A write through a
 view names the list nowhere: the place written has the view as its root,
 a call result or a binding of the turn.
 
-```
+```text
 for i in range(20000) parallel {
     xs.view_mut()[0] = "turn {i} writes element zero"
 }
@@ -4457,7 +4458,7 @@ one however many functions hand the value on (`check_turn_facts`: every
 call of the program once, then a worklist; it runs only when some
 parallel `for` gave a fact).
 
-```
+```text
 error[E0208]: cannot call 'B.run' here: its receiver and its parameter 'o' reach one value in this call ('b'), and its parallel for writes 'self.xs[i]' in every turn while it uses 'o.xs[0]': another turn may be writing what that reaches (E0208)
 ```
 
@@ -4777,7 +4778,7 @@ statement.
 **A method called on a part of the shared object (#2354).** The
 `--default --places --parallel` writing found a loop every mode accepted:
 
-```
+```text
 for q in range(2) parallel {
     val t = spawn("t") {
         cell.inner.bump()
@@ -5428,7 +5429,7 @@ the fact reaches the call that makes the two names one, however many
 functions hand the place on. Functions that call each other are computed
 as effects are, callees first and again until no list changes.
 
-```
+```text
 error[E0377]: cannot call `G.walk` here: it changes list `g.list` while its own `for` loop over it is running
 ```
 
@@ -5449,7 +5450,7 @@ on by a function that makes the call on its own parameters. The methods
 are edges of the signature in the scan (`clash_scan`), so they are
 computed first and a cycle through an interface settles as any other.
 
-```
+```text
 error[E0377]: cannot call `sweep` here: it replaces a part of an element of list `xs` while its own `for` loop over it is running
 ```
 
@@ -10524,8 +10525,8 @@ One relaxed load when nothing is held. It is called by
 
 The sorts need nothing: `sort` exists for numbers and `String` elements
 only (`typecheck.c`), neither is held by its place, and no place lies
-inside one. A sort of anything else has to tell the holds where each
-element went before it is added.
+inside one. `sort_by` takes any element and does tell them where each went
+(`iron_list_permuting`, #4113, below).
 
 **The assignment of an element of a list kept in columns.** The old
 element is put together out of the columns into `__old_elem` and released
@@ -11243,6 +11244,22 @@ of the thread and those a call has handed to a task it started (#3176). A
 bounded vector asks the same with the message of its own (#3160, "The
 element has to keep its slot").
 
+`sort_by` (#1819) asks for the same pins with the order it is about to make
+(`iron_list_row_leaves`), so the call that has an element which keeps its
+place goes on. It does not swap elements one pair at a time, so it owes
+for any order what `IRON_LIST_REVERSING` does for that of a reverse
+(#4113): `iron_list_permuting` stops for the receiver of a running method,
+ends the pointers into the payloads that move, and takes the holds and the
+guards of lent values along (`match_permuted`, which the reverse uses too).
+A list kept in columns has it asked, and is sorted, column by column.
+The sort is two calls, `iron_sort_by_order` and an `iron_sort_by_move` for
+the rows or for each column (`emit_sort_by`, `emit_c.c`). Between them the
+views of bytes that lie in an element are asked for by the type of the
+element, as before a reverse (`emit_view_rows_check`, #3081), but by the
+order: a view of an element that stays goes on. After them a view of more
+elements than the bounded vector that came has (`emit_view_left_rows`,
+#3167).
+
 Left open: #3177, the checked modes, which accept the change; and an
 element reached through a view (#3081).
 
@@ -11250,7 +11267,11 @@ Evidence: `tests/integration/list_reorder_lent/matrix.py`
 (`test_list_reorder_lent`; 1,701 runs: what has the element, by kind of
 list and where it is kept, as one program and against a library). The
 compiler before the change lets all 583 go on that must stop, and agrees on
-the others.
+the others. `sort_by` is one of the changes there since #4113;
+`tests/integration/sort_by_reorders.py` (`test_sort_by_reorders`) has what
+it owes to the holds, for every order of three elements in rows and in
+columns, and `tests/integration/view_reorder/matrix.py` what it owes to a
+view, in the place of each reverse of a growable list.
 
 **A pointer made from the view** (`emit_place_gen`) refers to what the
 view is at when the pointer is made, and its generation says how long
@@ -11930,6 +11951,22 @@ after a field write, given a second object, swapped, assigned part by
 part and lent on by value; a lambda that reads, assigns and swaps the
 captured parameter, `self` captured on a row, a generic function; the
 three lends that stop in both layouts).
+
+**The row is lent by value (#3240).** A by-value parameter that borrows
+its argument (`param_is_lent`) is given the same address, and read the copy
+behind it: the number as it was when the call was made, where a list in rows
+gives the change. `emit_lent_object` names such a parameter. Its fields go
+through `Iron_List_<T>_ref_<field>`, the value as a whole through
+`Iron_List_<T>_seen_ref`, which gathers the row into a temporary of the
+reader and is the place itself for an object that is no row, and its
+address, given on, stays the one that names the row. A parameter `M?` goes
+the same way behind `IRON_LENT_PLACE`. So nothing reads a copy, and two
+things that were done because one was read are done no more: the operand is
+not kept as a copy (`operand_keep_kind`), and the record that stops a write
+of the element is not made (`emit_row_is_read_in_columns`), as neither is
+for a list in rows. A function written in C reads the bytes it was given,
+so a call of one keeps its record. `tests/integration/columns_lent` runs each shape
+with the list in columns and in rows and wants the same of both.
 
 **A write inside a list of a lent interface value (#2384, operator
 decision of 2026-12-22).** The same copy of the bytes has a second way to
@@ -13767,6 +13804,7 @@ parameter. A loop over a view parameter has no pin, and its variable is
 the bytes of the element where the caller's list has it, copied at the
 start of the round without a retain:
 
+<!-- doctest-skip: Excerpt of the loop body. Holder and Change belong to the calling program. -->
 ```iron
 func walk(v: View[Holder], var c: Change) {
     for s in v {
@@ -14035,7 +14073,7 @@ elements are. `element_change` asks: a place behind a list stored in the
 element is not in the copy the loop variable is. So with the array inside
 an element,
 
-```
+```text
 for s in ys {
     setv(ys[1].inner.view_mut())     -- inner: [Holder; 2]; setv: m[0] = Holder(8)
     println(s.inner[0].shape.label())
@@ -14769,7 +14807,7 @@ element of what `r` is a view of. Their hold is a place (`view_hold`), and
 view of one list or another. So the walk gave up, the view of the part had
 no hold, and
 
-```
+```text
 var r = xs.view()
 r = xs.view()
 val b = r[0].bytes()
@@ -15332,7 +15370,7 @@ the loan rule asks `iron_borrow_call_releases` for a local root alone. But
 a view retains nothing, and the object lives only while that place keeps
 it:
 
-```
+```text
 var gx: shared Book = shared Book()
 func chg() { gx = shared Book() }
 func show(v: View[String], f: func() -> Void) { f()  println(v[1].upper()) }
@@ -15507,7 +15545,7 @@ closure captured what the function had, and a `val` is captured by value,
 so a `shared` handle parameter is the caller's object inside the closure
 too. `mk(gb)` with
 
-```
+```text
 func mk(x: shared Book) -> func() -> Void {
     return func() { holdh(x, chg) }     -- holdh holds a view of x.items, chg adds to gb.items
 }
@@ -18092,6 +18130,7 @@ The address of an element of a growable list lives for the call it is
 given to (manual 6.4). A callee that hands it back, by itself or inside
 the value it returns, leaves the caller with a stale pointer:
 
+<!-- doctest-skip: Excerpt of the two callees. The caller declares Holder, Keep and chg. -->
 ```iron
 func mk(p: *Holder) -> Keep { return Keep(p) }
 func use(p: *Holder) {
@@ -18573,6 +18612,7 @@ operands in use compares the place with what the callee changes. Through a
 view the function makes itself the place is named by the list the view is
 of (#2427). Through a view **parameter** it had no name:
 
+<!-- doctest-skip: Excerpt of the caller. The example omits Holder, xs and use. -->
 ```iron
 func walk(v: View[Holder]) { use(v[0].shape) }
 func main() { walk(xs.view()) }
@@ -18769,6 +18809,7 @@ The section above compares the views that `ap` gives with what `inner`
 holds where one call names both, `ap(inner)`. Between them may stand a
 third function that names neither:
 
+<!-- doctest-skip: Excerpt of the call chain. Holder, ap and inner are defined outside the excerpt. -->
 ```iron
 func call(a: func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void,
           g: func(View[Holder], ViewMut[Holder]) -> Void) { a(g) }
@@ -20492,6 +20533,19 @@ So an assignment of as many elements as the view reads, or more, is E0377
 where the function that makes it has a name and runs under a function value.
 The length is not known to the rule.
 
+An object that is assigned through a `var` parameter of an interface type
+lies where the caller keeps it, and `<I>_store_ref` writes over it there.
+Until #3823 that function asked for none of this: a view of the object read
+what was written over it, also the text of a short String, a pointer to an
+element of a bounded vector or into an optional in the object stayed good when
+there was none any more, and a method of an interface value in the object went
+on with the new value as its own type. It asks all of it now, by the type of
+the object, as an assignment of the place by its name does
+(`emit_replaced_before`, `emit_replaced_after`), and the assignment of a row
+of a list of interface values (`Iron_SplitList_<I>_set`) asks the last two as
+well. `test_iface_var_assign_matrix_*` has what is in use of the object by
+where it lies and how it is assigned.
+
 Each check is one relaxed load where nothing is pinned, and none is written in
 a program that takes no pin.
 
@@ -20919,7 +20973,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | B3, operands in use | **accepted and wrong:** a callee that lends by value a place behind `self`, a `var` parameter, a pointer or a handle to a call that runs a function value the callee did not receive as a parameter (one kept in a field of the object, an element, a `var`, the result of a call) and then uses what it was lent, when the function value reaches that place (`total()` doing `after(self.items, self.hook)` with the hook a closure that replaces `items` of the same object). No fact about the callee helps there: either every call that lends such a place while an unseen function value runs is rejected, which rejects methods of the standard library (`MlDataLoader.next`, `MlDataset.get_batch`), or the gap stays; it waits for the owner's answer on #1522. The same holds for a closure kept in a field behind a handle or `self` that replaces the field while it runs (#1542), and for a function parameter that the callee runs after it went through a `var`, a list, a field, a function's result or the parameter of a lambda kept in a `val` (`parameter_*`). All are pinned in `tests/integration/borrow_operand_gaps/` (accepted; the keep-alive of the generated code makes them memory-safe in every mode). When the function value is the callee's own parameter the caller is told (`lends`, #1534) and the call that knows the function is rejected. A lent global and a lent local that a closure or a pointer shares are rejected. **Rejected and correct:** as a later operand, a call of a function value is taken to change everything it could reach (globals, locals a closure or a pointer shares, places behind `self`, a `var` parameter, a pointer or a handle), so a call that runs a harmless one while such a place is in use is rejected; a place reached through a pointer kept in a binding is compared by type, not by what the pointer was taken from, which rejects more than needed. Through a library stub (#1635): a function whose list the stub writes as `all` (a type the stub cannot name, more than 64 places), every function of a stub older than format 7, and a function that calls a method of a library interface which a type of the program implements with a change of its receiver or of a `var` parameter, count as changing everything, where the same program with the library's source is compared place by place. A program built with the checker off is not checked at all: the same calls read freed memory there (#1522) |
 | The always-on view check (E0370) | a global list or String changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments, lambdas at the call and the block of a task at its `spawn` (#2843) only. A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today. B3 holds the view until it is last read and reports the call as E0377 (#2228, "A view is held until it is last read"); for a view of a global, of a part of one or of a local that a closure shares that is an error of every build (#2840, "A view a callee reaches without being given it"), for any other view an error with the checker, and a default build accepts it with nothing to stop the program at run time. A change made through an interface method, a function value read out of storage or a function given beside the view is followed since #2376 ("A view against an interface, a stored function value and a function given beside it"). A function value whose function holds the view while it runs a function it is given is followed since #2570 ("A function given to a function value"). Not followed with the checker either: a callee without a body, a `shared` handle a callee reads out of a field of what it was given (`tests/integration/borrow_view_read_gaps/`) |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
-| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); a write through a handle read out of a global, by a function given it or through a copy of it (`touch(g)`, `val c = g; c.v = 1`): it is a write of nothing the rule follows, so a task and another thread that both do it are accepted (#1731; `1731_global_handle_argument` in `thread_fuzz.py`); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); a function value a task calls whose function the task cannot see: a parameter of the function around the task, an element of a list of functions or a `var` declared before it, the result of a call whose callee names no function (a function the task names, and a `val` around it bound to a named function or a lambda, are followed, #1763): the globals it touches are not the task's, so a race through it is accepted; stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
+| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); a write through a handle read out of a global, by a function given it or through a copy of it (`touch(g)`, `val c = g; c.v = 1`): it is a write of nothing the rule follows, so a task and another thread that both do it are accepted (#1731; `1731_global_handle_argument` in `thread_fuzz.py`); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
 | reach | what a `drop` block does at the end of a value or of the program: one that calls a function value whose captured variable is gone is fully verified and stops with "destructor panicked" (`ending_place/programs/stops_function_called_at_end`, `stops_captured_called_after_end`, `stops_captured_field_called_after_end`; manual 6.9.10); a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In formats 2 through 6 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 Of row B7, the write through a handle read out of a global (`touch(g)`,
