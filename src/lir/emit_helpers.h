@@ -581,6 +581,14 @@ bool emit_impl_lent_code(EmitCtx *ctx, const Iron_IfaceImpl *im);
  * where it is kept (#2391). emit_impl_lent_single: the same for one
  * implementor of an interface. */
 bool emit_type_lent_single(EmitCtx *ctx, const Iron_Type *t);
+/* Whether the bytes of a value of type `t` can be recorded for a call that
+ * was lent a copy of them (iron_lent_copy_guard, #2391, #2384). */
+bool emit_type_value_recorded(EmitCtx *ctx, const Iron_Type *t);
+/* The function that says whether a value of type `t`, for which
+ * emit_type_lent_single is true, holds an object declared `nocopy` in its own
+ * bytes as it is now (an optional may be null, and the implementor of an
+ * interface value another one, or in a cell). NULL where it always does. */
+const char *emit_ensure_holds_single(EmitCtx *ctx, const Iron_Type *t);
 /* The statements that record, under the guard `key` (a C expression), the
  * implementor each interface value in the place `lv` keeps inline when it
  * can be or hold an object declared `nocopy`: the bytes an operation that

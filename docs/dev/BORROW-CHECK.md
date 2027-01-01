@@ -11455,14 +11455,42 @@ cell. Main has the first of these for a large implementor (#2576). So:
   has the same record, taken on the place the object was read from
   (#2572, below). An element of a list of
   interface values bound to a `var` parameter and lent on from there is
-  covered since #2585 (below). And one stop too many: an
-  interface that releases nothing whose whole value is assigned under the
-  call and then changed stops, although the callee reads its own copy,
-  because nothing parks the value there and the record stays; the same
-  when the lent holder or element is removed and its neighbour, now at
-  the address, is changed (#2577). A
+  covered since #2585 (below). A
   field cannot be assigned through the binding of a type match (E0234), so
   a method is the only way to change the object where it is.
+
+- **Where a record ends before the call does (#2577).** The callee goes on
+  with the value it was given, so a value that is replaced, cleared or thrown
+  away where the caller keeps it takes its record along: nobody can change it
+  any more, and what lies in those bytes next is another value. An interface
+  that releases something got that from the hold (a parked value is not
+  watched); one that releases nothing has no hold, a value lent inside a
+  holder has a guard of the holder and no hold either, and there the record
+  stayed and stopped a change of the next value. `guards_value_ends`
+  (`iron_heap_track.c`) ends the records of interface values that lie in the
+  bytes: at `IRON_REPLACED` and `IRON_MATCH_MOVED` (every assignment of a
+  type with an interface value in it), at `IRON_LENT_BYTES_GONE` (a list
+  emptied or freed), and by `IRON_LENT_VALUE_ENDS` in the `set`, `clear` and
+  `free` of a list of interface values and the `clear` of a bounded vector.
+  The record of an object declared `nocopy` itself
+  (`iron_lent_copy_guard_object`) does not end there: the assignment that
+  replaces it stops (#2420).
+  An object that is **handed out** (`pop()`, `remove(i)`, `take()`) goes on
+  elsewhere and can be stored at the same place again, so its record stays
+  where it is, marked (`out`), and no later assignment of the place ends it.
+  Only where the statement is the `pop()` or the `remove(i)` and nothing
+  else does the object end (`note_handed_out_ends` in `hir_to_lir.c`,
+  `$lent_changed_out`, `IRON_LENT_OUT_ENDS`). So `val t = hs.pop()` and then
+  a change of what is pushed next still stops, needed or not.
+- **The head asks about the value as it is.** A method of a type that holds
+  a `nocopy` object only in some of its values (behind an optional, an enum,
+  an interface value) asks when the receiver holds one in its bytes now
+  (`<T>_holds_single`, `emit_ensure_holds_single`). One whose
+  interface value keeps its implementor in a cell changes no such object in
+  the recorded bytes; a method that changes the one in the cell asks at its
+  own head, for the cell (#2577).
+  `lent_parts/value_replaced_matrix.py` has the places, the ways and the
+  objects that do come back.
 
 - Only an object declared `nocopy` is one of a kind in this sense. A lock,
   a channel, a file and an object with a `drop` block that is not

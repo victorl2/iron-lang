@@ -1072,6 +1072,34 @@ void   iron_lent_copy_guard(const void *key, const void *addr, size_t size);
 void   iron_lent_copy_guard_object(const void *key, const void *addr, size_t size);
 void   iron_lent_copy_ends_replaced(const void *key);
 bool   iron_lent_copy_replaced(const void *place, size_t size);
+/* The record of an interface value (iron_lent_copy_guard) is no reason to
+ * stop when the value is replaced: the operation goes on with the one it
+ * was given. It ends there (#2577), so that the value that lies in those
+ * bytes next may be changed. IRON_REPLACED and IRON_MATCH_MOVED end it for
+ * an assignment, IRON_LENT_BYTES_GONE for a list that is emptied or freed;
+ * IRON_LENT_VALUE_ENDS is for what stores or clears with none of them. A
+ * value that is handed out (`pop()`, `remove(i)`, `take()`) goes on
+ * elsewhere and may come back, so its record stays where it is
+ * (IRON_LENT_VALUE_OUT, and the handout checks below), unless the result is
+ * thrown away by the statement: IRON_LENT_OUT_ENDS, which speaks for the
+ * last value this thread was handed. */
+void   iron_lent_value_ends(const void *place, size_t size);
+void   iron_lent_value_out(const void *place, size_t size);
+void   iron_lent_out_ends(void);
+#define IRON_LENT_VALUE_ENDS(place, size)                                           \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS())                                                     \
+            iron_lent_value_ends((const void *)(place), (size_t)(size));            \
+    } while (0)
+#define IRON_LENT_VALUE_OUT(place, size)                                            \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS())                                                     \
+            iron_lent_value_out((const void *)(place), (size_t)(size));             \
+    } while (0)
+#define IRON_LENT_OUT_ENDS()                                                        \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS()) iron_lent_out_ends();                               \
+    } while (0)
 #define IRON_LENT_REPLACE_CHECK(place, size)                                        \
     do {                                                                            \
         if (IRON_LENT_GUARDS() &&                                                   \

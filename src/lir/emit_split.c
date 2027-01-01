@@ -713,6 +713,25 @@ static const char *split_site(char *buf, size_t cap, const char *iface_mangled,
     return buf;
 }
 
+/* Whether an element of this implementor can be recorded for a call that
+ * was lent a copy of it (iron_lent_copy_guard, #2391, #2384). */
+static bool split_impl_recorded(EmitCtx *ctx, const Iron_IfaceImpl *impl) {
+    return impl->is_alive && impl->decl &&
+           (emit_impl_lent_single(ctx, impl) || emit_impl_lent_listed(ctx, impl));
+}
+
+/* Every element of the list `_sl` is about to end (clear, free): what a
+ * call was lent a copy of ends with it (#2577). */
+static void split_elements_end(EmitCtx *ctx, Iron_StrBuf *sb, Iron_IfaceEntry *entry) {
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!split_impl_recorded(ctx, impl)) continue;
+        const char *ln = lower_impl_name(ctx, impl->type_name);
+        iron_strbuf_appendf(sb, "    IRON_LENT_VALUE_ENDS(_sl->%s_items, (size_t)_sl->%s_count * sizeof(_sl->%s_items[0]));\n",
+                            ln, ln, ln);
+    }
+}
+
 static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *iface_mangled,
                                     Iron_IfaceEntry *entry, bool order_optional) {
     char site[320];
@@ -742,6 +761,7 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         "static inline void Iron_SplitList_%s_clear(Iron_SplitList_%s *_sl) {\n"
         "    IRON_LIST_PIN_CHECK(_sl->_tracked);\n",
         iface_mangled, iface_mangled);
+    split_elements_end(ctx, sb, entry);
     /* The elements end out of the list's reach (#2009, IRON_LIST_WALK_BEGIN
      * in iron_runtime.h): the list is left as take() leaves it while their
      * glue runs, and gets its arrays back afterwards. */
@@ -1007,7 +1027,21 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
     if (any_old) iron_strbuf_appendf(&drop_old, "    default: break;\n    }\n");
     iron_strbuf_appendf(sb,
         "    default: break;\n"
-        "    }\n"
+        "    }\n");
+    /* The element leaves the list for good: what a call was lent a copy of
+     * is not the value that lies there next (#2577). */
+    Iron_StrBuf recorded = iron_strbuf_create(64);
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl2 = &entry->impls[j];
+        if (!split_impl_recorded(ctx, impl2)) continue;
+        const char *ln = lower_impl_name(ctx, impl2->type_name);
+        iron_strbuf_appendf(&recorded, "    case %d: IRON_LENT_VALUE_ENDS(&_sl->%s_items[_oi], sizeof(_sl->%s_items[0])); break;\n",
+                            impl2->tag, ln, ln);
+    }
+    if (recorded.len > 0)
+        iron_strbuf_appendf(sb, "    switch (_ot) {\n%s    default: break;\n    }\n", iron_strbuf_get(&recorded));
+    iron_strbuf_free(&recorded);
+    iron_strbuf_appendf(sb,
         "    if (_ot == _val.tag) {\n"
         "        switch (_val.tag) {\n");
     for (int j = 0; j < entry->impl_count; j++) {
@@ -1079,8 +1113,11 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         if (!impl2->is_alive) continue;
         const char *impl_c = emit_c_user_identifier(impl2->type_name, ctx->arena);
         const char *ln = lower_impl_name(ctx, impl2->type_name);
-        iron_strbuf_appendf(sb, "    case %d: _out = %s_from_%s(_sl->%s_items[_oi]); break;\n",
+        iron_strbuf_appendf(sb, "    case %d: _out = %s_from_%s(_sl->%s_items[_oi]);",
                             impl2->tag, iface_mangled, impl_c, ln);
+        if (split_impl_recorded(ctx, impl2))
+            iron_strbuf_appendf(sb, " IRON_LENT_VALUE_OUT(&_sl->%s_items[_oi], sizeof(_sl->%s_items[0]));", ln, ln);
+        iron_strbuf_appendf(sb, " break;\n");
     }
     iron_strbuf_appendf(sb,
         "    default: break;\n"
@@ -1932,6 +1969,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         "Iron_SplitList_%s *_sl) {\n"
         "    IRON_LIST_PIN_CHECK(_sl->_tracked);\n",
         iface_mangled, iface_mangled);
+    split_elements_end(ctx, sb, entry);
     /* Each element is dropped before the arrays go (#180), and out of the
      * list's reach (#2009): the list is left as take() leaves it. */
     bool free_walk = false;

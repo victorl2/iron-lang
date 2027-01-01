@@ -8707,6 +8707,23 @@ static bool ask_replace_ends(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *target, bool kno
     return true;
 }
 
+/* A statement that is a `pop()` or a `remove(i)` and nothing else: the
+ * element it hands out, `v`, ends with the statement and comes back to no
+ * place. Where a running call was lent a copy of an interface value in it,
+ * what is recorded of that value ends too (#2577, IRON_LENT_OUT_ENDS), so
+ * the element that lies in its bytes next may be changed. */
+static void note_handed_out_ends(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e, IronLIR_ValueId v,
+                                 Iron_Span span) {
+    if (!e || e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.object || !e->method_call.method)
+        return;
+    const Iron_Type *of = e->method_call.object->type;
+    if (!of || of->kind != IRON_TYPE_ARRAY || !of->array.elem ||
+        (strcmp(e->method_call.method, "pop") != 0 && strcmp(e->method_call.method, "remove") != 0) ||
+        !iron_lir_type_holds_iface(of->array.elem, 0))
+        return;
+    ask_nocopy_place(ctx, "$lent_changed_out", v, of->array.elem, span);
+}
+
 static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, IronHIR_Expr *arg,
                                           const Iron_Type *param, int index, int count,
                                           bool **by_addr, bool **handle_places, int **scopes) {
@@ -18495,6 +18512,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             /* A discarded fresh object or list (`make()` as a statement)
              * is dropped at the end of the statement. */
             TempOwned *disc = NULL;
+            note_handed_out_ends(ctx, ex, ev, span);
             note_owned_temp(ctx, &disc, ex, ev, span);
             release_owned_temps(ctx, &disc, span);
         }

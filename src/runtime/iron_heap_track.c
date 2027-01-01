@@ -64,6 +64,7 @@ typedef struct {
     size_t left_cap;
     uintptr_t gap_lo, gap_span;
     uint32_t opt_more_cap;
+    uint64_t guard_out;
     bool recv_hit_narrowed, opt_hit_element, opt_hit_moved, guard_hit_round;
     _Alignas(16) char epin_thread;      /* its address names the task */
 } HeapTl;
@@ -75,6 +76,7 @@ typedef struct {
 #define s_opt_hit_moved     (HEAP_TL->opt_hit_moved)
 #define s_recv_hit_narrowed (HEAP_TL->recv_hit_narrowed)
 #define s_guard_hit_round   (HEAP_TL->guard_hit_round)
+#define s_guard_out         (HEAP_TL->guard_out)
 #define s_epin_thread       (HEAP_TL->epin_thread)
 #define s_left              (HEAP_TL->left)
 #define s_leftcap           (HEAP_TL->left_cap)
@@ -1285,8 +1287,18 @@ static struct {
      * every other entry. `slot_size` is then the size of an implementor of
      * an interface the variable has a copy of (iron_lent_track_object). */
     uintptr_t var;
+    /* With `copy`: the value the bytes belong to was handed out by value
+     * (`pop()`, `remove(i)`, `take()`) and may be stored here again: what
+     * is stored here next does not end the entry. The number of the
+     * handing out, which ends the entry when its result is thrown away
+     * (iron_lent_out_ends). 0 on every other entry. */
+    uint64_t out;
 } *s_guards;
 static size_t s_nguards, s_guardcap;
+static uint64_t s_guard_outs;       /* under the pin lock */
+#ifndef IRON_TASKS_VIRTUAL
+static _Thread_local uint64_t s_guard_out;      /* the last one of this thread */
+#endif
 
 /* The entries of s_guards and s_gone: while there are none, a key can only
  * be on the shelf of its own thread (guard_shelf_add). */
@@ -1457,6 +1469,29 @@ static void guard_del(size_t g) {
     atomic_fetch_sub_explicit(&s_guards_shared, 1, memory_order_relaxed);
     atomic_fetch_sub_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
     atomic_fetch_sub_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
+}
+
+/* The value in the `size` bytes at `lo` ends there or is replaced: what is
+ * recorded of an interface value that lies in them (iron_lent_copy_guard)
+ * ends, since the operation goes on with the copy it was given and nobody
+ * can change that value any more (#2577). The record of an object declared
+ * `nocopy` stays: the assignment that replaces it asks for it
+ * (iron_lent_copy_replaced). Called with the pin lock held. */
+static bool guard_of_value_in(size_t g, uintptr_t lo, size_t size) {
+    return s_guards[g].copy && !s_guards[g].whole && !s_guards[g].place &&
+           s_guards[g].at >= lo && s_guards[g].at - lo < size &&
+           s_guards[g].size <= size - (s_guards[g].at - lo);
+}
+static void guards_value_ends(uintptr_t lo, size_t size) {
+    for (size_t g = s_nguards; g-- > 0;)
+        if (!s_guards[g].out && guard_of_value_in(g, lo, size)) guard_del(g);
+}
+
+/* The same value is handed out instead. */
+static void guards_value_out(uintptr_t lo, size_t size) {
+    s_guard_out = ++s_guard_outs;
+    for (size_t g = 0; g < s_nguards; g++)
+        if (!s_guards[g].out && guard_of_value_in(g, lo, size)) s_guards[g].out = s_guard_out;
 }
 
 /* The tracks that share a byte with the `size` bytes at `lo` are split
@@ -1808,6 +1843,7 @@ static bool guards_bytes_gone(uintptr_t lo, size_t size, bool stops) {
         if (stops) return true;
         guard_del(g);
     }
+    guards_value_ends(lo, size);
     tracks_split(lo, size, true);
     return false;
 }
@@ -3276,9 +3312,32 @@ bool iron_lent_guarded_out(const void *place, size_t size, bool drops) {
     if (!hit) {
         lent_handed_out((uintptr_t)place, size);
         tracks_split((uintptr_t)place, size, true);
+        guards_value_out((uintptr_t)place, size);
     }
     pin_unlock();
     return hit;
+}
+
+void iron_lent_value_ends(const void *place, size_t size) {
+    if (!place || size == 0) return;
+    pin_lock();
+    guards_value_ends((uintptr_t)place, size);
+    pin_unlock();
+}
+
+void iron_lent_value_out(const void *place, size_t size) {
+    if (!place || size == 0) return;
+    pin_lock();
+    guards_value_out((uintptr_t)place, size);
+    pin_unlock();
+}
+
+void iron_lent_out_ends(void) {
+    pin_lock();
+    for (size_t g = s_nguards; s_guard_out && g-- > 0;)
+        if (s_guards[g].out == s_guard_out) guard_del(g);
+    s_guard_out = 0;
+    pin_unlock();
 }
 
 bool iron_lent_guarded_held(const void *place, size_t size) {
@@ -3480,9 +3539,10 @@ static void moved_to_be_released(const void *from, const void *to, size_t size, 
      * the copy with them, and its guard follows (#2320). */
     guards_single((uintptr_t)from, size);
     tracks_split((uintptr_t)from, size, true);      /* it is released there */
+    guards_value_ends((uintptr_t)from, size);
     for (size_t g = 0; g < s_nguards; g++) {
         uintptr_t at = s_guards[g].at, lo = (uintptr_t)from;
-        if (s_guards[g].copy && !copies) continue;
+        if (s_guards[g].copy && (!copies || s_guards[g].out)) continue;
         if (at >= lo && at - lo < size && s_guards[g].size <= size - (at - lo))
             s_guards[g].at = (uintptr_t)to + (at - lo);
     }
@@ -3509,8 +3569,9 @@ void iron_match_moved_slow(const void *from, const void *to, size_t size) {
 }
 
 /* The same for a value that leaves its place before the place is assigned
- * (IRON_REPLACED). The guards against a change of bytes an operation reads
- * a copy of stay: the assignment asks them, as it is that change. */
+ * (IRON_REPLACED). The guards against a change of an object declared
+ * `nocopy` that an operation reads a copy of stay: the assignment asks
+ * them, as it is that change. */
 void iron_replaced_slow(const void *from, const void *to, size_t size, const void *slot) {
     moved_to_be_released(from, to, size, false);
     if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))
