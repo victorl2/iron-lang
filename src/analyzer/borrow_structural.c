@@ -432,10 +432,11 @@ typedef struct {
      * is reported or listed, `probe_hit` is the answer. */
     bool             probing;
     bool             probe_hit;
-    /* note_clashes() is given a change that only a view minds (one made
-     * through an interface, #2376): the other holds are passed over, but
-     * for a loop over a view parameter whose variable is read after the
-     * call `routed_at` (round_held, #2726). */
+    /* note_clashes() is given a change that only a view minds: the other
+     * holds are passed over. With `routed_at`, the change is one that call
+     * (or block) makes through an interface, and a pointer to an element
+     * and a loop over a view parameter whose variable is read after it mind
+     * that as well (routed_held, #2376, #2726, #2788). */
     bool             views_only;
     const Iron_Node *routed_at;
     /* A function value of an origin the code does not show (#2376): the
@@ -7284,6 +7285,17 @@ static bool round_held(Structural *c, const Hold *h, const Iron_Node *at) {
     return iron_borrow_operand_round_reads_after(c->summaries, c->decl, h->view_loop, at);
 }
 
+/* Is the hold `h` compared with what the call (or the block) at `at`
+ * changes through a method called through an interface (EffectSlot.routed)?
+ * A view is, and so is a pointer to an element that a call holds: the call
+ * has the address whatever it reads later, and the change is the one that
+ * is an error when the code names the function (#2788). The pin stops the
+ * program there, which is no reason to accept it. A loop over a list is
+ * held by its pin alone (manual 6.9.7), but for those round_held() names. */
+static bool routed_held(Structural *c, const Hold *h, const Iron_Node *at) {
+    return h->kind == HOLD_VIEW || h->kind == HOLD_ELEMENT || round_held(c, h, at);
+}
+
 /* A change of `place` was reached while the function is listed: a clash
  * with every hold in force that has another root. */
 static void note_clashes(Structural *c, const Place *place, const Effect *how, bool table,
@@ -7307,7 +7319,9 @@ static void note_clashes(Structural *c, const Place *place, const Effect *how, b
         bool mine = k >= (int)arrlen(c->holds);
         if (!mine && k < c->barrier) break;
         const Hold *h = mine ? &own[k - (int)arrlen(c->holds)] : &c->holds[k];
-        if (c->views_only && h->kind != HOLD_VIEW && !round_held(c, h, c->routed_at)) continue;
+        if (c->views_only && h->kind != HOLD_VIEW &&
+            (c->routed_at ? !routed_held(c, h, c->routed_at) : !round_held(c, h, NULL)))
+            continue;
         if (h->turned && !how->reorders) continue;
         if (same_root(&h->place, place)) continue;
         /* One object, as far as anyone can tell: compared here. */
@@ -15691,8 +15705,9 @@ static bool effect_hits_at(const Effect *e, const Place *place, bool table, cons
 
 /* What `callee` changes through a method called through an interface
  * (routed_of), as the call `call` makes it here, compared with the views
- * that are held and with those in `own`. A loop or a pointer to an element
- * is not asked: a list that changes under one stops the program at its pin,
+ * and the pointers to elements that are held and with those in `own`
+ * (routed_held). A loop is not asked: a list that changes under one stops
+ * the program at its pin,
  * and what an implementation does to a place the call gives it by address
  * the rule of the loop variable reads, one implementation at a time
  * (borrow_operands.c). That rule sees no change made through a view: one
@@ -15713,6 +15728,9 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
         view = c->holds[k].kind == HOLD_VIEW || c->holds[k].view_loop || c->holds[k].view_run;
     const Effect *routed = routed_of(callee);
     for (int i = 0; !view && i < (int)arrlen(routed); i++) view = routed[i].viewed;
+    /* A pointer to an element (routed_held). */
+    for (int k = 0; !view && k < own_count; k++) view = own[k].kind == HOLD_ELEMENT;
+    for (int k = held - 1; !view && k >= c->barrier; k--) view = c->holds[k].kind == HOLD_ELEMENT;
     if (!view) return false;
     bool met = false;
     for (int i = 0; i < (int)arrlen(routed); i++) {
@@ -15740,7 +15758,7 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
                 bool mine = k >= held;
                 if (!mine && k < c->barrier) break;
                 const Hold *h = mine ? &own[k - held] : &c->holds[k];
-                if (h->kind != HOLD_VIEW || !h->elem || !shared_held(h) ||
+                if (h->kind == HOLD_FOR || !h->elem || !shared_held(h) ||
                     !iron_type_equals(h->elem, e->elem))
                     continue;
                 report_call(c, call, callee, e, h, NULL);
@@ -15760,8 +15778,10 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
             bool mine = k >= held;
             if (!mine && k < c->barrier) break;
             const Hold *h = mine ? &own[k - held] : &c->holds[k];
+            /* (Behind a handle that has no name: a view alone.) */
             if (h->kind == HOLD_VIEW ? !view_hit(e, &place, table, h)
-                                     : !round_held(c, h, call) || !effect_hits(e, &place, table, h))
+                                     : e->root == ROOT_BEHIND || !routed_held(c, h, call) ||
+                                           !effect_hits(e, &place, table, h))
                 continue;
             report_call(c, call, callee, e, h, &place);
             if (report_ends(c, call, true, &met)) return true;
@@ -15937,7 +15957,7 @@ static void block_list_changes(Structural *c, const Iron_Node *n, const Iron_Nod
             }
             for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--) {
                 const Hold *h = &c->holds[k];
-                if (views && h->kind != HOLD_VIEW && !e->viewed && !round_held(c, h, n)) continue;
+                if (views && !e->viewed && !routed_held(c, h, n)) continue;
                 bool hit;
                 if (e->root == ROOT_SHARED) {
                     hit = !h->is_table && h->elem && shared_held(h) &&
