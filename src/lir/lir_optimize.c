@@ -1018,6 +1018,7 @@ static bool apply_replacements(IronLIR_Instr *instr, ValueReplEntry *repl_map) {
         REPL(instr->index.array);
         REPL(instr->index.index);
         REPL(instr->index.bounds_ok);
+        REPL(instr->index.gone);
         break;
 
     case IRON_LIR_SET_INDEX:
@@ -2009,7 +2010,7 @@ static bool run_constant_folding(IronLIR_Module *module) {
 bool iron_lir_instr_may_trap(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (!in) return false;
     if (in->kind == IRON_LIR_GET_INDEX)
-        return !in->index.bounds_elide && !in->index.bounds_unchecked;
+        return !in->index.bounds_elide && !in->index.bounds_unchecked && !in->index.gone;
     if (in->kind == IRON_LIR_ADD || in->kind == IRON_LIR_SUB || in->kind == IRON_LIR_MUL ||
         in->kind == IRON_LIR_NEG)
         return in->overflow_checked;
@@ -2199,6 +2200,15 @@ static IronLIR_EscapeEntry *compute_escape_set(IronLIR_Func *fn) {
                 /* If an alloca address is the VALUE being stored (not the ptr), it escapes */
                 {
                     ptrdiff_t idx = hmgeti(escaped, in->store.value);
+                    if (idx >= 0) escaped[idx].value = true;
+                }
+                break;
+
+            case IRON_LIR_GET_INDEX:
+                /* The slot an element is read from, or addressed in, where
+                 * its vector no longer has it (#2361). */
+                {
+                    ptrdiff_t idx = hmgeti(escaped, in->index.gone);
                     if (idx >= 0) escaped[idx].value = true;
                 }
                 break;
@@ -3151,6 +3161,60 @@ static IronLIR_Instr *field_element_read(IronLIR_Func *fn, IronLIR_OptimizeInfo 
     return NULL;
 }
 
+/* The last instruction of the block that computes the index of an element
+ * where C may name that element, or a part of it, by its place. */
+typedef struct {
+    IronLIR_ValueId key;
+    int value;
+} PlaceIndexUse;
+
+/* Whether `in` may be written with the place `v` was read from. A number or a
+ * Bool is named by its place only where its address is given away; anything else
+ * that is done with one is done with the value that was read. */
+static bool use_may_name_place(IronLIR_Func *fn, const IronLIR_Instr *in, IronLIR_ValueId v) {
+    const IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                             ? fn->value_table[v] : NULL;
+    if (!d || !d->type || (!iron_type_is_numeric(d->type) && d->type->kind != IRON_TYPE_BOOL)) return true;
+    return in->kind == IRON_LIR_CALL || in->kind == IRON_LIR_ADDR_OF || in->kind == IRON_LIR_SPAWN ||
+           in->kind == IRON_LIR_PARALLEL_FOR || in->kind == IRON_LIR_MAKE_CLOSURE;
+}
+
+/* Instruction `at` of block `blk` uses `v`. An operation that is given an
+ * element by its address (the receiver of a method that changes it, a `var`
+ * argument, the pin of a list for a call) is written with the place spelled out
+ * again (emit_place_addr), its indexes included: `rows[at[0]].push(f())` names
+ * `rows[at[0]]` after `f` has run. The place is where the program names it, so
+ * its indexes are the values they had there (manual 7.5.1), and each of them is
+ * used here as well (#4083). One that is computed in another block is a value
+ * with a name of its own (`excluded`). The place itself is meant to be found
+ * here: a list the arguments have made longer is pushed to where it now is. */
+static void note_place_indexes(IronLIR_Func *fn, IronLIR_OptimizeInfo *info, IronLIR_BlockId blk, int at,
+                               IronLIR_ValueId v, PlaceIndexUse **last_use, IronLIR_InlineEligEntry **excluded) {
+    while (v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)) {
+        const IronLIR_Instr *d = fn->value_table[v];
+        if (!d) return;
+        if (d->kind == IRON_LIR_GET_FIELD) {
+            v = d->field.object;
+        } else if (d->kind == IRON_LIR_CAST) {
+            v = d->cast.value;
+        } else if (d->kind == IRON_LIR_GET_INDEX) {
+            IronLIR_ValueId index = d->index.index;
+            const IronLIR_Instr *id = index < (IronLIR_ValueId)arrlen(fn->value_table)
+                                      ? fn->value_table[index] : NULL;
+            ptrdiff_t def = id && id->kind != IRON_LIR_CONST_INT ? hmgeti(info->value_block, index) : -1;
+            if (def >= 0 && info->value_block[def].value != blk) {
+                hmput(*excluded, index, true);
+            } else if (def >= 0) {
+                ptrdiff_t known = hmgeti(*last_use, index);
+                if (known < 0 || (*last_use)[known].value < at) hmput(*last_use, index, at);
+            }
+            v = d->index.array;
+        } else {
+            return;
+        }
+    }
+}
+
 void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                                       IronLIR_OptimizeInfo *info) {
     /* Build exclusion sets for values that must NOT be inlined:
@@ -3164,6 +3228,8 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
      *   5. Values that have a memory-mutating instruction between their definition and
      *      use site within the same block (ordering hazard: the inlined expression would
      *      read memory after it was modified, producing wrong results).
+     *   6. Indexes of a place that is used in another block than the one they are
+     *      computed in, or after a memory-mutating instruction (note_place_indexes).
      */
 
     /* Map: ValueId -> BlockId of (first) use site */
@@ -3171,7 +3237,8 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
     /* Map: ValueId -> instr index of (first) use site within its block */
     struct { IronLIR_ValueId key; int value; }            *use_site_pos  = NULL;
     /* Set of values excluded from inlining */
-    struct { IronLIR_ValueId key; bool value; } *excluded = NULL;
+    IronLIR_InlineEligEntry *excluded = NULL;
+    PlaceIndexUse *place_index_use = NULL;
 
     /* Pass 1: collect exclusions and use-site blocks/positions */
     for (int bi = 0; bi < fn->block_count; bi++) {
@@ -3358,9 +3425,13 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             /* Record use-site block/position for all operands; mark cross-block uses.
              * (The question asked of a place is the use site of a value
              * only where the value has no other, below.) */
+            IronLIR_Operands named = iron_lir_operands(in);
+            IronLIR_ValueId op;
+            while (iron_lir_next_operand(&named, &op))
+                if (use_may_name_place(fn, in, op))
+                    note_place_indexes(fn, info, blk->id, ii, op, &place_index_use, &excluded);
             if (instr_is_place_question(fn, in)) continue;
             IronLIR_Operands operands = iron_lir_operands(in);
-            IronLIR_ValueId op;
             while (iron_lir_next_operand(&operands, &op)) {
                 ptrdiff_t ub_idx = hmgeti(use_site_block, op);
                 if (ub_idx < 0) {
@@ -3508,6 +3579,9 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 ptrdiff_t up_idx = hmgeti(use_site_pos, in->id);
                 if (up_idx >= 0) {
                     int use_pos = read_pos >= 0 ? read_pos : use_site_pos[up_idx].value;
+                    ptrdiff_t placed = hmgeti(place_index_use, in->id);
+                    if (placed >= 0 && place_index_use[placed].value > use_pos)
+                        use_pos = place_index_use[placed].value;
                     bool hazard = false;
                     for (int ki = ii + 1; ki < use_pos && !hazard; ki++) {
                         IronLIR_Instr *k = blk->instrs[ki];
@@ -3614,6 +3688,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
     hmfree(asked_reads);
     hmfree(use_site_block);
     hmfree(use_site_pos);
+    hmfree(place_index_use);
     hmfree(excluded);
     hmfree(stops);
 }
@@ -6099,6 +6174,7 @@ static bool bce_checked_shape(IronLIR_Func *fn, IronLIR_Instr *in) {
      * check for another access, never be cloned as a hoisted preheader check,
      * and needs no elision itself (already raw). */
     if (in->index.bounds_unchecked) return false;
+    if (in->index.gone) return false;       /* asks and does not stop (#2361) */
     Iron_Type *at = bce_value_type(fn, in->index.array);
     if (at && at->kind == IRON_TYPE_VIEW) return true;   /* v.ptr[i] checked against v.len */
     if (!at || at->kind != IRON_TYPE_ARRAY) return false;
@@ -6773,7 +6849,7 @@ static int bce_ask_before_loop(IronLIR_Func *fn, IronLIR_DomEntry *idom,
             if (g->kind != IRON_LIR_GET_INDEX && iron_lir_instr_may_trap(fn, g)) return 0;
             if (++size > BCE_BEFORE_LOOP_MAX_INSTRS || bce_instr_is_barrier(fn, g, NULL, 0)) return 0;
             if ((g->kind != IRON_LIR_GET_INDEX && g->kind != IRON_LIR_SET_INDEX) ||
-                g->index.bounds_elide || g->index.bounds_unchecked) continue;
+                g->index.bounds_elide || g->index.bounds_unchecked || g->index.gone) continue;
             if (count == BCE_BEFORE_LOOP_MAX_ACCESSES || !bce_checked_shape(fn, g)) return 0;
             if (A != body && !dominates(idom, body->id, A->id)) return 0;
             Iron_Type *at = bce_value_type(fn, g->index.array);
@@ -6897,7 +6973,8 @@ static int bce_elide_guarded_views(IronLIR_Func *fn, IronLIR_DomEntry *idom) {
             for (int j = 0; j < block->instr_count; j++) {
                 IronLIR_Instr *access = block->instrs[j];
                 if ((access->kind != IRON_LIR_GET_INDEX && access->kind != IRON_LIR_SET_INDEX) ||
-                    access->index.bounds_elide || access->index.bounds_unchecked || access->index.array != view)
+                    access->index.bounds_elide || access->index.bounds_unchecked || access->index.gone ||
+                    access->index.array != view)
                     continue;
                 int64_t upper;
                 if (!bce_mask_upper_bound(fn, access->index.index, &upper)) continue;
@@ -8845,6 +8922,7 @@ static bool esc_private_slot(IronLIR_Func *fn, IronLIR_ValueId slot) {
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->kind == IRON_LIR_ADDR_OF && in->addr_of.target == slot) return false;
+            if (in->kind == IRON_LIR_GET_INDEX && in->index.gone == slot) return false;
             if (in->kind == IRON_LIR_CALL) {
                 for (int ai = 0; ai < in->call.arg_count; ai++) {
                     if (in->call.args[ai] != slot) continue;
@@ -10628,6 +10706,22 @@ static void round_drop_empty_edges(IronLIR_Func *fn) {
     }
 }
 
+/* Whether `in` is the hold of a place read through a bounded vector that
+ * may no longer have the element (index.gone). */
+static bool hold_may_be_gone(IronLIR_Func *fn, IronLIR_Instr *in) {
+    const char *name = in->kind == IRON_LIR_CALL && in->call.arg_count >= 2 ? call_callee_name(fn, in) : NULL;
+    if (!name || strcmp(name, "$match_hold") != 0) return false;
+    IronLIR_ValueId v = in->call.args[0];
+    for (int guard = 0; guard < 64 && v != IRON_LIR_VALUE_INVALID && (ptrdiff_t)v < arrlen(fn->value_table); guard++) {
+        IronLIR_Instr *d = fn->value_table[v];
+        if (d && d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
+        else if (d && d->kind == IRON_LIR_GET_INDEX && d->index.gone) return true;
+        else if (d && d->kind == IRON_LIR_GET_INDEX) v = d->index.array;
+        else return false;
+    }
+    return false;
+}
+
 void iron_lir_settle_round_ends(IronLIR_Module *module) {
     if (!module) return;
     for (int fi = 0; fi < module->func_count; fi++) {
@@ -10742,6 +10836,16 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
                          * over it lasted to the end of the round (#2759,
                          * a line of #2659). */
                         if (in->kind == IRON_LIR_CALL && in->round_keep == id) continue;
+                        /* The hold of a place that is the variable's own
+                         * part where the list no longer has it (#2361):
+                         * what the part owns is pinned from the key until
+                         * the hold ends, so the end of the hold reads it.
+                         * The round ended first, and released the parked
+                         * value under that pin. */
+                        if (hold_may_be_gone(fn, in) && !reads[in->call.args[1]]) {
+                            reads[in->call.args[1]] = true;
+                            changed = true;
+                        }
                         /* The pin of a map held for an operation yields a
                          * pointer (`__hash.pin`), and its end is given it:
                          * neither stores it where the program reads. The
@@ -11229,6 +11333,10 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                     if (in->kind == IRON_LIR_CALL && in->call.hold_key_round > 0 &&
                         hmgeti(dead, in->call.hold_key_round) >= 0)
                         in->call.hold_key_round = 0;
+                    /* Nothing in the round changes a vector in the list. */
+                    if (in->kind == IRON_LIR_GET_INDEX && in->index.gone && in->index.gone_keep > 0 &&
+                        hmgeti(dead, in->index.gone_keep) >= 0)
+                        in->index.gone = IRON_LIR_VALUE_INVALID;
                     if (loop_guard_skip(fn, in)) {
                         /* `$loop_guard_skip(span, index[, key])`: without
                          * the guard of the loop there is nothing to take
