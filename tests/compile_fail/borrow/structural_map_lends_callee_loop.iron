@@ -1,0 +1,29 @@
+-- A method runs the function it is given in a loop over what a map of its
+-- receiver lends, and that function changes the map (#1627).
+nocopy object Tok {
+    val n: Int
+    val xs: [Int]
+}
+func toks(n: Int) -> [Tok] {
+    var l: [Tok] = []
+    l.push(Tok(n, [n, 2]))
+    return l.take()
+}
+nocopy object Book {
+    var pages: Map[Int, [Tok]]
+    init() {
+        self.pages = Map()
+        self.pages.put(1, toks(1))
+    }
+    func each(f: func() -> Void) {
+        for t in self.pages.get(1) {
+            f()
+            println("{t.xs[0]}")
+        }
+    }
+}
+var b = Book()
+//iron:borrow
+func main() {
+    b.each(func() { b.pages.put(2, toks(2)) })
+}

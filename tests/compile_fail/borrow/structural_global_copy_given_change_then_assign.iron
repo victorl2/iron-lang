@@ -1,0 +1,26 @@
+-- B3 (#1826): `each` holds the list behind its copy of the global while it
+-- runs the function it is given. That one changes the list first and assigns
+-- the global after it.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var h: shared G = shared G()
+
+func each(f: func(Int) -> Void) {
+    val k = h
+    for x in k.list {
+        f(x)
+    }
+}
+
+//iron:borrow
+func main() {
+    each(func(x: Int) {
+        println("{x}")
+        h.list = []
+        h = shared G()
+    })
+}
