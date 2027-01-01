@@ -1,0 +1,22 @@
+-- B3 (#1826): the loop is over the list behind the global itself. The list
+-- is replaced before the body assigns the global.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var h: shared G = shared G()
+
+func hw() {
+    h.list = []
+}
+
+//iron:borrow
+func main() {
+    for x in h.list {
+        hw()
+        h = shared G()
+        println("{x}")
+    }
+}

@@ -16,7 +16,8 @@ yet is marked, and the site leaves it out until the next release.
 | `docs/site/content/raylib-reference/*.md` | `/raylib/reference/<name>.html` |
 | `docs/llms/iron.md` | `/llms/iron.md` and `llms-full.txt` |
 | `docs/guide/*.md`, the guide cards | `/llms/guide/<topic>.md`, listed in `llms.txt` with the lines of `docs/guide/index.md` |
-| `docs/examples/*.iron`, `docs/site/content/hero/*` | the landing page, `/llms/examples.md` |
+| `docs/examples/*.iron`, `docs/site/content/hero/*` | the landing page |
+| `docs/examples/*.iron` **as of the release tag** | `/llms/examples.md` |
 | `docs/site/content/samples/*.iron` **as of the release tag** | the landing page |
 | `src/stdlib/*.iron` **as of the release tag** | `/llms/stdlib/<module>.md` |
 | `scripts/install.sh`, `scripts/install.ps1` | `/install.sh`, `/install.ps1` |
@@ -77,7 +78,8 @@ A passage that starts after text on one line and ends before text on a
 later line leaves that text as one line in the released view, so
 `panics<!-- unreleased -->` ... `<!-- /unreleased -->. Map keys` reads
 "panics. Map keys" on the site.
-A site sample (`docs/site/content/samples/*.iron`) cannot carry markers, so
+A site sample (`docs/site/content/samples/*.iron`) and an example of
+`/llms/examples.md` (`docs/examples/*.iron`) cannot carry markers, so
 the site shows it as the latest release tag has it (`released_docs.py view`
 of a `.iron` file; a sample the tag does not have is shown as main has it). A
 change to a sample therefore reaches the site with the next release, and

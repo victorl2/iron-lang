@@ -1,0 +1,29 @@
+MlLinear, train: output changed true, input changed false
+MlLinear, eval: output changed true, input changed false
+MlConv1d, train: output changed true, input changed false
+MlConv1d, eval: output changed true, input changed false
+MlConv2d, train: output changed true, input changed false
+MlConv2d, eval: output changed true, input changed false
+MlConv3d, train: output changed true, input changed false
+MlConv3d, eval: output changed true, input changed false
+MlConvTranspose1d: output changed true, input changed false
+MlConvTranspose2d: output changed true, input changed false
+MlConvTranspose3d: output changed true, input changed false
+MlLayerNorm, train: output changed true, input changed false
+MlLayerNorm, eval: output changed true, input changed false
+MlGroupNorm, train: output changed true, input changed false
+MlGroupNorm, eval: output changed true, input changed false
+MlRNNCell: output changed true, input changed false
+MlGRUCell: output changed true, input changed false
+MlBatchNorm1d, train: output changed true, input changed false
+MlBatchNorm1d, eval: output changed true, input changed false
+MlBatchNorm2d, train: output changed true, input changed false
+MlBatchNorm2d, eval: output changed true, input changed false
+MlBatchNorm3d, train: output changed true, input changed false
+MlBatchNorm3d, eval: output changed true, input changed false
+MlBilinear, first: output changed true, input changed false
+MlBilinear, second: output changed true, input changed false
+MlRNNCell.forward_from: output changed true, input changed false
+MlGRUCell.forward_from: output changed true, input changed false
+MlEmbedding, its table: output changed true, input changed false
+MlIdentity: output changed true, input changed true

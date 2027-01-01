@@ -374,6 +374,11 @@ object Bare impl Outer {
     }""", "true"),
 }
 
+LIST_LETS_GO = ("removed_and_changed", "list_taken", "list_replaced_then_changed")
+# The field it replaces is a Link, and a Rows owns a list the match around it
+# would hold: possible, so `strict` alone reports it (#2411).
+PERHAPS_HELD = ("part_of_an_arm_replaced",)
+
 
 def cell_program(place, change):
     decls, before, name = PLACES[place]
@@ -399,12 +404,20 @@ def check(ironc, work, name, verdict, text, want):
         refuse = verdict == "stale" or (verdict == "may" and mode != "off")
         if refuse and (code == 0 or "E0377" not in out or "as it was matched" not in out):
             problems.append(f"{mode}: not refused\n{out}")
-        if refuse and out.count("error[") != 1:
-            problems.append(f"{mode}: more than the one error\n{out}")
-        if not refuse and code != 0:
+        # The list lets go of the matched element as well: an error of its
+        # own where the checker is on (#2411).
+        held = name in LIST_LETS_GO and mode != "off"
+        if refuse and out.count("error[") != 1 + held:
+            problems.append(f"{mode}: not the errors expected\n{out}")
+        if held and "while an arm of a `match` on" not in out:
+            problems.append(f"{mode}: the change of the list is not refused\n{out}")
+        perhaps = name in PERHAPS_HELD and mode == "strict"
+        if perhaps and (out.count("error[") != 1 or "E0381" not in out):
+            problems.append(f"{mode}: not the one E0381\n{out}")
+        if not refuse and not held and not perhaps and code != 0:
             problems.append(f"{mode}: refused\n{out}")
     binary = os.path.join(work, name + ".bin")
-    waive = [] if verdict == "ok" else ["--no-borrow-check"]
+    waive = [] if verdict == "ok" and name not in LIST_LETS_GO else ["--no-borrow-check"]
     code, out = run([ironc, "build", *waive, source, "-o", binary])
     if code != 0:
         problems.append("does not build\n" + out)
@@ -413,7 +426,9 @@ def check(ironc, work, name, verdict, text, want):
         want = want if verdict == "ok" else "true false"
         if code != 0 or out.strip() != want:
             problems.append(f"prints {out.strip()!r} (exit {code}), expected {want!r}")
-        os.unlink(binary)
+        for path in (binary, binary + ".exe"):   # (the program is a .exe on Windows)
+            if os.path.exists(path):
+                os.unlink(path)
     return name, problems
 
 

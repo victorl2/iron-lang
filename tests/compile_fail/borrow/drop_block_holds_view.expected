@@ -1,0 +1,1 @@
+error[E0377]: the `drop` block of `Book` changes `gb.items` while a view of its own value is in use: when the program ends, the block runs for the value in the global `gb`

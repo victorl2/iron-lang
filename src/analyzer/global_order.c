@@ -79,7 +79,8 @@ static void queue_methods(GoWalk *w, const char *type_name, const char *method) 
         if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
         Iron_MethodDecl *md = (Iron_MethodDecl *)d;
         if (!md->type_name || strcmp(md->type_name, type_name) != 0) continue;
-        if (method ? (md->method_name && strcmp(md->method_name, method) == 0) : md->is_init)
+        if (method ? (md->method_name && !md->is_copy && !md->is_drop &&
+                      strcmp(md->method_name, method) == 0) : md->is_init)
             queue_body(w, d);
     }
 }

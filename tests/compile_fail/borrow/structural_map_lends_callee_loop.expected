@@ -1,0 +1,1 @@
+error[E0377]: cannot change the map that lends list `b.pages[..]` while `Book.each` iterates it

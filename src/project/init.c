@@ -6,6 +6,7 @@
  *   src/main.iron    — hello-world entry (bin) OR
  *   src/lib.iron     — library entry (--lib)
  *   .gitignore       — /target/
+ *   AGENTS.md        — what a coding agent needs to write Iron
  * And runs `git init` if no .git directory exists.
  *
  * All file writes are non-destructive: existing files are skipped.
@@ -27,6 +28,7 @@
 #endif
 
 #include "project/color.h"
+#include "project/guide.h"
 #include "project/init.h"
 #include "project/iron_project.h"
 #include "cli/version.h"
@@ -241,6 +243,18 @@ int cmd_init(int argc, char **argv) {
 
     /* ── .gitignore ─────────────────────────────────────────────────────── */
     if (write_if_absent(".gitignore", "/target/\n") < 0) return 1;
+
+    /* ── AGENTS.md ──────────────────────────────────────────────────────── */
+    /* The file of the installed documentation, so it describes this version.
+     * A project is complete without it: a missing one is said, not fatal. */
+    char *agents = iron_docs_read("AGENTS.md");
+    if (agents) {
+        int wrote = write_if_absent("AGENTS.md", agents);
+        free(agents);
+        if (wrote < 0) return 1;
+    } else {
+        fprintf(stderr, "warning: AGENTS.md was not written: this installation of Iron has no documentation\n");
+    }
 
     /* ── git init (if no .git present) ─────────────────────────────────── */
     struct stat git_st;
