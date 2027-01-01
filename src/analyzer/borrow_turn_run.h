@@ -6,14 +6,16 @@
 #include "analyzer/borrow_summary.h"
 #include "util/arena.h"
 
-/* Two turns that write one place of a global. */
+/* Two turns at one place of a global that they both write, or that one writes
+ * and the other one reads. */
 typedef struct {
     const Iron_Node *global;    /* its declaration, and which of its names */
     const char      *name;
     const Iron_Node *call;      /* the call in the body of the loop that does it, in the later turn */
-    const Iron_Node *callee;    /* the function, or the lambda, that call runs */
+    const Iron_Node *callee;    /* the function, or the lambda, that call runs; NULL: `call` is a statement of the body */
     const char      *place;     /* `pages[0].n` */
     long long        first, second;   /* the turns: their numbers, or the values of the variable of the loop */
+    bool             first_reads, second_reads;   /* that turn reads it */
     bool             counted;   /* the loop surely has both */
     /* A lock that each of them holds there, not the same one; NULL: none
      * that another turn can take (#3829). */

@@ -3914,8 +3914,8 @@ that is not followed is not seen, so these are followed too:
 - *Which blocks count* is said by `reaches_out`: one that writes a global,
   through a handle, or uses a lock, an atomic or a channel, itself or through
   the functions it calls and the values it ends. The others end what is their
-  own. A `copy` block that reaches out leaves the turn, since how often a value
-  is copied is not told.
+  own. A `copy` block that reaches out runs where the copy is made, and the turn
+  is left there: see "What a copy does" below.
 - *A round that changes nothing* is counted and not run again (`trace_round`),
   and so is the rest of a long loop that only puts one value into a list or a
   channel (`fills`, after 64 rounds).
@@ -3970,8 +3970,37 @@ does. The order below was measured on compiled programs, and
   `turn_rounds_fuzz.py` writes rounds that leave something for the next one, and
   runs them to see which came first.
 
-A compound assignment ends what its index was read out of with the block: the
-turn is left there. It is left too at a `copy` block of an unnamed value, a
+**What a copy does (#4044).** The type of a list, an optional or an enum does
+not say whether a value has the part with a `copy` block. The turn has the
+value, so it does (`copy_made`). Where a copy is made, the blocks of the parts
+that are there run on the new value: the fields of an object before its own
+block, elements from the first one on, those of a list of an interface by their
+type, the values of a map in any order. The first block that does something is
+the last thing that is followed, since how often the compiler copies is not
+told: that it ran once is sure. What is copied, and when, was measured on
+compiled programs, and `turn_copy_value_matrix.py` counts it again:
+
+- a name, a part of a value or an element that is bound, assigned, put into
+  something or returned, in its turn among the other operands;
+- `copy()`, a slice, what `filter` keeps, `get`, `find` and `get_or` of a map
+  (whatever is done with the result), and `get` of a list only where something
+  keeps the element;
+- what an arm of a `match` binds, used or not, the value in `for (k, v) in m`,
+  the parts of a named tuple, what a lock gives with `get()`, and a `val` that a
+  lambda or a task captures.
+
+An argument, the receiver of a method, the variable of a loop over a list and
+what is moved are not copied (`lent_copy`): the turn goes on with them. A list
+that a lambda or a task captures is borrowed, a payload that an arm views
+(`iron_type_pattern_views_payload`: a list, an interface value) stays in the
+subject, and a map lends its values of an interface
+(`iron_type_map_value_lends`). Not followed: objects as the keys of a map or in
+a set, `get` of a list and a field behind a handle that have no name (`LEFT` in
+the matrix), and what `try` gave.
+
+The turn is left at a compound assignment whose index was read out of an unnamed
+value (that value ended with the block until #4035, and ends with the assignment
+now). It is left too at a `copy` block of an unnamed value, a
 `match` on an interface value in a list or an object, a `try` after an argument
 that was read out of an unnamed value, at an unnamed list that is lent to a
 view (#2705), at a `nocopy` element read out of one (#2543), and at a lambda
@@ -4183,6 +4212,32 @@ says nothing.
   to one is not taken to be two.
 - A value that was changed through one handle is not read through another one
   that may lead to the same object (`stale`).
+
+**One turn writes what another one reads (#4029).** `put(c, cur)`, and then
+`if k == 0 { go(c) } else { peek() }`, where `go` writes what it takes out of the
+channel and `peek` reads `cur.v`. No global is written by its name, so nothing else
+says it in every build. When no two turns meet at a write, the orders are tried once
+more with the reads of numbers, strings and handles counted (`Pair.reads`): one turn
+stands before a write and the other before a read of the same place. It is reported
+only when it is so for every answer to what is not known.
+
+- A turn that cannot be followed to its end alone may do more than it was seen to
+  do (`Pair.open`): it waits for a message of the other one, or loops 20,000 times.
+  So another turn is stopped at each place it uses, not only where the two are
+  known to meet.
+- The same place is one stop until the turn uses a lock, an atomic or a channel
+  again (`Pair.stops`), so a loop does not use up the twelve that are tried.
+- `next`, `recv_or_stop` and `recv_timeout` take a message that is there. With none
+  there the turn is left.
+- `for x in xs parallel` has been rewritten to a loop over the indices by the type
+  checker. Its new names have no symbol, and none of the readings followed such a
+  loop before.
+- A lambda that is given to the function of the loop reads the names of its callers.
+
+`turn_object_matrix.py` has the shapes, each race beside a correct twin that is run.
+`turn_object_fuzz.py` holds random turns that receive, use and send objects against a
+model of every order. Not found: what needs the turns to stop half way more than
+once, and an object that went through a map (`m.put(1, ch.recv())`, `m.get(1)`).
 
 `turn_state_fuzz.py` holds this against a model that steps three turns with
 counts, free places, atomics and channels through every order.
@@ -4871,10 +4926,22 @@ can order two threads there:
   the body one turn may write and then let the others go on. Such a place
   counts as ordered. A place every turn comes to with no lock behind it is
   a race whatever follows.
-- *Later.* A `drop` or `copy` block, a function that is only named, a
-  lambda and a deferred statement run at a time the place does not show:
-  any use of a lock in the body orders them, and so does a call of code not
-  in view that is given a function.
+- *Later.* A `drop` block, a function that is only named, a lambda and a
+  deferred statement run at a time the place does not show: any use of a lock
+  in the body orders them, and so does a call of code not in view that is
+  given a function.
+- *Copies.* A `copy` block runs where the copy is made, and is judged there
+  as a call is (`iron_borrow_copy_time`): `x.copy()` of a name or a part of a
+  value, a name that is bound, assigned, put in a list, a tuple, an enum or an
+  object, a parameter that is given back, and what a lambda or a task
+  captures. A value without a name is moved and copies nothing. When the
+  value may lack the part with the block (an element of a list or a map, an
+  optional, a variant, one implementor of several), the place counts as one
+  that only some runs come to. Any other expression whose type has the block
+  is judged as *later*: the lists of blocks are made by type and name it also
+  where nothing is copied. `turn_copy_block_matrix.py` counts what each
+  spelling copies and holds the rule to it. Whether the value has the part is
+  asked where the turn is followed by value ("What a copy does").
 
 - *Whose.* A lock that the turn made orders nobody. A name of the body leads
   to the locks of all it is bound to, given, or has put into it, under any
@@ -5742,7 +5809,7 @@ wrote freed memory.
   nothing.
 - A store is given a place, as a method that changes its receiver is
   (`xs.push(f(xs))` runs on what `f` left), and the compound assignment
-  already evaluated its index first (`lower_ca_operand_dual` hoists it).
+  already evaluated its index first (`ca_evaluate_place` hoists it).
   So the target is found after the index (`store_target_after`): the
   indexes on the way are evaluated first, in the order written
   (`inline_array_place_after`), then the index, then the array is

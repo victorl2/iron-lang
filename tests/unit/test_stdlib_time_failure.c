@@ -197,13 +197,13 @@ void test_signal_whose_handler_runs_ends_the_sleep(void) {
  * signal ends a sleep is shown in a built program by
  * tests/integration/time_failure_convention.sh, which waits until the
  * program is asleep. Here: the handler records the signal, and a sleep
- * that starts after the signal was handled is a whole one. */
+ * that starts after the program read it is a whole one. */
 void test_sleep_after_a_trapped_signal_is_whole(void) {
     Iron_os_trap_shutdown_signals();
     TEST_ASSERT_EQUAL_INT64(0, Iron_os__shutdown_signal());
     raise(SIGTERM);
     TEST_ASSERT_EQUAL_INT64(SIGTERM, Iron_os__shutdown_signal());
-    /* A sleep after the signal was handled is a whole one: the signal is
+    /* A sleep after the signal was read is a whole one: the signal is
      * recorded, not left pending. */
     int64_t before = mono_ms();
     Iron_time_sleep(120);
@@ -266,6 +266,50 @@ void test_trapped_signal_in_another_thread_goes_to_the_main_thread(void) {
     TEST_ASSERT_EQUAL_INT(SIGTERM, WTERMSIG(status));
 }
 
+/* A signal that arrived while the main thread was awake, and that nothing
+ * has read, ends the next sleep of the main thread as it begins (#2531),
+ * and only that one. A sleep that another signal cuts, or one the signal
+ * itself cut, leaves nothing for the next. An alarm ends a child whose
+ * sleep of an hour was not cut. In a child process: the record of the trap
+ * is for the life of a process. */
+static void *sleep_in_a_task(void *arg) {
+    int64_t before = mono_ms();
+    Iron_time_sleep(120);
+    *(int64_t *)arg = mono_ms() - before;
+    return NULL;
+}
+
+void test_unread_signal_ends_the_next_sleep(void) {
+    fflush(stdout);
+    pid_t pid = fork();
+    TEST_ASSERT_NOT_EQUAL(-1, pid);
+    if (pid == 0) {
+        iron_os_note_main_thread();
+        Iron_os_trap_shutdown_signals();
+        raise(SIGTERM);
+        /* A sleep of another thread is whole and leaves the signal to the
+         * main thread. */
+        pthread_t other;
+        int64_t slept = 0;
+        if (pthread_create(&other, NULL, sleep_in_a_task, &slept) != 0) _exit(10);
+        if (pthread_join(other, NULL) != 0) _exit(11);
+        if (slept < 120) _exit(12);
+        alarm(120);
+        Iron_time_sleep(0);             /* no sleep: notices nothing */
+        Iron_time_sleep(AN_HOUR_MS);
+        alarm(0);
+        int64_t before = mono_ms();
+        Iron_time_sleep(120);
+        if (mono_ms() - before < 120) _exit(13);    /* a second sleep was cut */
+        if (Iron_os__shutdown_signal() != SIGTERM) _exit(14);
+        _exit(0);
+    }
+    int status = 0;
+    TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
+    TEST_ASSERT_FALSE_MESSAGE(WIFSIGNALED(status), "the signal did not end the sleep of an hour");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, WEXITSTATUS(status), "a check of the child failed");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unreadable_clock_stops_the_program);
@@ -275,6 +319,7 @@ int main(void) {
     RUN_TEST(test_sleep_lasts_its_time_without_a_signal);
     RUN_TEST(test_signal_whose_handler_runs_ends_the_sleep);
     RUN_TEST(test_trapped_signal_in_another_thread_goes_to_the_main_thread);
+    RUN_TEST(test_unread_signal_ends_the_next_sleep);
     RUN_TEST(test_sleep_after_a_trapped_signal_is_whole);
     return UNITY_END();
 }
