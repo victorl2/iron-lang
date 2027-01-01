@@ -210,6 +210,8 @@ def known(kind, use, change, got, want):
 
 # of a loop: every change in the first round, and these in others too
 LOOPS = ("loop", "late", "vector", "deep", "named", "inner", "leaves")
+# uses that differ from `loop` in the loop alone: tried in one place
+ONCE = ("late", "leaves", "deep", "named")
 LATER = ("elem", "deep", "row", "insert", "grow_elem", "insert_elem", "grow_row", "remove_own", "shuffle")
 
 
@@ -218,7 +220,8 @@ def cells(kind, place):
     for use in USES:
         # (a method of an interface may keep the function value it is given,
         # which may not have captured the local list then)
-        if (use == "part" and not part) or (use == "method" and place == "local"):
+        if (use == "part" and not part) or (use == "method" and place == "local") or (
+                use in ONCE and place != "global"):
             continue
         for change in CHANGES:
             if ("part" in change and not part) or ("bump" in change and kind != "nocopy"):
