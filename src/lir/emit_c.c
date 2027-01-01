@@ -4794,6 +4794,44 @@ static bool emit_lent_param_part(IronLIR_Func *fn, IronLIR_ValueId vid) {
  * a `$loop_guard_skip(span, index, key)` gives a round. NULL: none. */
 static IronLIR_Instr *emit_loop_guard_of(IronLIR_Func *fn, IronLIR_ValueId slot);
 
+/* Whether the array `vid` that a loop goes over lies in bytes of the
+ * function's own, where nothing is released (#2670): in a parameter taken
+ * by value, also seen as one of its implementors by a match arm, or in the
+ * copy that the keep of an enclosing round, of a call or of an arm yields
+ * (`$lent_pin_round`, `$match_hold`). An object with a `drop` block in
+ * such an array has its guard where its owner keeps it: taken by the call
+ * the parameter is of, or with that keep. */
+static bool emit_loop_array_is_own_copy(IronLIR_Func *fn, IronLIR_ValueId vid) {
+    for (int depth = 0; depth < 64; depth++) {
+        if (vid != IRON_LIR_VALUE_INVALID && vid <= (IronLIR_ValueId)fn->param_count)
+            return !(fn->param_is_lent && fn->param_is_lent[vid - 1]) &&
+                   !(fn->is_mut_receiver_method && vid == 1);
+        IronLIR_Instr *in = emit_def_instr(fn, vid);
+        if (!in) return false;
+        if (in->kind == IRON_LIR_CALL) {
+            IronLIR_Instr *ref = in->call.func_decl ? NULL : emit_def_instr(fn, in->call.func_ptr);
+            return ref && ref->kind == IRON_LIR_FUNC_REF && ref->func_ref.func_name &&
+                   ref->func_ref.func_name[0] == '$';
+        }
+        if (in->kind == IRON_LIR_GET_FIELD && in->field.field) {
+            vid = in->field.object;
+        } else if (in->kind == IRON_LIR_GET_INDEX) {
+            Iron_Type *at = emit_get_value_type(fn, in->index.array);
+            if (!at || at->kind != IRON_TYPE_ARRAY || at->array.size < 0) return false;
+            vid = in->index.array;
+        } else if (emit_is_optional_unwrap(fn, in) ||
+                   emit_is_iface_object_view(fn, in, NULL, NULL, NULL)) {
+            vid = in->cast.value;
+        } else {
+            return false;
+        }
+        Iron_Type *ot = emit_get_value_type(fn, vid);
+        if (!ot || ot->kind == IRON_TYPE_PTR || ot->kind == IRON_TYPE_RC || ot->kind == IRON_TYPE_WEAK_RC)
+            return false;
+    }
+    return false;
+}
+
 /* Whether the loop whose copy of its array is the slot `copy` guards the
  * elements where the array lies (`$loop_guard(array, span, copy)`), and
  * the guard writes something (an element holds an object with a `drop`
@@ -4812,7 +4850,8 @@ static bool emit_loop_copy_guarded(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Value
                 continue;
             Iron_Type *lt = emit_get_value_type(fn, in->call.args[0]);
             return lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
-                   emit_type_drop_part(ctx, lt->array.elem);
+                   emit_type_drop_part(ctx, lt->array.elem) &&
+                   !emit_loop_array_is_own_copy(fn, in->call.args[0]);
         }
     }
     return false;
@@ -13144,6 +13183,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 Iron_Type *lt = start && (start->call.arg_count == 2 || start->call.arg_count == 3)
                                 ? emit_get_value_type(fn, start->call.args[0]) : NULL;
                 IronLIR_Instr *kin = start ? emit_def_instr(fn, start->call.args[1]) : NULL;
+                if (lt && (skip || !what[0]) && emit_loop_array_is_own_copy(fn, start->call.args[0])) break;
                 if ((!skip && what[0]) || !lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size < 0 ||
                     !lt->array.elem || !kin || kin->kind != IRON_LIR_ALLOCA ||
                     (skip ? instr->call.arg_count < 2 || instr->call.arg_count > 3

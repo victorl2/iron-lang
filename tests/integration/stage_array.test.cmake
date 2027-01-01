@@ -13,6 +13,16 @@ if(UNIX AND Python3_EXECUTABLE)
             TIMEOUT 900
             PASS_REGULAR_EXPRESSION "stage_keep_matrix (OK|SKIPPED)")
     endforeach()
+    # The same where the array is a part of a value an enclosing round, call
+    # or arm keeps: one program in nine, for the loop and for each stage.
+    add_test(NAME test_stage_array_own_copy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/stage_keep/own_copy_matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/stage_array_own_copy -j 2 --stride 9)
+    set_tests_properties(test_stage_array_own_copy PROPERTIES
+        LABELS "integration"
+        PROCESSORS 2
+        TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "own_copy_matrix (OK|SKIPPED)")
     # Random programs with a stage over an array, each beside the same
     # program with a `for` loop in its place (--seed and --count for more).
     add_test(NAME test_stage_array_loop_twin

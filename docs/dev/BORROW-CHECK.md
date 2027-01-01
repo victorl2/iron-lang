@@ -8495,11 +8495,23 @@ wrote, without any of the exemptions of a stage (`stage_operand`).
   with a `drop` block that is still to be read stops with the message of a
   loop (`an element that a for loop is reading was released`).
 - Arrays for which the loop takes no copy keep the walk of the whole array.
+- The guard of the loop (`$loop_guard`, #2398) goes by the address of the
+  elements, and the emitter refused to write one for an array it has as a
+  value: a part of the variable of an enclosing loop whose round yields the
+  bytes it reads (`$lent_pin_round`, a large implementor beside a small
+  one), or of a parameter seen as one of its implementors (`match`, `is`).
+  Such a loop did not compile, and no more would its stage. Nothing is
+  released in those bytes, and the round, the call or the arm that made
+  them has the guard where the owner keeps the array, so the loop takes
+  none (`emit_loop_array_is_own_copy`,
+  `tests/integration/stage_keep/own_copy_matrix.py`).
 
 `tests/integration/stage_keep/matrix.py` has the changes `finished` (an
 element whose round is over), `pop` and `popkeep` for arrays, and says
 which programs have to run (`must_run`); `test_stage_array_fixed` and
-`test_stage_array_bounded` run one in eleven.
+`test_stage_array_bounded` run one in eleven. `loop_twin.py` writes random
+programs with a stage over an array, each beside the same program with a
+`for` loop in its place (`test_stage_array_loop_twin`).
 `operand_kept/kept_stage_array_of_interface.iron` and
 `kept_stage_nocopy_implementor_array.iron` are the programs that stopped.
 
