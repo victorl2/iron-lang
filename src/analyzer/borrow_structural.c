@@ -9579,6 +9579,9 @@ static const CallRec *call_rec_through(Structural *c, const Iron_Node *call,
 static void runs_clash_put(Structural *c, const Hold *h, Iron_Span span, const Iron_Node *holder,
                            int runs, const CallRec *with);
 
+static bool clash_runs_lambda(Structural *c, const Iron_Node *call, const Iron_Node *callee,
+                              const Clash *k, const Iron_Node *arg, const Hold *h);
+
 static bool clash_runs(Structural *c, const Iron_Node *call, const Iron_Node *callee,
                        const Clash *k, const Hold *h) {
     Iron_Node **params, *body, **args;
@@ -9633,6 +9636,7 @@ static bool clash_runs(Structural *c, const Iron_Node *call, const Iron_Node *ca
         clash_put(c->collect, &n);
         return false;
     }
+    if (h->kind == HOLD_FOR && clash_runs_lambda(c, call, callee, k, arg, h)) return false;
     const Iron_Node *fn = function_value(arg);
     /* (A loop pins its list: only a function that is named is asked.) */
     if (h->kind != HOLD_VIEW && (!fn || fn->kind != IRON_NODE_FUNC_DECL)) return false;
@@ -9652,7 +9656,7 @@ static bool clash_runs(Structural *c, const Iron_Node *call, const Iron_Node *ca
     Av *next = run_with_args(c, call, callee, k);
     bool reported = run_changes(c, call, k->holder ? k->holder : callee, fn, next,
                                 (int)arrlen(next), h, k->span, false, 0) ||
-                    (h->kind == HOLD_VIEW &&
+                    ((h->kind == HOLD_VIEW || (k->run_with && k->run_with->count == 0)) &&
                      function_changes_held(c, call, fn, callee, h, k->span, k->holder, next,
                                            (int)arrlen(next)));
     arrfree(next);
@@ -15264,6 +15268,9 @@ typedef struct PendingRun {
     bool             done;
     int              env;      /* of the lambda (Av.env) */
     Hold            *loops;    /* stb_ds: the loops that are running then (#2130) */
+    /* Read it whatever it is called with: nothing else reads it under
+     * these loops (lambda_run_held). */
+    bool             always;
 } PendingRun;
 
 static void pending_free(PendingRun *run) {
@@ -15965,11 +15972,17 @@ static void runs_clash_put(Structural *c, const Hold *h, Iron_Span span, const I
  * `with`: a clash each, for the caller that names the function (#2130). A
  * function that is given no place changes nothing under a parameter, and
  * what it changes by name is held against the loops (callee_loop_holds). */
+/* (Nor does one that is given no function: what it is given may be run
+ * under the loops as well, #2582. With no argument at all, `with` says that
+ * the callers compare what the function changes by name too: it is run by a
+ * function value, and the loops of a callee do not show it.) */
 static void loops_run(Structural *c, int runs, const CallRec *with) {
     if (!c->collect || c->view_pass || !with) return;
-    bool place = false;
-    for (int i = 0; !place && i < with->count; i++) place = with->args[i].kind == CARG_PLACE;
-    if (!place) return;
+    bool tells = with->count == 0;
+    for (int i = 0; !tells && i < with->count; i++)
+        tells = with->args[i].kind == CARG_PLACE || with->args[i].kind == CARG_FN ||
+                with->args[i].kind == CARG_PARAM;
+    if (!tells) return;
     for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--) {
         const Hold *h = &c->holds[k];
         if (h->kind == HOLD_FOR)
@@ -15980,6 +15993,43 @@ static void loops_run(Structural *c, int runs, const CallRec *with) {
 static void report_run_with(Structural *c, const Iron_Node *call, const Iron_Node *holder,
                             const Iron_Node *fn, const Effect *e, const Hold *hold,
                             const Place *place);
+
+/* The lambda `lambda` of the function walked runs under the loop `h`, with
+ * the arguments `av`: read when the call has been (run_pending). */
+static void lambda_run_held(Structural *c, const Iron_Node *call, const Av *lambda, const Av *av,
+                            int n, const Hold *h) {
+    Iron_Node *body = ((Iron_LambdaExpr *)lambda->fn)->body;
+    if (!body || !root_is_stable(&h->place, body)) return;
+    PendingRun run;
+    memset(&run, 0, sizeof(run));
+    run.call = call;
+    run.lambda = lambda->fn;
+    run.env = lambda->env;
+    run.n = n;
+    run.always = true;
+    run.av = (Av *)malloc(sizeof(Av) * (size_t)(n > 0 ? n : 1));
+    if (!run.av) return;
+    for (int i = 0; i < n; i++) run.av[i] = av[i];
+    Hold held = *h;
+    held.lambda_depth = c->lambda_depth;
+    arrput(run.loops, held);
+    arrput(c->pending, run);
+}
+
+static Av *run_with_args(Structural *c, const Iron_Node *call, const Iron_Node *callee,
+                         const Clash *k);
+
+/* clash_runs() for a loop and a lambda `arg` of the function walked. */
+static bool clash_runs_lambda(Structural *c, const Iron_Node *call, const Iron_Node *callee,
+                              const Clash *k, const Iron_Node *arg, const Hold *h) {
+    Av given;
+    av_of_arg(c->decl, arg, &given);
+    if (given.kind != CARG_LAMBDA) return false;
+    Av *next = run_with_args(c, call, callee, k);
+    lambda_run_held(c, call, &given, next, (int)arrlen(next), h);
+    arrfree(next);
+    return true;
+}
 
 /* `holder` reads the view `h` after it ran `fn`, which this call names,
  * with the arguments `next` (the function walked says them). What `fn`
@@ -16053,7 +16103,10 @@ static bool run_changes(Structural *c, const Iron_Node *call, const Iron_Node *h
         const Clash *kf = &theirs[i];
         if (!kf->calls || kf->changed || kf->held) continue;
         int at = kf->runs - 1 - frecv;
-        if (at < 0 || at >= n || (next[at].kind != CARG_FN && next[at].kind != CARG_PARAM)) continue;
+        bool lambda = at >= 0 && at < n && next[at].kind == CARG_LAMBDA && h->kind == HOLD_FOR;
+        if (at < 0 || at >= n ||
+            (next[at].kind != CARG_FN && next[at].kind != CARG_PARAM && !lambda))
+            continue;
         Av *args = NULL;
         for (int a = 0; a < kf->calls->count; a++) {
             Av one;
@@ -16061,9 +16114,14 @@ static bool run_changes(Structural *c, const Iron_Node *call, const Iron_Node *h
             arrput(args, one);
         }
         bool reported = false;
-        if (next[at].kind == CARG_PARAM)
+        if (next[at].kind == CARG_PARAM) {
             runs_clash_put(c, h, span, holder, next[at].param + 1,
                            call_rec_from(c, args, (int)arrlen(args)));
+            if (h->kind == HOLD_FOR && arrlen(args) > 0)
+                runs_clash_put(c, h, span, holder, next[at].param + 1, call_rec_of(NULL, 0));
+        } else if (lambda) {
+            lambda_run_held(c, call, &next[at], args, (int)arrlen(args), h);
+        }
         else if (depth < VALUE_DEPTH_MAX)
             reported = run_changes(c, call, holder, next[at].fn, args, (int)arrlen(args), h, span,
                                    true, depth + 1);
@@ -16082,7 +16140,9 @@ static bool value_runs_placed(Structural *c, const Iron_Node *call, const Iron_N
                               const Clash *k, int recv, const Av *av, int n, const Av *self,
                               const Hold *h, int depth) {
     int at = k->runs - 1 - recv;
-    if (at < 0 || at >= n || (av[at].kind != CARG_FN && av[at].kind != CARG_PARAM)) return false;
+    bool lambda = at >= 0 && at < n && av[at].kind == CARG_LAMBDA && h->kind == HOLD_FOR;
+    if (at < 0 || at >= n || (av[at].kind != CARG_FN && av[at].kind != CARG_PARAM && !lambda))
+        return false;
     Av *next = NULL;
     for (int i = 0; k->run_with && i < k->run_with->count; i++) {
         Av one;
@@ -16094,6 +16154,8 @@ static bool value_runs_placed(Structural *c, const Iron_Node *call, const Iron_N
     if (av[at].kind == CARG_PARAM)
         runs_clash_put(c, h, k->span, holder, av[at].param + 1,
                        call_rec_from(c, next, (int)arrlen(next)));
+    else if (lambda)
+        lambda_run_held(c, call, &av[at], next, (int)arrlen(next), h);
     else if (depth < VALUE_DEPTH_MAX)
         reported = run_changes(c, call, holder, av[at].fn, next, (int)arrlen(next), h, k->span,
                                true, depth + 1);
@@ -16132,6 +16194,81 @@ static bool value_fn_changes(Structural *c, const Iron_Node *call, const Iron_No
         bool told = value_change_met(c, call, fn, via, direct, e, &place, table);
         c->change_routed = false;
         if (report_ends(c, call, told, &met)) return true;
+    }
+    return met;
+}
+
+static const Loops *loops_during(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                 const Iron_Node *fparam);
+
+/* `fn`, which a function value is here, is called with `av`, and some of
+ * those are functions: the loops `fn` is running while it calls them
+ * (loops_during), as the function walked names them, are held against what
+ * they change (#2582). At a call of `fn` by its name callee_loop_holds()
+ * does it. True when a report was made. */
+static bool value_fn_loops(Structural *c, const Iron_Node *call, const Iron_Node *fn, int recv,
+                           Iron_Node **params, const Av *av, int n, int depth) {
+    bool met = false;
+    for (int i = 0; i < n; i++) {
+        if (av[i].kind != CARG_FN && av[i].kind != CARG_PARAM && av[i].kind != CARG_LAMBDA) continue;
+        const Loops *l = loops_during(c->summaries, fn, params[recv + i]);
+        int globals = l ? (int)arrlen(l->globals) : 0, under = l ? (int)arrlen(l->under) : 0;
+        for (int k = 0; k < globals + under; k++) {
+            Hold h;
+            if (k < globals) {
+                const GlobalLoop *g = &l->globals[k];
+                /* (A handle that may be pointed elsewhere meanwhile, or a
+                 * copy of one, is left to the pin of the loop.) */
+                if (g->copy || g->given) continue;
+                memset(&h, 0, sizeof(h));
+                h.far = true;
+                h.place = g->place;
+                h.place.at = stretch_of_call(g->place.root, false, g->maybe, call, NULL);
+                h.span = g->span;
+                h.is_table = g->is_table;
+                h.fixed = g->fixed;
+                h.view_run = g->view || g->fixed;
+                h.elem = g->elem;
+            } else {
+                const UnderLoop *u = &l->under[k - globals];
+                Clash loop;
+                memset(&loop, 0, sizeof(loop));
+                loop.kind = HOLD_FOR;
+                loop.fixed = u->fixed;
+                loop.hold.root = u->root;
+                loop.hold.depth = u->depth;
+                loop.hold.stored = u->stored;
+                loop.hold.is_table = u->is_table;
+                loop.hold.elem = u->elem;
+                for (int d = 0; d < u->depth; d++) loop.hold.path[d] = u->path[d];
+                if (u->root < recv || u->root - recv >= n) continue;
+                const Av *base = &av[u->root - recv];
+                if (base->kind != CARG_PLACE || base->far || base->temp) continue;
+                if (u->depth == 0) {
+                    const Iron_Type *items = rc_list_items(base->type);
+                    if (!base->view && (items || is_handle(base->type))) continue;
+                    loop.hold.is_table = is_table(base->type);
+                    loop.hold.elem = base->view ? base->elem
+                                   : loop.hold.is_table ? NULL : loop_elem(base->type);
+                    loop.fixed = !base->view && is_owning_fixed(base->type);
+                } else if (is_handle(base->type) && base->place.root && base->place.root->is_mutable) {
+                    continue;
+                }
+                if (!av_clash_hold(&loop, recv, av, n, NULL, &h)) continue;
+                h.span = call->span;
+                h.view_run = u->view || h.fixed;
+            }
+            h.kind = HOLD_FOR;
+            h.iterator = fn;
+            h.lambda_depth = c->lambda_depth;
+            if (av[i].kind == CARG_LAMBDA)
+                lambda_run_held(c, call, &av[i], NULL, 0, &h);
+            else if (av[i].kind == CARG_PARAM)
+                runs_clash_put(c, &h, h.span, fn, av[i].param + 1, call_rec_of(NULL, 0));
+            else if (report_ends(c, call, run_changes(c, call, fn, av[i].fn, NULL, 0, &h, h.span, true,
+                                                      depth + 1), &met))
+                return true;
+        }
     }
     return met;
 }
@@ -16226,6 +16363,7 @@ static bool value_fn_placed(Structural *c, const Iron_Node *call, const Iron_Nod
         change.cause = kf->change.cause;
         clash_add(c, &hold, &h, kf->span, kf->holder, &change);
     }
+    if (!met && !c->view_pass && value_fn_loops(c, call, fn, recv, params, av, n, depth)) return true;
     return value_fn_changes(c, call, fn, via, recv, av, n, depth == 1) || met;
 }
 
@@ -16335,7 +16473,8 @@ static bool call_record_meets(Structural *c, const Iron_Node *call, const Iron_N
             const Hold *h = mine ? &c->call_own[v - held] : &c->holds[v];
             if (h->kind == HOLD_VIEW) runs_clash_put(c, h, h->span, c->decl, target->param + 1, with);
         }
-        loops_run(c, target->param + 1, call_rec_from(c, next, rec->count));
+        if (rec->count > 0) loops_run(c, target->param + 1, call_rec_from(c, next, rec->count));
+        if (depth > 0) loops_run(c, target->param + 1, call_rec_of(NULL, 0));
     } else if (depth < VALUE_DEPTH_MAX)
         reported = value_fn_placed(c, call, target->fn, k->holder ? k->holder : owner, next,
                                    rec->count, depth + 1);
@@ -18157,7 +18296,7 @@ static void run_pending(Structural *c, const Iron_Node *call, const Iron_Node *l
         for (int g = 0; g < (int)arrlen(given); g++)
             if (!given[g].behind) arrput(held, given[g]);
         for (int g = 0; g < (int)arrlen(run.loops); g++) arrput(held, run.loops[g]);
-        run_bound_if(c, run.lambda, held, run.av, run.n, call, true, run.env);
+        run_bound_if(c, run.lambda, held, run.av, run.n, call, !run.always, run.env);
         arrfree(held);
     }
 }
@@ -18569,7 +18708,25 @@ static void start_call_read(Structural *c, Iron_Node *call) {
     if (c->collect && c->later == 0 && !c->view_pass && call->kind == IRON_NODE_CALL &&
         (int)arrlen(c->holds) > c->barrier) {
         int mine = fn_param_index(c->decl, ((const Iron_CallExpr *)call)->callee);
-        if (mine >= 0) loops_run(c, mine + 1, value_call_rec(c, call));
+        if (mine >= 0 && arg_count > 0) loops_run(c, mine + 1, value_call_rec(c, call));
+        /* (By a name that stands for it: the loops of this function do not
+         * show that it runs, #2582.) */
+        const Iron_Node *by = ((const Iron_CallExpr *)call)->callee;
+        if (mine >= 0 && !fn_pick(by) && iron_borrow_function_value(by) != function_value(by))
+            loops_run(c, mine + 1, call_rec_of(NULL, 0));
+    }
+    /* And one that is handed on by such a name to a callee that runs it. */
+    for (int i = 0; c->collect && c->later == 0 && !c->view_pass && runner && g_subst && i < arg_count; i++) {
+        int mine = args[i] ? fn_param_index(c->decl, args[i]) : -1;
+        if (mine < 0 || fn_pick(args[i]) || iron_borrow_function_value(args[i]) == function_value(args[i]) ||
+            !param_called(c->summaries, runner, first + i))
+            continue;
+        loops_run(c, mine + 1, call_rec_of(NULL, 0));
+        Hold *loops = NULL;
+        callee_loop_holds(c, call, runner, i, NULL, &loops);
+        for (int k = 0; k < (int)arrlen(loops); k++)
+            runs_clash_put(c, &loops[k], loops[k].span, runner, mine + 1, call_rec_of(NULL, 0));
+        arrfree(loops);
     }
     if (c->collect && c->later == 0) views_held_at(c, elements, &around);
     if (arrlen(around) > 0) {
