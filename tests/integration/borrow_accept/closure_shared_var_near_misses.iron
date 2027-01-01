@@ -1,0 +1,99 @@
+-- #2338: a closure reads what the `var` it captured holds when it runs. Each
+-- function keeps to that rule and is accepted.
+object World {
+    var seed: Int
+    init(seed: Int) { self.seed = seed }
+}
+object Hub {
+    var p: *World
+    var q: *World
+    init(p: *World) {
+        self.p = p
+        self.q = p
+    }
+}
+
+-- The closure ran before the object was freed.
+func before(keep: *World) -> Int {
+    val world = heap World(42)
+    var p = keep
+    val f = func() -> Int { return p.seed }
+    p = world
+    val n = f()
+    free world
+    return n
+}
+
+-- A good pointer was put back.
+func put_back(keep: *World) -> Int {
+    val world = heap World(42)
+    var p = keep
+    val f = func() -> Int { return p.seed }
+    p = world
+    free world
+    p = keep
+    return f()
+}
+
+-- What the `var` held where the closure was written is gone, and not read.
+func first_freed() -> Int {
+    val first = heap World(3)
+    val second = heap World(4)
+    var p: *World = first
+    val f = func() -> Int { return p.seed }
+    p = second
+    free first
+    val n = f()
+    free second
+    return n
+}
+
+-- The closure assigns the `var` before it reads it; another repairs it.
+func assigned_first(keep: *World) -> Int {
+    val world = heap World(42)
+    var p = keep
+    val f = func() -> Int {
+        p = keep
+        return p.seed
+    }
+    val fix = func() { p = keep }
+    val read = func() -> Int { return p.seed }
+    p = world
+    free world
+    val n = f()
+    fix()
+    return n + read()
+}
+
+-- The other field of a captured object.
+func other_field(keep: *World) -> Int {
+    val world = heap World(42)
+    var h = Hub(keep)
+    val f = func() -> Int { return h.q.seed }
+    h.p = world
+    free world
+    return f()
+}
+
+-- Each round has a variable of its own.
+func rounds(keep: *World) -> Int {
+    var fs: [func() -> Int] = []
+    var sum = 0
+    for i in range(3) {
+        var p = keep
+        val t = heap World(i)
+        p = t
+        free t
+        for g in fs { sum += g() }
+        p = keep
+        fs.push(func() -> Int { return p.seed })
+    }
+    return sum
+}
+
+func main() {
+    val keep = heap World(1)
+    println("{before(keep)} {put_back(keep)} {first_freed()}")
+    println("{assigned_first(keep)} {other_field(keep)} {rounds(keep)}")
+    free keep
+}
