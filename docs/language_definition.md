@@ -6894,7 +6894,15 @@ and `drop` blocks of a value that is copied, replaced or ends there (section
 function is neither copied nor ended. A function that runs the function it is
 given inside its own `for` loop over a global list holds that list while the
 given function runs, as it holds a list it is given or a field of its
-receiver.
+receiver.<!-- unreleased --> That is so when the receiver or the argument
+is a `shared` handle too: the call names the list as the caller does
+(`h.each(func() { h.items.clear() })` is `E0377`), unless the handle may be
+pointed to another object before the call returns, by the callee or by a
+function the call gives it. A function that is given the list, or a handle
+that leads to it, by the callee inside such a loop is held to what it does
+to its own parameter: `each(xs, clear_it)` is `E0377` when `each` calls
+`f(xs)` in a loop over `xs` and `clear_it` empties the list it is given,
+and is accepted when `each` gives it another list there.<!-- /unreleased -->
 
 A function value that the code can see is the function it holds. A `val`
 of the function bound to a named function, to a lambda, to a parameter or
@@ -6919,6 +6927,34 @@ a second name when no statement after the copy in its block may assign the
 global (itself, through a function it calls or a function value it runs),
 none of them awaits a task, and no lambda, task or `defer` mentions the
 copy. Otherwise the copy is a name of its own (6.9.12).
+
+<!-- unreleased -->
+Also when one of them does, the copy is a second name up to the first
+assignment of the global that may run after the copy, and a name of its own
+only after it:
+
+```iron
+object Book {
+    var items: [Int]
+    init() { self.items = [1, 2] }
+}
+
+var book: shared Book = shared Book()
+
+func main() {
+    val old = book
+    book = shared Book()
+    for x in old.items {
+        book.items = []       // another object: accepted
+        println("{x}")
+    }
+}
+```
+
+With the assignment of `book` after the loop, the change in the loop is
+rejected: `old` and `book` are one object there. A lambda that is called or
+given to a function which runs it counts where it runs.
+<!-- /unreleased -->
 
 <!-- unreleased -->
 Two elements of one list are told apart by constant indices. A loop over
@@ -6953,7 +6989,39 @@ of `books`, so the loop must show that:
 
 A change with an index that is not constant, or with the index the loop
 reads, stays `E0377`. The same holds for lists further down
-(`b.sides[0].px` and `b.sides[1].px`).
+(`b.sides[0].px` and `b.sides[1].px`), and for the maps in a list
+(`ms[0]` and `ms[1]`, of a local list).
+
+A map that lends its values (9.10) is held in the same way by the loop it
+lends to. While a `for` loop runs over what `m.get(k)` lends, or over a part
+of it (`m.get(k).items`), no change of `m` is accepted: `remove`, `clear`,
+`take`, an assignment, and `put`, also of a key that is there or of
+another key. The same goes for each map on the way (`m.get(a).get(b)`), and
+for a `put` into the map the loop itself is over:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+interface Show {
+    readonly func show() -> String
+}
+object Name impl Show {
+    val text: String
+    readonly func show() -> String { return self.text }
+}
+
+func main() {
+    var m: Map[String, [Show]] = Map()
+    m.put("k", [Name("one"), Name("two")])
+    for s in m.get("k") {
+        m.put("k", [Name("three")])   -- E0377: `m` lends what the loop reads
+        println(s.show())
+    }
+}
+```
+
+With the checker off the program stops at the `put`. Loop over
+`m.get("k").copy()`, or make the change after the loop. A map whose `get`
+hands out a copy (`Map[String, [Int]]`) is free to change.
 <!-- /unreleased -->
 
 **An element is not replaced under the loop that reads it.** The variable
@@ -7022,7 +7090,13 @@ after it is accepted: the next round reads its own element. A loop over an
 array of fixed size or a bounded vector is the exception: it walks the
 elements as they were when it started, so there such a call is `E0377`
 whenever another round of the loop may follow it, read or not. Leaving
-the loop right after the call (`break`, `return`) is accepted.<!-- unreleased --> A loop over
+the loop right after the call (`break`, `return`) is accepted.<!-- unreleased --> A part
+of the element that owns no memory and has a `drop` block (an object of
+numbers with one, `nocopy` or not) is held in the same way, whoever makes
+the change, the body of the loop included: `xs[0].tok = Token(2)` is `E0377`
+where borrow checking is on when the variable is read after it in the same
+round, and is accepted when it is not, also in a loop over an array. Without
+the check the program stops where the block would run. A loop over
 a view of such an array or vector (`for s in arr.view()`) walks no copy:
 each round reads its element where it is, so it is held as the loop over a
 list is, by the read of the variable after the call.<!-- /unreleased --> What such a
@@ -8151,7 +8225,10 @@ The rule in full:
   side of a compound assignment) and where it is can move: an element of a
   growable list or of a map, the payload of an optional, a place behind a
   handle. A variable or a field of a variable does not move: `p.bump(f(p))`
-  and `xs.push(f(xs))` are accepted, and the method runs on what `f` left.
+  and `xs.push(f(xs))` are accepted, and the method runs on what `f` left<!-- unreleased -->;
+  so is `xs.set(i, f(xs))`, which stores into the list `f` left, as
+  `xs[i] = f(xs)` does. A change of the list by the index, `xs.set(f(xs), v)`,
+  is an error<!-- /unreleased -->.
 <!-- unreleased -->- *A view written as an operand* of a list, an array or a `String` that
   lies behind a `shared` handle (`show(lib.b.items.view(), f)`,
   `gx.title.bytes()`, a slice of such a view, a view a function makes of
@@ -8177,8 +8254,12 @@ The rule in full:
   `copy` and `drop` blocks of its type: what they change counts. A closure
   held by a `val` of the same function counts as what its body does; a
   call of any other function value counts as changing every place that is
-  not a local of the function free of captures and pointers, and every
-  place it is given as an argument (no function value has a `var` parameter, section 2.5, which the checker does not use yet). A value whose type is an
+  not a local of the function free of captures and pointers<!-- unreleased -->. A
+  `val` and a parameter passed by value are changed by nothing, a closure
+  that shares them included, and a place that is given to a function value
+  as an argument is not changed by that: no function value has a `var`
+  parameter (section 2.5)<!-- /unreleased --><!-- released: , and every
+  place it is given as an argument (no function value has a `var` parameter, section 2.5, which the checker does not use yet) -->. A value whose type is an
   interface, a function or a type parameter may run any `drop` or `copy`
   block of the program. A built-in that ends, replaces or copies the
   values in its receiver (`clear`, `remove`, `pop`, `put`, `set`, `free`,
@@ -8192,7 +8273,30 @@ The rule in full:
   field of the object another `var` parameter refers to, and `self` may be
   a part of a global. An object reached through a handle that is a local
   or a value parameter is not inside a value that is replaced elsewhere:
-  the handle keeps it.
+  the handle keeps it.<!-- unreleased --> Two `val` handles that were each
+  bound to a new object (`val a = shared C()`, `val b = shared C()`) lead to
+  two objects.
+- A change that is only possible does not reject an operand that is kept by
+  a retain: a `String`, a function, a `shared` or `weak` handle, or an object, a
+  tuple, an optional or an enum made of these, of numbers and of arrays of
+  fixed size and bounded vectors of them, with no `drop` or `copy` block. The operation goes on with the value it read, in every
+  build, whether or not the two are one place. Possible is a change of a value that may
+  hold the operand by its type (`out += q.next()` where `q` takes from a
+  list of strings and `out` is a `var` parameter), a change of another `var`
+  parameter of the same type (`width(a.name, b.rename())`), and what an
+  unknown function value may reach of a place behind `self`, a parameter or a
+  handle (`"{self.label}: {self.on(x)}"`). A list, a map, an interface value
+  and a value that holds one are pinned instead, and a change of them would
+  stop the program: there a possible change is `E0377`. So is it where the
+  call may return a view of the operand, which is read after the call, and
+  for a compound assignment whose place can move (`xs[0] += wipe()`), which
+  stores there as well.
+- Two elements of one list are told apart by the function called when both
+  are written with a whole number as the index and the numbers differ:
+  `accounts[1].absorb(accounts[0])` and `merge(accounts[1], accounts[0])`
+  are accepted. The list has to be a `var` local, or lie in one, that no
+  closure or pointer refers to, and the call has to name that local nowhere
+  else.<!-- /unreleased -->
 - A value stored by the operation is not in use: an argument of a
   positional construction, an element of a list, tuple or enum literal, a
   value given to `push`, `insert` or `put`. The store keeps its own copy
@@ -9311,6 +9415,45 @@ the argument's concrete type or the captures of a closure. An error there
 names the parameter, the function giving it to a task and the unsafe
 part of the argument. The timing exceptions below require the actual task
 to be visible. Library stubs carry these summaries across package boundaries.
+<!-- unreleased -->
+A task that is over before the function returns gives its caller nothing to
+time: the call is a use of the handle for as long as it lasts, as the call of
+a function that starts no task is, and the summary does not record
+`task(parameter)`. The function awaits the task on every way out, or it is a
+parallel `for`, and the task leaves none running. What the function does while
+the task runs is held to the rules below inside the function, where two
+parameters may be the same object. The fact stays where that is not enough:
+when the function itself has an error of this rule; when it runs, beside the
+task, a function value, a method of an interface value, or a function that uses
+a global which may hold a shared object; when a value in it has a `drop` or
+`copy` block (a lock, a channel and an atomic do), or is a function value,
+whose type does not say; and when another parameter (a `var` parameter, a lent list or
+object, `self`) may be a part of the object the task uses.
+
+```iron
+func total(xs: shared [Int]) -> Int {
+    var t = 0
+    for x in xs {
+        t += x
+    }
+    return t
+}
+
+func total_in_task(prices: shared [Int]) -> Int {
+    val h = spawn("total") {
+        return total(prices)
+    }
+    return await h
+}
+
+func main() {
+    val prices: shared [Int] = shared [1, 2, 3]
+    println("{total_in_task(prices)}")
+    prices.push(4)
+    println("{total_in_task(prices)}")
+}
+```
+<!-- /unreleased -->
 
 A field or interface fact covers every instance of that type, including
 instances never shared. Such facts appear in `--report-borrow`. Checking
@@ -9362,7 +9505,7 @@ the program has ("Values that hide state" below).
 
 - **`shared` handles.** A `shared` or `weak` handle shares one object. When
   that object can be written (it has a `var` field, or it is a list, a map
-  or a set), the code that started the task may not use the same binding
+  or a set<!-- unreleased -->, or a `val` field of it holds an interface or a function value behind which the program can put an object that can be written<!-- /unreleased -->), the code that started the task may not use the same binding
   while the task may run: between the `spawn` and its sure `await`, or
   anywhere after a spawn that has none. A lambda that starts a task and does not `await` it on every way out has left the task running when it returns: the code after a call of the lambda is code after the spawn. A lambda held by a local `val` that is only called runs where it is called. Any other lambda (one given to a function, stored, returned, put in a list, named by another closure) may run at any time from where it is written on, and more than once, so its task counts as started there, in a loop; a lambda or a task that names the `val` of such a lambda may start the task too. A local that the task names from outside the lambda is not private in the sense below: the lambda may run more than once for each time the local is declared. A parameter of a lambda holds what each call gives it, so an object a task reaches through one (or through a `val` or a `var` that copies it by name) has no identity, as under "Objects reached another way". A spawn in a loop reached again
   while the task of an earlier turn may still run (its `await` was
@@ -9546,7 +9689,10 @@ the program has ("Values that hide state" below).
   one binding (`b.xs[i] = ...`), is one element of that object: the turn
   may not use an object of that type through another binding from outside
   the loop (`c.xs[0]`, with `val c = b`), unless one of the two bindings
-  holds a new object that nothing else holds. Turns that run one at a time are not compared at all: the first
+  holds a new object that nothing else holds.<!-- unreleased --> A `copy` or a `drop` block is a call that a
+  turn makes where it copies a value, or where the copy ends: when every turn copies one
+  value from outside the loop, and the block writes an object that the value has a `shared`
+  handle to, the turns write one object.<!-- /unreleased --> Turns that run one at a time are not compared at all: the first
   statement of the body takes a lock declared outside the loop and holds
   it to the end of the turn (7.4). All of these are `E0379`. A write of an outer binding the body
   makes itself is `E0208` (7.4), in every build.
@@ -9972,6 +10118,88 @@ func main() {
 8
 ```
 
+<!-- unreleased -->
+An object all of whose fields are `val` cannot be written through a
+handle, whatever it keeps in them: a list, a map or a set in a `val` field
+is not changed there (`E0235`), so it is shared as a number is. What is
+behind a handle of its own is still written through that handle: a `val`
+field of type `shared [Int]`, or a list of `shared` objects with a `var`
+field, makes the object one that can be written.
+
+```iron
+object Market {
+    val names: [String]
+    val prices: Map[String, [Int]]
+}
+
+//iron:borrow
+func main() {
+    var prices = Map[String, [Int]]()
+    prices.put("ACME", [3, 4])
+    val market = shared Market(["ACME"], prices.take())
+    val t = spawn("last") {
+        return market.prices.get("ACME")[1]
+    }
+    println("{market.names[0]} {await t}")
+}
+```
+
+```output
+ACME 4
+```
+
+Some types of the standard library keep what their methods change in C
+code, where no field shows it. Such a type counts as written, like an object
+with a `var` field: a `Hasher`, a `JsonWriter`, a `MysqlConn`, a `MysqlStmt`,
+a `MysqlResult`, an `MlOptimizer`, an `MlGenerator`, a raylib `Image` or
+`Font`. Share one under a lock. Those that two tasks may use at once are
+declared `threadsafe object` in the library, and tasks share them as they are: files (`FileHandle`, `MappedFile`, `CompressReader`,
+`CompressWriter`), sockets and their pollers, the HTTP servers, connections
+and `HttpClient`, `WebSocket`, `MysqlPool`, and raylib's `Wave`, `Sound`,
+`Music` and `AudioStream`. A `Tensor` and an `MlModule` are not
+checked this way: tasks may compute with one, and the program must see to it
+that none changes it in place (`add_`, an optimizer's step) meanwhile.
+
+A `val` field of an interface type holds one of the types that implement
+the interface. When one of them has a `var` field, and the interface has a
+method that is neither `readonly` nor `pure`, or when one of them holds a
+handle to an object that can be written, so can the object with the field.
+A function value whose closure holds such a handle counts the same. Code
+that only reads the other fields of the object is let through; this is not:
+
+<!-- doctest-expect-error: E0379 -->
+```iron
+interface Step {
+    func step() -> Int
+}
+
+object Counter impl Step {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func step() -> Int {
+        self.n = self.n + 1
+        return self.n
+    }
+}
+
+object Engine {
+    val step: Step
+}
+
+//iron:borrow
+func main() {
+    val engine = shared Engine(Counter())
+    val t = spawn("worker") {
+        return engine.step.step()
+    }
+    println("{engine.step.step()}")
+    await t
+}
+```
+<!-- /unreleased -->
+
 A handle to an object whose fields are all `val`, a `Mutex`, `RWLock`,
 `Channel`, `Arena`, `Pool` and the atomic types are shared freely, and
 what a `Mutex` or `RWLock` holds is guarded by it, with everything
@@ -10358,7 +10586,7 @@ given, and the caller is checked against that:
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
 | `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name. The thread rule follows only named globals, so name them when they are known; the standard library always does |
 | `stale(a)` | it may leave in `a` a pointer to an element of a growable list, which is stale when the call returns |
-| `task(a)`, `task(T)` | the parameter or a value of the type parameter reaches a task |
+| `task(a)`, `task(T)` | the parameter or a value of the type parameter reaches a task<!-- unreleased --> that may run after the function returns, or beside code the function does not show (6.9.8)<!-- /unreleased --> |
 | `task-field(O.f)`, `task-interface(I)` | a value read from this field or of this interface type reaches a task |
 | <!-- unreleased -->`task-reads(T)`, `task-writes(T)`, `task-locked(T)` | a task the function leaves running reads, writes, or uses under a lock of the caller or a global one, an object `T` that the caller may hold too (6.9.8)<!-- /unreleased --> |
 | <!-- unreleased -->`result-reads(T)`, `result-writes(T)`, `result-locked(T)` | the same of the task whose handle is the result: an `await` of the result ends it<!-- /unreleased --> |
@@ -11018,7 +11246,9 @@ body. It is not a proof about the program, for these reasons:
     copy in a lambda, a task or a `defer`; a global `val` that copies a
     global `var`; a handle read out of a field or an element. A loop over
     the list behind one name is accepted when the list is changed through
-    the other, and stops at the list's run-time check.
+    the other, and stops at the list's run-time check.<!-- unreleased --> The
+    local copy is followed up to the assignment and in a lambda that runs at
+    the call; not across an `await`, in a task or in a `defer`.<!-- /unreleased -->
   - What a closure does when it runs later: one that a callee keeps, one
     reached through a field or a parameter, one that a callee passes on to
     another function before it is called. Only a lambda written at the
@@ -18322,6 +18552,15 @@ ptr_type       ::= '*' [ 'unchecked' ] type
 tuple_type     ::= '(' type ',' type { ',' type } ')' [ '?' ]
 list_type      ::= '[' elem_type { ',' list_attr } [ ';' [ '<=' ] expr ] ']' [ '?' ]
 elem_type      ::= func_type | 'shared' type | 'weak' type | list_type | ptr_type | tuple_type | named_type
+```
+
+<!-- unreleased -->
+```ebnf
+                 | '?' ptr_type
+```
+<!-- /unreleased -->
+
+```ebnf
 list_attr      ::= 'layout' ':' ( 'soa' | 'aos' ) | 'unordered' | 'align' ':' ( INT | 'cacheline' )
 func_type      ::= [ 'threadsafe' ] 'func' [ '(' [ type { ',' type } ] ')' ] '->' type
 named_type     ::= IDENT '?' [ type_args ] | IDENT [ type_args ] [ '?' ]

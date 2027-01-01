@@ -11,5 +11,5 @@ func call_with(f: func([String]) -> Int, var ys: [String]) -> Int { return f(ys)
 //iron:borrow
 func main() {
     var xs = [name(1), name(2)]
-    println("{width(xs[0], call_with(drain, xs))}") // E0395 E0377
+    println("{width(xs[0], call_with(drain, xs))}") // E0395
 }

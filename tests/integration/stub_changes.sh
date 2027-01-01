@@ -303,6 +303,12 @@ func first_after(xs: [[String]], f: func() -> Int) -> Int {
 -- The same through a handle, and through another function of the library.
 pub func visit(c: shared Cell, f: func() -> Int) -> Int { return first_after(c.grid, f) }
 pub func visit_far(c: shared Cell, f: func() -> Int) -> Int { return visit(c, f) + 1 }
+pub func visit_kept(c: shared Cell, f: func() -> Int) -> Int {
+    var g = f
+    val kept = [hand_back(g)]
+    return first_after(c.grid, kept[0])
+}
+pub func hand_back(f: func() -> Int) -> func() -> Int { return f }
 pub func count_hidden() -> Int { return hidden_names.len() }
 pub func swap_read(k: String, c: shared Cell) -> String {
     c.s = "another string that is long enough for the heap"
@@ -359,6 +365,25 @@ pub func first_size(v: View[Row]) -> Int { return size(v[0].tag) }
 -- itself and through another function (#2991): it names no list.
 pub func relay(a: func(func(View[Row], ViewMut[Row]) -> Int) -> Int, g: func(View[Row], ViewMut[Row]) -> Int) -> Int { return a(g) }
 pub func relay_far(g: func(View[Row], ViewMut[Row]) -> Int, a: func(func(View[Row], ViewMut[Row]) -> Int) -> Int) -> Int { return relay(a, g) + 1 }
+
+-- An object of numbers with a `drop` block, in an element (#2392). The
+-- block of the second is its own and its type's alone.
+pub nocopy object Ticket {
+    pub var n: Int
+    pub init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+pub object Desk {
+    pub var ticket: Ticket
+    pub init(n: Int) { self.ticket = Ticket(n) }
+    pub func renew(n: Int) { self.ticket = Ticket(n) }
+}
+pub func renew_first(var desks: [Desk]) { desks[0].ticket = Ticket(9) }
+pub func number(d: Desk, n: Int) -> Int { return d.ticket.n + n }
+pub func renewed(var d: Desk) -> Int {
+    d.renew(8)
+    return 1
+}
 IRON
 
 cd "${WORK}"
@@ -406,6 +431,7 @@ changes_of() {   # $1: the declaration line, $2: what its line of changes holds 
     grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qE -- "^ *//iron:changes .*$2" ||
         { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
 }
+changes_of 'pub func visit_kept(c: shared Cell, f: func() -> Int) -> Int {' 'runs\(1\).* lends\(1\)param\(0\)\{shared Cell\}\.grid'
 changes_of 'pub func over(v: View[Row], f: func() -> Int) -> Int {' 'lends\(1\)param\(0\)\{View\[Row\]\}\[\]'
 changes_of 'pub func over_two(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=param\(1\)\{ViewMut\[Row\]\}\[\] held\(o\)param\(0\)\{View\[Row\]\}\[\]'
 changes_of 'pub func over_two_far(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=param\(1\)\{ViewMut\[Row\]\}\[\] held\(o\)param\(0\)\{View\[Row\]\}\[\]'
@@ -691,6 +717,15 @@ both lent_far E0377 pinned <<'IRON'
     })
     println("{got}")
 IRON
+# The library put the function in a `var` and a list first (#2148).
+both lent_kept E0377 pinned <<'IRON'
+    val c = make_cell(name(1))
+    val got = visit_kept(c, func() -> Int {
+        c.grid = [[name(2)]]
+        return 1
+    })
+    println("{got}")
+IRON
 both lent_receiver E0377 pinned <<'IRON'
     val c = make_cell(name(1))
     val got = c.walk(func() -> Int {
@@ -709,6 +744,33 @@ both lent_function_named E0377 pinned <<'IRON'
 IRON
 
 # What is not a change of the place that is held.
+# A part with a `drop` block replaced by the library under a loop that reads
+# the element, and after its last read (#2392).
+both ended_part E0377 not-run <<'IRON'
+    var desks: [Desk] = [Desk(1), Desk(2)]
+    for d in desks {
+        renew_first(desks)
+        println("{d.ticket.n}")
+    }
+IRON
+both ended_part_method E0377 not-run <<'IRON'
+    var desks: [Desk] = [Desk(1), Desk(2)]
+    for d in desks {
+        desks[0].renew(5)
+        println("{d.ticket.n}")
+    }
+IRON
+both ended_part_after ok <<'IRON'
+    var desks: [Desk] = [Desk(1), Desk(2)]
+    for d in desks {
+        println("{d.ticket.n}")
+        renew_first(desks)
+    }
+IRON
+both ended_part_operand ok <<'IRON'
+    var desks: [Desk] = [Desk(1), Desk(2)]
+    println("{number(desks[1], renewed(desks[0]))}")
+IRON
 both lent_another_field ok <<'IRON'
     val c = make_cell(name(1))
     val got = visit(c, func() -> Int {

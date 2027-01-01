@@ -60,6 +60,17 @@ touch between the call and that drop. In LIR, before SSA construction:
   `ADDR_OF`, pointer instructions, closures, tasks, indirect calls and
   foreign functions, `km_compute_may_addr`).
 - The call is given the value once (`t.pair(a, a)` lends).
+- The copy that made `X` the owner stays in the program. An argument read
+  from a place the caller does not own (a global, a field, an element) is
+  copied into a slot of the caller only because the callee may change that
+  place (`call.hold_for`, #2050), and `iron_lir_hold_lent_params`, which
+  runs after this pass, takes the copy and its drop out again where the
+  callee changes no such place. The slot then has the bytes of the place
+  and owns nothing: an owning form that took them freed the buffers of the
+  place a second time (#4253). So the pass asks the same question
+  (`iron_lir_callee_hold_stays`). Where the copy would go, the argument is
+  lent and the callee makes the only copy; where it stays, it is handed
+  over, and `hold_for` is cleared so that no later pass takes it out.
 
 A local that is handed over in a loop body is a new local each round. A
 local passed to two calls is lent to the first and handed to the second.
