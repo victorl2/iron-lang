@@ -147,6 +147,7 @@ struct Iron_Tensors {
     ptrdiff_t                   sent;      /* `from` of this many sends is known */
     FeedMap                    *feeds[2];  /* stb_ds: what comes out of a channel; its graph too */
     TwiceMap                   *twice;     /* stb_ds: sent_twice */
+    NodeSet                    *asked_given; /* stb_ds: the values that one question of value_changes_given has read */
     GivesMap                   *gives;     /* stb_ds: what is behind function values, while one is asked (given_by_run) */
     ptrdiff_t                   fed;       /* how many sends `feeds` and `twice` were made of */
     Taken                      *taken;     /* stb_ds: function values that are run with something, until all is read */
@@ -2577,19 +2578,25 @@ static bool value_changes_given(Iron_Tensors *t, const Iron_Node *e, From **from
         const Iron_Node *d = made ? iron_borrow_call_target(t->table, made) : NULL;
         const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(t->table, d) : NULL;
         yes = s && (s->result_tensors & IRON_BORROW_TENSOR_WRITES_GIVEN);
-        if (yes || made || t->nested > 8) continue;
+        if (yes || made || t->nested > 64) continue;
         From *inner = NULL;
         t->nested++;
         const Iron_Node *g = (*from)[i].kind == FROM_GLOBAL ? (*from)[i].node : NULL;
         const Iron_Node *init = g && !iron_borrow_decl_is_foreign(g) ? init_of(g) : NULL;
-        if (init) yes = value_changes_given(t, init, &inner);
+        /* (each once: an answer of one is an answer of all) */
+        if (init && hmgeti(t->asked_given, init) < 0) {
+            hmputs(t->asked_given, (NodeSet){ init });
+            yes = value_changes_given(t, init, &inner);
+        }
         arrfree(inner);
         for (ptrdiff_t k = 0; (*from)[i].kind == FROM_CHANNEL && !yes && k < arrlen(t->sends); k++) {
-            if (!one_channel(t, (*from)[i].node, t->sends[k].channel)) continue;
-            yes = value_changes_given(t, t->sends[k].value, &inner);
+            const Iron_Node *value = t->sends[k].value;
+            if (!value || hmgeti(t->asked_given, value) >= 0 || !one_channel(t, (*from)[i].node, t->sends[k].channel)) continue;
+            hmputs(t->asked_given, (NodeSet){ value });
+            yes = value_changes_given(t, value, &inner);
             arrfree(inner);
         }
-        t->nested--;
+        if (--t->nested == 0) hmfree(t->asked_given);
     }
     arrfree(values);
     return yes;
