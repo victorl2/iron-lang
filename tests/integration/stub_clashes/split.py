@@ -38,7 +38,7 @@ KNOWN = {
     # Accepted against the stub, rejected with the source: a second global
     # that is a copy of a handle (`pub val k = h`), which a stub shows with no
     # initializer.
-    'structural_global_copy_lambda': 'on', 'structural_global_copy_walk': 'on',
+    'structural_global_copy_lambda': 'on',
     'structural_global_val_copy': 'on',
     # A function the callee keeps, reported where it is given to be kept.
     'view_read_by_function_value_given_places_kept_global': 'on',
@@ -51,7 +51,6 @@ KNOWN = {
     # Rejected against the stub alone: the rule on operands takes the receiver
     # of a method without a body as lent.
     'operand_deep_plain_type': 'on', 'structural_clash_near_misses': 'on',
-    'view_beside_near_misses': 'on',
     # The same for a method that runs a callback from a field (#3078).
     # These fixtures can be split now that the hook can be public (#1835).
     'for_loop_guard_near_misses': 'on', 'for_round_drop_parts': 'on',

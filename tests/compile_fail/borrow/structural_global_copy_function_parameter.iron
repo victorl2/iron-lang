@@ -1,0 +1,24 @@
+-- B3 (#1826): `each` runs the function it is given in a loop over the list
+-- behind its copy of the global handle, and is given one that replaces the
+-- list and assigns the global nowhere. Accepted before, and stopped at the
+-- run-time check of the list.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var h: shared G = shared G()
+func hw(x: Int) {
+    h.list = []
+}
+func each(f: func(Int) -> Void) {
+    val k = h
+    for x in k.list {
+        f(x)
+    }
+}
+func main() {
+    each(hw)
+    println("{h.list.len()}")
+}
