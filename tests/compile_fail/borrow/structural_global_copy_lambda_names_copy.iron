@@ -1,0 +1,23 @@
+-- B3 (#1826): a lambda that the callee runs under the loop replaces the list
+-- through a copy of the global handle. A copy names one object for good,
+-- whenever the lambda runs. Accepted before, and stopped at the run-time
+-- check of the list.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var h: shared G = shared G()
+func run(f: func() -> Void) {
+    f()
+}
+func main() {
+    val k = h
+    for x in h.list {
+        run(func() {
+            k.list = []
+        })
+        println("{x}")
+    }
+}

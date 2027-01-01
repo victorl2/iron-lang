@@ -1183,27 +1183,100 @@ void test_global_copy_near_misses(void) {
                     "}\n");
 }
 
-void test_global_copy_that_is_not_followed(void) {
-    /* Accepted and wrong, each listed (BORROW-CHECK.md, "Not followed"):
-     * the global is assigned later in the block, and a lambda mentions the
-     * copy. When one of these is rejected the gap is closed. */
+/* A copy names the global's object up to the assignment of the global, not
+ * only when nothing in the block assigns it (#1826). */
+void test_global_copy_up_to_the_assignment(void) {
+    const char *call = "cannot call `hwipe`, which changes list `hh.xs`, while a `for` loop over "
+                       "it is running";
+    const char *replace = "cannot replace list `hh.xs` while a `for` loop over it is running";
+    expect_b3(HCOPY
+              "func f() {\n"
+              "    val k = hh\n"
+              "    for x in k.xs {\n"
+              "        hwipe()\n"
+              "    }\n"
+              "    hh = shared HG()\n"
+              "}\n",
+              call);
+    expect_b3(HCOPY
+              "func f() {\n"
+              "    val k = hh\n"
+              "    for x in hh.xs {\n"
+              "        hrun(func() {\n"
+              "            k.xs = []\n"
+              "        })\n"
+              "    }\n"
+              "}\n",
+              replace);
+    /* In the turn that assigns the global: before the assignment. */
+    expect_b3(HCOPY
+              "func f() {\n"
+              "    val k = hh\n"
+              "    for x in k.xs {\n"
+              "        hwipe()\n"
+              "        hrepoint()\n"
+              "    }\n"
+              "}\n",
+              call);
     expect_verified(HCOPY
                     "func f() {\n"
                     "    val k = hh\n"
                     "    for x in k.xs {\n"
+                    "        hrepoint()\n"
                     "        hwipe()\n"
                     "    }\n"
-                    "    hh = shared HG()\n"
                     "}\n");
+    /* A lambda bound to a `val` runs where it is called. */
+    expect_b3(HCOPY
+              "func f() {\n"
+              "    val k = hh\n"
+              "    val w = func() {\n"
+              "        hh.xs = []\n"
+              "    }\n"
+              "    for x in k.xs {\n"
+              "        w()\n"
+              "    }\n"
+              "    hrepoint()\n"
+              "}\n",
+              replace);
     expect_verified(HCOPY
                     "func f() {\n"
                     "    val k = hh\n"
-                    "    for x in hh.xs {\n"
-                    "        hrun(func() {\n"
-                    "            k.xs = []\n"
-                    "        })\n"
+                    "    val w = func() {\n"
+                    "        hh.xs = []\n"
+                    "    }\n"
+                    "    hrepoint()\n"
+                    "    for x in k.xs {\n"
+                    "        w()\n"
                     "    }\n"
                     "}\n");
+}
+
+/* The callee's copy, and the function the caller gives it (#1826). */
+void test_global_copy_under_a_given_function(void) {
+#define HEACH                                                                \
+    "func heach(g: func(Int) -> Void) {\n"                                   \
+    "    val k = hh\n"                                                       \
+    "    for x in k.xs {\n"                                                  \
+    "        g(x)\n"                                                         \
+    "    }\n"                                                                \
+    "}\n"
+    expect_b3(HCOPY HEACH
+              "func f() {\n"
+              "    heach(func(x: Int) {\n"
+              "        hh.xs = []\n"
+              "        hrepoint()\n"
+              "    })\n"
+              "}\n",
+              "cannot replace list `hh.xs` while `heach` iterates it");
+    expect_verified(HCOPY HEACH
+                    "func f() {\n"
+                    "    heach(func(x: Int) {\n"
+                    "        hrepoint()\n"
+                    "        hh.xs = []\n"
+                    "    })\n"
+                    "}\n");
+#undef HEACH
 }
 
 /* ── A view is named by the list it is a view of (#2204) ─────────────────── */
@@ -1557,7 +1630,8 @@ int main(void) {
     RUN_TEST(test_local_copy_of_a_global_handle_given_to_a_function);
     RUN_TEST(test_global_val_that_copies_a_global_val);
     RUN_TEST(test_global_copy_near_misses);
-    RUN_TEST(test_global_copy_that_is_not_followed);
+    RUN_TEST(test_global_copy_up_to_the_assignment);
+    RUN_TEST(test_global_copy_under_a_given_function);
     RUN_TEST(test_loop_over_a_view_holds_the_list);
     RUN_TEST(test_callee_loops_over_the_view_it_is_given);
     RUN_TEST(test_view_near_misses);

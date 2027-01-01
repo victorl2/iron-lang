@@ -1,0 +1,173 @@
+-- B3 (#2341): loops over a list behind a pointer that run to their end, and
+-- are accepted: the change is of another field, of another object, of a part
+-- that is no list, or comes when the loop is over.
+interface Shape {
+    func cell() -> *Cell
+    func grow(n: Int)
+    func other(n: Int)
+    func pad_only(n: Int)
+}
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Circle impl Shape {
+    var c: Cell
+    init(c: Cell) { self.c = c.copy() }
+    func cell() -> *Cell { return self.c }
+    func other(n: Int) { self.c = Cell(n, [n]) }
+    func pad_only(n: Int) { }
+    func grow(n: Int) { self.c = Cell(self.c.v + n, [n]) }
+}
+object Square impl Shape {
+    var pad: Int
+    var k: Cell
+    var z: Cell
+    init(pad: Int, k: Cell) {
+        self.pad = pad
+        self.k = k.copy()
+        self.z = k.copy()
+    }
+    func cell() -> *Cell { return self.k }
+    func other(n: Int) { self.z = Cell(n, [n]) }
+    func pad_only(n: Int) { self.k = Cell(n, [n]) }
+    func grow(n: Int) { self.k = Cell(self.k.v + n, [n]) }
+}
+object Bag {
+    var k: Cell
+    var n: Int
+    init() {
+        self.k = Cell(1, [1, 2])
+        self.n = 0
+    }
+    func cell() -> *Cell { return self.k }
+    func grow() { self.k = Cell(7, [7]) }
+    func count() { self.n += 1 }
+}
+interface Turn { func turn(n: Int) }
+object Still impl Turn {
+    var n: Int
+    init() { self.n = 0 }
+    func turn(n: Int) { self.n += n }
+}
+var global_bag = Bag()
+object Grower impl Turn {
+    var n: Int
+    init() { self.n = 0 }
+    func turn(n: Int) { global_bag.grow() }
+}
+object Holder {
+    var c: Circle
+    init() { self.c = Circle(Cell(3, [3, 4])) }
+}
+func pad_it(var s: Shape) { s.pad_only(1) }
+func through(var h: Holder) { pad_it(h.c) }
+func turns(p: *Cell, var t: Turn) {
+    for m in p.marks {
+        t.turn(1)
+        println("{m}")
+    }
+}
+func set(var p: *Cell, q: *Cell) { p = q }
+func walk(p: *Cell, f: func() -> Void) {
+    for m in p.marks {
+        f()
+        println("{m}")
+    }
+}
+
+//iron:borrow
+func another_field() {
+    var s = Square(1, Cell(3, [3, 4]))
+    val p = s.cell()
+    for m in p.marks {
+        s.other(1)
+        println("{m}")
+    }
+    walk(s.cell(), func() { s.other(2) })
+}
+
+//iron:borrow
+func another_object() {
+    var a: Shape = Square(1, Cell(3, [3, 4]))
+    var b: Shape = Square(1, Cell(5, [5, 6]))
+    for m in a.cell().marks {
+        b.grow(1)
+        println("{m}")
+    }
+}
+
+//iron:borrow
+func no_list() {
+    var b = Bag()
+    for m in b.cell().marks {
+        b.count()
+        println("{m}")
+    }
+}
+
+//iron:borrow
+func after_the_loop() {
+    var s: Shape = Square(1, Cell(3, [3, 4]))
+    for m in s.cell().marks { println("{m}") }
+    s.grow(1)
+    for m in s.cell().marks.copy() {
+        s.grow(1)
+        println("{m}")
+    }
+}
+
+//iron:borrow
+func old_object() {
+    var h = shared Bag()
+    val old = h
+    val p = h.cell()
+    h = shared Bag()
+    for m in p.marks {
+        h.grow()
+        println("{m}")
+    }
+    println("{old.n}")
+}
+
+-- What only another type does, one call further in.
+//iron:borrow
+func known_type() {
+    var h = Holder()
+    for m in h.c.cell().marks {
+        through(h)
+        println("{m}")
+    }
+}
+
+-- The type that changes the global is not the one given.
+//iron:borrow
+func known_turn() {
+    var t = Still()
+    turns(global_bag.cell(), t)
+    println("{t.n}")
+}
+
+-- `set` points `p` at the cell of `b`.
+//iron:borrow
+func pointed_elsewhere() {
+    var a = Bag()
+    var b = Bag()
+    var p = a.cell()
+    set(p, b.cell())
+    for m in p.marks {
+        a.grow()
+        println("{m}")
+    }
+}
+
+func main() {
+    another_field()
+    another_object()
+    no_list()
+    after_the_loop()
+    old_object()
+    known_type()
+    known_turn()
+    pointed_elsewhere()
+}

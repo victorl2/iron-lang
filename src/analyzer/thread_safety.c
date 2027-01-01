@@ -7,12 +7,15 @@
 
 typedef struct { const Iron_ObjectDecl *key; int value; } DeclMemo;
 typedef struct {
-    DeclMemo *sendable, *frozen;
+    DeclMemo *sendable;
+    /* The objects `frozen` has entered, by how it asked: [own_kept][in_table]. */
+    DeclMemo *frozen[2][2];
     /* Objects entered inside a lock, where a handle is no part: a type met
      * there says nothing about the same type met outside one. */
     DeclMemo *sendable_locked;
     int in_lock;
     const char *writable_field;
+    const char *native;       /* the type native_state answered yes for */
     bool allow_ro_ptr, proof;
     /* The first pass of a question looks only for what no ordering of the
      * threads makes safe (a pointer, a view, hidden state): a handle is
@@ -23,6 +26,15 @@ typedef struct {
     bool only_ptr;
     /* Only: does the type hold a function or interface value at all? */
     bool may_hide;
+    /* frozen: the value is used through an interface with no method that
+     * writes `self`, so what it stores itself is only read, whatever `var`
+     * fields it has. What it reaches through a handle has other names. */
+    bool own_kept;
+    /* frozen: inside an element of a list, a map or a set. */
+    bool in_table;
+    /* frozen: an interface or a function value is taken for one that writes
+     * nothing (iron_thread_written_by_value). */
+    bool skip_writers;
 } Ctx;
 
 /* ── What a value hides (#1467) ──────────────────────────────────────────── */
@@ -84,30 +96,95 @@ bool iron_sync_type(const Iron_Type *t) {
 
 static bool part_of(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int depth);
 
+static bool is_table(const Iron_Type *t) {
+    return is_named_object(t, "Map") || is_named_object(t, "Set");
+}
+
+/* What a `shared [T]` shares: the object src/stdlib/list.iron keeps the list
+ * in. Its one field is a `val`, and the list in it is changed all the same,
+ * through the handle (`h.push(1)`). */
+static bool is_shared_list(const Iron_ObjectDecl *od) {
+    return od->name && strncmp(od->name, "__RcList", 8) == 0;
+}
+
+/* May the object behind a function or an interface value of this type be
+ * written? (writers_make) */
+static bool writer_part(const Ctx *c, const Iron_Type *t);
+
+static void frozen_free(Ctx *c) {
+    for (int i = 0; i < 4; i++) hmfree(c->frozen[i / 2][i % 2]);
+}
+
+/* A type of the standard library whose fields say nothing of what its
+ * methods write: they hold a number, and the state it stands for is in C.
+ * It counts as written, like an object with a `var` field, unless its
+ * declaration says `threadsafe object`: there the C code locks its own
+ * state, and any thread may use it (#4177). tests/integration/
+ * native_state_matrix.py names every such type and its answer.
+ *
+ * Tensors, modules, optimizers and the others of iron_thread_native_decl are
+ * no part of this: some of their methods write and others do not, tasks that
+ * compute with one model are ordinary code, and borrow_tensors.c asks what
+ * each side does with them, in a list too (#4184). */
+static bool native_state(const Ctx *c, const Iron_ObjectDecl *od) {
+    if (!od->name || od->is_threadsafe || !iron_origin_is_standard(od->span.filename)) return false;
+    if (iron_thread_native_decl(od)) return false;
+    if (c->in_table && od->is_nocopy) return true;
+    static const char *const names[] = { "handle", "fd", "raw", "map", NULL };
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (!f || !f->name || !f->resolved_type || f->resolved_type->kind != IRON_TYPE_INT) continue;
+        if (f->name[0] == '_') return true;
+        for (int k = 0; names[k]; k++)
+            if (strcmp(f->name, names[k]) == 0) return true;
+    }
+    return false;
+}
+
 /* Can nothing reached through a shared handle to `t` be written? Every
  * field is a `val`, and so on through the objects it holds by value and
- * the handles in it. A `val` list field cannot grow or shrink (E0235), and
- * a lock or an atomic synchronizes its own writes. */
+ * the handles in it. A list, a map or a set kept in a `val` can neither
+ * grow, shrink nor have an element assigned (E0235, E0267), under any name:
+ * it is written only where its elements are (#1839). One behind a handle of
+ * its own is written through that handle. A lock or an atomic synchronizes
+ * its own writes. */
 static bool frozen(Ctx *c, const Iron_Type *t, int depth) {
     if (!t) return true;
     if (depth > 256) return false;
     switch ((int)t->kind) {
         case IRON_TYPE_FUNC:
             if (t->func.is_threadsafe) return true;
-            return !c->proof && !hidden_part(t);
+            return !c->proof && !hidden_part(t) && !writer_part(c, t);
         /* A ThreadSafe bound permits objects with var fields: passing one
-         * by value is safe, sharing its storage still requires a lock. */
+         * by value is safe, sharing its storage still requires a lock. So a
+         * `threadsafe` interface is asked what implements it, too (#4169). */
         case IRON_TYPE_INTERFACE:
-            if (t->interface.decl && t->interface.decl->is_threadsafe) return !c->proof;
-            return !c->proof && !hidden_part(t);
+            if (c->proof || writer_part(c, t)) return false;
+            return (t->interface.decl && t->interface.decl->is_threadsafe) || !hidden_part(t);
         case IRON_TYPE_GENERIC_PARAM: return !c->proof;
         case IRON_TYPE_PTR:
         case IRON_TYPE_VIEW:
             return false;
-        case IRON_TYPE_RC:       return frozen(c, t->rc.inner, depth + 1);
-        case IRON_TYPE_WEAK_RC:  return frozen(c, t->weak_rc.inner, depth + 1);
+        case IRON_TYPE_RC:
+        case IRON_TYPE_WEAK_RC: {
+            const Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner;
+            const Iron_Type *held = in;
+            while (held && held->kind == IRON_TYPE_NULLABLE) held = held->nullable.inner;
+            if (held && (held->kind == IRON_TYPE_ARRAY || is_table(held))) return false;
+            const bool own = c->own_kept;
+            c->own_kept = false;
+            const bool ok = frozen(c, in, depth + 1);
+            c->own_kept = own;
+            return ok;
+        }
         case IRON_TYPE_NULLABLE: return frozen(c, t->nullable.inner, depth + 1);
-        case IRON_TYPE_ARRAY:    return false;
+        case IRON_TYPE_ARRAY: {
+            const bool was = c->in_table;
+            c->in_table = true;
+            const bool ok = frozen(c, t->array.elem, depth + 1);
+            c->in_table = was;
+            return ok;
+        }
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
                 if (!frozen(c, t->tuple.elem_types[i], depth + 1)) return false;
@@ -137,17 +214,27 @@ static bool frozen(Ctx *c, const Iron_Type *t, int depth) {
                 c->in_lock = was;
                 return !bad;
             }
-            if (is_named_object(t, "Map") || is_named_object(t, "Set")) return false;
-            if (!frozen(c, t->object.elem, depth + 1) || !frozen(c, t->object.elem2, depth + 1))
+            const bool was_table = c->in_table;
+            c->in_table |= is_table(t);
+            const bool held = frozen(c, t->object.elem, depth + 1) && frozen(c, t->object.elem2, depth + 1);
+            c->in_table = was_table;
+            if (!held) return false;
+            if (is_table(t)) return true;
+            if (is_shared_list(od)) return false;
+            if (native_state(c, od)) {
+                c->native = od->name;
                 return false;
-            if (hmgeti(c->frozen, od) >= 0) return true;
-            hmput(c->frozen, od, 1);
+            }
+            DeclMemo **met = &c->frozen[c->own_kept][c->in_table];
+            if (hmgeti(*met, od) >= 0) return true;
+            hmput(*met, od, 1);
             for (int i = 0; i < od->field_count; i++) {
                 const Iron_Field *f = (const Iron_Field *)od->fields[i];
                 if (!f) continue;
-                if (f->is_var || !frozen(c, f->resolved_type, depth + 1)) {
-                    if (f->is_var) c->writable_field = f->name;
-                    (void)hmdel(c->frozen, od);
+                const bool written = f->is_var && !c->own_kept;
+                if (written || !frozen(c, f->resolved_type, depth + 1)) {
+                    if (written) c->writable_field = f->name;
+                    (void)hmdel(*met, od);
                     return false;
                 }
             }
@@ -160,7 +247,8 @@ static bool frozen(Ctx *c, const Iron_Type *t, int depth) {
 
 /* An `rc` or `weak rc` handle shares one object between the threads that
  * hold it. That is a race only when the object can be written: a handle to
- * an object, and not to a list, whose fields are all frozen is sendable. */
+ * an object, and not to a list, a map or a set, whose fields are all frozen
+ * is sendable. */
 static bool handle_is_frozen(Ctx *c, const Iron_Type *inner) {
     return inner && inner->kind == IRON_TYPE_OBJECT && inner->object.decl &&
            !inner->object.elem && frozen(c, inner, 0);
@@ -299,7 +387,7 @@ static bool flat_part(const Iron_Type *t, Iron_ThreadPart *out) {
     Ctx state = { .flat = true };
     memset(out, 0, sizeof(*out));
     bool bad = part_of(&state, t, out, 0);
-    hmfree(state.frozen);
+    frozen_free(&state);
     hmfree(state.sendable);
     hmfree(state.sendable_locked);
     return bad;
@@ -313,7 +401,7 @@ bool iron_thread_holds_pointer(const Iron_Type *t, Iron_ThreadPart *out) {
     memset(out, 0, sizeof(*out));
     bool found = part_of(&state, t, out, 0) &&
                  (out->kind == IRON_THREAD_PART_POINTER || out->kind == IRON_THREAD_PART_HIDDEN);
-    hmfree(state.frozen);
+    frozen_free(&state);
     hmfree(state.sendable);
     hmfree(state.sendable_locked);
     return found;
@@ -328,7 +416,7 @@ bool iron_thread_may_hide(const Iron_Type *t) {
     Iron_ThreadPart part;
     memset(&part, 0, sizeof(part));
     bool found = part_of(&state, t, &part, 0);
-    hmfree(state.frozen);
+    frozen_free(&state);
     hmfree(state.sendable);
     hmfree(state.sendable_locked);
     return found;
@@ -392,7 +480,10 @@ static bool hidden_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+static void writers_free(void);
+
 void iron_thread_hidden_free(void) {
+    writers_free();
     arrfree(g_hidden_parts);
     g_hidden_parts = NULL;
     g_hidden_parts_on = false;
@@ -447,6 +538,133 @@ static void hidden_parts_make(void) {
     }
 }
 
+/* ── What a value may write (#4169) ─────────────────────────────────────── */
+
+/* The interfaces some implementing type of which can be written once it is
+ * shared (a `var` field, or a handle to an object with one), and the function
+ * types some closure of which holds such an object. The type of the value
+ * says nothing of either. */
+typedef struct {
+    const Iron_Type *fn;
+    const char *iface;
+    bool in_table;            /* only when asked inside a list, a map or a set */
+} Writer;
+
+static _Thread_local Writer *g_writers;   /* stb_ds */
+static _Thread_local bool g_writers_on;
+
+static void writers_free(void) {
+    arrfree(g_writers);
+    g_writers = NULL;
+    g_writers_on = false;
+}
+
+static bool writer_find(const Iron_Type *t, bool in_table) {
+    const bool fn = t->kind == IRON_TYPE_FUNC;
+    const char *name = !fn && t->interface.decl ? t->interface.decl->name : NULL;
+    for (ptrdiff_t i = 0; i < arrlen(g_writers); i++) {
+        const Writer *w = &g_writers[i];
+        if (w->in_table && !in_table) continue;
+        if (fn ? w->fn && (w->fn == t || iron_type_equals(w->fn, t))
+               : w->iface && name && strcmp(w->iface, name) == 0)
+            return true;
+    }
+    return false;
+}
+
+static bool shared_unwritten(const Iron_Type *t, bool own_kept, bool in_table) {
+    Ctx state = { .own_kept = own_kept, .in_table = in_table };
+    bool ok = frozen(&state, t, 0);
+    frozen_free(&state);
+    hmfree(state.sendable);
+    hmfree(state.sendable_locked);
+    return ok;
+}
+
+typedef struct {
+    bool in_table, changed;
+} WriterScan;
+
+static bool writer_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
+    WriterScan *k = v->ctx;
+    if (n->kind != IRON_NODE_LAMBDA) return true;
+    const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
+    const Iron_Type *ft = le->resolved_type;
+    if (!ft || ft->kind != IRON_TYPE_FUNC || writer_find(ft, k->in_table)) return true;
+    for (int i = 0; i < le->capture_count; i++) {
+        const Iron_CaptureEntry *cap = &le->captures[i];
+        /* (what a closure holds of a `val` is a copy it cannot write) */
+        if (shared_unwritten(cap->type ? cap->type : cap->sym ? cap->sym->type : NULL, !cap->is_mutable, k->in_table))
+            continue;
+        arrput(g_writers, ((Writer){ ft, NULL, k->in_table }));
+        k->changed = true;
+        break;
+    }
+    return true;
+}
+
+/* Does no method of the interface write `self`? */
+static bool only_reads_self(const Iron_Program *program, const char *iface) {
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_INTERFACE_DECL) continue;
+        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)d;
+        if (!id->name || strcmp(id->name, iface) != 0) continue;
+        for (int m = 0; m < id->method_count; m++) {
+            const Iron_Node *sig = id->method_sigs[m];
+            if (!sig || sig->kind != IRON_NODE_FUNC_DECL) return false;
+            const Iron_FuncDecl *fd = (const Iron_FuncDecl *)sig;
+            if (!fd->is_static && !fd->is_readonly && !fd->is_pure) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+/* Until nothing is added: a field may itself be an interface value, and a
+ * capture a closure. Each pass but the last adds a type of the program. */
+static void writers_make(void) {
+    const Iron_Program *program = g_hidden_program;
+    int total = program->decl_count + program->prelude_decl_count;
+    g_writers_on = true;
+    WriterScan k = { false, true };
+    while (k.changed) {
+        k.changed = false;
+        for (int i = 0; i < 2 * total; i++) {
+            Iron_Node *d = program->decls[i / 2];
+            if (!d) continue;
+            k.in_table = i % 2;
+            if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) {
+                Iron_Visitor v = { &k, writer_lambda_visit, NULL };
+                iron_ast_walk(d, &v);
+            }
+            if (d->kind != IRON_NODE_OBJECT_DECL) continue;
+            const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+            Iron_Type self = { .kind = IRON_TYPE_OBJECT, .object.decl = (Iron_ObjectDecl *)d };
+            if (od->implements_count <= 0 || shared_unwritten(&self, false, k.in_table)) continue;
+            const bool own_only = shared_unwritten(&self, true, k.in_table);
+            for (int j = 0; j < od->implements_count; j++) {
+                const char *name = od->implements_names[j];
+                bool had = !name;
+                for (ptrdiff_t w = 0; !had && w < arrlen(g_writers); w++)
+                    had = g_writers[w].iface && strcmp(g_writers[w].iface, name) == 0 &&
+                          (k.in_table || !g_writers[w].in_table);
+                if (had || (own_only && only_reads_self(program, name))) continue;
+                arrput(g_writers, ((Writer){ NULL, name, k.in_table }));
+                k.changed = true;
+            }
+        }
+    }
+}
+
+static bool writer_part(const Ctx *c, const Iron_Type *t) {
+    if (c->skip_writers) return false;
+    if (!g_hidden_program) return true;   /* nothing says what it holds */
+    if (!g_writers_on) writers_make();
+    return writer_find(t, c->in_table);
+}
+
 static uint64_t hidden_hash_mix(uint64_t h, uint64_t v) {
     h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
     return h;
@@ -488,6 +706,13 @@ uint64_t iron_thread_hidden_hash(void) {
         for (const char *s = p->iface; s && *s; s++) h = hidden_hash_mix(h, (unsigned char)*s);
         h = hidden_hash_mix(h, 0xff);
     }
+    if (g_hidden_program && !g_writers_on) writers_make();
+    for (ptrdiff_t i = 0; i < arrlen(g_writers); i++) {
+        const Writer *w = &g_writers[i];
+        if (w->fn) h = hidden_hash_mix(h, hidden_hash_type(w->fn, 0));
+        for (const char *s = w->iface; s && *s; s++) h = hidden_hash_mix(h, (unsigned char)*s);
+        h = hidden_hash_mix(h, w->in_table ? 0xfd : 0xfe);
+    }
     return h;
 }
 
@@ -513,10 +738,25 @@ bool iron_thread_unsafe_type(const Iron_Type *t, bool allow_ro_ptr, bool require
      * is then let through) and, inside a cycle, on where the walk came in:
      * neither holds for the next question. */
     out->writable_field = c->writable_field;
-    hmfree(c->frozen);
+    out->native = c->native;
+    frozen_free(c);
     hmfree(c->sendable);
     hmfree(c->sendable_locked);
     return bad;
+}
+
+/* Is a handle of type `t` unsafe to share only for what an interface or a
+ * function value in the object may write? The object itself is then written
+ * by no field of its own, and two threads that read it do not conflict. */
+bool iron_thread_written_by_value(const Iron_Type *t) {
+    Ctx state = { .skip_writers = true };
+    Iron_ThreadPart part;
+    memset(&part, 0, sizeof(part));
+    bool bad = part_of(&state, t, &part, 0);
+    frozen_free(&state);
+    hmfree(state.sendable);
+    hmfree(state.sendable_locked);
+    return !bad;
 }
 
 /* "its field `a.b` is a checked pointer (`*Int`)" */
@@ -548,6 +788,11 @@ void iron_describe_thread_part(Iron_Arena *arena, const Iron_ThreadPart *p, char
                      : p->kind == IRON_THREAD_PART_VIEW    ? "a view"
                      : p->kind == IRON_THREAD_PART_RC      ? "a `shared` handle to a value both can write"
                                                : "a `weak` handle to a value both can write";
+    if (p->native && (p->kind == IRON_THREAD_PART_RC || p->kind == IRON_THREAD_PART_WEAK)) {
+        snprintf(buf, n, "%s is %s (`%s`): the methods of `%s` change state that no field shows", where, what,
+                 type ? type : "?", p->native);
+        return;
+    }
     snprintf(buf, n, "%s is %s (`%s`)", where, what, type ? type : "?");
 }
 
@@ -749,4 +994,25 @@ void iron_thread_check_stores(Iron_Program *program, Iron_Arena *arena, Iron_Dia
         else snprintf(msg, sizeof(msg), "a `threadsafe` function value is required, but %s", why);
         promise_error(arena, diags, c->value->span, msg);
     }
+}
+
+/* ── Objects LibTorch keeps ──────────────────────────────────────────────── */
+
+bool iron_thread_native_decl(const Iron_ObjectDecl *od) {
+    static const char *const names[] = { "MlTensorOwner", "MlModuleOwner", "MlOptimizerOwner", "MlSchedulerOwner",
+                                         "MlGradScalerOwner", "MlInputArchiveOwner", "MlOutputArchiveOwner", NULL };
+    if (!od || !od->name || strncmp(od->name, "Ml", 2) != 0 || !iron_origin_is_standard(od->span.filename)) return false;
+    for (int i = 0; names[i]; i++)
+        if (strcmp(od->name, names[i]) == 0) return true;
+    return false;
+}
+
+bool iron_thread_native_owner(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_OBJECT && iron_thread_native_decl(t->object.decl);
+}
+
+bool iron_thread_native_archive(const Iron_Type *t) {
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    return od && od->name && iron_origin_is_standard(od->span.filename) &&
+           (strcmp(od->name, "MlOutputArchive") == 0 || strcmp(od->name, "MlOutputArchiveOwner") == 0);
 }

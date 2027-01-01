@@ -333,7 +333,10 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_places.c
     src/analyzer/borrow_loans.c
     src/analyzer/borrow_structural.c
+    src/analyzer/borrow_stretch.c
+    src/analyzer/borrow_sure.c
     src/analyzer/borrow_operands.c
+    src/analyzer/borrow_origins.c
     src/analyzer/thread_safety.c
     src/analyzer/borrow_tasks.c
     src/analyzer/borrow_lent.c
@@ -346,8 +349,10 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_contract.c
     src/analyzer/borrow_ratchet.c
     src/analyzer/borrow_infer.c
+    src/analyzer/borrow_fields.c
     src/analyzer/borrow_callorder.c
     src/analyzer/borrow_handles.c
+    src/analyzer/borrow_tensors.c
     src/analyzer/borrow_turn_facts.c
     src/analyzer/borrow_turn_numbers.c
     src/analyzer/borrow_turn_locks.c
@@ -5933,7 +5938,8 @@ if(Python3_EXECUTABLE)
     # the global's object until the global is assigned (#1769): a loop over
     # the list behind one name, changed through the other. Seeds of their
     # own. A break that is accepted and a near miss that is rejected both
-    # fail; the listed gaps are counted.
+    # fail, also when the global is assigned later, a lambda names the copy
+    # or the loop runs a given function (#1826); the listed gap is counted.
     add_test(NAME prog_fuzz_borrow_hcopy
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
             borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_hcopy 1 150 -j4
@@ -9568,7 +9574,7 @@ install(PROGRAMS src/ml/build_backend.sh DESTINATION lib/ml COMPONENT iron)
 file(GLOB _ml_ops_sources ${CMAKE_SOURCE_DIR}/src/ml/bridge/iron_ml_ops_*.cpp)
 install(FILES src/ml/bridge/CMakeLists.txt src/ml/bridge/iron_ml_bridge.cpp src/ml/bridge/iron_ml_frontend.cpp
               src/ml/bridge/iron_ml_module.cpp src/ml/bridge/iron_ml_layers.cpp src/ml/bridge/iron_ml_optim.cpp
-              src/ml/bridge/iron_ml_data.cpp src/ml/bridge/iron_ml_function.cpp
+              src/ml/bridge/iron_ml_data.cpp src/ml/bridge/iron_ml_function.cpp src/ml/bridge/iron_ml_jit.cpp
               src/ml/bridge/iron_ml_bridge_internal.h src/ml/bridge/iron_ml_module_internal.h ${_ml_ops_sources}
         DESTINATION lib/ml/bridge COMPONENT iron)
 # #312, #347: `iron dap`, the debug adapter editors run, driven by a DAP

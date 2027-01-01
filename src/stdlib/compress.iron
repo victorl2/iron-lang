@@ -190,7 +190,7 @@ patch object CompressNative {
 -- failure are those the archive held up to there, and a checksum is only
 -- known to match when the read that reaches the end of its frame returns.
 //iron:caps io
-nocopy object CompressReader {
+threadsafe nocopy object CompressReader {
     val file: shared FileHandle
     -- The reader in the runtime.
     val handle: Int
@@ -245,7 +245,7 @@ patch object CompressReader {
 -- without its end mark, and every reader of it reports
 -- CompressError.Truncated: an archive that looks complete is complete.
 //iron:caps io
-nocopy object CompressWriter {
+threadsafe nocopy object CompressWriter {
     val file: shared FileHandle
     -- The writer in the runtime.
     val handle: Int

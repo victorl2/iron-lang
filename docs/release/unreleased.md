@@ -1,6 +1,6 @@
 # Changes since v10.0.0-alpha
 
-v10.0.0-alpha is not tagged yet, and [its notes](v10.0.0-alpha.md) have what merged up to c043e3ee.
+v10.0.0-alpha is not tagged yet, and [its notes](v10.0.0-alpha.md) have what merged up to 6643a624.
 
 ## Memory safety
 

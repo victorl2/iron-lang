@@ -1,6 +1,6 @@
 -- #2734: a value lent out of an element of a view parameter.
 -- the function calls the function it was given through a `var` copy, with two
--- views of one list: nothing names the function there.
+-- views of one list. It is the parameter all the same (#2148).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape { readonly func label() -> String }
 object Circle impl Shape {
