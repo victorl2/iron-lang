@@ -13272,8 +13272,8 @@ is given leads to (`under_place`), a clash of a pointer parameter with
 another parameter.
 
 A call that returns one of several pointers leads to one of several places.
-`start_for` holds each (`g_choice` counts through them); the other readers
-take the first.
+`start_for`, `callee_loop_holds` and `call_clashes` hold each (`g_choice`
+counts through them); the other readers take the first.
 
 **Which implementor.** `self.k` of one implementor and `self.k` of another
 are two places with one path. A place and an effect that go through an
@@ -13301,8 +13301,7 @@ pointer: an index is not compared.
 pointer bound to a name under a handle that is a `var`; a pointer read out of
 a field of anything but a local `val`, or that a method reads out of a field
 of its receiver; the result of a function value, and of a function of a
-library stub; a callee that loops over the second of two places its argument
-may lead to.
+library stub.
 
 **Tests.** `tests/integration/pointer_loop_matrix.py`: where the object is,
 how the pointer is made, where the loop is and what changes; a program is

@@ -61,6 +61,14 @@ object Circle impl Shape {
 @METHODS
     func only_circle() { self.k = Cell(9, [9]) }
 }
+object Tri impl Shape {
+    var a: Cell
+    var z: Cell
+    init() { self.a = Cell(5, [5, 6])
+        self.z = Cell(6, [7, 8]) }
+@TRI
+    func only_circle() { self.z = Cell(9, [9]) }
+}
 object Kept { val p: *Cell }
 object KeptBy {
     var p: *Cell
@@ -134,6 +142,7 @@ METHODS = """    func cell() -> *Cell { return self.k }
 OWNERS = {
     "local": ("var o = Square()\n    var w = Square()", "o", "square", "w", None),
     "iface": ("var o: Shape = Square()\n    var w: Shape = Square()", "o", "shape", "w", None),
+    "other field iface": ("var o: Shape = Tri()\n    var w: Shape = Tri()", "o", "shape", "w", None),
     "field iface": ("var h = Holder(Square())\n    var w = Holder(Square())", "h.sh", "shape", "w.sh", None),
     "field": ("var h = Holder(Square())\n    var w = Holder(Square())", "h.sq", "square", "w.sq", None),
     "array": ("var h: [Square; 1] = [Square()]\n    var w: [Square; 1] = [Square()]", "h[0]", "square", "w[0]", None),
@@ -173,6 +182,7 @@ CHANGES = {
     "twice": "@.twice()",
     "add": "@.add()",
     "helper": "grow#(@)",
+    "helper of interface": "grow_shape(@)",
     "nothing": "println(\"-\")",
     "other field": "@.other()",
     "number": "@.poke()",
@@ -190,7 +200,7 @@ TOGETHER = {"walk_grow": "walk_grow#({p}, @)", "walk_other": "walk_other#({p}, @
 # The loop is in a method of the object.
 INSIDE = ["grow", "other field", "another object", "other implementor", "number", "nothing"]
 KNOWN = [("/ var twice /", "a `var` pointer that is assigned leads to one place or another (#2341)")]
-OVER = [("/ picked /.*/ other (field|list)$", "`pick` may return either field, and the loop holds both"),
+OVER = [("/ picked /.*/ (other (field|list)|walk_other)$", "`pick` may return either field, and the loop holds both"),
         ("/ other implementor$", "the value may be a Circle, whose method replaces the list")]
 PIN = ("list changed while", "stale pointer")
 BATCH = 120
@@ -208,6 +218,8 @@ def programs():
 
         def fits(t):
             if kind == "shared" and ("#" in t or "= Square()" in t):
+                return False
+            if "grow_shape(" in t and kind != "square":
                 return False
             if "val u = @" in t and kind != "shared":
                 return False
@@ -242,7 +254,7 @@ def source(cases):
                           "func case_%d() {\n    var o: %s = Square()\n    in_%d(o) }\n" % (i, where.split(": ")[1], i))
         else:
             bodies.append("func case_%d() {\n    %s\n    %s\n    println(\"end\") }\n" % (i, decl, body))
-    text = HEAD.replace("@METHODS", METHODS).replace("@SELF", "\n".join(selfs)) + "".join(bodies)
+    text = HEAD.replace("@METHODS", METHODS).replace("@TRI", METHODS.replace("self.k", "self.a")).replace("@SELF", "\n".join(selfs)) + "".join(bodies)
     text += "func main() {\n    val which = OS.env_or(\"CASE\", \"\")\n"
     text += "".join("    if which == \"%d\" { case_%d() }\n" % (i, i) for i in range(len(cases))) + "}\n"
     lines = {}

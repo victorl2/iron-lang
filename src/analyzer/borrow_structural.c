@@ -4287,6 +4287,11 @@ static const Iron_Type *global_type(const Iron_Symbol *g) {
     return gt;
 }
 
+static bool pointer_param(const Iron_Node *p) {
+    return p && p->kind == IRON_NODE_PARAM && !((const Iron_Param *)p)->is_var &&
+           is_pointer(((const Iron_Param *)p)->resolved_type);
+}
+
 static const Iron_Type *global_object(const Iron_Symbol *g) { return rc_object(global_type(g)); }
 
 /* What an effect adds to `stored` of the place it lands on: its own count,
@@ -4393,6 +4398,8 @@ static bool effect_place(const Effect *e, const Iron_Node *call, const Iron_Node
             if (!*is_table_out && !is_growable_list(at)) return false;
         }
         may_be_later(e, out);
+        /* (Given as the address of a place.) */
+        if (e->root >= 0 && e->root < count && pointer_param(params[e->root])) out->pointee = true;
     }
     place_impls(out, out->depth, e->impls, e->impl_at);
     place_extend(out, e->path, e->depth, effect_stored(e->stored, fixed), e->within,
@@ -10041,8 +10048,15 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
             continue;
         }
         if (!c->view_pass) {
-            bool told = false;
-            if (clash_hold(k, call, callee, &h)) {
+            bool told = false, held_any = false;
+            /* (A pointer it is given may lead to one of several places.) */
+            for (int at = 0, all = 1; !told && at < all; at++) {
+                g_choice = at;
+                g_choices = 1;
+                bool placed_here = clash_hold(k, call, callee, &h);
+                all = g_choices;
+                g_choice = 0;
+                if (!placed_here) continue;
                 Effect named;
                 if (on && c->collect && k->hold.depth >= PLACE_KEPT &&
                     held_effect_run(&h, c->decl, &named)) {
@@ -10050,7 +10064,9 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
                     cut_again_place(&again, k->hold.root, k->hold.path, k->hold.depth, &placed);
                 }
                 told = clash_placed(c, call, callee, k, &h);
-            } else if (k->runs == RUNS_UNKNOWN && unknown_behind_handle(c, call, callee, k))
+                held_any = true;
+            }
+            if (!held_any && k->runs == RUNS_UNKNOWN && unknown_behind_handle(c, call, callee, k))
                 told = true;
             else if (k->runs && k->runs != RUNS_UNKNOWN && !k->gives)
                 told = runs_on_temporary(c, call, callee, k);
@@ -17237,32 +17253,39 @@ static void callee_loop_holds(Structural *c, const Iron_Node *call, const Iron_N
                 if (of_receiver != (pass == 1)) continue;
                 const Iron_Node *base = loop_base(call, own, recv);
                 if (!base) continue;
-                if (own->depth == 0) {
-                    if (!arg_loop_hold(c, base, bodies[b], &it)) continue;
-                    /* A list given for a `var` parameter the callee makes
-                     * a view of and loops over, or an array it loops over
-                     * by the parameter's name. */
-                    if (own->view || it.fixed) it.view_run = true;
-                } else {
-                    memset(&it, 0, sizeof(it));
-                    bool behind;
-                    if (!under_place(base, own, c->decl && is_own_self(c->decl, base), &it.place,
-                                     &behind) ||
-                        (behind && handle_may_move(c, call, &it.place)))
-                        continue;
-                    it.behind = behind;
-                    it.kind = HOLD_FOR;
-                    it.iterator = bodies[b];
-                    it.span = base->span;
-                    it.is_table = own->is_table;
-                    it.elem = own->elem;
-                    it.fixed = own->fixed;
-                    it.view_run = own->view || own->fixed;
-                    it.lambda_depth = c->lambda_depth;
+                for (int at = 0, all = 1; at < all; at++) {
+                    if (own->depth == 0) {
+                        if (!arg_loop_hold(c, base, bodies[b], &it)) continue;
+                        /* A list given for a `var` parameter the callee makes
+                         * a view of and loops over, or an array it loops over
+                         * by the parameter's name. */
+                        if (own->view || it.fixed) it.view_run = true;
+                    } else {
+                        memset(&it, 0, sizeof(it));
+                        bool behind;
+                        g_choice = at;
+                        g_choices = 1;
+                        bool named = under_place(base, own, c->decl && is_own_self(c->decl, base),
+                                                 &it.place, &behind);
+                        /* (A pointer it is given may lead to one of several.) */
+                        all = g_choices;
+                        g_choice = 0;
+                        if (!named || (behind && handle_may_move(c, call, &it.place))) continue;
+                        it.behind = behind;
+                        if (own->root >= 0 && pointer_param(params[own->root])) it.place.pointee = true;
+                        it.kind = HOLD_FOR;
+                        it.iterator = bodies[b];
+                        it.span = base->span;
+                        it.is_table = own->is_table;
+                        it.elem = own->elem;
+                        it.fixed = own->fixed;
+                        it.view_run = own->view || own->fixed;
+                        it.lambda_depth = c->lambda_depth;
+                    }
+                    if (body && !root_is_stable(&it.place, body)) continue;
+                    if (it.place.pointee && stale_reported(c, base->span)) continue;
+                    arrput(*held, it);
                 }
-                if (body && !root_is_stable(&it.place, body)) continue;
-                if (it.place.pointee && stale_reported(c, base->span)) continue;
-                arrput(*held, it);
             }
             for (int k = 0; pass == 2 && k < (int)arrlen(l->globals); k++) {
                 const Iron_Symbol *global = l->globals[k].place.root;
