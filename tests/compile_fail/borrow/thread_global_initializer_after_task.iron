@@ -1,0 +1,21 @@
+-- @expected-error: E0380
+-- An initializer that runs after another one started a task runs beside
+-- that task (#4279).
+var words: [String] = ["a"]
+
+func peek() -> Int {
+    return words.len()
+}
+
+//iron:borrow
+func start() -> Task[Int] {
+    val t = spawn("reader") { return peek() }
+    return t.take()
+}
+
+val reader: Task[Int] = start()
+val first: String? = words.pop()
+
+func main() {
+    println("{await reader} {first != null}")
+}

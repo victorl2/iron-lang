@@ -689,26 +689,20 @@ static void handle_writes(Ctx *c, const Iron_BorrowSummaries *table, const Iron_
     if (x) arrput(*out, x);
 }
 
-typedef struct {
-    Ctx        *c;
-    const char *writer;
-} WriteScan;
-
-static bool scan_writes_visit(Iron_Visitor *v, Iron_Node *node) {
-    WriteScan *s = (WriteScan *)v->ctx;
-    Writes writes = writes_of(NULL, s->c->summaries, node);
+static void scan_writes_at(void *ctx, const Iron_Node *node, const char *writer) {
+    Ctx *c = ctx;
+    Writes writes = writes_of(NULL, c->summaries, node);
     const Iron_Node *place;
     while ((place = next_write(&writes))) {
         const Iron_Ident *root = place_root(place);
         const Iron_Node *g = global_of(root);
         if (!g) continue;
         const Iron_Node *key = global_key(g, root->name);
-        if (hmgeti(s->c->written, key) < 0) {
-            GlobalWrite w = { key, node->span, s->writer };
-            hmput(s->c->written, key, w);
+        if (hmgeti(c->written, key) < 0) {
+            GlobalWrite w = { key, node->span, writer };
+            hmput(c->written, key, w);
         }
     }
-    return true;
 }
 
 static const char *decl_name(const Iron_Node *d) {
@@ -721,7 +715,6 @@ static const char *decl_name(const Iron_Node *d) {
 
 typedef struct {
     uint64_t    h;
-    const char *writer;
     const Iron_BorrowSummaries *summaries;
 } WriteHash;
 
@@ -735,22 +728,19 @@ static uint64_t wh_str(uint64_t h, const char *s) {
     return wh_mix(h, 0x7c);
 }
 
-static const char *decl_name(const Iron_Node *d);
-
-static bool hash_writes_visit(Iron_Visitor *v, Iron_Node *node) {
-    WriteHash *s = (WriteHash *)v->ctx;
+static void hash_writes_at(void *ctx, const Iron_Node *node, const char *writer) {
+    WriteHash *s = ctx;
     Writes writes = writes_of(NULL, s->summaries, node);
     const Iron_Node *place;
     while ((place = next_write(&writes))) {
         const Iron_Node *g = global_of(place_root(place));
         if (!g) continue;
         s->h = wh_str(s->h, place_root(place)->name);
-        s->h = wh_str(s->h, s->writer);
+        s->h = wh_str(s->h, writer);
         s->h = wh_str(s->h, node->span.filename);
         s->h = wh_mix(s->h, ((uint64_t)node->span.line << 32) | node->span.col);
         s->h = wh_mix(s->h, ((uint64_t)node->span.end_line << 32) | node->span.end_col);
     }
-    return true;
 }
 
 static bool type_inert(const Iron_Type *t);
@@ -770,20 +760,6 @@ static bool library_var(const Iron_Node *d) {
     if (d->kind != IRON_NODE_VAL_DECL || !((const Iron_ValDecl *)d)->is_global) return false;
     if (global_destructured(d)) return true;
     return !type_inert(global_type(d, NULL));
-}
-
-/* The lambdas in the initializer of a global: a task or the code beside it
- * may run them, unlike the rest of an initializer (#3673). */
-static bool held_lambdas_visit(Iron_Visitor *v, Iron_Node *n) {
-    if (n->kind != IRON_NODE_LAMBDA) return true;
-    iron_ast_walk(((Iron_LambdaExpr *)n)->body, v->ctx);
-    return false;
-}
-
-static void walk_held_lambdas(Iron_Node *d, Iron_Visitor *scan) {
-    if (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL)) return;
-    Iron_Visitor v = { scan, held_lambdas_visit, NULL };
-    iron_ast_walk(d, &v);
 }
 
 /* ── Other names of a global (#3284) ─────────────────────────────────────── */
@@ -1016,16 +992,9 @@ static const Iron_Span *global_aliased(Ctx *c, const Iron_Node *key) {
 /* What build_written and collect_aliased read, as one number: the result
  * cache keys every function that starts a task on it. */
 uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_BorrowSummaries *summaries) {
-    WriteHash s = { 0x676c6f62, NULL, summaries };
+    WriteHash s = { 0x676c6f62, summaries };
     int total = program ? program->decl_count + program->prelude_decl_count : 0;
-    for (int i = 0; i < total; i++) {
-        Iron_Node *d = program->decls[i];
-        if (!d) continue;
-        s.writer = decl_name(d);
-        Iron_Visitor v = { &s, hash_writes_visit, NULL };
-        if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) iron_ast_walk(d, &v);
-        else walk_held_lambdas(d, &v);
-    }
+    iron_borrow_each_shared_code(program, summaries, hash_writes_at, &s);
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
         if (!library_var(d)) continue;
@@ -1051,21 +1020,13 @@ uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_Borrow
     return s.h;
 }
 
-/* Every global some function or method writes, or a lambda a global holds.
- * The rest of an initializer is not counted: it runs before any task
- * exists. */
+/* Every global that is written by code which may run while a task does
+ * (borrow_shared_code.c). */
 static void build_written(Ctx *c) {
     if (c->written_built) return;
     c->written_built = true;
     int total = c->program->decl_count + c->program->prelude_decl_count;
-    for (int i = 0; i < total; i++) {
-        Iron_Node *d = c->program->decls[i];
-        if (!d) continue;
-        WriteScan s = { c, decl_name(d) };
-        Iron_Visitor v = { &s, scan_writes_visit, NULL };
-        if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) iron_ast_walk(d, &v);
-        else walk_held_lambdas(d, &v);
-    }
+    iron_borrow_each_shared_code(c->program, c->summaries, scan_writes_at, c);
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = c->program->decls[i];
         if (!library_var(d)) continue;
@@ -1816,7 +1777,8 @@ static const Iron_Node **hidden_sources(const Iron_Program *program) {
         if (!d) continue;
         if (d->kind == IRON_NODE_OBJECT_DECL && ((const Iron_ObjectDecl *)d)->implements_count > 0)
             arrput(sources, (const Iron_Node *)d);
-        else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL)
+        else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL ||
+                 d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL)
             iron_ast_walk(d, &v);
     }
     return sources;

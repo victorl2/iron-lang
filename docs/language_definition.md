@@ -10221,6 +10221,17 @@ function writes, unless the global is a lock, a channel or an atomic
 because the callee can mutate its storage. A global only its
 initializer writes is free to read.
 
+<!-- unreleased -->The initializers of globals run before `main`, and what they write before
+any task is running does not count. Three parts of one do, as the code of a
+function does: the body of a lambda it makes, since whatever holds the
+lambda may call it at any time (`val grow = func() { words.push("a") }`);
+the body of a task it starts; and all of it when it, or an initializer that
+runs before it (5.7), may have started a task that it does not await. A
+lambda given to a call that runs it and keeps it nowhere
+(`[1, 2].map(func(x: Int) -> Int { ... })`) is part of the initializer, when
+neither the call nor the lambda starts a task.
+<!-- /unreleased -->
+
 <!-- unreleased -->One write is not one of these: a turn of a parallel `for` over a range,
 outside every task, may write its own element of a global list (`G[i] = ...`
 with `i` the variable of the loop, `b.xs[i] = ...` for a list in a global

@@ -801,10 +801,15 @@ struct Iron_BorrowSummaries {
     const Iron_Node *caller;
     int              caller_package;
     const char      *caller_file;
+    Iron_SharedCode **shared_code;   /* NULL for a program without functions */
     /* A global that holds functions -> what stands for them. */
     CodeEntry *codes;
     const Iron_Node **code_list;   /* stb_ds: the values, in program order */
 };
+
+Iron_SharedCode **iron_borrow_summaries_shared_code(const Iron_BorrowSummaries *table) {
+    return table ? table->shared_code : NULL;
+}
 
 static int cmp_methods(const void *a, const void *b) {
     const MethodEntry *x = (const MethodEntry *)a, *y = (const MethodEntry *)b;
@@ -1752,6 +1757,7 @@ static void free_summary_index(void *ctx) {
     Iron_BorrowSummaries *table = ctx;
     hmfree(table->entries);
     hmfree(table->views);
+    iron_shared_code_free(*table->shared_code);
     hmfree(table->codes);
     arrfree(table->code_list);
 }
@@ -2576,6 +2582,7 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
     table->caller = NULL;
     table->caller_package = 0;
     table->caller_file = NULL;
+    table->shared_code = NULL;
     table->codes = NULL;
     table->code_list = NULL;
     if (!program) return table;
@@ -2592,6 +2599,8 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
     capacity += (size_t)program->generic_template_count;
     if (capacity == 0) return table;
     if (capacity > INT_MAX) iron_oom_abort("borrow summary count");
+    table->shared_code = BORROW_ARRAY(arena, Iron_SharedCode *, 1);
+    *table->shared_code = NULL;
     if (!iron_arena_on_free(arena, free_summary_index, table))
         iron_oom_abort("borrow summary index");
     for (int i = 0; i < program->generic_template_count; i++) {
