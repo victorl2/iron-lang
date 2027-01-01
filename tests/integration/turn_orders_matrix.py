@@ -14,7 +14,7 @@ values()  a long inner loop changes a field, a `var` argument, a small integer o
 reads()   turn 3 reads the page and turn 4 writes it, under the same lock or not.
 asks()    each round of an inner loop asks an atomic or a lock for a value that it may have.
 floats()  each turn compares a Float that `main` gives it.
-GAPS      correct programs that are refused (#4263). Take a line off with the fix.
+GAPS      correct programs that are refused (#4284). Take a line off with the fix.
 
 Usage: turn_orders_matrix.py IRONC [--jobs N]
 """
