@@ -53,6 +53,7 @@ VECTOR(uint8_t, 8);  TAILS(uint8_t, 8, 7)
 VECTOR(uint8_t, 16); TAILS(uint8_t, 16, 32)
 VECTOR(uint8_t, 32); TAILS(uint8_t, 32, 255)
 VECTOR(uint8_t, 64); TAILS(uint8_t, 64, 128)
+VECTOR(int8_t, 128);
 VECTOR(int8_t, 64);  TAILS(int8_t, 64, -1)
 VECTOR(uint16_t, 8); TAILS(uint16_t, 8, 40000)
 VECTOR(int16_t, 16); TAILS(int16_t, 16, -2)
@@ -105,6 +106,7 @@ static void test_short_bytes_compared(void) {
                 IRON_SIMD_AT(m, i) = (T)-(int)((want >> i) & 1); \
             TEST_ASSERT_EQUAL_INT(want == full, iron_simd_all(m)); \
             TEST_ASSERT_EQUAL_INT(want == 0, iron_simd_none(m)); \
+            TEST_ASSERT_EQUAL_INT(__builtin_popcountll(want), iron_simd_count(m)); \
             uint64_t bits = iron_simd_any(m) ? iron_simd_bits(m) : 0; \
             TEST_ASSERT_TRUE(bits == want); \
         } \
@@ -112,12 +114,19 @@ static void test_short_bytes_compared(void) {
 } while (0)
 
 static void test_wide_masks(void) {
+    CHECK_MASK(int64_t, 2);
+    CHECK_MASK(int32_t, 4);
     CHECK_MASK(uint8_t, 16);
     CHECK_MASK(uint8_t, 32);
     CHECK_MASK(int8_t, 64);
     CHECK_MASK(int16_t, 16);
     CHECK_MASK(uint32_t, 16);
     CHECK_MASK(uint64_t, 8);
+    V_int8_t_128 m = {0};
+    for (int i = 0; i <= 128; i++) {
+        TEST_ASSERT_EQUAL_INT(i, iron_simd_count(m));
+        if (i < 128) IRON_SIMD_AT(m, i) = -1;
+    }
 }
 
 int main(void) {
