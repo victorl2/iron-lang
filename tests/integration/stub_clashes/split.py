@@ -53,7 +53,6 @@ KNOWN = {
     # A function the callee keeps, reported where it is given to be kept.
     'view_read_by_function_value_given_places_kept_global': 'on',
     'view_read_by_function_value_given_places_kept_in_callee_generic_result': 'on',
-    'view_read_by_function_value_given_places_kept_in_callee_list': 'on',
     'view_read_by_function_value_given_places_kept_in_callee_object': 'on',
     'view_read_by_function_value_given_places_kept_in_callee_tuple': 'on',
     'view_read_by_function_value_given_places_kept_in_callee_var': 'on',

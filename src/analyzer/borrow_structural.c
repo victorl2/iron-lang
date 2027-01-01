@@ -4059,7 +4059,8 @@ static bool global_copy_followed(const Iron_Node *copy_decl, const Iron_Symbol *
     return followed;
 }
 
-/* The globals whose initializer callees_visit() is in. */
+/* The globals whose initializer callees_visit() has read for the function it
+ * is in: once each, or a chain of them doubles at every step. */
 static _Thread_local NodeSet *g_global_inits;
 
 void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
@@ -6301,7 +6302,6 @@ static bool callees_visit(Iron_Visitor *v, Iron_Node *n) {
             hmgeti(g_global_inits, sym->decl_node) < 0) {
             hmput(g_global_inits, sym->decl_node, 1);
             iron_ast_walk(held->init, v);
-            (void)hmdel(g_global_inits, sym->decl_node);
         }
     }
     iron_borrow_operand_write_edges(g_effect_summaries, n, out);
@@ -6323,7 +6323,11 @@ static const Iron_Node **callees_of(const Iron_Node *decl) {
         return out;
     }
     Iron_Visitor v = { &out, callees_visit, NULL };
+    NodeSet *read = g_global_inits;
+    g_global_inits = NULL;
     iron_ast_walk(body, &v);
+    hmfree(g_global_inits);
+    g_global_inits = read;
     iron_borrow_operand_param_edges(decl, &out);
     if (iron_borrow_operand_is_signature(decl)) {
         iron_borrow_operand_implementations(g_effect_summaries, decl, &out);
@@ -7166,7 +7170,8 @@ static void loop_call_site(void *ctx, Iron_Node *n) {
         hmput(x->run_by, (const Iron_Node *)args[i], fr);
     }
     loop_bound_lambdas(x, v, n);
-    if (n->kind == IRON_NODE_CALL && is_fparam(((const Iron_CallExpr *)n)->callee, x->fparam))
+    if (n->kind == IRON_NODE_CALL ? is_fparam(((const Iron_CallExpr *)n)->callee, x->fparam)
+                                  : n->kind == IRON_NODE_METHOD_CALL && fn_pick(n) == x->fparam)
         loops_called(x, n);
     /* Handed on: `each(xs, f)` in `each2(xs, f)`, `r.run(f)`, `T(f)`. */
     const Iron_Node *callee = target_of(x->table, n);
@@ -7878,6 +7883,20 @@ static int fn_param_index(const Iron_Node *decl, const Iron_Node *e) {
     const Iron_Type *t = e ? expr_type(e) : NULL;
     if (!t || t->kind != IRON_TYPE_FUNC) return -1;
     const Iron_Node *d = function_value(e);
+    if (!d || d->kind != IRON_NODE_PARAM) return -1;
+    Iron_Node **params, *body;
+    int count, recv;
+    decl_params(decl, &params, &count, &recv, &body);
+    for (int i = 0; i < count; i++)
+        if (params[i] == d) return i;
+    return -1;
+}
+
+/* The parameter of `decl` that `call` runs by itself: `f()`, or a field that
+ * holds it, in a reading that says so (`k.run()`, g_fn_picks). -1: none. */
+static int called_param_index(const Iron_Node *decl, const Iron_Node *call) {
+    if (call->kind == IRON_NODE_CALL) return fn_param_index(decl, ((const Iron_CallExpr *)call)->callee);
+    const Iron_Node *d = call->kind == IRON_NODE_METHOD_CALL ? fn_pick(call) : NULL;
     if (!d || d->kind != IRON_NODE_PARAM) return -1;
     Iron_Node **params, *body;
     int count, recv;
@@ -16884,8 +16903,8 @@ static void lambda_value_changes(Structural *c, const Iron_Node *lambda, const P
  * record. The second walk adds one for each view that an argument with no
  * one name may be. */
 static void value_call_record(Structural *c, const Iron_Node *call) {
-    if (!c->collect || call->kind != IRON_NODE_CALL) return;
-    int param = fn_param_index(c->decl, ((const Iron_CallExpr *)call)->callee);
+    if (!c->collect || call->kind == IRON_NODE_CONSTRUCT) return;
+    int param = called_param_index(c->decl, call);
     if (param < 0) return;
     Iron_Node **args;
     int arg_count;
@@ -18795,13 +18814,13 @@ static void start_call_read(Structural *c, Iron_Node *call) {
      * read after this call runs a function the function was given, by
      * itself (`f()`) or by a callee that calls its parameter (Clash.runs). */
     Hold *around = NULL;
-    if (c->collect && c->later == 0 && !c->view_pass && call->kind == IRON_NODE_CALL &&
+    if (c->collect && c->later == 0 && !c->view_pass && call->kind != IRON_NODE_CONSTRUCT &&
         (int)arrlen(c->holds) > c->barrier) {
-        int mine = fn_param_index(c->decl, ((const Iron_CallExpr *)call)->callee);
+        int mine = called_param_index(c->decl, call);
         if (mine >= 0 && arg_count > 0) loops_run(c, mine + 1, value_call_rec(c, call));
         /* (By a name that stands for it: the loops of this function do not
          * show that it runs, #2582.) */
-        const Iron_Node *by = ((const Iron_CallExpr *)call)->callee;
+        const Iron_Node *by = call->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)call)->callee : call;
         if (mine >= 0 && !fn_pick(by) && iron_borrow_function_value(by) != function_value(by))
             loops_run(c, mine + 1, call_rec_of(NULL, 0));
     }
@@ -18821,10 +18840,8 @@ static void start_call_read(Structural *c, Iron_Node *call) {
     if (c->collect && c->later == 0) views_held_at(c, elements, &around);
     if (arrlen(around) > 0) {
         for (int i = -1; i < arg_count; i++) {
-            const Iron_Node *given = i < 0
-                ? (call->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)call)->callee : NULL)
-                : args[i];
-            int mine = given ? fn_param_index(c->decl, given) : -1;
+            int mine = i < 0 ? called_param_index(c->decl, call)
+                     : args[i] ? fn_param_index(c->decl, args[i]) : -1;
             if (mine < 0) continue;
             if (i >= 0 && (!runner || (!param_called(c->summaries, runner, first + i) &&
                                        !param_run_listed(runner, first + i))))

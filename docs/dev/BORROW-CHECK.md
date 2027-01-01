@@ -13322,7 +13322,14 @@ second error would say the same.
 summary's `calls` follows names. A step that only a reading shows (`val l =
 [f]  l[0]()`, a `var` lambda that runs `f`) is asked here; where every step
 is by name the summary answers, which knows that a loop over `range(0)` has no
-turn.
+turn, and a call no path leads to is left out here as well (`reached`).
+Functions that hand lambdas to each other wait for each other's answer: one
+question is asked again until a round finds nothing new.
+
+**Another call of the same function.** `val k = mk(n - 1)` in `mk` gives a
+lambda whose captures are the locals of that other call, and the place has the
+name of the local here. Such a lambda is no reading of `k`, unless it captures
+nothing.
 
 **The cache.** The key of a function names the functions its calls read this
 way. A lambda written in another unit has no hash, so a function that runs
@@ -13332,7 +13339,9 @@ loop and of a change that they were found this way (`u`).
 **Not followed**, each accepted and stopped at the pin: a lambda written in a
 function and given there to a function value its caller chose
 (`func in(w: func(func() -> Void) -> Void) { w(func() { wipe() }) }`); a global
-`var`; a function a library returns; a `shared` list in a field of the
+`var`; a function a library returns; what a returned lambda changes through a
+parameter of its maker (`each_of(h, mk(h))`), or through a local of another
+call of the function that loops; a `shared` list in a field of the
 receiver; a change made through an interface method.
 
 **Tests.** `tests/integration/callee_loop_value_matrix.py`: what the loop is

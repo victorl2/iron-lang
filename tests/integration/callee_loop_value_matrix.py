@@ -76,6 +76,8 @@ ROUTES = {
     "called, var": "func case_$() {\n    var k = F\n    LOOP(k())\n}\n",
     "called, made by a call": "func make$() -> func() -> Void { return F }\nfunc case_$() {\n    LOOP(make$()())\n}\n",
     "called, kept in a list": "func walk$(f: func() -> Void) {\n    val l = [f]\n    LOOP(l[0]())\n}\nfunc case_$() { walk$(F) }\n",
+    "called, kept in a field": "func walk$(f: func() -> Void) {\n    val k = Keep(f)\n    LOOP(k.f())\n}\nfunc case_$() { walk$(F) }\n",
+    "called, field of an element": "func walk$(f: func() -> Void) {\n    val k = [Keep(f)]\n    LOOP(now(func() { k[0].f() }))\n}\nfunc case_$() { walk$(F) }\n",
     "called in the lambda of a global": "val a$: func() -> Void = F\nval k$: func() -> Void = func() { a$() }\nfunc case_$() {\n    LOOP(k$())\n}\n",
     "handed to a value": "func walk$(f: func() -> Void, ap: func(func() -> Void) -> Void) {\n    LOOP(ap(f))\n}\nfunc case_$() { walk$(F, now) }\n",
     "handed to a lambda": "func walk$(f: func() -> Void, ap: func(func() -> Void) -> Void) {\n    LOOP(ap(f))\n}\nfunc case_$() { walk$(F, " + AP + ") }\n",
@@ -90,6 +92,9 @@ ROUTES = {
     "the loop is given the function inside": EACH + "func ap$(w: func(func() -> Void) -> Void) { w(F) }\nfunc case_$() { ap$(walk$) }\n",
     # Right for every function: it does not run under the loop.
     "never turns": "func walk$(f: func() -> Void) {\n    val k = [f]\n    for i in range(0) { k[0]() }\n    LOOP(nop())\n}\nfunc case_$() { walk$(F) }\n",
+    "never turns, in the loop": "func walk$(f: func() -> Void) {\n    var k = f\n    LOOP(for i in range(0) { k() })\n}\nfunc case_$() { walk$(F) }\n",
+    "a condition that is false": "func walk$(f: func() -> Void) {\n    LOOP(if false { wrap(f)() })\n}\nfunc case_$() { walk$(F) }\n",
+    "after the loop, out of a field": "func walk$(f: func() -> Void) {\n    val k = Keep(f)\n    LOOP(nop())\n    k.f()\n}\nfunc case_$() { walk$(F) }\n",
     "after the loop": "func walk$(f: func() -> Void) {\n    val k = [f]\n    LOOP(nop())\n    k[0]()\n}\nfunc case_$() { walk$(F) }\n",
     "another function of the list": EACH + "func case_$() {\n    val l = [nop, F]\n    walk$(l[0])\n    l[1]()\n}\n",
     # A global `var` may be given another function by any code.

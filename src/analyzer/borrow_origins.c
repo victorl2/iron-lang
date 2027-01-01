@@ -29,9 +29,16 @@ typedef struct {
      * `away`: in a function called from the one asked about, whose
      * parameters are no answer. */
     bool                        wide, away;
+    const Iron_Node            *asked;     /* the function asked about */
 } Origins;
 
 static void origins_of(Origins *o, const Iron_Node *e);
+
+static bool span_within(const Iron_Span *a, const Iron_Span *in) {
+    return a->filename && in->filename && strcmp(a->filename, in->filename) == 0 &&
+           (a->line > in->line || (a->line == in->line && a->col >= in->col)) &&
+           (a->end_line < in->end_line || (a->end_line == in->end_line && a->end_col <= in->end_col));
+}
 
 static bool holds_function(const Iron_Type *t) {
     while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
@@ -183,7 +190,7 @@ static void var_origins(Origins *o, const Iron_Node *e, const Iron_Node *d) {
     if (x->all == ALL_NOT_ASKED) {
         x->all = ALL_ASKED;
         SeenNodes *seen = NULL;
-        Origins every = { o->table, o->decl, NULL, &x->any_of, &seen, false, false };
+        Origins every = { o->table, o->decl, NULL, &x->any_of, &seen, false, false, NULL };
         for (int i = 0; i < count; i++) origins_of(&every, x->values[i]);
         hmfree(seen);
         x->all = ALL_KNOWN;
@@ -438,7 +445,16 @@ static void origins_of(Origins *o, const Iron_Node *e) {
     else if (arrlen(from) > 1 || from[0] != e)
         for (int i = 0; i < (int)arrlen(from); i++) origins_of(o, from[i]);
     else if (e->kind == IRON_NODE_LAMBDA)
-        arrput(o->out->lambdas, e);
+{
+        /* What a lambda of another call of the function asked about
+         * captured are the locals of that call, and they have the names of
+         * its own here. */
+        const Iron_Node *in = o->asked;
+        if (o->away && in && ((const Iron_LambdaExpr *)e)->capture_count > 0 &&
+            span_within(&e->span, &in->span))
+            o->out->other = true;
+        else arrput(o->out->lambdas, e);
+    }
     else if (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL)
         result_origins(o, e);
     else {
@@ -461,7 +477,7 @@ void iron_borrow_function_origins(const Iron_BorrowSummaries *table, const Iron_
     memset(out, 0, sizeof(*out));
     g_place_steps = 0;
     SeenNodes *seen = NULL;
-    Origins o = { table, decl, at, out, &seen, false, false };
+    Origins o = { table, decl, at, out, &seen, false, false, NULL };
     origins_of(&o, e);
     hmfree(seen);
 }
@@ -472,7 +488,7 @@ void iron_borrow_field_call_origins(const Iron_BorrowSummaries *table, const Iro
     memset(out, 0, sizeof(*out));
     g_place_steps = 0;
     SeenNodes *seen = NULL;
-    Origins o = { table, decl, at, out, &seen, false, false };
+    Origins o = { table, decl, at, out, &seen, false, false, NULL };
     const Iron_Node **wholes = NULL;
     if (!places_built(table, mc->object, o.wide, &wholes) || arrlen(wholes) == 0) out->other = true;
     for (int i = 0; i < (int)arrlen(wholes); i++) origins_of(&o, field_built(table, wholes[i], mc->method));
@@ -487,6 +503,10 @@ typedef struct { ReadingKey key; const Iron_Node **value; } ReadingTable;
 static _Thread_local ReadingTable *g_readings;
 typedef struct { const Iron_Node *key; char value; } RunTable;   /* iron_borrow_param_read_runs: a parameter -> 1 no, 2 yes */
 static _Thread_local RunTable *g_param_runs;
+static _Thread_local RunTable *g_param_asked;    /* 1: asked already for the question that is open */
+typedef struct { const Iron_Node *key; char value; } ReachedSet;
+typedef struct { const Iron_Node *key; ReachedSet *value; } ReachedTable;
+static _Thread_local ReachedTable *g_reached;    /* a body -> its calls that a path leads to */
 
 static void readings_forget(void) {
     for (int i = 0; i < (int)hmlen(g_readings); i++) arrfree(g_readings[i].value);
@@ -494,6 +514,11 @@ static void readings_forget(void) {
     g_readings = NULL;
     hmfree(g_param_runs);
     g_param_runs = NULL;
+    hmfree(g_param_asked);
+    g_param_asked = NULL;
+    for (int i = 0; i < (int)hmlen(g_reached); i++) hmfree(g_reached[i].value);
+    hmfree(g_reached);
+    g_reached = NULL;
 }
 
 static void add_reading(const Iron_Node ***out, const Iron_Node *fn) {
@@ -518,7 +543,7 @@ const Iron_Node *const *iron_borrow_function_readings(const Iron_BorrowSummaries
         Iron_FnOrigins from;
         memset(&from, 0, sizeof(from));
         SeenNodes *seen = NULL;
-        Origins o = { table, decl, NULL, &from, &seen, true, false };
+        Origins o = { table, decl, NULL, &from, &seen, true, false, decl };
         g_place_steps = 0;
         if (field) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
@@ -557,10 +582,51 @@ const Iron_Node *const *iron_borrow_function_readings(const Iron_BorrowSummaries
 typedef struct { const Iron_Node *decl, *param; bool shown; } RunNode;
 typedef struct { const Iron_Node *lambda; bool shown; } RunLambda;
 
+static void reached_init(Iron_Flow *f, void *state) { (void)f; *(char *)state = 0; }
+static void reached_copy(Iron_Flow *f, void *dst, const void *src) { (void)f; *(char *)dst = *(const char *)src; }
+static bool reached_join(Iron_Flow *f, void *dst, const void *src) { (void)f; (void)dst; (void)src; return false; }
+static void reached_expr(Iron_Flow *f, void *state, Iron_Node *e) {
+    (void)state;
+    ReachedSet **set = iron_flow_ctx(f);
+    if (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL || e->kind == IRON_NODE_CONSTRUCT)
+        hmput(*set, (const Iron_Node *)e, 1);
+}
+
+/* Does a path of `body`, a function, a method or a lambda, lead to `call`?
+ * The flow knows that `if false` and a loop over `range(0)` have none, as it
+ * does for the `calls` of a summary. */
+static bool reached(const Iron_Node *body, const Iron_Node *call) {
+    ptrdiff_t at = hmgeti(g_reached, body);
+    if (at < 0) {
+        ReachedSet *set = NULL;
+        Iron_FlowClient client;
+        memset(&client, 0, sizeof(client));
+        client.ctx = &set;
+        client.state_size = 1;
+        client.init = reached_init;
+        client.copy = reached_copy;
+        client.join = reached_join;
+        client.expr = reached_expr;
+        Iron_Arena scratch = iron_arena_create(4096);
+        /* (A flow that did not end says nothing: every call is read.) */
+        if (!iron_flow_run(&client, (Iron_Node *)body, &scratch, NULL)) {
+            hmfree(set);
+            set = NULL;
+            hmput(set, body, 1);
+        }
+        iron_arena_free(&scratch);
+        hmput(g_reached, body, set);
+        at = hmgeti(g_reached, body);
+    }
+    ReachedSet *set = g_reached[at].value;
+    return hmgeti(set, call) >= 0 || hmgeti(set, body) >= 0;
+}
+
 typedef struct {
     const Iron_BorrowSummaries *table;
     const Iron_Node            *decl;      /* whose body is read */
     const Iron_Node            *param;
+    const Iron_Node            *in;        /* the lambda read, or `decl` */
     RunLambda                  *lambdas;   /* read already, for this parameter */
     RunNode                   **todo;      /* what the parameter is handed to */
     int                         depth;
@@ -577,10 +643,13 @@ static void run_scan_lambda(RunScan *s, const Iron_Node *lambda, bool shown) {
         if (s->lambdas[i].lambda == lambda && (s->lambdas[i].shown || !one.shown)) return;
     arrput(s->lambdas, one);
     bool was = s->shown;
+    const Iron_Node *in = s->in;
     s->shown = one.shown;
+    s->in = lambda;
     Iron_Visitor v = { s, run_scan_visit, NULL };
     if (body) iron_ast_walk((Iron_Node *)body, &v);
     s->shown = was;
+    s->in = in;
 }
 
 /* What `e` may be: what its name shows, or each of its readings. */
@@ -590,6 +659,8 @@ static const Iron_Node *const *values_of(const RunScan *s, const Iron_Node *e,
     if (*one) { *count = 1; return one; }
     return iron_borrow_function_readings(s->table, s->decl, e, count);
 }
+
+#define RUN_DEPTH_MAX 64
 
 static bool param_runs(const Iron_BorrowSummaries *table, const Iron_Node *decl, int index, int depth);
 
@@ -629,6 +700,7 @@ static bool run_scan_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) return false;
     if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL && n->kind != IRON_NODE_CONSTRUCT)
         return true;
+    if (!reached(s->in, n)) return true;
     Iron_Node **args;
     int argc;
     const Iron_Node *by = n;
@@ -667,17 +739,20 @@ static bool run_scan_visit(Iron_Visitor *v, Iron_Node *n) {
 }
 
 /* Is there a way from the parameter to a call of it, from function to
- * function? Each is read once. */
+ * function? Each is read once for a question: one that is asked again inside
+ * is answered by "no" so far (iron_borrow_param_read_runs). */
 static bool param_runs(const Iron_BorrowSummaries *table, const Iron_Node *decl, int index, int depth) {
     Iron_Node **params;
     int count, recv;
     own_params(decl, &params, &count, &recv);
     const Iron_Node *param = index >= 0 && index < count ? params[index] : NULL;
-    if (!param || param->kind != IRON_NODE_PARAM || depth > 8 ||
+    if (!param || param->kind != IRON_NODE_PARAM || depth > RUN_DEPTH_MAX ||
         !holds_function(((const Iron_Param *)param)->resolved_type))
         return false;
     ptrdiff_t at = hmgeti(g_param_runs, param);
     if (at >= 0) return g_param_runs[at].value == 2;
+    if (hmgeti(g_param_asked, param) >= 0) return false;
+    hmput(g_param_asked, param, 1);
     RunNode *todo = NULL;
     RunNode first = { decl, param, false };
     arrput(todo, first);
@@ -697,14 +772,13 @@ static bool param_runs(const Iron_BorrowSummaries *table, const Iron_Node *decl,
             continue;
         }
         if (!body) continue;
-        RunScan s = { table, w.decl, w.param, NULL, &todo, depth, w.shown, false };
+        RunScan s = { table, w.decl, w.param, w.decl, NULL, &todo, depth, w.shown, false };
         Iron_Visitor v = { &s, run_scan_visit, NULL };
         iron_ast_walk((Iron_Node *)body, &v);
         arrfree(s.lambdas);
         found = s.found;
     }
-    /* (Inside another question an answer may stop at the depth.) */
-    if (found || depth == 0) hmput(g_param_runs, param, found ? 2 : 1);
+    if (found) hmput(g_param_runs, param, 2);
     arrfree(todo);
     return found;
 }
@@ -713,7 +787,26 @@ bool iron_borrow_param_read_runs(const Iron_BorrowSummaries *table, const Iron_N
     if (!table || !decl || (decl->kind != IRON_NODE_FUNC_DECL && decl->kind != IRON_NODE_METHOD_DECL &&
                             decl->kind != IRON_NODE_LAMBDA))
         return false;
-    return param_runs(table, decl, index, 0);
+    /* Functions that hand lambdas to each other wait for each other's answer.
+     * A "no" stands once a round has found nothing new. */
+    Iron_Node **params;
+    int count, recv;
+    own_params(decl, &params, &count, &recv);
+    const Iron_Node *param = index >= 0 && index < count ? params[index] : NULL;
+    for (;;) {
+        int known = (int)hmlen(g_param_runs);
+        bool runs = param_runs(table, decl, index, 0);
+        if (!runs && (int)hmlen(g_param_runs) > known) {
+            hmfree(g_param_asked);
+            g_param_asked = NULL;
+            continue;
+        }
+        if (!runs && param)
+            for (int i = 0; i < (int)hmlen(g_param_asked); i++) hmput(g_param_runs, g_param_asked[i].key, 1);
+        hmfree(g_param_asked);
+        g_param_asked = NULL;
+        return runs;
+    }
 }
 
 void iron_borrow_origins_free(Iron_FnOrigins *o) {
