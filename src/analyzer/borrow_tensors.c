@@ -119,6 +119,9 @@ typedef struct { const Iron_Node **channels; ptrdiff_t *sends; } Feed;
 typedef struct { const Iron_Node *key; Feed value; } FeedMap;
 typedef struct { const Iron_Node *a, *b; uint64_t how; } TwicePair;
 typedef struct { TwicePair key; bool value; } TwiceMap;
+typedef struct { const Iron_Node *of; uint64_t field; uint64_t giving; } GivesKey;
+typedef struct { From *from; const Iron_Node **values; bool read; } Gives;
+typedef struct { GivesKey key; Gives value; } GivesMap;
 typedef struct { const void *key; bool value; } TypeMemo;
 typedef struct { const Iron_Node *channel, *value, *at; From *from; int how; const char *global; From *graph; bool each; const Iron_Node **hooks; From *gives; bool ran; } Send;   /* `how`: GIVEN_* */
 typedef struct { const Iron_Node *key; } NodeSet;
@@ -144,6 +147,7 @@ struct Iron_Tensors {
     ptrdiff_t                   sent;      /* `from` of this many sends is known */
     FeedMap                    *feeds[2];  /* stb_ds: what comes out of a channel; its graph too */
     TwiceMap                   *twice;     /* stb_ds: sent_twice */
+    GivesMap                   *gives;     /* stb_ds: what is behind function values, while one is asked (given_by_run) */
     ptrdiff_t                   fed;       /* how many sends `feeds` and `twice` were made of */
     Taken                      *taken;     /* stb_ds: function values that are run with something, until all is read */
     const Iron_Node          ***gave;      /* stb_ds: the parameters that a function value in gave what is read */
@@ -1198,7 +1202,10 @@ typedef struct {
     const Iron_Node ***values; /* stb_ds: the lambdas and the functions that are met */
     const Iron_Node ***hooks; /* stb_ds: the function values that `backward` runs */
     const Iron_Node ***ran_hooks; /* stb_ds: those that it runs when a function value in the value does it */
+    int              giving;  /* the function values are met for what they give: GIVES_* */
 } Origins;
+
+enum { GIVES_ITSELF = 1, GIVES_GRAPH };   /* ..as it is, or as what it is computed from too */
 
 static uint64_t text_hash(const char *s) {
     uint64_t h = 1469598103934665603ull;
@@ -1567,13 +1574,28 @@ static void run_origins(Origins *o, const Iron_Node *x, int how, const Iron_Node
     o->way = way;
 }
 
+static void given_by_run(Origins *o, const Iron_Node *e);
+
+/* `func later(f: func() -> Tensor) -> func() -> Int { return func() -> Int { return bump(f()) } }`:
+ * a function value that is given changes what it gives, not what it holds. */
+static void changed_by_run(Origins *o, const Iron_Node *x, int how, const Iron_Node *maker) {
+    const Iron_Type *type = type_of(x);
+    if (how != GIVEN_RUN || !type || type->kind != IRON_TYPE_FUNC) {
+        run_origins(o, x, how, maker);
+        return;
+    }
+    const Way way = o->way;
+    o->way.side = SIDE_ANY;
+    o->way.run = true;
+    given_by_run(o, x);
+    o->way = way;
+}
+
 static void hidden_global(Origins *o, const Iron_BorrowGlobal *g);
 static From *values_in(Iron_Tensors *t, const Iron_Node *e, bool layers, const Iron_Node ***values);
 static const Iron_Node *field_of(Iron_FieldAccess *fa, const Iron_Node *e, const char *field);
 static const Iron_Node *runs_of(Iron_FieldAccess *fa, const Iron_BorrowParamSummary *p, const Iron_Node *e);
 static const Iron_Node *run_by(const Iron_Node *n, const Call *c);
-static void given_by_run(Origins *o, const Iron_Node *e);
-
 static void given_origins(Origins *o, const Iron_Node *d, const char *name) {
     ptrdiff_t at = hmgeti(o->t->given, d);
     for (ptrdiff_t i = 0; at >= 0 && i < arrlen(o->t->given[at].value); i++) {
@@ -1585,7 +1607,11 @@ static void given_origins(Origins *o, const Iron_Node *d, const char *name) {
             if (o->hooks) add_hook(o->hooks, g->expr);
             continue;
         }
-        if (g->how == GIVEN_RUN || g->how == GIVEN_RUN_LOCKED || g->how == GIVEN_CAUGHT ||
+        if (g->how == GIVEN_RUN) {
+            changed_by_run(o, g->expr, g->how, hmget(o->t->parent, g->expr));
+            continue;
+        }
+        if (g->how == GIVEN_RUN_LOCKED || g->how == GIVEN_CAUGHT ||
             g->how == GIVEN_CAUGHT_LOCKED || g->how == GIVEN_GIVES || g->how == GIVEN_GIVES_GRAPH || g->how == GIVEN_ADDS ||
             g->how == GIVEN_TAKES) {
             run_origins(o, g->expr, g->how, hmget(o->t->parent, g->expr));
@@ -2001,13 +2027,44 @@ static bool is_function(const From *from) {
     return d && d->kind == IRON_NODE_PARAM && may_run(((const Iron_Param *)d)->resolved_type);
 }
 
+/* What is behind the function value `e` for what it gives. Read once while a
+ * question lasts: `comp(f, f)` of a `comp(g, g)` asks twice at every level, and
+ * `n = n.next()` asks itself. */
+static Gives gives_of(Iron_Tensors *t, const Iron_Node *e, int giving) {
+    /* (the node of a field may be made up: field_of) */
+    const bool field = e->kind == IRON_NODE_FIELD_ACCESS;
+    GivesKey key;
+    memset(&key, 0, sizeof(key));
+    key.of = field ? ((const Iron_FieldAccess *)e)->object : e;
+    key.field = field ? text_hash(((const Iron_FieldAccess *)e)->field) : 0;
+    key.giving = (uint64_t)giving;
+    const ptrdiff_t at = hmgeti(t->gives, key);
+    if (at >= 0) return t->gives[at].value.read ? t->gives[at].value : (Gives){ NULL, NULL, false };
+    hmput(t->gives, key, ((Gives){ NULL, NULL, false }));
+    Gives g = { NULL, NULL, true };
+    Origins by = { .t = t, .use = e, .values = &g.values, .giving = giving };
+    origins(&by, e);
+    hmfree(by.met);
+    g.from = by.found;
+    hmput(t->gives, key, g);
+    return g;
+}
+
+static void gives_free(Iron_Tensors *t) {
+    for (ptrdiff_t i = 0; i < hmlen(t->gives); i++) {
+        arrfree(t->gives[i].value.from);
+        arrfree(t->gives[i].value.values);
+    }
+    hmfree(t->gives);
+}
+
 /* What the function values in `e` give back of what they captured. */
 static void given_by_run(Origins *o, const Iron_Node *e) {
-    /* (`n = n.next()` asks itself) */
-    if (!e || o->t->running > 4) return;
-    const Iron_Node **values = NULL;
+    if (!e || o->t->running > 200) return;
     o->t->running++;
-    From *from = values_in(o->t, e, false, &values);
+    const Gives g = gives_of(o->t, e, o->graph ? GIVES_GRAPH : GIVES_ITSELF);
+    const From *from = g.from;
+    const Iron_Node *const *values = g.values;
     const Way way = o->way;
     for (ptrdiff_t i = 0; i < arrlen(values); i++) {
         if (values[i]->kind == IRON_NODE_LAMBDA && first_time(o, values[i], "()")) given_origins(o, values[i], NULL);
@@ -2015,10 +2072,16 @@ static void given_by_run(Origins *o, const Iron_Node *e) {
     }
     for (ptrdiff_t i = 0; i < arrlen(from); i++) {
         /* (a parameter stands for what the caller's function gives) */
-        if (from[i].kind == FROM_PARAM && o->t->gave && !from[i].way.does && !from[i].way.caught && !from[i].way.run) {
+        if (from[i].kind == FROM_PARAM && o->t->gave && !way.run && !from[i].way.run && is_function(&from[i]) &&
+            ((from[i].way.does & DOES_GIVE) || !(from[i].way.does || from[i].way.caught))) {
             bool met = false;
             for (ptrdiff_t k = 0; !met && k < arrlen(*o->t->gave); k++) met = (*o->t->gave)[k] == from[i].node;
             if (!met) arrput(*o->t->gave, from[i].node);
+        }
+        /* (..and for what it changes of that) */
+        if (way.run && is_function(&from[i]) && !from[i].way.caught && !from[i].way.does) {
+            add_from(o, FROM_PARAM, from[i].node, from[i].name);
+            continue;
         }
         /* (what was sent has what it captured) */
         if (!(from[i].way.does & (DOES_GIVE | (o->graph ? DOES_GIVE_GRAPH : 0))) && !(o->graph && is_function(&from[i])) &&
@@ -2030,9 +2093,7 @@ static void given_by_run(Origins *o, const Iron_Node *e) {
         add_from(o, from[i].kind, from[i].node, from[i].name);
         o->way = way;
     }
-    o->t->running--;
-    arrfree(from);
-    arrfree(values);
+    if (--o->t->running == 0) gives_free(o->t);
 }
 
 /* May the result of the call have what its argument gives when it is run? A
@@ -2088,12 +2149,18 @@ static void call_origins(Origins *o, const Iron_Node *n) {
             if (f && (f->kind != IRON_NODE_LAMBDA || !p || gives_run(&c, p))) given_back(o, f, &c);
             Iron_FieldAccess field;
             if (ft && ft->kind == IRON_TYPE_NULLABLE) ft = ft->nullable.inner;
+            /* (a function that the result runs is not one that gives what that gives) */
+            if (o->giving && p && ft && (ft->kind == IRON_TYPE_FUNC || (!may_hide(ft) && !hides(ft))) && says_graph(&c) && !iron_origin_is_library_stub(c.decl->span.filename)) {
+                if (p->gives_hands & out) run_origins(o, c.args[i].expr, GIVEN_GIVES, n);
+                if (o->giving == GIVES_GRAPH && (p->gives_graph_hands & out)) run_origins(o, c.args[i].expr, GIVEN_GIVES_GRAPH, n);
+                continue;
+            }
             if (gives_run(&c, p) && (!f || f->kind == IRON_NODE_PARAM) && ft && (ft->kind == IRON_TYPE_FUNC || may_hide(ft)))
                 given_by_run(o, runs_of(&field, p, c.args[i].expr));
             if (p && (p->behind & IRON_BORROW_TENSOR_GRADIENT)) o->way.grad = true;
             if ((p && (p->hands & out)) || (list && i == 0 && !maps)) origins(o, c.args[i].expr);
             o->way = way;
-            if (p && (p->run_hands & out)) run_origins(o, c.args[i].expr, GIVEN_RUN, n);
+            if (p && (p->run_hands & out)) changed_by_run(o, c.args[i].expr, GIVEN_RUN, n);
             if (p && (p->run_hands_locked & out)) run_origins(o, c.args[i].expr, GIVEN_RUN_LOCKED, n);
             if (p && (p->caught_hands & out)) run_origins(o, c.args[i].expr, GIVEN_CAUGHT, n);
             if (p && (p->caught_hands_locked & out)) run_origins(o, c.args[i].expr, GIVEN_CAUGHT_LOCKED, n);
@@ -4393,9 +4460,12 @@ static void tell_values(Found *f, const Iron_Node *e, uint64_t to, uint32_t *gai
         if (values[v]->kind == IRON_NODE_LAMBDA) tell_lambda(f, values[v], to);
     for (ptrdiff_t i = arrlen(all) - 1; i >= 0; i--)
         if (all[i].way.does) arrdel(all, i);
-    for (ptrdiff_t i = 0; i < arrlen(all); i++)
+    for (ptrdiff_t i = 0; i < arrlen(all); i++) {
         if ((all[i].way.caught && !all[i].way.seen && (all[i].way.lock.root || !has_sides(f->t, &all[i]))) || is_function(&all[i]))
             tell_caught(f, &all[i], to);
+        /* (the function value itself: it gives what it gives) */
+        if (is_function(&all[i]) && !all[i].way.caught && !all[i].way.run) tell_does(f, &all[i], DOES_GIVE | DOES_GIVE_GRAPH, to);
+    }
     for (ptrdiff_t i = arrlen(all) - 1; i >= 0; i--)
         if (!all[i].way.run && !(all[i].way.layer && all[i].kind == FROM_CALL)) arrdel(all, i);
     for (ptrdiff_t v = 0; v < arrlen(values); v++) {
@@ -4476,8 +4546,10 @@ static void tell_result(Found *f) {
         const Iron_Node **gave = NULL;
         f->t->gave = &gave;
         const Iron_Node **hooks = NULL;
-        From *plain = origins_of(f->t, r.values[i]), *graph = graph_from(f->t, r.values[i], NULL, &hooks);
+        From *plain = origins_of(f->t, r.values[i]);
+        /* (what it only computes of that is a graph, which `graph_hands` says) */
         f->t->gave = NULL;
+        From *graph = graph_from(f->t, r.values[i], NULL, &hooks);
         for (ptrdiff_t k = 0; k < arrlen(hooks); k++) tell_values(f, hooks[k], IRON_BORROW_HANDS_IN_RESULT, &f->own->result_tensors);
         arrfree(hooks);
         arrfree(plain);
@@ -4810,8 +4882,11 @@ bool iron_tensors_infer(Iron_Tensors *t, Iron_BorrowSummary *own, Iron_Arena *ar
             uint32_t gains = 0;
             tell_values(&f, t->sends[i].value, slot_bit(f.params[q].slot), &gains);
         }
-        for (ptrdiff_t k = 0; q >= 0 && t->sends[i].how == GIVEN_ITSELF && k < arrlen(t->sends[i].from); k++) {
+        const bool itself = t->sends[i].how == GIVEN_ITSELF || t->sends[i].how == GIVEN_GLOBAL;
+        for (ptrdiff_t k = 0; q >= 0 && itself && k < arrlen(t->sends[i].from); k++) {
             const From *x = &t->sends[i].from[k];
+            if (of_global(x) && !x->way.run && !x->way.caught)
+                tell_global(&f, x->node, x->name, (Iron_BorrowGlobal){ .behind_hands = slot_bit(f.params[q].slot) });
             const int at = (x->way.run || x->way.caught) && !is_function(x) ? -1 : slot_from(f.params, x);
             if (at >= 0 && at != q)
                 f.changed |= grown64(&own->params[f.params[at].slot].behind_hands, slot_bit(f.params[q].slot));
