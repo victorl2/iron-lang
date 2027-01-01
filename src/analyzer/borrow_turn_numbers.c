@@ -2207,6 +2207,42 @@ static int by_number(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
+static double point_of(const Iron_ListNumber *v) {
+    double d;
+    memcpy(&d, &v->n, sizeof(d));
+    return d;
+}
+
+static int by_point(const void *a, const void *b) {
+    const double x = point_of(a), y = point_of(b);
+    return (x > y) - (x < y);
+}
+
+static bool has_point(const Iron_Type *t) { return t && (t->kind == IRON_TYPE_FLOAT || t->kind == IRON_TYPE_FLOAT32); }
+
+/* `sum()` and `sort()` of numbers with a point (#4306), which are added up from the first one on.
+ * False: not all are told, or 0.0 and -0.0 are both there, of which either may come first. */
+static bool points_run(Iron_ListMethod is, Iron_ListNumber *in, const Iron_Type *elem, Iron_ListNumber *gives) {
+    const ptrdiff_t len = arrlen(in);
+    double sum = 0;
+    bool zero[2] = { false, false };
+    for (ptrdiff_t k = 0; k < len; k++) {
+        if (!in[k].real) return false;
+        const double d = point_of(&in[k]);
+        if (d != d) return false;
+        if (d == 0) zero[signbit(d) != 0] = true;
+        if (is == IRON_LIST_SUM && !iron_turn_calculated_real(IRON_TOK_PLUS, sum, d, elem, &sum)) return false;
+    }
+    if (is == IRON_LIST_SUM) {
+        gives->real = true;
+        memcpy(&gives->n, &sum, sizeof(sum));
+        return true;
+    }
+    if (zero[0] && zero[1]) return false;
+    if (len > 1) qsort(in, (size_t)len, sizeof(*in), by_point);
+    return true;
+}
+
 /* What the method does to the list. False when it stops the program. */
 bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const Iron_Type *elem, const Iron_ListNumber *args, Iron_ListNumber *gives, long long *left) {
     long long len = (long long)arrlen(*in);
@@ -2216,6 +2252,10 @@ bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const Iron_Typ
         case IRON_LIST_SUM: {
             Iron_ListNumber sum = { 0, iron_turn_fits(elem, 0), false };
             *left -= len / 2;
+            if (has_point(elem)) {
+                if (!points_run(is, *in, elem, gives)) *gives = (Iron_ListNumber){ 0, false, false };
+                return true;
+            }
             for (long long k = 0; k < len && sum.known; k++) sum.known = (*in)[k].known && iron_turn_calculated(IRON_TOK_PLUS, sum.n, (*in)[k].n, elem, &sum.n);
             if (sum.known) *gives = sum;
             return true;
@@ -2271,6 +2311,7 @@ bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const Iron_Typ
             bool sure = true;
             for (long long k = 0; k < len; k++) sure &= (*in)[k].known;
             *left -= len * 4;
+            if (has_point(elem) && points_run(is, *in, elem, gives)) return true;
             for (long long k = 0; k < len && !sure; k++) (*in)[k].known = (*in)[k].real = false;
             if (sure && len > 1) qsort(*in, (size_t)len, sizeof(**in), by_number);
             return true;

@@ -4264,6 +4264,15 @@ static Val of_all(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_Typ
     if (on_numbers(r, mc, obj, in, false, &all)) return all;
     if (len < 0 || len > LIST_MAX) return unknown(0);
     Val sum = number(0);
+    if (!in && !r->objs[obj].jumbled && elem && (elem->kind == IRON_TYPE_FLOAT || elem->kind == IRON_TYPE_FLOAT32) && len > 0) {   /* (from the first one on: another order may round otherwise) */
+        sum = real(0);
+        for (int k = 0; k < len && !r->left; k++) {
+            const Val v = slot_get(r, obj, element_name(r, k), elem);
+            if (v.kind != V_UNKNOWN || !v.real || sum.kind != V_UNKNOWN || !sum.real) return unknown(0);
+            sum = compute(r, IRON_TOK_PLUS, sum, v, elem);
+        }
+        return r->left ? unknown(0) : sum;
+    }
     bool found = false, jumbled = r->objs[obj].jumbled;
     for (int k = 0; k < len && !r->left; k++) {
         r->objs[obj].jumbled = false;   /* (the order is all the same here) */
