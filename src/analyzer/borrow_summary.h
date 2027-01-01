@@ -68,11 +68,12 @@ typedef enum {
 #define IRON_BORROW_TENSOR_USES_NOW        262144u /* uses it itself */
 #define IRON_BORROW_TENSOR_READS_EACH      524288u /* READS_GIVEN, when a list that is given has a tensor twice */
 /* (#4205) */
-#define IRON_BORROW_TENSOR_KEEPS_RESULT    1048576u  /* puts in its lock, or sends on it, a tensor that it also returns */
+#define IRON_BORROW_TENSOR_KEEPS_MADE      1048576u  /* puts in its lock, or sends on it, a tensor made here that it also hands elsewhere */
 #define IRON_BORROW_TENSOR_USES_SENT       2097152u  /* uses a tensor after it sent it on this channel.. */
 #define IRON_BORROW_TENSOR_WRITES_SENT     4194304u  /* ..and changes it */
 #define IRON_BORROW_TENSOR_LOCKS_APART     8388608u  /* two locks in it do not hold one tensor (the caller must see to it) */
 #define IRON_BORROW_TENSOR_RELOCKS         16777216u /* puts another lock in the place of one in it */
+#define IRON_BORROW_TENSOR_SENDS_TWICE     67108864u /* sends one tensor on it more than once */
 #define IRON_BORROW_TENSOR_LOCKS_TANGLED   33554432u /* of the result: has one tensor in two locks */
 
 /* Where a handle goes: it is the result, it can be reached from the result,
