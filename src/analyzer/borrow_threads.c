@@ -195,6 +195,7 @@ typedef struct {
     /* `b.p.xs.len()` was taken for a read; and is taken for a write, as each method of a field
      * is, where it is not told what the turns of the loop do in blocks (#4251). */
     bool       looks, looks_write;
+    const struct HolderScan *turn_scan;   /* check_turns looks at what the turns of its loop hold; NULL outside that */
     /* The globals of which the turns of the parallel `for` being read only
      * use what is theirs (#3284), and where the program may give a global
      * another name (collect_aliased). */
@@ -2175,6 +2176,8 @@ static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess
     }
 }
 
+static bool body_in_turn(const Ctx *c, const Iron_Node *value);
+
 /* What a call may write (#1296): the object a `shared` receiver or
  * argument shares, and every object a receiver or an argument reaches
  * through the handles it holds (reach_types), since the method or the
@@ -2236,7 +2239,7 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
                                              sym->sym_kind == IRON_SYM_PARAM)));
             if (!value || !ft || ft->kind != IRON_TYPE_FUNC) return;
             /* What the closure captured is what running it reaches. */
-            value_accesses(callee, out);
+            if (!body_in_turn(c, callee)) value_accesses(callee, out);
         }
         args = ce->args;
         argc = ce->arg_count;
@@ -2260,6 +2263,7 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
     CallArgs ca = call_args(c->summaries, n);
     for (int i = 0; i < argc; i++) {
         ptrdiff_t first = arrlen(*out);
+        if (body_in_turn(c, args[i])) continue;
         value_accesses(args[i], out);
         /* A function that only reads through its `shared` parameter. */
         if (ca.decl && i < ca.count && arrlen(*out) > first &&
@@ -4519,7 +4523,7 @@ static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEn
     return use;
 }
 
-typedef struct {
+typedef struct HolderScan {
     Ctx *c;
     const Iron_Node *task;
     Holders *h;
@@ -4534,6 +4538,22 @@ typedef struct {
  * is each turn's own: the loop is the task, and declares it. */
 static bool holder_own(const HolderScan *hs, Iron_FlowBinding b) {
     return iron_flow_binding_index(hs->inside, b) >= 0 || (hs->turns && b.decl && b.decl == hs->task);
+}
+
+/* Is it a lambda that is written in the turn? What its body does is looked at where it is
+ * written (holder_scan_visit), so to run it writes nothing else (#4263). As in only_looks, that
+ * only counts where the turns are followed to their end. */
+static bool body_in_turn(const Ctx *c, const Iron_Node *value) {
+    const HolderScan *hs = c->turn_scan;
+    if (!hs || c->looks_write || !value) return false;
+    if (value->kind == IRON_NODE_IDENT) {
+        const Iron_FlowBinding b = iron_flow_ident_binding(value);
+        const Iron_ValDecl *d = b.decl && b.decl->kind == IRON_NODE_VAL_DECL && holder_own(hs, b) ? (const Iron_ValDecl *)b.decl : NULL;
+        value = d && !d->binding_count ? d->init : NULL;
+    }
+    if (!value || value->kind != IRON_NODE_LAMBDA) return false;
+    ((Ctx *)c)->looks = true;
+    return true;
 }
 
 /* How the task got a handle the checker has no identity for. */
@@ -4718,9 +4738,9 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
     }
 }
 
-/* `b.p.xs.len()`, `b.p.m.has(1)`: a built-in method that changes nothing and gives a number,
- * a flag or a string, or a new list of these (#4251). One that is given a function may change what that reaches, and what
- * another one gives may be a place in the list. */
+/* `b.p.xs.len()`, `b.p.m.has(1)`, `b.p.box.size()`: a method that changes nothing and gives a
+ * number, a flag or a string, or a new list of these (#4251, #4263). One that is given a function
+ * may change what that reaches, and what another one gives may be a place in the list. */
 static bool is_word(const Iron_Type *t) {
     return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_STRING);
 }
@@ -4728,10 +4748,16 @@ static bool only_looks(Ctx *c, const Iron_Node *call) {
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
     const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
     const Iron_Type *gives = mc->resolved_type;
-    const bool copy = gives && mc->method && strcmp(mc->method, "copy") == 0 && gives->kind == IRON_TYPE_ARRAY && is_word(gives->array.elem);
-    if (!t || !mc->method || is_handle(t) || !(is_word(gives) || copy) || iron_builtin_receiver_use(t, mc->method) != IRON_RECEIVER_READ) return false;
+    if (!t || !mc->method || is_handle(t)) return false;
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, call);
+    const Iron_MethodDecl *md = d && d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+    /* (what is copied is new, and its handles are looked at where they are used) */
+    const bool copy = mc->is_builtin_copy || (gives && strcmp(mc->method, "copy") == 0 && gives->kind == IRON_TYPE_ARRAY && is_word(gives->array.elem));
+    const bool list = gives && gives->kind == IRON_TYPE_ARRAY && is_word(gives->array.elem) && !md && (strcmp(mc->method, "map") == 0 || strcmp(mc->method, "filter") == 0);
+    const bool reads = md ? !md->is_static && (md->is_readonly || md->is_pure) : iron_builtin_receiver_use(t, mc->method) == IRON_RECEIVER_READ;
+    if (!(copy || (reads && (is_word(gives) || list)))) return false;
     for (int i = 0; i < mc->arg_count; i++)
-        if (!mc->args[i] || !is_word(((const Iron_ExprNode *)mc->args[i])->resolved_type)) return false;
+        if (!mc->args[i] || (!is_word(((const Iron_ExprNode *)mc->args[i])->resolved_type) && !body_in_turn(c, mc->args[i]))) return false;
     c->looks = true;
     return !c->looks_write;
 }
@@ -6021,7 +6047,9 @@ static bool check_turns(Ctx *c, Iron_Node *loop) {
     Holders h = { 0 };
     HolderScan hs = { c, loop, &h, iron_flow_bindings(loop, &scratch), NULL, true };
     Iron_Visitor v = { &hs, holder_scan_visit, holder_scan_post };
+    c->turn_scan = &hs;
     iron_ast_walk(f->body, &v);
+    c->turn_scan = NULL;
     arrfree(hs.parents);
     /* The first pair in conflict whose object a turn may hold without
      * having made it: an error on every build. When there is none, the

@@ -2934,8 +2934,7 @@ func main() {
 }
 '''),
 }
-GAPS = {"nv_spin", "qu_two_calls_not", "ts_main_sets_1", "pv_global_not", "ways_not", "mw_own_not", "wr_c",
-        "rd_whole_not", "rd_whole_kept_not", "rd_part_not"}
+GAPS = {"qu_two_calls_not", "ts_main_sets_1", "pv_global_not", "ways_not", "mw_own_not", "wr_c"}
 
 
 def main():

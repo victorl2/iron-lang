@@ -4386,16 +4386,45 @@ followed once more with `STEPS_LONG`. All of this only adds findings.
 for where that name ends (`own_part_of`). `hs.pop()` and `hs.remove(0)` take one handle out, and the other
 tasks wait on (`takes_handle`).
 
+*Turns that something untold chooses (#4263).* `"{i}abc".contains("abc")` and `Math.sin(Float(i)) < 2.0` are
+told: borrow_turn_library.c has the library functions that do nothing but calculate, and
+borrow_turn_answers.c asks whether the conditions of two turns can hold together when a value in them is
+not known. What an `extern func` of the program gives is not told, and two turns that only it chooses
+are not reported.
+
+*Who has the handle of a task (#4263).* A task that was started before the loop may run as late as its
+handle ends, so each binding, field and element that has one is followed (`names_end`, `has_owner`), with what is moved,
+put in the place of another or taken out of a list. A `Pool` with one worker runs its tasks in their
+order, and a group ends its tasks with itself (`Obj.crew`, `gets_worker`). A task may start others.
+
+*More of late rounds (#4263).* Closures, `defer` and Floats are calculated as numbers are (borrow_turn_numbers.c). In the
+middle of a long loop an atomic has a number that another turn may ask for: `pass_syncs` follows the
+rounds that leave one which is written in the loop (`numbers_written`), and passes the others over. When the steps of
+long loops were too many for `in_every_order`, it is asked once more with such rounds passed over from the
+first (`Run.hurries`).
+
+*Turns that wait in a loop (#4263).* A round of `while f.get() < 3 { }` that leaves everything as it was brings
+the turn back to the pause at which the round began. The step to its next pause is then the same as that earlier one
+(`round_over`, `Step.again`), so there are only as many states as the others make, and a barrier that
+is one turn short is found. A round that counts (`tries += 1`) is a new state each time.
+
+*What is copied or lent in the proof (#4263).* A value that is copied as a whole is read then, under the
+locks that are held then, and one that a call is lent is read then and each time the callee reads it (`Obj.lent_of`,
+`copied_whole`). So a part of an object may be written under a lock that each of those holds (`behind_handles`).
+
+*Calls that only look (#4263).* `only_looks` also takes a `readonly` method of a value in a field and
+`.copy()` for a read, and a lambda that is written in the turn is taken for what its body does, where
+it is written (`body_in_turn`). As above, this counts only where `all_is_told` says yes.
+
 What is not told (#4263): a race for which more steps are needed than the limits above allow, or for which
 the turns of an earlier loop have to be interrupted; what
 is behind a handle that an initializer made; turns after the `TURNS_DEEP` first that
 neither a number of the program nor a condition on the number of the turn leads to (`if
 far(i)`); a list that may be longer than that. A task that still runs beside the loop is held
 against its turns by nothing here (#4232). A correct loop is refused where a turn asks an atomic or a
-lock for a value that it never has and the search does not come to its end (a turn that waits in
-a loop, two calls of which the first changes what is under a lock, a task that reads an atomic
-beside `main`), where what `main` does is told by more than `PATHS_MAX` ways, and where an object that
-another turn reads is copied as a whole.
+lock for a value that it never has and the search does not come to its end (two calls of the function, where
+the second loop starts with what the first one left, a task that reads an atomic
+beside `main`, a long loop that asks an atomic which others change), and where what `main` does is told by more than `PATHS_MAX` ways.
 A race that only another caller of the function would have is no error where
 `main` is told: the program is what is compiled.
 
@@ -4418,6 +4447,8 @@ tasks, to know which race; `--more` has functions that are called twice and list
 tasks, late rounds that a changing value leads to, and loops that a lock or an atomic keeps apart.
 `turn_reads_fuzz.py` has turns that only read what others write, with the locks that each
 holds, and `turn_reads_matrix.py` such reads, long loops before a write, and handles in fields and lists.
+`turn_library_matrix.py`, `turn_owner_matrix.py`, `turn_late_values_matrix.py`, `turn_barrier_matrix.py` and
+`turn_only_reads_matrix.py` have the shapes of #4263, each beside a correct one.
 
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
 followed to its end, or that asked more than whether a value holds anything
