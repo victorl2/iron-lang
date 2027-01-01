@@ -7036,7 +7036,13 @@ after it is accepted: the next round reads its own element. A loop over an
 array of fixed size or a bounded vector is the exception: it walks the
 elements as they were when it started, so there such a call is `E0377`
 whenever another round of the loop may follow it, read or not. Leaving
-the loop right after the call (`break`, `return`) is accepted.<!-- unreleased --> A loop over
+the loop right after the call (`break`, `return`) is accepted.<!-- unreleased --> A part
+of the element that owns no memory and has a `drop` block (an object of
+numbers with one, `nocopy` or not) is held in the same way, whoever makes
+the change, the body of the loop included: `xs[0].tok = Token(2)` is `E0377`
+where borrow checking is on when the variable is read after it in the same
+round, and is accepted when it is not, also in a loop over an array. Without
+the check the program stops where the block would run. A loop over
 a view of such an array or vector (`for s in arr.view()`) walks no copy:
 each round reads its element where it is, so it is held as the loop over a
 list is, by the read of the variable after the call.<!-- /unreleased --> What such a
@@ -9560,7 +9566,10 @@ the program has ("Values that hide state" below).
   one binding (`b.xs[i] = ...`), is one element of that object: the turn
   may not use an object of that type through another binding from outside
   the loop (`c.xs[0]`, with `val c = b`), unless one of the two bindings
-  holds a new object that nothing else holds. Turns that run one at a time are not compared at all: the first
+  holds a new object that nothing else holds.<!-- unreleased --> A `copy` or a `drop` block is a call that a
+  turn makes where it copies a value, or where the copy ends: when every turn copies one
+  value from outside the loop, and the block writes an object that the value has a `shared`
+  handle to, the turns write one object.<!-- /unreleased --> Turns that run one at a time are not compared at all: the first
   statement of the body takes a lock declared outside the loop and holds
   it to the end of the turn (7.4). All of these are `E0379`. A write of an outer binding the body
   makes itself is `E0208` (7.4), in every build.
@@ -18333,6 +18342,15 @@ ptr_type       ::= '*' [ 'unchecked' ] type
 tuple_type     ::= '(' type ',' type { ',' type } ')' [ '?' ]
 list_type      ::= '[' elem_type { ',' list_attr } [ ';' [ '<=' ] expr ] ']' [ '?' ]
 elem_type      ::= func_type | 'shared' type | 'weak' type | list_type | ptr_type | tuple_type | named_type
+```
+
+<!-- unreleased -->
+```ebnf
+                 | '?' ptr_type
+```
+<!-- /unreleased -->
+
+```ebnf
 list_attr      ::= 'layout' ':' ( 'soa' | 'aos' ) | 'unordered' | 'align' ':' ( INT | 'cacheline' )
 func_type      ::= [ 'threadsafe' ] 'func' [ '(' [ type { ',' type } ] ')' ] '->' type
 named_type     ::= IDENT '?' [ type_args ] | IDENT [ type_args ] [ '?' ]

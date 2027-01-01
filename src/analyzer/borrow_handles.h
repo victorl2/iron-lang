@@ -6,7 +6,8 @@
 
 /* Can a write through a handle matter to the thread rule at all? Only when
  * the program has a global that can be written or that holds a handle, or
- * is a library, whose consumers may have one. Asked once for a program. */
+ * is a library, whose consumers may have one, or a type with a `copy` or a
+ * `drop` block (#4129). Asked once for a program. */
 bool iron_borrow_handles_matter(const Iron_Program *program);
 
 /* Adds to the summary `own` of `decl`, a function or a method with a body,
