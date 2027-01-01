@@ -178,32 +178,30 @@ int    iron_cstr_cmp(const char *a, const char *b)        { return strcmp(a, b);
 void   iron_sort(void *base, size_t count, size_t size,
                  int (*cmp)(const void *, const void *))  { qsort(base, count, size, cmp); }
 
-/* Stable merge of indices, then a cycle at a time with one scratch row.
- * Moving the bytes transfers ownership. No element is copied or dropped
- * and the callback has finished before the first move. */
-void iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
-                  const void *keys, int64_t key_count, size_t width,
-                  int (*compare)(const void *, const void *)) {
+/* sort_by() in two steps, between which the caller asks for the views of
+ * what is about to move (#4113). The first is a stable merge of indices: the
+ * callback has finished before anything moves. It gives NULL when every
+ * element stays, else 2 * count indices for iron_mem_free: the value at
+ * from[i] goes to i, and room for the second. */
+size_t *iron_sort_by_order(int64_t count, const void *tracked,
+                           const void *keys, int64_t key_count, size_t width,
+                           int (*compare)(const void *, const void *)) {
     if (count != key_count) {
         fflush(stdout);  /* the program's earlier output comes first */
         fprintf(stderr, "iron: panic: the list changed while sort_by computed its keys\n");
         fflush(stderr);
         abort();
     }
-    if (count < 2) return;
+    if (count < 2) return NULL;
     const unsigned char *key = keys;
     size_t n = (size_t)count;
     size_t first = 1;
     while (first < n && compare(key + (first - 1) * width, key + first * width) <= 0)
         first++;
-    if (first == n) return;
+    if (first == n) return NULL;
 
-    IRON_LIST_ROW_CHECK(tracked, count, false);
-    if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))
-        iron_view_rows_check(rows, count, stride, 0, stride, 0);
-
-    if (n > (SIZE_MAX - stride) / (2 * sizeof(size_t))) iron_oom_abort("sort_by");
-    size_t *buf = iron_mem_alloc(2 * n * sizeof(size_t) + stride);
+    if (n > SIZE_MAX / (2 * sizeof(size_t))) iron_oom_abort("sort_by");
+    size_t *buf = iron_mem_alloc(2 * n * sizeof(size_t));
     if (!buf) iron_oom_abort("sort_by");
     size_t *order = buf, *out = buf + n;
     for (size_t i = 0; i < n; i++) order[i] = i;
@@ -213,30 +211,49 @@ void iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
             size_t hi = mid + run < n ? mid + run : n;
             size_t a = lo, b = mid;
             for (size_t i = lo; i < hi; i++) {
-                bool left = b == hi || (a < mid &&
+                bool take_a = b == hi || (a < mid &&
                     compare(key + order[a] * width, key + order[b] * width) <= 0);
-                out[i] = left ? order[a++] : order[b++];
+                out[i] = take_a ? order[a++] : order[b++];
             }
         }
         size_t *swap = order;
         order = out;
         out = swap;
     }
-    unsigned char *base = rows, *tmp = (unsigned char *)(buf + 2 * n);
+
+    if (order != buf) memcpy(buf, order, n * sizeof(size_t));
+    if (tracked && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) &&
+        iron_list_row_leaves(tracked, n, buf))
+        iron_list_pinned_panic(tracked);
+    return buf;
+}
+
+/* Puts the values of one array in that order, a cycle at a time with one
+ * scratch value, and takes along what holds them: the rows of a list, or
+ * each column of one kept in columns. Moving the bytes transfers ownership:
+ * no element is copied or dropped. */
+void iron_sort_by_move(size_t *from, void *rows, int64_t count, size_t stride) {
+    size_t n = (size_t)count, *left = from + n;
+    if (!stride) return;
+    iron_list_permuting(rows, n, stride, from);
+    unsigned char few[256], *base = rows;
+    unsigned char *tmp = stride <= sizeof few ? few : iron_mem_alloc(stride);
+    if (!tmp) iron_oom_abort("sort_by");
+    memcpy(left, from, n * sizeof(size_t));
     for (size_t i = 0; i < n; i++) {
-        if (order[i] == i) continue;
+        if (left[i] == i) continue;
         memcpy(tmp, base + i * stride, stride);
         size_t at = i;
-        while (order[at] != i) {
-            size_t next = order[at];
+        while (left[at] != i) {
+            size_t next = left[at];
             memcpy(base + at * stride, base + next * stride, stride);
-            order[at] = at;
+            left[at] = at;
             at = next;
         }
         memcpy(base + at * stride, tmp, stride);
-        order[at] = at;
+        left[at] = at;
     }
-    iron_mem_free(buf);
+    if (tmp != few) iron_mem_free(tmp);
 }
 
 void iron_allocator_init(void) {

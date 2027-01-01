@@ -592,6 +592,31 @@ void test_hold_follows_a_reversed_element(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
 }
 
+/* A sort_by tells the holds the order it makes: from[i] is where the value
+ * at i comes from. A rotation is no order of a reverse, and not its own
+ * inverse (#4113). */
+void test_hold_follows_a_rotated_element(void) {
+    Elem elems[4] = { { 1, { 1, 10 } }, { 2, { 1, 20 } }, { 3, { 1, 30 } }, { 4, { 1, 40 } } };
+    const Elem old[4] = { elems[0], elems[1], elems[2], elems[3] };
+    const size_t from[4] = { 1, 2, 0, 3 };
+    Val first = elems[0].v, last = elems[3].v;
+    released = 0;
+    iron_match_hold(&elems[0].v, &first);
+    iron_match_hold(&elems[3].v, &last);
+    iron_list_permuting(elems, 4, sizeof(Elem), from);
+    for (size_t i = 0; i < 4; i++) elems[i] = old[from[i]];
+    val_free(&elems[0].v);
+    val_free(&elems[1].v);
+    TEST_ASSERT_EQUAL_INT(2, released);     /* neither is held */
+    val_free(&elems[2].v);                  /* the matched value, where it went */
+    val_free(&elems[3].v);                  /* this one stayed */
+    TEST_ASSERT_EQUAL_INT(2, released);
+    end_arm(&first, 10);
+    end_arm(&last, 40);
+    TEST_ASSERT_EQUAL_INT(4, released);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
 void test_reverse_twice_brings_the_hold_back(void) {
     Elem elems[2] = { { 1, { 1, 10 } }, { 2, { 1, 20 } } };
     Val copy = elems[0].v;
@@ -2241,6 +2266,7 @@ int main(void) {
     RUN_TEST(test_value_given_for_a_place_is_what_is_parked);
     RUN_TEST(test_over_aligned_value_is_parked_aligned);
     RUN_TEST(test_hold_follows_a_reversed_element);
+    RUN_TEST(test_hold_follows_a_rotated_element);
     RUN_TEST(test_reverse_twice_brings_the_hold_back);
     RUN_TEST(test_parked_hold_is_not_moved_by_a_reverse);
     RUN_TEST(test_view_in_a_reversed_element_moves_with_it);
