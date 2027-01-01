@@ -1,0 +1,13 @@
+-- B3 (#2582): the function given to a callee that loops over a global is a
+-- global `val`, which its initializer names.
+var items: [Int] = [1, 2]
+func wipe() { items = [] }
+func each(f: func() -> Void) {
+    for it in items {
+        println("{it}")
+        f()
+    }
+}
+val hook: func() -> Void = wipe
+//iron:borrow
+func main() { each(hook) }

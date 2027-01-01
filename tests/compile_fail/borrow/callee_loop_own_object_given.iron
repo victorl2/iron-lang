@@ -1,0 +1,17 @@
+-- The loop is over a list of an object of the callee's own, which it gives
+-- to the function (#2130).
+object H {
+    var xs: [Int]
+    init() { self.xs = [1, 2] }
+}
+func each_own(f: func(shared H) -> Void) {
+    val n = shared H()
+    for x in n.xs {
+        f(n)
+        println("{x}")
+    }
+}
+//iron:borrow
+func main() {
+    each_own(func(o: shared H) { o.xs.clear() })
+}

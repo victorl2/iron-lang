@@ -1,9 +1,9 @@
 // @expect-panic: stale pointer dereference
-// #2278 (left over from #2124): the pointer comes from a getter of a
-// concrete object, which returns into the value its interface field holds.
-// The summary of `get` says the result borrows from `self`, not from the
-// value of `self.a`, so the assignment of `h.a` ends nothing. The borrow
-// checker accepts the program; the run-time check of #2105 stops it.
+// #2278: the pointer comes from a getter of a concrete object, which
+// returns into the value its interface field holds. The summary of `get`
+// says so (`into(self.a>result)`), and the assignment of `h.a` ends the
+// pointer: E0376 with the borrow checker. Without it the run-time check of
+// #2105 stops the program.
 interface Shape {
     func cell() -> *Cell
 }

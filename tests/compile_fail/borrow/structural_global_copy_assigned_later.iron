@@ -1,0 +1,22 @@
+-- B3 (#1826): a copy of a global handle names the global's object up to the
+-- statement that assigns the global. The loop comes before it, and the list
+-- it is over is replaced through the global. Accepted before, and stopped at
+-- the run-time check of the list.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var h: shared G = shared G()
+func hw() {
+    h.list = []
+}
+func main() {
+    val k = h
+    for x in k.list {
+        hw()
+        println("{x}")
+    }
+    h = shared G()
+}

@@ -102,7 +102,7 @@ val totalled: Int = total(xs.view(), drop_last) // E0377 every build
 
 // A function that calls a global `val` bound to a lambda.
 val grower: func() -> Void = func() {
-    grow()
+    grow() // E0377, under the loop of `under_loop`
 }
 
 val reader: func(View[String]) -> String = func(v: View[String]) -> String {
@@ -119,7 +119,7 @@ func under_view() -> String {
 func under_loop() -> Int {
     var n = 0
     for s in xs {
-        grower() // E0377
+        grower()
         n += s.upper().len()
     }
     return n

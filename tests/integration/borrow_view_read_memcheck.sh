@@ -172,17 +172,23 @@ kept_handle=0
 for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
+    # The pointer this one reads was lent to a call that is over, and the
+    # summary of the function that gave it back says so (#4122): E0376 too.
+    expected='E0377'
+    [ "${name}" = view_read_by_call_element_result_lambda ] && expected='E0377\|E0376'
     for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
-        [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
+        [ "${expected}" = E0377 ] || grep -q 'error\[E0376\]' <<< "${out}" ||
+            { echo "${out}"; fail "no E0376 (${mode:-default}): ${f}"; }
+        [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v "${expected}")" ] ||
             { echo "${out}"; fail "another error (${mode:-default}): ${f}"; }
     done
     grep -v '^ *//iron:borrow' "${f}" > "${work}/${name}.iron"
     if ! (cd "${work}" && "${IRONC}" check "${name}.iron" > "${name}.log" 2>&1); then
         # An error of every build (#2840): E0377 and nothing else.
         grep -q 'error\[E0377\]' "${work}/${name}.log" &&
-            [ -z "$(grep -o 'error\[E[0-9]*\]' "${work}/${name}.log" | grep -v E0377)" ] ||
+            [ -z "$(grep -o 'error\[E[0-9]*\]' "${work}/${name}.log" | grep -v "${expected}")" ] ||
             { cat "${work}/${name}.log"; fail "rejected without the checker without the hint, not by E0377 alone: ${f}"; }
         every=$((every + 1))
     fi

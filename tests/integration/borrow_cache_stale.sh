@@ -17,6 +17,53 @@ mkdir -p "${WORK}/pkg/src"
 cd "${WORK}/pkg"
 printf '[package]\nname = "stale"\nversion = "0.1.0"\nborrow_check = "on"\n' > iron.toml
 
+# ── A function value shows another function (#2582) ────────────────────────
+# `walk` loops over a list while it runs what it is given. `main` gives it a
+# global `val`, what `pick` returns, or what a function value returns: what
+# changes the list is named in another unit, which alone is edited.
+valued_with() {   # $1: the initializer of `hook`; $2: what `pick` returns; $3: the argument in main
+    cat > src/main.iron <<IRON
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { xs.push(name(3)) }
+func nop() {}
+val hook: func() -> Void = $1
+func pick() -> func() -> Void { return $2 }
+func walk(f: func() -> Void) -> Int {
+    var n = 0
+    for x in xs {
+        f()
+        n += x.len()
+    }
+    return n
+}
+func main() { println("{walk($3)}") }
+IRON
+}
+# (`check` keeps its results in a table of its own, check_reuse.c: `build`, which
+# asks the one of the borrow checker, is run too.)
+valued() {   # $1: the harmless function; $2: the one that changes the list; $3: global or returned; $4: check or build
+    local arg=hook
+    [ "$3" = returned ] && arg='pick()'
+    local from=$3
+    put() { if [ "${from}" = returned ]; then valued_with nop "$1" "${arg}"; else valued_with "$1" nop "${arg}"; fi; }
+    put "$1"
+    "${IRON}" "$4" > cold.txt 2>&1 || { cat cold.txt; fail "valued ($*): the first program was rejected"; }
+    put "$2"
+    "${IRON}" "$4" --no-borrow-cache > plain.txt 2>&1 && fail "valued ($*): uncached, accepted"
+    grep -q 'E0377' plain.txt || { cat plain.txt; fail "valued ($*): uncached, no E0377"; }
+    "${IRON}" "$4" > warm.txt 2>&1 && fail "valued ($*): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "valued ($*): warm and uncached differ"; }
+    put "$1"
+    "${IRON}" "$4" > back.txt 2>&1 || { cat back.txt; fail "valued ($*): a warm cache rejected the first program"; }
+}
+for where in global returned; do
+    for how in check build; do
+        valued nop grow "${where}" "${how}"
+        valued 'func() { nop() }' 'func() { grow() }' "${where}" "${how}"
+    done
+done
+
 # ── A type starts implementing an interface ───────────────────────────────
 # `use` calls `get` through the interface. `Keep.get` hands its argument
 # back; while `Keep` is not a `Src`, the call cannot reach it.
@@ -551,6 +598,49 @@ cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "relayed
 relayed_with "${quiet_inner}"
 "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "relayed: a warm cache rejected the first program"; }
 
+# ── A callee starts to give back the function it is given (#2148) ─────────
+# `run` lends a list while it runs what `pick` gives back, or what the
+# `init` of `Job` keeps: `main` names neither, and one of them is edited.
+kept_with() {   # $1: what `pick` returns; $2: what `Job` keeps
+    cat > src/main.iron <<IRON
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func nop() {}
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len()
+}
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1)] }
+}
+object Job {
+    val cb: func() -> Void
+    init(f: func() -> Void) { self.cb = $2 }
+}
+func pick(f: func() -> Void) -> func() -> Void { return $1 }
+func run(b: shared Bag, f: func() -> Void) -> Int {
+    val j = Job(f)
+    return after(b.items, pick(f)) + after(b.items, j.cb)
+}
+func main() {
+    val h = shared Bag()
+    println("{run(h, func() { h.items = [name(7)] })}")
+}
+IRON
+}
+for kept in "f nop" "nop f"; do
+    kept_with nop nop
+    "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "kept (${kept}): the first program was rejected"; }
+    # shellcheck disable=SC2086
+    kept_with ${kept}
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "kept (${kept}): uncached, accepted"
+    grep -q 'E0377' plain.txt || { cat plain.txt; fail "kept (${kept}): uncached, no E0377"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "kept (${kept}): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "kept (${kept}): warm and uncached differ"; }
+    kept_with nop nop
+    "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "kept (${kept}): a warm cache rejected the first program"; }
+done
+
 # ── An object starts implementing the interface of a replaced value (#2614) ─
 # `swap` ends the value of an interface place under a view. The `drop` block
 # of `D` counts once `D` is a `Step`, or once a `Step` holds one.
@@ -636,6 +726,43 @@ ended_with "impl Step "
 grep -q 'E0377' plain.txt || { cat plain.txt; fail "ended: uncached, no E0377"; }
 "${IRON}" check > warm.txt 2>&1 && fail "ended: a warm cache accepted"
 cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "ended: warm and uncached differ"; }
+
+# ── An object that implements an interface gets a function in it (#4122) ───
+# `t` gives a lambda to `appi`, whose result is a `Step`. While no `Step` can
+# hold the lambda, the result holds what the lambda returns; `D` is not named
+# in `t`.
+wrapped_with() {   # $1: the type of `D.f`
+    cat > src/main.iron <<IRON
+interface Step { readonly func run() -> Int }
+object D impl Step {
+    val f: $1
+    readonly func run() -> Int { return 1 }
+}
+object C impl Step {
+    val n: Int
+    readonly func run() -> Int { return self.n }
+}
+object H {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func direct(p: *H) -> *H { return p }
+func appi(f: func() -> Step) -> Step { return f() }
+func t() -> Step {
+    val l = H(3)
+    val r = direct(l)
+    return appi(func() -> Step { return C(r.n) })
+}
+func main() { println("{t().run()}") }
+IRON
+}
+wrapped_with "Int"
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "wrapped: the first program was rejected"; }
+wrapped_with "func() -> Int"
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "wrapped: uncached, accepted"
+grep -q 'E0376' plain.txt || { cat plain.txt; fail "wrapped: uncached, no E0376"; }
+"${IRON}" check > warm.txt 2>&1 && fail "wrapped: a warm cache accepted"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "wrapped: warm and uncached differ"; }
 
 # ── Only the command line changes ─────────────────────────────────────────
 # The program is accepted with the checker off, and has an error with it on.
