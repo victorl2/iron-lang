@@ -128,7 +128,7 @@ enum {
     WAY_PAIRS = 4,          /* and twos that are tried after these */
     WAY_ROUNDS = 6,         /* rounds of a long loop that are followed there, before it is passed over */
     ORDER_TURNS = 12,       /* turns whose steps are put in every order (in_every_order) */
-    ORDERS_MAX = 6000,      /* states that they come to, from one way with one way to answer */
+    ORDERS_MAX = 20000,     /* states that they come to, from one way with one way to answer */
     ORDERS_ALL = 40000,     /* and where it is asked whether no two turns meet in any (never_together) */
     STEPS_ONE = 4000,       /* nodes looked at in one turn of these, ... */
     STEPS_ORDER = 60000,    /* ... for one way with one way to answer, ... */
