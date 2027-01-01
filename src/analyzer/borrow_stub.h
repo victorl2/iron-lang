@@ -99,13 +99,23 @@
  * Format 17 marks the getter of a public function field with
  * `//iron:callback_getter` so a client can call the stored function (#1835).
  *
- * Format 19 says which `for` loops of a function are running while it calls
+ * Format 27 adds a `//iron:summary` above a `drop` or a `copy` block and
+ * above `__iron_changes_blocks_<package>`, there for the blocks a consumer
+ * does not see (of a private type, of what a lambda captures): the tasks it starts, the globals
+ * it uses and, as `touches(r)` or `touches(w)`, whether it reads or writes
+ * an object its value reaches through a handle (#3684). A block without the
+ * line does none of that. It adds the function `__iron_changes_code_<name>`
+ * under the line of what the functions a public global holds start (#3673).
+ * In a stub of an older format a block may write what its value reaches,
+ * and starts nothing.
+ *
+ * Format 32 says which `for` loops of a function are running while it calls
  * the function it is given with places it names: a clash `for(..)` with
  * `runs(N) run_with[..]`, or with `calls[..] held[..]` for a list of its own
  * (`table,` when that is a map or a set), and `loop(N,given)` for a loop over
  * what lies behind a global handle that a callee was given (#2130).
  *
- * Format 24 adds the summary items `into(self.a>result)`, `reads(self.p)`,
+ * Format 33 adds the summary items `into(self.a>result)`, `reads(self.p)`,
  * `reads-late(self.p)`, `sets(self.p)` and `reads(none)` (#2278). In a stub of an older
  * format nothing is said: a pointer into the value of an interface place
  * that a function of the library hands out is not followed, as it was. */
@@ -121,7 +131,9 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 24
+#define IRON_STUB_BORROW_VERSION 33
+/* The first format that states what a `drop` or `copy` block touches. */
+#define IRON_STUB_BLOCKS_FORMAT 27
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot

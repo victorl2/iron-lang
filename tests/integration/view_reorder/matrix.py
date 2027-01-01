@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A view whose bytes are given to another value where they are (#3081).
 
-`reverse()`, `sort()`, the `insert()` of a bounded vector, an element that is
+`reverse()`, `sort()`, `sort_by()`, the `insert()` of a bounded vector, an element that is
 assigned in a list kept in columns, `StringBuilder.clear()`: nothing is freed
 and no buffer moves, so a view of bytes that lie in an element itself (the text
 of a short String) goes on with those of another value. Each cell is
@@ -56,6 +56,11 @@ object Built {
     init() { self.sb = StringBuilder() }
 }
 enum Tag { Named(String), None }
+var downs: Int = 0
+func down() -> Int {
+    downs -= 1
+    return downs
+}
 func deep(i: Int) -> Deep { return Deep([s(i), s(i + 1)], s(i + 2), (i, s(i + 3))) }
 func put(var to: Row, text: String) { to = Row(text, 1) }
 func holder(i: Int) -> Holder { return Holder([s(i), s(i + 1)], [i, i + 1], [i, i + 1, i + 2]) }
@@ -169,6 +174,14 @@ SOURCES = {
     "few": ("var g: [Few] = [Few([1, 2]), Few([1, 2])]", "g[0].xs.view()", NUMBERS, "1", {
         # (The row that comes may be shorter, #3167; this one is not.)
         "reverse": ("g.reverse()", "rule")}),
+    "few_shorter": ("var g: [Few] = [Few([1, 2, 3]), Few([1])]", "g[0].xs.view()", NUMBERS, "1", {
+        "reverse": ("g.reverse()", True)}),
+    "few_columns": ("var g: [Few, layout: soa] = [Few([1, 2, 3]), Few([1])]", "g[0].xs.view()", NUMBERS, "1", {
+        "reverse": ("g.reverse()", True)}),
+    "small_columns": ("var g: [Small, layout: soa] = [small(1, 3), small(5, 1)]", "g[0].xs.view()", WORDS, "s1", {
+        "reverse": ("g.reverse()", True)}),
+    "raw_columns": ("var g: [ByteRow, layout: soa] = [raw(1), raw(1)]", "g[0].raw.view()", RAW, "1", {
+        "reverse": ("g.reverse()", False)}),
     # (A bounded vector that gets shorter, #3167: here for library.py, the
     # rest of it is ../bounded_shorter/matrix.py.)
     "counted": ("var g: [Int; <=4] = [1, 2, 3]", "g.view()", NUMBERS, "1", {
@@ -177,6 +190,13 @@ SOURCES = {
     "other": (LIST + "\nvar h: [String] = [s(1), s(2)]", "g[0].bytes()", TEXT, "s1", {
         "reverse": ("h.reverse()", False), "sort": ("h.sort()", False)}),
 }
+# A sort_by() whose keys count down puts the elements in the order a reverse()
+# does, and ends the same views (#4113).
+for _decl, _, _, _, _changes in SOURCES.values():
+    _list = re.search(r"var g: \[(\w+|\[.*?\])(?:, layout: soa)?\] =", _decl)
+    if _list and _changes.get("reverse", ("",))[0] == "g.reverse()":
+        _changes["sort_by"] = ("g.sort_by(func(e: %s) -> Int { return down() })" % _list.group(1),
+                               _changes["reverse"][1])
 # (The start of a builder is an element of the sources that need one.)
 SETUP = {"own_builder": "g[0].sb.push_str(\"s1\")", "builder": "g.push_str(\"s1\")"}
 ROUTES = ("named", "value", "task")
