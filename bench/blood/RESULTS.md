@@ -225,6 +225,38 @@ spends about 90 million more on reading the files, most of it on counting
 their characters. About 850 million of either total is the digest that both
 programs compute over the output.
 
+### 2027-01-01, exploratory: levels 1, 6 and 9 on x86-64
+
+Not receipts: a Linux x86-64 machine with a lot of other work. Programs of
+`zlib_files.iron` built for x86-64-v3, Blood 0.0.25. Times are the processor
+time in user space of the whole program over Silesia, 11 to 13 interleaved runs,
+lower quartile. The ratio is Blood's over Iron's, above 1 where Iron is
+faster; single runs differ by 5% to 10%, so a difference of 3% is not sure.
+"Before" is main at 6643a62419.
+
+| Case | Blood ms | Iron before ms | Iron now ms | Ratio now | Faster |
+|---|---:|---:|---:|---:|---|
+| deflate silesia level 1 | 524 | 643 | 624 | 0.84 | Blood |
+| deflate silesia level 6 | 1651 | 1677 | 1620 | 1.02 | even |
+| deflate silesia level 9 | 3537 | 2963 | 2861 | 1.24 | Iron |
+| inflate silesia x3 | 710 | 752 | (not changed) | 0.94 | Blood |
+
+Instructions in user space for each byte of input, counted by callgrind on
+three pieces of 700 KB, without the start of the program and the reading:
+
+| Level | Blood | Iron before | Iron now |
+|---|---:|---:|---:|
+| 1 | 27.5 | 42.6 | 38.8 |
+| 6 | 100.2 | 117.3 | 106.9 |
+| 9 | 175.6 | 143.2 | 132.6 |
+
+Sizes in MB at levels 1, 6 and 9: Iron 73.71, 66.79, 66.11 (before: 73.96,
+66.78, 66.10), Blood 73.42, 66.79, 65.15. So part of the lead at level 9 is
+a search that looks at less.
+
+About a third of the inflate row is the digest over 212 MB of output and the
+start of the program, which cost both the same.
+
 ## Where the time goes
 
 | Case | Cause | Issue |
