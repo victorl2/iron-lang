@@ -76,6 +76,7 @@
 #include <errno.h>
 #include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2018,6 +2019,10 @@ static bool stays(Run *r, int obj) {
     return o->reach == REACH_SURE && o->global && !may_change(r, o->global, o->global_name, false);
 }
 
+static bool in_proof(const Run *r);
+static void used_sync_now(Run *r, int obj);
+static ptrdiff_t sync_count(const Run *r);
+static void relies_on(Run *r, ptrdiff_t from);
 static void comes_between(Run *r, const Lock *want);
 static void free_waiting(Waiting *w);
 static int object_of(Val v);
@@ -2052,6 +2057,7 @@ static Val take_lock(Run *r, Val of, bool read) {
     if (of.kind != V_LOCK || of.may_be_null || arrlen(r->taken) >= LOCKS_MAX) return stop(r);
     Lock l = { .path = r->objs[of.obj].shared ? r->objs[of.obj].path : NULL, .obj = of.obj, .reach = r->objs[of.obj].reach, .read = read };
     r->reads_now = of.obj;
+    used_sync_now(r, of.obj);
     comes_between(r, &l);
     if (r->left) return stop(r);
     const Obj *o = &r->objs[of.obj];
@@ -2183,6 +2189,7 @@ static Val by_hand(Run *r, const Iron_MethodCallExpr *mc) {
     }
     r->events++;
     r->reads_now = of.kind == V_SYNC && strcmp(m, "set") != 0 ? of.obj : -1;
+    if (of.kind == V_SYNC) used_sync_now(r, of.obj);
     comes_between(r, NULL);
     if (r->left || of.kind != V_SYNC || of.may_be_null) return stop(r);
     int at = of.obj;
@@ -2257,7 +2264,6 @@ static bool write_made(Run *r, const Obj *o, const char *path, Write *w) {
 
 static bool counts_reads(const Run *r);
 static void not_followed(Run *r);
-static bool in_proof(const Run *r);
 
 /* A write of the slot, or of all of the object (NULL). */
 static void wrote(Run *r, int obj, const char *name) {
@@ -3346,6 +3352,12 @@ static Val compute(Run *r, int op, Val a, Val b, const Iron_Type *type) {
     if (op == IRON_TOK_PLUS && a.literal && b.literal) {
         const char *x = text_of(r, a, NULL, 0), *y = text_of(r, b, NULL, 0);
         if (x && y) return written(r, joined(r, x, y), strlen(x) + strlen(y));
+    }
+    /* (`literal`: it is the same number as a Float32, so nothing was rounded until here) */
+    if (type && type->kind == IRON_TYPE_FLOAT && a.real && b.real && a.literal && b.literal) {
+        const double x = real_of(a), y = real_of(b);
+        const double is = op == IRON_TOK_PLUS ? x + y : op == IRON_TOK_MINUS ? x - y : op == IRON_TOK_STAR ? x * y : op == IRON_TOK_SLASH && y != 0 ? x / y : HUGE_VAL;
+        if (is > -DBL_MAX && is < DBL_MAX) return real(is);
     }
     Val sum;
     if (type && type->kind == IRON_TYPE_INT && ((op == IRON_TOK_PLUS && b.kind == V_INT && added(a, b.n, &sum)) || (op == IRON_TOK_PLUS && a.kind == V_INT && added(b, a.n, &sum)) ||
@@ -5023,6 +5035,7 @@ static Val eval_call(Run *r, const Iron_Node *e, Use use) {
         long long n;
         if (v.kind == V_INT && iron_turn_converted(v.n, type_of(e), &n)) return number(n);
         const Iron_Type *t = type_of(e);
+        if (v.kind == V_INT && t && iron_type_is_float(t) && v.n >= -(1LL << 24) && v.n <= 1LL << 24) return real((double)v.n);   /* (each of these is a Float32 too) */
         return computed(name_of(20 + (t ? (uint64_t)t->kind : 0), asked_key(r, v), 1), v, v);
     }
     if (named_type(ce->callee)) return construct(r, e, ce->args, ce->arg_count);
@@ -7970,11 +7983,13 @@ static long long rounds_apart(Kinds *a, long long k, long long end, bool may_los
 }
 
 /* The round `k` left everything as it was. `asked`: it used a lock or an atomic for that. */
-static void round_was_idle(Kinds *a, long long k, bool asked) {
+static void round_was_idle(Kinds *a, long long k, bool asked, ptrdiff_t used) {
     look_for_apart(a);
     const uint64_t kind = a->off || a->elsewhere ? 0 : kind_of_round(a, k);
     if (!kind || is_kind(a->idle, a->idles, kind)) return;
-    if (asked) {
+    if (asked && in_proof(a->r)) {
+        relies_on(a->r, used);
+    } else if (asked) {
         not_followed(a->r);
         a->r->cut_short = true;
     }
@@ -8690,6 +8705,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         const ptrdiff_t names = arrlen(r->bindings);
         r->round_of = f;
         const int between = r->came_between;
+        const ptrdiff_t used_sync = sync_count(r);
         go = run_block(r, f->body);
         if (over >= 0) r->objs[over].looped--;
         if (inner >= 0) loop_done(r, inner);
@@ -8699,7 +8715,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         bool idle = left_nothing(r, &t), same = idle && !asked;
         if (go == GO_BREAK || go == GO_RETURN) break;
         if (!idle || between != r->came_between) kinds.idles = 0;
-        else if (counts && !r->left && !r->apart.on && q.to.n - q.from.n > 2) round_was_idle(&kinds, q.from.n + k, asked);
+        else if (counts && !r->left && !r->apart.on && q.to.n - q.from.n > 2) round_was_idle(&kinds, q.from.n + k, asked, used_sync);
         if (first >= 0 && !same) (void)stop(r);
         if (q.table >= 0 && r->objs[q.list.obj].picked && k + 1 >= arrlen(r->objs[q.list.obj].slots) && same) break;   /* (nothing is known of the other entries that it does not know of this one) */
         if (same && counts && named < 0) named = names_variable(f);
@@ -11903,6 +11919,8 @@ typedef struct Orders {
     Seen       *seen;        /* stb_ds: what turns read and write of what each of them finds */
     SeenNow    *reads;       /* stb_ds: read since it last used a lock or an atomic */
     int        *copies;      /* stb_ds: objects that were copied as a whole */
+    int        *asked;       /* stb_ds: the locks and the atomics that the turn used, each time */
+    int        *relied;      /* stb_ds: those that rounds ask which were passed over: nobody may change one (round_was_idle) */
     bool        putting;     /* put_cells looks at the slots, and no turn */
     bool        open;        /* something was not followed, so that no two turns met says nothing */
 } Orders;
@@ -12008,6 +12026,22 @@ static void put_cells(Run *r, Orders *o, int cells) {
 
 /* Is it asked that no order of the steps has a race? (never_together) */
 static bool in_proof(const Run *r) { return r->pair && r->pair->orders && r->pair->orders->proves; }
+
+static void used_sync_now(Run *r, int obj) {
+    if (in_proof(r)) arrput(r->pair->orders->asked, obj);
+}
+static ptrdiff_t sync_count(const Run *r) { return in_proof(r) ? arrlen(r->pair->orders->asked) : 0; }
+
+/* Rounds that ask the same as one that did nothing do nothing either, as long as all that
+ * it asked stays what it is. */
+static void relies_on(Run *r, ptrdiff_t from) {
+    Orders *o = r->pair->orders;
+    for (ptrdiff_t i = from; i < arrlen(o->asked); i++) {
+        bool known = o->asked[i] >= (int)arrlen(r->start.objs);   /* (its own) */
+        for (ptrdiff_t k = 0; k < arrlen(o->relied) && !known; k++) known = o->relied[k] == o->asked[i];
+        if (!known) arrput(o->relied, o->asked[i]);
+    }
+}
 
 static void not_followed(Run *r) {
     if (r->pair && r->pair->orders) r->pair->orders->open = true;
@@ -12115,6 +12149,7 @@ static int step_after(Run *r, Orders *o, int from, int cells) {
     for (int s = from; o->steps[s].from >= 0; s = o->steps[s].from) arrins(o->given, 0, o->steps[s].in);
     arrsetlen(o->stood, 0);
     arrsetlen(o->reads, 0);
+    arrsetlen(o->asked, 0);
     o->pauses = 0;
     o->done = false;
     o->made = (Step){ .turn = turn, .from = from, .in = cells, .out = -1, .kind = PAUSE_LOST };
@@ -12288,6 +12323,8 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
     for (ptrdiff_t i = 0; i < arrlen(o.seen) && never; i++)
         for (ptrdiff_t k = 0; k < arrlen(o.seen) && never && o.seen[i].read; k++)
             never = o.seen[k].read || o.seen[k].turn == o.seen[i].turn || strcmp(o.seen[k].path, o.seen[i].path) != 0;
+    for (ptrdiff_t i = 0; i < arrlen(o.relied) && never; i++)
+        for (ptrdiff_t k = 0; k < arrlen(o.cells) && never; k++) never = !cell_of(&o.cells[k], o.relied[i], IN_LOCK);
     for (ptrdiff_t i = 0; i < arrlen(o.seen) && never; i++) never = o.seen[i].read || behind_handles(r, &o, o.seen[i].obj);
     hmfree(seen);
     arrfree(now);
@@ -12300,6 +12337,8 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
     arrfree(o.seen);
     arrfree(o.reads);
     arrfree(o.copies);
+    arrfree(o.asked);
+    arrfree(o.relied);
     hmfree(o.cells_of);
     hmfree(o.step_of);
     arrsetlen(p->after, 0);
