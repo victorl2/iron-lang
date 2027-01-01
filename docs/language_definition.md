@@ -7346,7 +7346,11 @@ compiled code", below):
   round does not hold the value, replacing it stops the program in the
   same way. The element of another round may be replaced: its `drop`
   block runs then, and its round reads the element the list has then. A
-  part of the element without a `drop` block may change under the round.
+  part of the element without a `drop` block may change under the round,
+  and so may one that holds no such object when the round starts: an
+  optional that is `null`, an enum in a variant without one, an interface
+  value with another implementor. What is stored there is not read by the
+  round and may be replaced again.
 - A loop over an array of fixed size or a bounded vector reads every
   element out of the copy of the array it took when it started, so the
   same holds there for every element the loop has not finished reading:
@@ -7358,7 +7362,8 @@ compiled code", below):
   described below) is released with that value when the round of its
   element ends, and the round reads the value as it was; where the loop
   does not hold the value, replacing it stops the program in the same
-  way. An element whose round is over
+  way. An element, or a part of one, that held no such object when the
+  loop started may be given one. An element whose round is over
   may be replaced, and so may the element of the round under way once its
   variable is no longer read. A bounded vector may gain elements, at its
   end or in between. A list the array is an element of may grow, and may

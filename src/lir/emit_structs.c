@@ -596,6 +596,42 @@ static void soa_template(Iron_StrBuf *sb, const char *text, const char *elem) {
     }
 }
 
+/* The element at index i is read by the variable of a `for` loop and is
+ * guarded for the round (iron_lent_guard_round_live, #2382, #2659): member
+ * by member in a list kept in columns, where the guards follow the members
+ * to the copy an assignment releases the element from (`_moved`). An
+ * element that runs a `drop` block itself is guarded by every member as
+ * well, each of which stands for the whole (iron_lent_guard_round_own). */
+const char *emit_columns_round_guard_fn(EmitCtx *ctx, const Iron_Type *elem) {
+    const char *m = emit_type_to_c((Iron_Type *)elem, ctx);
+    size_t cap = strlen(m) + 32;
+    char *fn = (char *)iron_arena_alloc(ctx->arena, cap, 1);
+    if (!fn) iron_oom_abort("emit_structs.c:emit_columns_round_guard_fn");
+    snprintf(fn, cap, "Iron_List_%s_round_guard", m);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], fn) == 0) return fn;
+    arrput(ctx->emitted_lent, fn);
+    const char *live = emit_round_live_fn(ctx, elem);
+    SoaMember *ms = soa_members(ctx, elem->object.decl, elem->object.decl->name);
+    bool own = od_has_drop_lir(ctx, elem->object.decl);
+    Iron_StrBuf body = iron_strbuf_create(256);
+    for (int f = 0; f < (int)arrlen(ms); f++) {
+        const char *part = ms[f].type ? emit_round_live_fn(ctx, ms[f].type) : NULL;
+        for (int k = part ? 0 : 1; k < (own ? 2 : 1); k++)
+            iron_strbuf_appendf(&body,
+                "  iron_lent_guard_round_%s(key, Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s), slot, slot_size%s%s);\n",
+                k ? "own" : "live", m, ms[f].name, m, ms[f].name, k ? "" : ", ", k ? "" : part);
+    }
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static void %s(Iron_List_%s self, int64_t i, const void *key, const void *slot, size_t slot_size) {\n"
+        "  if (!self.soa) { iron_lent_guard_round_live(key, &self.items[i], sizeof(%s), slot, slot_size, %s); return; }\n"
+        "%s}\n\n",
+        fn, m, m, live, iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
+    arrfree(ms);
+    return fn;
+}
+
 static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *od,
                                  const char *bare, bool drop, bool copy, bool copy_runs) {
     Iron_StrBuf *sb = &ctx->struct_bodies;
@@ -728,18 +764,6 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     EACH iron_strbuf_appendf(sb,
         "  IRON_MATCH_MOVED(Iron_List_%s_field_%s(self, i), &to->%s, sizeof to->%s);\n",
         m, ms[f].name, ms[f].name, ms[f].name);
-    SOA("}\n");
-
-    /* The element at index i is read by the variable of a `for` loop and
-     * is guarded for the round (iron_lent_guard_round, #2382): member by
-     * member in a list kept in columns, where the guards follow the
-     * members to the copy an assignment releases the element from
-     * (@_moved). */
-    SOA("static inline void @_guard(@ self, int64_t i, const void *key, const void *slot, size_t slot_size) {\n"
-        "  if (!self.soa) { iron_lent_guard_round_held(key, &self.items[i], sizeof($), slot, slot_size); return; }\n");
-    EACH iron_strbuf_appendf(sb,
-        "  iron_lent_guard_round_held(key, Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s), slot, slot_size);\n",
-        m, ms[f].name, m, ms[f].name);
     SOA("}\n");
 
     /* The element at index i is lent to an operation by value and its
