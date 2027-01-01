@@ -4116,6 +4116,8 @@ findings, and it asks more:
 - *Under a lock.* What others left there has no name. The turn takes both answers
   and goes on, but no other turn knows which it was, so what is written only for
   one of them (`if mine { ... }`, claimed under a lock) is held against nothing.
+  That is so for a global of a plain type too: after `A.lock().set(1)` in every turn
+  none finds a 0 there (`whatever_was_left`).
 - *Two turns* are compared when there is a number for which all is so that both
   assumed about it (`some_number`). That a turn is there says that a range or a
   list has as many (`Turns`), and no length is less than none: with
@@ -4227,6 +4229,9 @@ there. `if i == 7 { on.set(2) }` and `if on.get() > i { val c = b }`:
   then the first 2, 4, 8 .. turns of the loop.
 - What the turns ask is answered both ways while there are few questions (`next_world`), and then
   by values that are drawn for the clocks on the way (`draw_values`).
+  A question about something calculated is only asked when it is told what of
+  (`may_be_any`). `"abcdef".substring(0, 3).len() == 3` has one answer, which is not
+  known here, so the turn is left there.
 - A race is only said when `so_on_way` finds values for which the program comes that way, gets
   these answers, and has as many turns as ran. The drawn values choose what is looked at. They
   prove nothing.
