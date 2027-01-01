@@ -24,7 +24,9 @@ This writes one program for every combination that makes sense of
   change  what the function does in the first round: replaces the element
           it was handed, replaces the next element, replaces or grows the
           list, changes the element where it is (per kind), replaces
-          another place, or nothing
+          another place, or nothing; over an array also: replaces the
+          element of the first round in the second, and takes the last
+          element out of a bounded vector and drops or keeps it
 
 builds each without the checker and runs it under valgrind. A program
 
@@ -54,11 +56,13 @@ function in that binding in its first round. The stage goes on with the
 function it read, for every kind of element, also where the loop is the
 emitter's (a string, an object of strings, a list only one name reaches).
 
-A fixed array and a bounded vector are their elements: the stage keeps
-everything the array owns for as long as it runs and reads the bytes it
-was given, so a function that replaces any element, the one it was handed
-or another, reads what the stage was given or is stopped. (A `for` loop
-over one still reads an element that an earlier round replaced, #2136.)
+A fixed array and a bounded vector are their elements: the stage is the
+`for` loop over the array (#2670). It keeps what every element owns until
+the round of that element is over and holds the places of the interface
+values and enums in them, so a function that replaces an element, the one
+it was handed or a later one, reads what the stage was given, or is stopped
+where that frees a buffer or a cell of the element's own. An element whose
+round is over may be replaced, whatever it is.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
             [--expect-unkept] [--verdicts]
@@ -319,18 +323,32 @@ def released_allowed(name):
         return True
     return lent.released_allowed(name) or (kind in RELEASES and change not in ('other', 'none'))
 
+HANDED = 'pop() of an element that is in use'
+
+
+def guarded_allowed(name):
+    """The element replaced or taken out has a `drop` block and the stage,
+    over an array, has still to read it: the one it handed out or a later
+    one, never one it is done with."""
+    kind, place, change = name.split('-')[0], name.split('-')[-2], name.split('-')[-1]
+    return (place in ('fixed', 'bounded') and change in ('replace', 'next', 'pop', 'popkeep') and
+            (kind.startswith('object_drop_block') or kind in ('gate_drop', 'part_nocopy_drop')))
+
+
 # An element that holds an object declared `nocopy` in its own bytes is
 # handed to the function as the bytes it had (#2420), and the object is
 # recorded where the list keeps it: a function that changes it there is
-# stopped, in every stage, form and place of a list. (The elements of an
-# array of fixed size are read by the stage in a slot of its own, #2623:
-# the function reads what the stage was given, as before.)
+# stopped, in every stage, form and place. An element that is such an
+# object is lent where it lies by a list, whose function sees the change;
+# an array of fixed size gives its function the bytes the stage read, and
+# the change stops the program there too (#3042).
 CHANGED = 'an object that is in use was changed'
 
 
 def changed_required(name):
     kind, place, change = name.split('-')[0], name.split('-')[-2], name.split('-')[-1]
-    return kind == 'part_nocopy_field' and change == 'inplace0' and place not in ('fixed', 'bounded')
+    return change == 'inplace0' and (kind == 'part_nocopy_field' or
+                                     place == 'fixed' and kind in ('part_nocopy', 'part_nocopy_drop'))
 
 
 TAGGED = ('Keeper', 'return Keeper(i)', 'p.t.upper().len() * 1000 + p.n')
@@ -344,6 +362,17 @@ def written_required(name):
     if not change.startswith('inplace') or kind not in KINDS:
         return False
     return lent.writes_element(KINDS[kind][0], KINDS[kind][4][int(change[len('inplace'):])])
+
+
+def must_run(name):
+    """Over an array: nothing the program may replace stops the stage."""
+    kind, place, change = name.split('-')[0], name.split('-')[-2], name.split('-')[-1]
+    if place not in ('fixed', 'bounded'):
+        return False
+    return (change == 'finished' or change in ('replace', 'next') and
+            kind in ('gate_itself', 'gate_box', 'gate_unbuilt', 'gate_wide', 'gate_nested', 'gate_optional',
+                     'gate_array', 'gate_enum', 'interface', 'interface_large', 'optional_interface',
+                     'tree', 'enum_list'))
 
 
 def part_kind(name, decls, typ, mk, read, inplace, lent=True, releases=True):
@@ -452,12 +481,19 @@ def program(kind, stage, form, place, change):
         return None
     # A bounded vector: the element handed over or the next one replaced,
     # or nothing.
-    if place == 'bounded' and change not in ('replace', 'next', 'none'):
+    if place == 'bounded' and change not in ('replace', 'next', 'finished', 'pop', 'popkeep', 'none'):
+        return None
+    # The element of a round that is over, which an array lets go (#2670).
+    if change == 'finished' and place not in ('fixed', 'bounded'):
+        return None
+    # The last element, which the first round has not read, leaves the
+    # vector: it is released, or kept by another name.
+    if change in ('pop', 'popkeep') and place != 'bounded':
         return None
     lst = {'global': 'xs', 'field': 'h.v', 'handle': 'k.v', 'param': 'xs', 'for': 'rows[0]',
            'shared_local': 'ys', 'fixed': 'fx', 'bounded': 'bv'}[place]
     used = {'param': 'ps', 'for': 'row'}.get(place, lst)
-    if change == 'replace':
+    if change in ('replace', 'finished'):
         chg = f'{lst}[0] = mk(5)'
     elif change == 'next':
         chg = f'{lst}[1] = mk(5)'
@@ -465,6 +501,10 @@ def program(kind, stage, form, place, change):
         chg = f'{lst} = [mk(5)]'
     elif change == 'list_grow':
         chg = f'for i in range(40) {{ {lst}.push(mk(i)) }}'
+    elif change == 'pop':
+        chg = f'{lst}.pop()'
+    elif change == 'popkeep':
+        chg = f'spare = {lst}.pop()'
     elif change == 'other':
         chg = 'spare = mk(5)'
     elif change == 'none':
@@ -478,7 +518,8 @@ def program(kind, stage, form, place, change):
     inline = place == 'shared_local'
     step = ''
     if chg:
-        step = f'        if round == 0 {{ {chg if inline else "chg()"} }}\n'
+        at = 1 if change == 'finished' else 0
+        step = f'        if round == {at} {{ {chg if inline else "chg()"} }}\n'
     ret, params, sig = '', f'p: {typ}', 'Void'
     if stage == 'map':
         ret, sig = '        return name(round)\n', 'String'
@@ -536,7 +577,7 @@ def program(kind, stage, form, place, change):
         after += ('    if copies != copied { println("a copy block ran") }\n'
                   '    if drops > dropped + 1 { println("a drop block ran for the stage") }\n')
     run = before + run
-    compared = change in ('replace', 'other', 'none')
+    compared = change in ('replace', 'finished', 'pop', 'popkeep', 'other', 'none')
     # Lent where it lies in a list: the function reads the new element.
     if kind in LENT and change == 'replace' and place not in ('fixed', 'bounded'):
         compared = False
@@ -655,6 +696,13 @@ def cases():
                 text = held_program(kind, stage, place)
                 if text is not None:
                     yield f'{kind}-{stage}-held-{place}-function', text
+    for kind in KINDS:
+        for stage in STAGES:
+            for place in ('fixed', 'bounded'):
+                for change in ('finished', 'pop', 'popkeep'):
+                    text = program(kind, stage, 'lambda', place, change)
+                    if text is not None:
+                        yield f'{kind}-{stage}-lambda-{place}-{change}', text
 
 
 def run_one(ironc, work, name, text):
@@ -690,6 +738,9 @@ def run_one(ironc, work, name, text):
         return name, 'quiet-stopped' if quiet else 'stopped', r.stderr[-500:]
     if r.returncode in (134, -6) and lent.RELEASED in r.stderr:
         return name, 'released' if released_allowed(name) else 'released-wrongly', r.stderr[-500:]
+    # The loop of an array guards each element until it was read (#2670).
+    if r.returncode in (134, -6) and (lent.GUARD in r.stderr or HANDED in r.stderr):
+        return name, 'released' if guarded_allowed(name) else 'released-wrongly', r.stderr[-500:]
     if r.returncode in (134, -6) and CHANGED in r.stderr:
         return name, 'changed' if changed_required(name) else 'changed-wrongly', r.stderr[-500:]
     if r.returncode in (134, -6) and lent.WRITTEN in r.stderr:
@@ -750,6 +801,8 @@ def main():
         counts[verdict] = counts.get(verdict, 0) + 1
         if verdicts:
             print(f'verdict {name} {verdict}')
+        if must_run(name) and verdict != 'clean' and not expect_unkept:
+            verdict = f'{verdict}, and has to run'
         ok = (verdict in ('clean', 'stopped', 'released', 'changed', 'written') or
               (expect_unkept and verdict in ('memory', 'wrong')))
         if not ok:

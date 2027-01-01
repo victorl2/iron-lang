@@ -330,6 +330,13 @@ struct IronLIR_Instr {
              * slot is the live storage — emit_c must free/drop the slot,
              * not the value that initialised it. */
             bool        addr_taken;
+            /* The slot of a temporary that owns something: it is dropped
+             * where the statement or the call that made it is done with it,
+             * before the function's scope ends. temp_gen: a pointer may be
+             * made into it, so it has a generation of its own that ends
+             * with the drop (#2125, iron_lir_prune_stack_scopes). */
+            bool        owned_temp;
+            bool        temp_gen;
             /* A slot nothing but this function's own instructions can
              * reach (never addressed, not shared with a closure, not a
              * global): no call pins an optional in it, so a store to it
@@ -506,7 +513,9 @@ struct IronLIR_Instr {
              * holds the places of the parts of its elements (#2136,
              * LOOP_COPY_HOLDS in hir_to_lir.c): the holds of the same
              * elements end after their pins. The start says so by its
-             * second operand, the read of the array. */
+             * second operand, the read of the array; on a start this is the
+             * loop of a list stage, whose holds let an element be handed
+             * out (iron_match_hold_stage, #2670). */
             bool            loop_holds;
             /* A `$match_hold` that yields the value the operation is given
              * (#2088) takes the bytes of its key from that value
@@ -1440,6 +1449,10 @@ const char *iron_lir_dispatcher_name(Iron_Arena *arena, const char *iface, const
 /* How much of `func_name` is the interface's name, when it is the name of a
  * dispatcher (the method follows the dot); 0 for any other name. */
 size_t iron_lir_dispatcher_iface_len(const char *func_name);
+/* Whether `v` is the slot of `self` in the pointer-receiver method fn: a name
+ * of the receiver itself, which is given by address (`f(self)` for a `var`
+ * parameter). */
+bool iron_lir_is_self_slot(const IronLIR_Func *fn, IronLIR_ValueId v);
 
 IronLIR_Instr *iron_lir_func_ref(IronLIR_Func *fn, IronLIR_Block *block,
                                 const char *func_name,
