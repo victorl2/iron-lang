@@ -9535,7 +9535,10 @@ the program has ("Values that hide state" below).
   one binding (`b.xs[i] = ...`), is one element of that object: the turn
   may not use an object of that type through another binding from outside
   the loop (`c.xs[0]`, with `val c = b`), unless one of the two bindings
-  holds a new object that nothing else holds. Turns that run one at a time are not compared at all: the first
+  holds a new object that nothing else holds.<!-- unreleased --> A `copy` or a `drop` block is a call that a
+  turn makes where it copies a value, or where the copy ends: when every turn copies one
+  value from outside the loop, and the block writes an object that the value has a `shared`
+  handle to, the turns write one object.<!-- /unreleased --> Turns that run one at a time are not compared at all: the first
   statement of the body takes a lock declared outside the loop and holds
   it to the end of the turn (7.4). All of these are `E0379`. A write of an outer binding the body
   makes itself is `E0208` (7.4), in every build.
