@@ -12,6 +12,9 @@ a parameter in two groups is an error: true
 adam group: true
 adagrad group: true
 rmsprop group: true
+a second group of an LBFGS is an invalid argument: true, MlOptimizer.add_param_group: LBFGS takes one parameter group, the one it was made with
+a second group of an LBFGS is an invalid argument: true, MlOptimizer.add_param_group_sgd: the options are not of the optimizer's kind
+it has one group and steps: true
 sgd options on adam are an error: true
 -- a group added to each optimizer
 SGD: steps as one group of all: true

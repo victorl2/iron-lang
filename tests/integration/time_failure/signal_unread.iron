@@ -1,0 +1,21 @@
+-- A trapped signal that arrives while the main thread is awake, and that
+-- the program has not read, ends the next sleep of the main thread, and
+-- only that one (#2531). The test sends the signal once the program has
+-- printed "ready"; the main thread then stays awake for two seconds. On a
+-- machine so busy that the signal comes later, it arrives in the sleep of
+-- an hour and ends it there: the output is the same.
+import io
+import os
+import time
+
+func main() {
+    OS.trap_shutdown_signals()
+    IO.write_stdout("ready\n").expect("standard output is open")
+    val start = Time.now_ms()
+    while Time.now_ms() - start < 2000 {}
+    Time.sleep(60 * 60 * 1000)
+    val before = Time.now_ms()
+    Time.sleep(300)
+    println("the sleep after it is whole: {Time.now_ms() - before >= 300}")
+    println("the main thread saw: {OS.shutdown_signal()}")
+}

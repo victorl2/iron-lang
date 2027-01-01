@@ -478,6 +478,7 @@ struct IronHIR_Expr {
             int            arg_count;
             int            intrinsic;  /* Iron_Intrinsic (analyzer/intrinsics.h), 0 = none */
             bool scoped_loan; /* getter lent to a loop binding or match arm */
+            bool by_walk;     /* `get` of the entry a loop is at: args[0] is its walk (#4081) */
         } method_call;
 
         /* IRON_HIR_EXPR_FIELD_ACCESS */
@@ -491,6 +492,9 @@ struct IronHIR_Expr {
             IronHIR_Expr *array;
             IronHIR_Expr *index;
             bool unchecked;   /* stands for a get_unchecked */
+            IronHIR_Expr *gone;     /* what the element is where the vector no longer has it
+                                     * (for_element_place, #2361), or NULL */
+            int           gone_keep;    /* the keep of the round that keeps `gone` */
         } index;
 
         /* IRON_HIR_EXPR_SLICE */
