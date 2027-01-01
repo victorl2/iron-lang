@@ -10,7 +10,9 @@ Each program is checked with the borrow checker off:
 is_: the programs of the issue. blk_: a `copy` or `drop` block writes in a round that is
 not followed one by one. t_: a turn comes to its copy in such a round, also one that asks
 an atomic or a lock in each of them. k_: a task before the loop waits for a lock, starts
-after `main` went on, or has a handle that moves. c_: two readings of `Time.unix_ms()`,
+after `main` went on, or has a handle that moves. h_: the handle lies in a
+list, and the list or the handle ends, which waits for the task. s_: what a round finds was
+set by one before it, or by the caller. c_: two readings of `Time.unix_ms()`,
 which may be set back, and of `now_ms`, which may not.
 
 Usage: turn_late_matrix.py IRONC [--jobs N]
@@ -781,6 +783,562 @@ func main() {
         val k = h.take()
     }
     if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('s_field', False): (WRITES, False, True, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func sum(o: Cfg) -> Int {
+    var t = 0
+    var u = 0
+    var xs: [Int] = []
+    for k in range(50000) { u += 1
+        if k > 100 { t = o.n }
+        if k == 250000 { xs.push(1) } }
+    return t
+}
+func main() {
+    val x = sum(Cfg(2))
+    val y = sum(Cfg(0))
+    work(AtomicInt.new(0), W(shared Page()), y)
+}
+'''),
+    ('s_field_turn', False): (WRITES, False, False, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func sum(o: Cfg) -> Int {
+    var t = 0
+    var u = 0
+    var xs: [Int] = []
+    for k in range(50000) { u += 1
+        if k > 100 { t = o.n }
+        if k == 250000 { xs.push(1) } }
+    return t
+}
+func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        val y = sum(Cfg(i))
+        if y != i { val c = b }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('s_field_turn', True): (WRITES, False, False, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func sum(o: Cfg) -> Int {
+    var t = 0
+    var u = 0
+    var xs: [Int] = []
+    for k in range(50000) { u += 1
+        if k > 100 { t = o.n }
+        if k == 250000 { xs.push(1) } }
+    return t
+}
+func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        val y = sum(Cfg(i))
+        if y > 1 { val c = b }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('s_idle_grew', False): (WRITES, False, False, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func nop() { }
+func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        var o = Cfg(0)
+        var t = 0
+        for k in range(20000) {
+            if k == 5000 or k > 10000 { if t > 5100 { o.n = 1 } }
+            elif k == 10000 { nop() }
+            elif k == 200000 { val zz = b }
+            else { t += 1 }
+        }
+        if o.n == 0 { val c = b }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('s_idle_return', False): (WRITES, False, False, '''func nop() { }
+func f() -> Int {
+        var t = 0
+        for k in range(20000) {
+            if k == 5000 or k > 10000 { if t > 5100 { return 0 } }
+            elif k == 10000 { nop() }
+            elif k == 200000 { nop() }
+            else { t += 1 }
+        }
+        return 1
+}
+func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        if f() == 1 { val c = b }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('s_idle_grew', True): (WRITES, False, False, '''func nop() { }
+func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        var t = 0
+        for k in range(20000) {
+            if k == 5000 or k > 10000 { if t > 5100 { val c = b } }
+            elif k == 10000 { nop() }
+            elif k == 200000 { val zz = b }
+            else { t += 1 }
+        }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('s_len', True): (WRITES, False, False, '''func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        var xs: [Int] = []
+        for k in range(200000) { if k > 100000 and k < 100003 { xs.push(k) }
+            if k == 150000 and xs.len() == 2 { val c = b } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('s_len', False): (WRITES, False, False, '''func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        var xs: [Int] = []
+        for k in range(200000) { if k > 100000 and k < 100003 { xs.push(k) }
+            if k == 150000 and xs.len() == 0 { val c = b } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('s_var_argument', True): (WRITES, False, False, '''func setx(var x: Int, v: Int) { x = v }
+func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        var x = 0
+        for k in range(200000) { if k == 70 { setx(x, 1) }
+            if k == 150000 and x == 1 { val c = b } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('s_var_argument', False): (WRITES, False, False, '''func setx(var x: Int, v: Int) { x = v }
+func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        var x = 0
+        for k in range(200000) { if k == 70 { setx(x, 1) }
+            if k == 150000 and x == 0 { val c = b } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('s_field_set', True): (WRITES, False, False, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        var o = Cfg(0)
+        for k in range(200000) { if k == 150000 { o.n = 1 }
+            if k == 150001 and o.n == 1 { val c = b } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('s_field_set', False): (WRITES, False, False, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        var o = Cfg(5)
+        for k in range(200000) { if k == 50000 { o.n = 7 }
+            if k == 150001 and o.n == 5 { val c = b } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('s_made_in_round', False): (WRITES, False, False, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func work(g: AtomicInt, b: W) {
+    for i in range(4) parallel {
+        for k in range(200000) { val o = Cfg(k)
+            if o.n == 0 - 1 { val c = b } }
+    }
+}
+func main() { work(AtomicInt.new(0), W(shared Page())) }
+'''),
+    ('h_clear', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    hs.push(h.take())
+    hs.clear()
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_push_twice2', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(2) { val h = spawn("t") {
+        f.set(1)
+        return 1 }
+        hs.push(h.take()) }
+    hs.clear()
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_reassign', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    hs.push(h.take())
+    hs = []
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_pop_block', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    hs.push(h.take())
+    if true { val p = hs.pop() }
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_removeat', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    hs.push(h.take())
+    if true { val p = hs.remove(0) }
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_two_lists', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    hs.push(h.take())
+    if true {
+    var gs: [Task[Int]] = []
+    gs.push(hs.pop())
+    }
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_swap_lists', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    hs.push(h.take())
+    var gs: [Task[Int]] = []
+    while hs.len() > 0 { gs.push(hs.pop()) }
+    gs.clear()
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_swap_lists2', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    hs.push(h.take())
+    if true { var gs: [Task[Int]] = []
+    while hs.len() > 0 { gs.push(hs.pop()) } }
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_callee_var', False): (WRITES, False, True, '''func fin(var h: [Task[Int]]) { h.clear() }
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    hs.push(h.take())
+    fin(hs)
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_callee_var2', False): (WRITES, False, True, '''func fin(var h: [Task[Int]]) { while h.len() > 0 { val q = await h.pop() } }
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    hs.push(h.take())
+    fin(hs)
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_callee_var3', False): (WRITES, False, True, '''func fin(var h: [Task[Int]]) { h = [] }
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    hs.push(h.take())
+    fin(hs)
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_lock_overwr', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val m = Mutex(0)
+    if true {
+        val g = m.lock()
+        val k = spawn("t") {
+            m.lock().set(1)
+            return 1 }
+        hs.push(k.take())
+        g.set(5)
+    }
+    hs.clear()
+    if m.lock().get() == 5 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_push_sum', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) { val h = spawn("t") { return j + f.get() }
+        hs.push(h.take()) }
+    var s = 0
+    while hs.len() > 0 { val z = await hs.pop()
+        s += z }
+    if s != 3 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_await_drain', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    hs.push(h.take())
+    while hs.len() > 0 { val q = await hs.pop() }
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_ret_push', True): (WRITES, False, True, '''func start(f: AtomicInt) -> Task[Int] {
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    return h
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    hs.push(start(f))
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_ret', False): (WRITES, False, True, '''func start(f: AtomicInt) -> Task[Int] {
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    return h
+}
+func start2(f: AtomicInt) -> Task[Int] { return start(f) }
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var k = start(f)
+    k = start2(f)
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_mv', False): (WRITES, False, True, '''func start(f: AtomicInt) -> Task[Int] {
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    return h
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var k = start(f)
+    val h = start(f)
+    k = h.take()
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_blk', False): (WRITES, False, True, '''func start(f: AtomicInt) -> Task[Int] {
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    return h
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var k = start(AtomicInt.new(0))
+    if true { k = start(f) }
+    await k
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_loop', False): (WRITES, False, True, '''func start(f: AtomicInt) -> Task[Int] {
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    return h
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var k = start(f)
+    for j in range(3) { k = start(f) }
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_take', False): (WRITES, False, True, '''func start(f: AtomicInt) -> Task[Int] {
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    return h
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    hs.push(start(f))
+    if true { val gs = hs.take() }
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_idx', False): (WRITES, False, True, '''func start(f: AtomicInt) -> Task[Int] {
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    return h
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    hs.push(start(f))
+    hs[0] = start(AtomicInt.new(0))
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_ins', False): (WRITES, False, True, '''func start(f: AtomicInt) -> Task[Int] {
+    val h = spawn("t") {
+        f.set(1)
+        return 1 }
+    return h
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    hs.insert(0, start(f))
+    hs.clear()
+    if f.get() == 0 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_cap', False): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) { val q = j + 1
+        val h = spawn("t") {
+            f.add(q)
+            return 1 }
+        hs.push(h.take()) }
+    for j in range(3) { val z = await hs.pop() }
+    if f.get() != 6 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_obj', False): (WRITES, False, True, '''object Cfg {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) { val q = Cfg(j + 1)
+        val h = spawn("t") {
+            f.add(q.n)
+            return 1 }
+        hs.push(h.take()) }
+    for j in range(3) { val z = await hs.pop() }
+    if f.get() != 6 { n = 2 }
+    work(AtomicInt.new(0), W(shared Page()), n)
+}
+'''),
+    ('h_cap', True): (WRITES, False, True, '''func main() {
+    val f = AtomicInt.new(0)
+    var n = 0
+    var hs: [Task[Int]] = []
+    for j in range(3) { val q = j + 1
+        val h = spawn("t") {
+            f.add(q)
+            return 1 }
+        hs.push(h.take()) }
+    if f.get() != 6 { n = 2 }
     work(AtomicInt.new(0), W(shared Page()), n)
 }
 '''),
