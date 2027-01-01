@@ -16575,10 +16575,17 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                      * is stored where nothing else writes: bound to the
                      * read alone, a view of the binding was a view of the
                      * place it was copied from, and read what was written
-                     * there later (#3223). (The temporary of a
+                     * there later (#3223). Any other value with such an
+                     * array is stored where a pointer is made of a part of
+                     * the binding: a pointer to an element was the address
+                     * of the temporary of that one read, and two to one
+                     * element were not equal (#4308). (The temporary of a
                      * destructuring is only taken apart.) */
                     if (!stmt->let.borrows && !init_is_heap_or_rc && !tuple_moved &&
-                        value_names_place(ctx, init_val) && type_keeps_array_inline(type, NULL) &&
+                        (value_names_place(ctx, init_val) ||
+                         ((ptrdiff_t)vid < arrlen(ctx->hir->name_table) &&
+                          ctx->hir->name_table[vid].is_addressed)) &&
+                        type_keeps_array_inline(type, NULL) &&
                         ctx->current_block && !block_is_terminated(ctx->current_block)) {
                         IronLIR_ValueId own = emit_alloca_in_entry(
                             ctx, type, iron_hir_var_name(ctx->hir, vid), span);
