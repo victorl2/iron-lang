@@ -840,6 +840,16 @@ void  *iron_match_unhold(const void *key);
  * bytes of the loop variable itself (#2327): the variable is the copy,
  * and IRON_ROUND_REFRESH leaves it as the method left the element. */
 void   iron_round_hold(const void *place, const void *key, void *copy, size_t size);
+/* The operation `key`, which is given the variable of a `for` loop or a
+ * part of it, has taken its hold or its guards on the element. The holds
+ * of the round have their keys in the `size` bytes at `slot`: where one of
+ * them has parked what the round reads, the element holds another value by
+ * now, and nothing of the operation stays on it (#2517). */
+void   iron_lent_of_round(const void *key, const void *slot, size_t size);
+/* Asked before that, where the key takes the bytes of the value: is what
+ * the round read at `place` parked? The key then takes what the operation
+ * is given, and not the value that lies at `place` now. */
+bool   iron_lent_left_round(const void *place, const void *slot, size_t size);
 void   iron_round_refresh_slow(const void *place, const void *element);
 #define IRON_ROUND_REFRESH(place, element)                                          \
     do {                                                                            \
@@ -1078,6 +1088,47 @@ void   iron_lent_copy_guard(const void *key, const void *addr, size_t size);
 void   iron_lent_copy_guard_object(const void *key, const void *addr, size_t size);
 void   iron_lent_copy_ends_replaced(const void *key);
 bool   iron_lent_copy_replaced(const void *place, size_t size);
+/* The record of an interface value (iron_lent_copy_guard) is no reason to
+ * stop when the value is replaced: the operation goes on with the one it
+ * was given. It ends there (#2577), so that the value that lies in those
+ * bytes next may be changed. IRON_REPLACED_END ends it for an assignment,
+ * unless something was handed out while the old value was released (a `drop`
+ * block may take a part out of it and store that again), and
+ * IRON_LENT_BYTES_GONE for a list that is emptied or freed.
+ * IRON_LENT_VALUE_ENDS is for what stores or clears with none of them and
+ * runs no code of the program to release the value.
+ * A value that is handed out (`pop()`, `remove(i)`, `take()`) goes on
+ * elsewhere (IRON_LENT_VALUE_OUT, and the handout checks below): the objects
+ * in it are known by their value from there on (iron_lent_copy_guard_in,
+ * #4254), and a record that does not know its objects stays where it is, as
+ * the value may come back. Both end when the result is thrown away by the
+ * statement: IRON_LENT_OUT_WAITS before it is released, which speaks for the
+ * last value this thread was handed, and
+ * IRON_LENT_OUT_ENDS after that, as IRON_REPLACED_END does. So every `pop()` and `remove(i)` of a
+ * type whose values are recorded says which one that is, with a NULL place
+ * for a value no record is of. */
+void   iron_lent_value_ends(const void *place, size_t size);
+void   iron_lent_value_out(const void *place, size_t size);
+void   iron_lent_out_waits(void);
+void   iron_lent_out_ends(void);
+#define IRON_LENT_VALUE_ENDS(place, size)                                           \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS())                                                     \
+            iron_lent_value_ends((const void *)(place), (size_t)(size));            \
+    } while (0)
+#define IRON_LENT_VALUE_OUT(place, size)                                            \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS())                                                     \
+            iron_lent_value_out((const void *)(place), (size_t)(size));             \
+    } while (0)
+#define IRON_LENT_OUT_WAITS()                                                       \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS()) iron_lent_out_waits();                              \
+    } while (0)
+#define IRON_LENT_OUT_ENDS()                                                        \
+    do {                                                                            \
+        if (iron_lent_left_count) iron_lent_out_ends();                             \
+    } while (0)
 #define IRON_LENT_REPLACE_CHECK(place, size)                                        \
     do {                                                                            \
         if (IRON_LENT_GUARDS() &&                                                   \
@@ -1106,6 +1157,15 @@ bool   iron_lent_copy_rearranged(const void *place, size_t size, size_t element)
     } while (0)
 bool   iron_lent_copy_holds(const void *place, size_t size);
 void   iron_lent_changed_panic(void);
+/* The same with the C name of the type of what is at `place`: an object that
+ * was handed out (iron_lent_copy_guard_in) is known by its type and value. */
+bool   iron_lent_copy_holds_of(const void *place, size_t size, const char *type);
+#define IRON_LENT_CHANGE_CHECK_OF(place, size, type)                                \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS() &&                                                   \
+            iron_lent_copy_holds_of((const void *)(place), (size), (type)))         \
+            iron_lent_changed_panic();                                              \
+    } while (0)
 #define IRON_LENT_CHANGE_CHECK(place, size)                                         \
     do {                                                                            \
         if (IRON_LENT_GUARDS() &&                                                   \
@@ -1347,6 +1407,16 @@ typedef int  (*IronLentSame)(const void *a, const void *b, bool fixed);
 typedef void (*IronLentPart)(void *to, size_t off, size_t size, size_t align, IronLentSame same,
                              const char *type);
 typedef void (*IronLentParts)(const void *el, IronLentPart part, void *to);
+/* iron_lent_copy_guard with a walk over the objects in the recorded bytes
+ * (#4254): `parts` is written for the type of the value at `value`, which the
+ * `size` bytes at `addr` lie in, and names every object there whose methods
+ * ask before they change it. A value that is handed out (`pop`, `remove`,
+ * `take`) goes on at an address nobody knows. The record then goes by the
+ * value of each of those objects, as for an element of a loop (#3104), and
+ * the first change of one stops the program wherever it lies by then. */
+void   iron_lent_copy_guard_in(const void *key, const void *addr, size_t size,
+                               const void *value, IronLentParts parts);
+/* (without `parts`, where no such object can lie there, it is iron_lent_copy_guard) */
 /* An object kept in columns is about to be changed; `object` is a copy of
  * its bytes: iron_lent_copy_holds for an object that left its array. */
 bool   iron_lent_gone_changes(const void *object, size_t size);
