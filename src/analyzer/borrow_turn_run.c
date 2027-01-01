@@ -183,6 +183,8 @@ typedef struct {
     bool             rough;     /* ... but for its last digits: another C library may give others (Math.sin) */
     bool             raw;       /* V_UNKNOWN: what a place held before the loop, and not computed */
     bool             drawn;     /* V_UNKNOWN: computed from what a clock or a random number was, which each turn asks for itself (read_out_of) */
+    bool             natural;   /* V_UNKNOWN: a number that is never below 0: what a clock says ... */
+    long long        below;     /* ... and below this (`t % 3`); 0: that is not told */
     uint64_t         mask;      /* V_UNKNOWN: the places it was computed from, a bit for each; 0: any */
     uint64_t         from;      /* V_UNKNOWN: it is `n` more than the `Int` with this name (0: not told), ... */
     bool             from_raw;  /* ... which is `raw` */
@@ -357,6 +359,7 @@ typedef struct {
     uint64_t **about;     /* stb_ds, beside it: the places of the question; NULL: not told (or none) */
     bool       guessed;
     bool       others_ran;   /* Run.others_ran */
+    int        came;         /* how often the loop ran before on this way */
     bool       tasks;        /* Run.tasks */
     bool       held;         /* a lock is held while the turns run */
     signed char possible;    /* there are values for which it is come to: 1, not told: -1, not looked up: 0 (way_is_possible) */
@@ -567,6 +570,10 @@ typedef struct {
     bool                        withheld;   /* ... there are such */
     bool                        paths_known;
     bool                        main_told, home_told;    /* these are all the ways that there are */
+    bool                        own_order;  /* the loop itself ran on the way, in one order of many */
+    bool                        told_but;   /* all that is not told of the ways is for that (all_paths) */
+    int                         first_ways; /* so many of `in_order` are these ways, when `told_but` holds of those of `main`; 0 */
+    bool                        one_end;    /* each order of the steps left the same (in_every_order) */
     long long                   turn_count; /* how many turns the loop has; -1: not known */
     int                         turns_max;  /* how many are followed */
     long long                  *late;       /* stb_ds: turns after these that are followed too (late_turns) */
@@ -3574,7 +3581,32 @@ static uint64_t key_of_sum(Run *r, int op, Val a, Val b, const Iron_Type *type) 
     return key;
 }
 
+/* `Time.now_ms() < 0` and `t % 3 == 4` are never so, whatever the clock says (#4284). 1: it is
+ * so, 0: it is not, -1: that is not told. */
+static int within_bounds(int op, Val a, Val b) {
+    const bool swap = a.kind == V_INT;
+    const Val of = swap ? b : a, c = swap ? a : b;
+    if (c.kind != V_INT || of.kind != V_UNKNOWN || !of.natural) return -1;
+    const bool under = c.n < 0, over = of.below && c.n >= of.below;
+    if (op == IRON_TOK_EQUALS) return under || over ? 0 : -1;
+    if (op != IRON_TOK_LESS) return -1;
+    if (swap) return under ? 1 : of.below && c.n >= of.below - 1 ? 0 : -1;
+    return c.n <= 0 ? 0 : over ? 1 : -1;
+}
+
+static Val compute_of(Run *r, int op, Val a, Val b, const Iron_Type *type);
+
 static Val compute(Run *r, int op, Val a, Val b, const Iron_Type *type) {
+    const int is = within_bounds(op, a, b);
+    if (is >= 0) return truth_of(is);
+    Val v = compute_of(r, op, a, b, type);
+    if (v.kind != V_UNKNOWN || a.kind != V_UNKNOWN || !a.natural || b.kind != V_INT || !type || type->kind != IRON_TYPE_INT) return v;
+    if (op == IRON_TOK_PERCENT && b.n > 0) v.natural = true, v.below = a.below && a.below < b.n ? a.below : b.n;
+    if (op == IRON_TOK_SLASH && b.n > 0) v.natural = true, v.below = a.below ? (a.below - 1) / b.n + 1 : 0;
+    return v;
+}
+
+static Val compute_of(Run *r, int op, Val a, Val b, const Iron_Type *type) {
     if (op == IRON_TOK_NOT_EQUALS) return negated(compute(r, IRON_TOK_EQUALS, a, b, type));
     if (op == IRON_TOK_GREATER) return compute(r, IRON_TOK_LESS, b, a, type);
     if (op == IRON_TOK_GREATER_EQ) return negated(compute(r, IRON_TOK_LESS, a, b, type));
@@ -5110,7 +5142,8 @@ static Val unseen(Run *r, const Iron_Node *call, const Iron_BorrowSummary *s, Ir
         term_call(r, key, joined(r, "Math.", ((const Iron_MethodCallExpr *)call)->method), in[0], in[1], 0, type_of(call));
         return unknown(key);
     }
-    const Val v = s->steady ? unknown(key) : read_out_of(r);
+    Val v = s->steady ? unknown(key) : read_out_of(r);
+    v.natural = clock_of(call) != NULL;
     if (!s->steady && (r->in_main ? !clock_of(call) && argc + !is_int(type_of(call)) > 0 : r->weighs)) {
         term_drawn(r, v.key, call, has, argc);
         return v;
@@ -9807,7 +9840,7 @@ static void keep_path(Run *r) {
     const Start was = r->start;
     memset(&r->start, 0, sizeof(r->start));
     keep_start(r);
-    Path p = { .start = r->start, .guessed = r->guessed, .others_ran = r->others_ran, .tasks = r->tasks, .held = arrlen(r->held) > 0 };
+    Path p = { .start = r->start, .guessed = r->guessed, .others_ran = r->others_ran, .came = r->came, .tasks = r->tasks, .held = arrlen(r->held) > 0 };
     r->start = was;
     if (!p.start.known) (void)stop(r);
     for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++) {
@@ -9889,7 +9922,12 @@ static void came_to_loop(Run *r) {
         /* (Turns that take no lock leave the same in each order, or they race here.) */
         r->passed = true;
         if (r->passes) turns_were_there(r, r->loop);
-        else (void)turns_in_order(r, r->loop);
+        else {
+            const bool order = r->one_order;
+            (void)turns_in_order(r, r->loop);
+            r->own_order |= r->one_order && !order;
+            r->one_order = order;
+        }
     }
 }
 
@@ -11450,6 +11488,7 @@ static bool all_paths(Run *r, const Iron_Node *fn, Path **out) {
     Iron_Node *body = fn->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)fn)->body : ((const Iron_FuncDecl *)fn)->body;
     if (!body) return false;
     bool told = true;
+    r->told_but = true;
     long long steps = 0;
     r->paths = out;
     arrsetlen(r->answers, 0);
@@ -11460,7 +11499,7 @@ static bool all_paths(Run *r, const Iron_Node *fn, Path **out) {
         if (other < 0 && (k == (r->scheduled ? ORDERS_MAIN : PATHS_MAX) || steps > most)) {
             /* The last questions were answered both ways, and the first ones only with
              * yes. Some other ways show a race that these have not. */
-            told = false;
+            told = r->told_but = false;
             other = 0;
             most = steps + (r->scheduled ? STEPS_PATHS : STEPS_PATHS / 2);
         }
@@ -11472,7 +11511,7 @@ static bool all_paths(Run *r, const Iron_Node *fn, Path **out) {
         }
         forget(r);
         const int events = r->events;
-        r->guessed = r->never = r->one_order = r->others_ran = r->tasks = false;
+        r->guessed = r->never = r->one_order = r->own_order = r->others_ran = r->tasks = false;
         r->came = r->uses_main = 0;
         r->any_answers = other >= 0;
         if (r->stirred_first && !r->at_home) run_initializers(r);
@@ -11483,8 +11522,10 @@ static bool all_paths(Run *r, const Iron_Node *fn, Path **out) {
         /* (Who called the function may have started a task, which changes what a lock or an
          * atomic has after it was asked for the first time. The ways of `main` have that.) */
         r->asked_again |= r->at_home && r->events - events > 1;
-        told &= (!r->left || r->never) && !r->one_order;
-        r->any_order |= r->one_order;
+        const bool followed = (!r->left || r->never) && !r->one_order;
+        r->told_but &= followed;
+        told &= followed && !r->own_order;
+        r->any_order |= r->one_order || r->own_order;
         if (other < 0 && !next_path(r)) break;
     }
     r->paths = NULL;
@@ -11500,6 +11541,7 @@ static bool follow_paths(Run *r, const Iron_Node *fn, Path **out) {
     r->passes = r->passed = r->any_order = false;
     if (all_paths(r, fn, out)) return true;
     const bool passed = r->passed;
+    const int first = r->told_but ? (int)arrlen(*out) : 0;
     if (!r->at_home && r->any_order) {
         for (r->turned = 1; r->turned <= TURNED_MAX; r->turned++) (void)all_paths(r, fn, &r->in_order);
         r->turned = 0;
@@ -11516,6 +11558,7 @@ static bool follow_paths(Run *r, const Iron_Node *fn, Path **out) {
         for (ptrdiff_t i = 0; i < arrlen(r->in_order); i++) arrput(*out, r->in_order[i]);
         arrfree(r->in_order);
         r->in_order = *out, *out = NULL;
+        r->first_ways = first;
     }
     r->passes = true;
     const bool told = all_paths(r, fn, out);
@@ -13400,6 +13443,8 @@ typedef struct Orders {
     int        *relied;      /* stb_ds: those that rounds ask which were passed over: nobody may change one (round_was_idle) */
     bool        putting;     /* put_cells looks at the slots, and no turn */
     bool        open;        /* something was not followed, so that no two turns met says nothing */
+    int         left;        /* of `cells`: what there is when all of them are done; -1: they are never */
+    bool        leaves_more; /* ... and another order leaves something else */
 } Orders;
 
 /* The same for whoever reads it. */
@@ -13887,6 +13932,7 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
     arrput(o.cells, ((Cells){ NULL, 0x63656c6c }));
     hmput(o.cells_of, (uint64_t)0x63656c6c, 0);
     o.proves = proves;
+    o.left = -1;
     const int most = o.proves ? ORDERS_ALL : ORDERS_MAX;
     const long long end = proves ? STEPS_PROOF : r->ordered + STEPS_ORDER;
     r->steps_max = STEPS_ONE;
@@ -13933,6 +13979,10 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
                 if (hmgeti(seen, key) >= 0) continue;
                 hmput(seen, key, true);
                 states++;
+                bool done = true;
+                for (int i = 0; i < o.count && done; i++) done = o.steps[next.at[i]].kind == PAUSE_END;
+                o.leaves_more |= done && o.left >= 0 && o.left != next.cells;
+                if (done) o.left = next.cells;
                 found = o.proves ? writes_with(&o, &next, t, 0) >= 0 : race_in_order(r, w, &o, &next, t, out);
                 if (t == is.last || is.last < 0) arrput(now, next);
                 else arrput(then, next);
@@ -13955,6 +14005,7 @@ static bool in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash *
     for (ptrdiff_t i = 0; i < arrlen(o.relied) && never; i++)
         for (ptrdiff_t k = 0; k < arrlen(o.cells) && never; k++) never = !cell_of(&o.cells[k], o.relied[i], IN_LOCK);
     for (ptrdiff_t i = 0; i < arrlen(o.seen) && never; i++) never = o.seen[i].read || behind_handles(r, &o, &o.seen[i], o.seen[i].obj, 0);
+    r->one_end = never && !o.leaves_more && (o.left >= 0 || !o.count);
     hmfree(seen);
     arrfree(now);
     arrfree(then);
@@ -14170,14 +14221,28 @@ static void from_main(Run *r, bool each_way, Iron_TurnClash **out) {
  * every answer. When no two turns are ever about to write one place, and none reads
  * what another one writes, they do not race. A task that was started before the loop is no
  * turn of it, and may do so all the same. Anything that is not followed to its end
- * leaves the error where it is. */
+ * leaves the error where it is.
+ *
+ * `run(b, f)` and once more `run(b, f)` (#4284): what the second loop starts with was calculated
+ * with the turns of the first one in one order. It is what every order leaves when those that
+ * were followed for the proof of the first one all came to the same. */
+static bool is_told_way(const Path *w) { return !w->guessed && !w->held && !w->others_ran && !w->tasks; }
+
 static bool never_together(Run *r) {
     if (r->together_known) return r->together_never;
     r->together_known = true;
     if (!r->program || !iron_borrow_whole_program(r->program)) return false;
     ways_to_loop(r);
-    bool never = r->main_told && arrlen(r->from_main) > 0;
-    for (ptrdiff_t i = 0; i < arrlen(r->from_main) && never; i++) never = !r->from_main[i].guessed && !r->from_main[i].held && !r->from_main[i].others_ran && !r->from_main[i].tasks;
+    Path *ways = r->from_main;
+    ptrdiff_t count = arrlen(ways);
+    bool never = r->main_told && count > 0;
+    for (ptrdiff_t i = 0; i < count && never; i++) never = is_told_way(&ways[i]);
+    int last = 0;   /* the most runs before one */
+    if (!never && r->first_ways > 0 && !r->by_global) {
+        never = true;
+        ways = r->in_order, count = r->first_ways;
+        for (ptrdiff_t i = 0; i < count && never; i++) never = is_told_way(&ways[i]), last = ways[i].came > last ? ways[i].came : last;
+    }
     if (!never) return false;
     const Start start = r->start;
     const bool worlds = r->worlds, joint = r->joint, trusts = r->trusts, leaves = r->leaves, asks = r->asks, unsaid = r->unsaid, more = r->asks_more;
@@ -14195,14 +14260,16 @@ static bool never_together(Run *r) {
     r->pair = &pair;
     r->worlds = r->joint = r->trusts = true;
     r->ordered = 0;
-    for (ptrdiff_t i = 0; i < arrlen(r->from_main) && never; i++) {
+    for (ptrdiff_t i = 0; i < count && never; i++) {
         pair.now = -1;
-        r->way = &r->from_main[i];
+        r->way = &ways[i];
         r->start = r->way->start;
         r->ways = r->drawn = 0;
         arrsetlen(r->world, 0);
-        do never = in_every_order(r, &r->from_main[i], NULL, NULL);
-        while (never && next_world(r));
+        do {
+            never = in_every_order(r, &ways[i], NULL, NULL);
+            if (ways[i].came < last) never &= r->one_end && !arrlen(r->world);
+        } while (never && next_world(r));
     }
     shfree(pair.shared);
     arrfree(pair.log);
