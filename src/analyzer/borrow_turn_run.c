@@ -290,6 +290,7 @@ typedef struct {
     bool      type;    /* which object is behind an interface */
     bool      content; /* is there anything in a value at all (holds_some) */
     bool      there;   /* the program asks whether a value is null, or which variant it is */
+    bool      own;     /* of what others left under a lock: the turn took both answers, and it may be that only one can be */
     uint64_t  datum, mask;
 } Assumed;
 
@@ -2328,6 +2329,7 @@ static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long 
     a.mask = place.mask;
     a.content = r->content;
     a.there = r->there;
+    a.own = own;
     a.value = k >= bits || !((r->ways >> k) & 1);
     r->asks_more |= k >= bits;
     arrput(r->assumed, a);
@@ -7800,6 +7802,19 @@ static bool agrees(Run *r, const Write *a, const Write *b, bool *alone) {
     return !apart && (!any || writes_anyway(r, a, b, extra));
 }
 
+/* Does `a` make the write whatever it found under a lock? `M.lock().set(1)` and
+ * then `if M.lock().get() == 0 { n += 1 }`: no turn leaves a 0 there, which is not
+ * told here, so the write is held against nothing. */
+static bool whatever_was_left(Run *r, const Write *a, const Write *b) {
+    bool left[ASSUMED_MAX] = { false }, any = false;
+    for (int i = 0; i < a->assumed_count; i++) {
+        if (!a->assumed[i].own) continue;
+        if (i >= ASSUMED_MAX) return false;
+        any = left[i] = true;
+    }
+    return !any || (a->assumed_count <= ASSUMED_MAX && writes_anyway(r, a, b, left));
+}
+
 /* Is there a number for each that either of them asked about? `for i in range(n)
  * { if n - 1 <= i { ... } }`: that n is 1 is no answer beside turn 1. */
 static bool possible(const Run *r, const Write *a, const Write *b) {
@@ -8941,7 +8956,8 @@ static bool asks_type(const Write *w) {
  * that each assumed something else may never both be right.) */
 static bool both_happen(Run *r, const Write *a, const Write *b) {
     if (asks_type(a) || asks_type(b) || in_doubt(r, a) || in_doubt(r, b)) return false;
-    if (strcmp(a->path, a->global_name) == 0) return within(a, b) || within(b, a);
+    if (strcmp(a->path, a->global_name) == 0)
+        return (within(a, b) || within(b, a)) && whatever_was_left(r, a, b) && whatever_was_left(r, b, a);
     /* (what is taken back is looked for once: set_aside) */
     if (r->withheld && said_before(r, a, b) == IRON_CLAIMS_NEVER && all_followed(r, &a->turns)) {
         r->not_ever = true;
@@ -9475,7 +9491,8 @@ static void take_back(Run *r, const Write *met, Iron_TurnClash **out) {
 /* When other code changes a lock, an atomic or a global that the turns ask,
  * any value may be there when the loop starts. Many of them never are: a
  * count of free places is not set to what makes the turns collide. So the
- * turns must collide from the declared values as well. */
+ * turns must collide from the declared values as well. Where they do then is what
+ * is told: it may be another element of the list (`P[y]`, `y` read under a lock). */
 static void against_each_other(Run *r, bool reads, Iron_TurnClash **out) {
     Iron_TurnClash *found = NULL, *again = NULL;
     r->unsure = r->set_by_hand = false;
@@ -9490,8 +9507,9 @@ static void against_each_other(Run *r, bool reads, Iron_TurnClash **out) {
         r->trusts = false;
     }
     if (arrlen(found) && (!declared || (arrlen(again) && again[0].global == found[0].global && strcmp(again[0].name, found[0].name) == 0)))
-        arrput(*out, found[0]);
+        arrput(*out, declared ? again[0] : found[0]);
     take_back(r, met, out);
+    if (declared) take_back(r, r->met, out);
     arrfree(found);
     arrfree(again);
 }
