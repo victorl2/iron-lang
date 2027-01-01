@@ -125,6 +125,12 @@ typedef struct Iron_OperandWrite {
      * this (#2288). Not set: the place may lose or replace what it holds.
      * Written to a stub as `+` after the place. */
     bool                  adds;
+    /* What the place holds is given another value, owns no memory, and has a
+     * `drop` block (an object of numbers with one, or what holds such an
+     * object): nothing is freed, and the block runs. Shown to the variable
+     * of a `for` loop alone, which is a copy of the bytes of its element
+     * (#2392). Written to a stub as `~` after the place. */
+    bool                  drops;
     /* IRON_OPW_ALL read from a library stub: what the function changes far
      * from what the call gives it (through a handle it kept, by running a
      * function it kept, in the methods and blocks of the program) is listed
