@@ -4,6 +4,7 @@
 --   zlib_buffers edges              data at the edges of the format, every level
 --   zlib_buffers malformed          streams cut and changed at every place
 --   zlib_buffers fuzz ROUNDS SEED   streams changed at random
+--   zlib_buffers far ROUNDS SEED    long streams changed far from their start
 --   zlib_buffers files FILE...      each file at every level, read back
 --
 -- Around every output there are bytes that must not change.
@@ -269,6 +270,45 @@ func fuzz(rounds: Int, seed: Int) {
     println("fuzz OK {rounds} {good}")
 }
 
+-- The decoder has a loop of its own for what lies more than 128 KiB into the
+-- output, so these streams are long, and most changes are in their last half.
+func far(rounds: Int, seed: Int) {
+    var rng = Rng(seed)
+    var seeds: [[UInt8]] = []
+    for kind in range(8) {
+        for level in [1, 6] {
+            val data = sample(kind, 270000 + rng.below(60000), rng)
+            var room = fill(Zlib.bound(data.len()), UInt8(0))
+            val size = Zlib.compress_into(data, level, room.view_mut()).expect("compress")
+            var stream = fill(size, UInt8(0))
+            stream.view_mut().copy_from(room.view().slice(0, size))
+            seeds.push(stream.take())
+        }
+    }
+    var good = 0
+    for round in range(rounds) {
+        val from = round % seeds.len()
+        val size = seeds[from].len()
+        var stream = fill(size, UInt8(0))
+        stream.view_mut().copy_from(seeds[from])
+        for k in range(1 + rng.below(4)) {
+            var at = rng.below(size)
+            if rng.below(4) != 0 { at = size - 1 - at / 2 }
+            if rng.below(2) == 0 {
+                stream[at] = rng.byte()
+            } else {
+                stream[at] = stream[at] ^ UInt8((1 << rng.below(8)) & 255)
+            }
+        }
+        var end = size
+        if rng.below(8) == 0 { end = size - rng.below(size / 2 + 1) }
+        var room = 700000
+        if rng.below(4) == 0 { room = 131072 + rng.below(150000) }
+        if compare(stream.view().slice(0, end), room, "far, seed {seed} round {round}") { good += 1 }
+    }
+    println("far OK {rounds} {good}")
+}
+
 func files(paths: View[String]) {
     for path in paths {
         val data = IO.read_file_max(path, 1 << 30).expect("the file can be read")
@@ -281,9 +321,10 @@ func files(paths: View[String]) {
 }
 
 func main(args: [String]) {
-    if args.len() == 0 { fail("usage: zlib_buffers edges|malformed|fuzz ROUNDS SEED|files FILE...") }
+    if args.len() == 0 { fail("usage: zlib_buffers edges|malformed|fuzz ROUNDS SEED|far ROUNDS SEED|files FILE...") }
     if args[0] == "edges" { edges() }
     if args[0] == "malformed" { malformed() }
     if args[0] == "fuzz" { fuzz(args[1].to_int().expect("rounds"), args[2].to_int().expect("a seed")) }
+    if args[0] == "far" { far(args[1].to_int().expect("rounds"), args[2].to_int().expect("a seed")) }
     if args[0] == "files" { files(args.view().slice(1, args.len())) }
 }
