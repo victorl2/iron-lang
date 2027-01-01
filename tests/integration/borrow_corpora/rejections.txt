@@ -388,6 +388,7 @@ tests/integration/operand_kept/kept_view_later_operand.iron | E0377 | correct-re
 tests/integration/operand_kept/released_interface_drop_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_fixed_array.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_interface_for_variable.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_large_variant_drop_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_large_variant_lock_in_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_large_variant_nocopy_sibling.iron | E0377 | correct-rejection
@@ -400,6 +401,7 @@ tests/integration/operand_kept/released_interface_take.iron | E0377 | correct-re
 tests/integration/operand_kept/released_lent_copy_lock_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_block_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_enum_payload.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_lent_for_variable.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_interface_in_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_large_variant_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_lock_in_object.iron | E0377 | correct-rejection

@@ -7342,6 +7342,48 @@ builder (`for_element_*builder*`, `for_element_by_interface_view_slice_inner`),
 which `borrow_for_element_memcheck.sh` listed as reading freed memory
 when built without the rule and now holds to the stop.
 
+*A part with a `drop` block that owns no memory (#2392).* An object of
+numbers with a `drop` block frees nothing when it is replaced, so
+`owns_memory()` and `gives_back()` say no for it, and the checker said
+nothing of `xs[0].renew(2)` under `for s in xs`, in any mode, while the
+guard of the round stops the program there. An assignment whose place holds
+such a value (`drops_alone`: no memory, no builder, and a `drop` block of its
+own, of a part, or stated by the stub of its library) is now a change with
+the mark `drops` (`Path.drops`, `Iron_OperandWrite.drops`, `~` after the
+place in a stub). `emit_place` and `emit_through` show such a change to the
+lists of the functions and to the rule for the variable of a loop and to no
+other reader: no operand, no `match` and no view has anything to lose by it,
+and the lists of the structural rule skip it. They are counted apart in a
+list (`DROPS_MAX`), so that no list becomes "anything" for them.
+
+`note_loop` holds a loop whose element has such a part, and `view_sink`
+reports the change when the variable is read after it. This is the rule that
+waits for the read, so what the run accepts is accepted: a part replaced
+after the last read or before a `break`. Three things differ from a change
+that frees memory. A change written in the body is not an error of every
+build, because the run stops it. In a loop over an array of fixed size or a
+bounded vector the rounds still to come are not asked about: the program
+stops only when the element is one of those, which an index does not say, and
+`arr[i].tok = Token(9)` after the read is correct. And the inner loop of a nest
+(`for r in rows { for s in r.items {`) and a loop whose element owns no memory
+are held against these changes alone (`Hold.ends_only`): a function value
+that is run may make one, and a loop that runs one is not refused for that
+(#4240). What frees memory in the inner loop is #2856.
+
+Of the 8,770 `.iron` files of the repository two are newly refused, in `on`
+and `strict`, both fixtures of a program that stops
+(`operand_kept/released_interface_for_variable`, `released_lent_for_variable`).
+`tests/integration/for_round/ended_part_matrix.py` holds the verdict to what
+the run does, over seven places, nine elements, five routes and four places of
+the change in the round; `compile_fail/borrow/for_element_by_ended_part_*` and
+`borrow_accept/for_round_ended_part.iron` are the fixtures.
+
+Not followed, accepted and stopped at run time (#4240): a list a function
+holds under one name and changes under another, a function given to a callee
+that loops over the list, the function of a list stage, a function value read
+out of storage, and an element of an array that a later round of the loop
+reads.
+
 `tests/integration/for_round/matrix.py` has the kinds `boxed`, `token`,
 `named`, `res`, `ifbox`, `boxshape` and `slot` for it: 1928 programs, of
 which 1872 read what the model says and 56 stop at the pin; with the

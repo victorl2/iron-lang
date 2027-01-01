@@ -4984,6 +4984,8 @@ static void stated_effects(const Iron_Node *decl, const Iron_BorrowSummary *s,
         if (w->kind == IRON_OPW_ALL || w->kind == IRON_OPW_GLOBALS) all = true;
         if (w->kind != IRON_OPW_GLOBAL && w->kind != IRON_OPW_SELF && w->kind != IRON_OPW_PARAM)
             continue;
+        /* (Nothing is freed: the rule for a loop variable alone asks.) */
+        if (w->drops) continue;
         Effect e;
         memset(&e, 0, sizeof(e));
         if (w->kind == IRON_OPW_GLOBAL) {

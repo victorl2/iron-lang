@@ -1,0 +1,104 @@
+-- #2392, what stays accepted: a part of the element with a `drop` block is
+-- replaced after the round's last read of the variable, before a `break`,
+-- in a list the loop does not read, or under a loop over an array that is done
+-- with the element, or by nothing that is known, where the round runs a
+-- function value; and a part without such a block is replaced at any time.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+nocopy object Plain {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object Small {
+    var tok: Token
+    var raw: Plain
+    var k: Int
+    init(i: Int) {
+        self.tok = Token(i)
+        self.raw = Plain(i)
+        self.k = i
+    }
+    readonly func area() -> Int { return self.tok.read() }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+func sum(a: Int, b: Int) -> Int { return a + b }
+func renewed(var s: Small) -> Int {
+    s.renew(7)
+    return 1
+}
+//iron:borrow
+func after_the_read(var xs: [Small]) {
+    var i = 0
+    for s in xs {
+        println("read {s.area()}")
+        xs[i].renew(10 + i)
+        i += 1
+    }
+}
+//iron:borrow
+func before_a_break(var xs: [Small]) {
+    for s in xs {
+        if s.k == 1 {
+            xs[0].tok = Token(20)
+            break
+        }
+        println("read {s.area()}")
+    }
+}
+//iron:borrow
+func another_list(xs: [Small]) {
+    var ys: [Small] = [Small(30)]
+    for s in xs {
+        ys[0].renew(s.area())
+        println("read {s.area()}")
+    }
+}
+//iron:borrow
+func over_an_array() {
+    var xs: [Small; 2] = [Small(40), Small(41)]
+    var i = 0
+    for s in xs {
+        println("read {s.area()}")
+        xs[i].renew(50 + i)
+        i += 1
+    }
+}
+//iron:borrow
+func no_block(var xs: [Small]) {
+    for s in xs {
+        xs[0].raw = Plain(60)
+        xs[0].k = 61
+        println("read {s.area()}")
+    }
+}
+var hook: func(Int) -> Int = func(n: Int) -> Int { return n + 1 }
+var held: [Small] = []
+//iron:borrow
+func runs_a_function_value() {
+    held = [Small(80)]
+    for s in held {
+        val n = hook(s.area())
+        println("read {s.area()} {n}")
+    }
+    held = []
+}
+//iron:borrow
+func operands() {
+    var s = Small(70)
+    println("{sum(s.area(), renewed(s))}")
+}
+func main() {
+    var xs: [Small] = [Small(1), Small(2)]
+    after_the_read(xs)
+    before_a_break(xs)
+    another_list(xs)
+    over_an_array()
+    no_block(xs)
+    operands()
+    runs_a_function_value()
+    println("end")
+}
