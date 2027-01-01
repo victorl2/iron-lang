@@ -138,6 +138,7 @@ OPTIONAL_MODULES = {
     "image_jpeg": "image: Jpeg, which reads and writes JPEG files",
     "image_webp": "image: Webp, which reads WebP files and writes lossless ones",
     "image_png": "image: Png, which reads and writes PNG files",
+    "ml_jit": "ml: TorchScript modules exported from Python, and their values",
     "time_zones": "time: the generated table of the zones Zone.named knows (no declarations to call)",
     "regex_parse": "regex: the parser of the engine written in Iron (no declarations to call)",
     "regex_program": "regex: the compiler of the engine written in Iron (no declarations to call)",

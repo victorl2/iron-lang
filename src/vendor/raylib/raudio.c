@@ -157,6 +157,7 @@ typedef struct tagBITMAPINFOHEADER {
 #endif
 
 #define MA_MALLOC RL_MALLOC
+#define MA_REALLOC RL_REALLOC           // Iron
 #define MA_FREE RL_FREE
 
 #define MA_NO_JACK
@@ -872,9 +873,9 @@ Wave LoadWaveFromMemory(const char *fileType, const unsigned char *fileData, int
             wave.sampleSize = 16;
             wave.channels = wav.channels;
 
-            // Iron: the header says how many frames there are. A byte holds two at the most (ADPCM, one channel),
-            // and the wave has the frames that could be read
-            if (wav.totalPCMFrameCount > 2ULL*dataSize) wave.frameCount = 2*(unsigned int)dataSize;
+            // Iron: the header says how many frames there are. A byte holds two samples at the most (ADPCM), of all
+            // the channels together, and the wave has the frames that could be read
+            if (wav.totalPCMFrameCount > 2ULL*dataSize/wav.channels) wave.frameCount = 2*(unsigned int)dataSize/wav.channels;
             wave.data = (short *)RL_MALLOC((size_t)wave.frameCount*wave.channels*sizeof(short));
 
             // NOTE: Forcing conversion to 16bit sample size on reading
@@ -1044,6 +1045,14 @@ Sound LoadSoundFromWave(Wave wave)
         if (frameCountOut > 0xffffffffu/ma_get_bytes_per_frame(AUDIO_DEVICE_FORMAT, AUDIO_DEVICE_CHANNELS))
         {
             TRACELOG(LOG_WARNING, "SOUND: Wave is too long for a sound");
+            return sound;
+        }
+
+        // Iron: each frame of a wave with one frame a second becomes a second of sound, so a small
+        // damaged file would ask for gigabytes; no wave is recorded below 1000 Hz
+        if (wave.sampleRate < 1000)
+        {
+            TRACELOG(LOG_WARNING, "SOUND: Sample rate is too low: %u Hz", wave.sampleRate);
             return sound;
         }
 
