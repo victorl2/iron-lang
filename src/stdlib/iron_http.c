@@ -3141,6 +3141,7 @@ static void http_client_unlock(HttpClientState *client) {
 #endif
 }
 
+/* Wakes every task that waits: for a connection, or in the close. */
 static void http_client_signal(HttpClientState *client) {
 #ifdef _WIN32
     WakeAllConditionVariable(&client->available);
@@ -3152,13 +3153,22 @@ static void http_client_signal(HttpClientState *client) {
 }
 
 /* One connection is free: only one of those that wait can have it. With
- * hundreds of them, waking all each time took more time than the requests. */
-#ifdef IRON_TASKS_VIRTUAL
-#define http_client_signal_one(client) \
-    ((client)->closing ? iron_cond_broadcast(&(client)->available) : iron_cond_signal(&(client)->available))
+ * hundreds of them, waking all each time took more time than the requests
+ * (#3701). While the client closes, the closing task waits here too, and
+ * all are woken. */
+static void http_client_signal_one(HttpClientState *client) {
+    if (client->closing) {
+        http_client_signal(client);
+        return;
+    }
+#ifdef _WIN32
+    WakeConditionVariable(&client->available);
+#elif defined(IRON_TASKS_VIRTUAL)
+    iron_cond_signal(&client->available);
 #else
-#define http_client_signal_one(client) http_client_signal(client)
+    pthread_cond_signal(&client->available);
 #endif
+}
 
 static int http_client_wait(HttpClientState *client, int milliseconds) {
     iron_sched_refuse("a connection of an HTTP client");
@@ -3256,10 +3266,9 @@ static HttpClientSlot *http_client_acquire(HttpClientState *client,
         if (cancelled || remaining <= 0 ||
             (!http_client_wait(client, slice) && slice == remaining)) {
             *error = cancelled ? IRON_ERR_NET_CANCELLED : IRON_ERR_NET_TIMEOUT;
-#ifdef IRON_TASKS_VIRTUAL
-            /* The wake-up may have been for this one, which does not use it. */
+            /* The wake-up may have been for this one, which does not use
+             * it: it goes on to the next. */
             http_client_signal_one(client);
-#endif
             http_client_unlock(client);
             return NULL;
         }
