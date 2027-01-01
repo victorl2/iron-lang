@@ -1,0 +1,94 @@
+-- A callee loops over the list behind a handle and runs what it is given,
+-- which points the name of the handle at another object before it clears the
+-- list under that name (#2130): each runs clean.
+object H {
+    var xs: [Int]
+    init() { self.xs = [1, 2] }
+    func each(f: func() -> Void) { for x in self.xs {
+            f()
+            println("{x}")
+        } }
+}
+object Maker {
+    var made: Int
+    init() { self.made = 0 }
+    func into(var to: shared H) { to = shared H()
+        self.made += 1 }
+}
+object Hook {
+    var run: func() -> Void
+    init(run: func() -> Void) { self.run = run }
+}
+func reset(var to: shared H) { to = shared H() }
+func now(f: func() -> Void) { f() }
+var g: shared H = shared H()
+var hooks: [func() -> Void] = []
+func renew() { reset(g) }
+func renew_clear() { reset(g)
+    g.xs.clear() }
+func clear() { g.xs.clear() }
+func relay(f: func() -> Void) { g.each(func() { reset(g)
+        f() }) }
+//iron:borrow
+func through(f: func() -> Void) { g.each(func() { f()
+        g.xs.clear() }) }
+//iron:borrow
+func lent(var h: shared H, f: func() -> Void) { h.each(func() { f()
+        h.xs.clear() }) }
+//iron:borrow
+func locals() {
+    var h = shared H()
+    var maker = Maker()
+    val a = h
+    h.each(func() { reset(h)
+        h.xs.clear() })
+    val b = h
+    h = shared H()
+    h.each(func() { maker.into(h)
+        h.xs.clear() })
+    h = shared H()
+    h.each(func() { now(func() { reset(h) })
+        h.xs.clear() })
+    h = shared H()
+    val again = func() { reset(h) }
+    h.each(func() { again()
+        h.xs.clear() })
+    println("{a.xs.len()} {b.xs.len()} {maker.made}")
+}
+//iron:borrow
+func globals() {
+    val a = g
+    g.each(func() { reset(g)
+        g.xs.clear() })
+    g = shared H()
+    g.each(renew_clear)
+    g = shared H()
+    g.each(func() { renew()
+        g.xs.clear() })
+    g = shared H()
+    relay(clear)
+    println("{a.xs.len()} {g.xs.len()}")
+}
+//iron:borrow
+func unnamed() {
+    hooks.push(func() { g = shared H() })
+    g = shared H()
+    val a = g
+    g.each(func() { val k = hooks[0]
+        k()
+        g.xs.clear() })
+    g = shared H()
+    val hook = Hook(func() { g = shared H() })
+    g.each(func() { hook.run()
+        g.xs.clear() })
+    g = shared H()
+    through(func() { g = shared H() })
+    g = shared H()
+    lent(g, func() { g = shared H() })
+    println("{a.xs.len()} {g.xs.len()}")
+}
+func main() {
+    locals()
+    globals()
+    unnamed()
+}

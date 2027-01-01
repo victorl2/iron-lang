@@ -1,0 +1,21 @@
+-- A method runs the function it is given in a `for` loop over a list of its
+-- receiver, the receiver is a `shared` handle, and the function gives the
+-- list another value (#2130).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func each(f: func() -> Void) -> Int {
+        var n = 0
+        for x in self.items {
+            f()
+            n += x.upper().len()
+        }
+        return n
+    }
+}
+//iron:borrow
+func main() {
+    val h = shared Bag()
+    println("{h.each(func() { h.items = [name(7)] })}")
+}
