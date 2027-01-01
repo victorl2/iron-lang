@@ -430,6 +430,17 @@ struct IronLIR_Instr {
              * is in range and the check of a round is not asked (#3479,
              * bce_ask_before_loop). Ignoring it is always correct. */
             IronLIR_ValueId bounds_ok;
+            /* GET_INDEX of a bounded vector only (#2361): a slot with the
+             * type of the element, or IRON_LIR_VALUE_INVALID. Where the
+             * index is not below the length the vector has now, the element
+             * read, and its address, are the slot's and nothing stops. Set
+             * for the place in the list of a part of a `for` variable that
+             * the round keeps: the round may have shortened the vector in
+             * the list, and the variable still has the part. `gone_keep` is
+             * the keep of that round (round_keep), without which nothing
+             * changes the vector and the access is an ordinary one. */
+            IronLIR_ValueId gone;
+            int             gone_keep;
             /* GET_INDEX only: this is the element read of a `for` loop over
              * a list of interface values whose variable is kept for the
              * round (#2218, hir_to_lir.c): the C emitter copies an
@@ -509,6 +520,21 @@ struct IronLIR_Instr {
              * it takes out, and the key takes the bytes of the place
              * again. */
             int             hold_key_round;
+            /* On a `$match_hold` or a `$lent_guard` whose operand is the
+             * variable of a `for` loop or a part of it (#2517): the slot
+             * the keys of the holds of the round lie in (`$round_hold`,
+             * `$parts_hold`, or the `$match_hold` of the round), whose
+             * value may have left the element when the operation begins
+             * (iron_lent_of_round). It is no operand: where the holds of
+             * the round were taken out, the emitter finds no hold of this
+             * slot and writes nothing (emit_lent_of_round). Invalid on
+             * every other call. */
+            IronLIR_ValueId round_slot;
+            /* Of a `$match_hold` that no longer yields (its third operand
+             * was taken back, emit_settle_lent_holds): the value the
+             * operation is given all the same, for the key of a hold with
+             * a `round_slot`. Written by the emitter; invalid elsewhere. */
+            IronLIR_ValueId round_given;
             /* A `$match_hold` taken for a type match that is lent its
              * subject (lower_lent_subject, #2397), not for a call. The
              * arms read the value the hold yields, and an arm that changes
