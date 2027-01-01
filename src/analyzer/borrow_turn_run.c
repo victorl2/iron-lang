@@ -459,6 +459,7 @@ typedef struct {
     bool                        vague;      /* an element was named by a value that is not known */
     int                         task_objs;  /* a task runs: what is older is not its own; 0: none */
     int                         oldest;     /* the oldest object that was changed (-1: a binding, or what is shared) */
+    int                         round_names;   /* ... for a round of a loop, which declares the bindings from this one on; 0: none runs */
     int                         wrote;      /* how many writes there were */
     int                         events;     /* uses of a lock, an atomic or a channel */
     int                         events_before;   /* those before the turn */
@@ -2139,11 +2140,12 @@ static Val lock_method(Run *r, const Iron_MethodCallExpr *mc) {
         if (r->objs[of.obj].shared || r->objs[of.obj].given) give(r, in);
         s = slot_in(r, of.obj, IN_LOCK);
         Val old = s ? s->v : unknown(0);
+        const bool same = r->joint && same_value(old, in);   /* (`m.lock().set(0)` in each round) */
         if (r->joint) slot_put(r, of.obj, IN_LOCK, in);
         else if (s) s->v = in;
         (void)taken_up(r, in);
         if (ends) ends_now(r, (const Iron_Node *)mc, old, type_of(mc->args[0]));
-        r->oldest = -1;
+        if (!same || ends) r->oldest = -1;
         return unknown(0);
     }
     if (strcmp(mc->method, "get") != 0 || mc->arg_count) return stop(r);
@@ -3314,7 +3316,8 @@ static void write_place(Run *r, Place p, Val v, const Iron_Type *type) {
             (void)stop(r);
             return;
         }
-        if (!same_value(old, v)) r->oldest = -1;
+        /* (a name that the round of a loop declared is gone when it is done: #4251) */
+        if (!same_value(old, v) && !(r->round_names && p.at < IN_ENV && p.at >= r->round_names)) r->oldest = -1;
         /* (one that the task, or what it calls, declared is its own) */
         const bool own = p.at < IN_ENV && p.at >= arrlast(r->frames).first;
         if (r->task_objs && !own && (v.kind > V_BOOL || old.kind > V_BOOL)) {
@@ -3882,11 +3885,12 @@ static bool stage_of_numbers(Run *r, const Iron_MethodCallExpr *mc, int obj, con
 }
 
 /* What a round of a loop may leave behind. */
-typedef struct { ptrdiff_t assumed, taken, ends; int objs, wrote, events, oldest; } Trace;
+typedef struct { ptrdiff_t assumed, taken, ends; int objs, wrote, events, oldest, names; } Trace;
 
 static Trace trace_round(Run *r) {
-    Trace t = { arrlen(r->assumed), arrlen(r->taken), arrlen(r->ends), (int)arrlen(r->objs), r->wrote, r->events, r->oldest };
+    Trace t = { arrlen(r->assumed), arrlen(r->taken), arrlen(r->ends), (int)arrlen(r->objs), r->wrote, r->events, r->oldest, r->round_names };
     r->oldest = INT_MAX;
+    r->round_names = (int)arrlen(r->bindings);
     return t;
 }
 
@@ -3896,6 +3900,7 @@ static bool left_nothing(Run *r, const Trace *t) {
     bool same = !r->left && r->oldest >= t->objs && r->wrote == t->wrote && r->events == t->events &&
                 arrlen(r->assumed) == t->assumed && arrlen(r->taken) == t->taken && arrlen(r->ends) == t->ends;
     if (t->oldest < r->oldest) r->oldest = t->oldest;
+    r->round_names = t->names;
     return same;
 }
 
@@ -8718,6 +8723,65 @@ static long long turned_round(int how, long long at, long long count) {
     return at == 0 ? count - 1 : at - 1;
 }
 
+/* `m.lock().set(k)`, `f.set(1)` and `val z = f.add(2)`: a round that only uses locks and atomics
+ * with a number that the round tells. The name of a `val` is used nowhere. NULL: another one. */
+static const Iron_MethodCallExpr *sync_step(const Kinds *a, const Iron_Node *s, const Iron_Node **of) {
+    const Iron_ValDecl *v = s && s->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)s)->binding_count ? (const Iron_ValDecl *)s : NULL;
+    const Iron_Node *e = without_address(v ? v->init : s);
+    if (!e || e->kind != IRON_NODE_METHOD_CALL) return NULL;
+    if (v) {
+        NameScan named = { .decl = s, .name = v->name };
+        Iron_Visitor in = { &named, name_visit, NULL };
+        iron_ast_walk((Iron_Node *)a->body, &in);
+        if (named.found) return NULL;
+    }
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+    const Iron_Node *on = without_address(mc->object);
+    if (!on || !mc->method || mc->arg_count != 1) return NULL;
+    if (strcmp(mc->method, "set") == 0 && on->kind == IRON_NODE_METHOD_CALL && is_lock(type_of(((const Iron_MethodCallExpr *)on)->object))) {
+        if (((const Iron_MethodCallExpr *)on)->arg_count) return NULL;
+        on = without_address(((const Iron_MethodCallExpr *)on)->object);
+    } else if (!(strcmp(mc->method, "set") == 0 || strcmp(mc->method, "add") == 0) || !(named_sync(type_of(on), "AtomicInt") || named_sync(type_of(on), "AtomicBool"))) {
+        return NULL;
+    }
+    *of = on;
+    return on && on->kind == IRON_NODE_IDENT ? mc : NULL;
+}
+
+/* Rounds from `k` on that only do such things, up to the last one, which is followed (#4251):
+ * nobody came between them, which is an order that they may have. What each of them adds to an
+ * atomic is added at once. 0: it is another loop. */
+static long long pass_syncs(Kinds *a, long long k, long long end) {
+    Run *r = a->r;
+    const Iron_Block *b = a->body && a->body->kind == IRON_NODE_BLOCK ? (const Iron_Block *)a->body : NULL;
+    if (!r->joint || r->in_main || r->left || r->apart.on || r->closures || !b || !b->stmt_count || b->stmt_count > 4 || end - k < 2) return 0;
+    look_for_apart(a);
+    if (a->off) return 0;
+    Place cell[4];
+    Val sum[4];
+    int sums = 0;
+    for (int i = 0; i < b->stmt_count; i++) {
+        const Iron_Node *of = NULL;
+        const Iron_MethodCallExpr *mc = sync_step(a, b->stmts[i], &of);
+        Val at;
+        long long by, total;
+        if (!mc || !told_in_round(a, mc->args[0], k, &by, 0)) return 0;
+        at = eval(r, of);   /* (a name) */
+        if (r->left || (at.kind != V_SYNC && at.kind != V_LOCK) || at.may_be_null) return 0;
+        if (strcmp(mc->method, "add") != 0) continue;
+        const Slot *is = slot_in(r, at.obj, IN_LOCK);
+        for (int q = 0; q < sums; q++)
+            if (cell[q].at == at.obj) return 0;
+        if (names_it(a, mc->args[0]) || !is || is->v.kind != V_INT || __builtin_mul_overflow(by, end - 1 - k, &total) || __builtin_add_overflow(is->v.n, total, &total)) return 0;
+        cell[sums] = (Place){ .at = at.obj, .name = IN_LOCK };
+        sum[sums++] = number(total);
+    }
+    for (int i = 0; i < sums; i++) slot_put(r, cell[i].at, cell[i].name, sum[i]);
+    not_followed(r);
+    r->cut_short = true;
+    return end - 1;
+}
+
 /* Are the first rounds followed, also where they could be calculated? What they read is said
  * nowhere else. */
 static bool first_rounds(const Run *r) { return r->reads && !r->pair; }
@@ -8809,6 +8873,14 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
             /* Too long: it is run at once when that says what it comes to,
              * and else when the rounds until here did not end it either. */
             bool last = k >= (r->way ? WAY_ROUNDS : ALIKE_AFTER) || used > r->steps_max / 2;
+            if (counts && k > 2 && rest > (r->steps_max - r->steps) / (used / k + 1)) {
+                const long long next = pass_syncs(&kinds, q.from.n + k, q.to.n);
+                if (next) {
+                    k = round = next - q.from.n;
+                    v = number(next);
+                    rest = 1;
+                }
+            }
             if (tries < 2 && (last || tries == 0) && rest > (r->steps_max - r->steps) / (used / k + 1)) {
                 tries += last ? 2 : 1;
                 if (calculates(r, s, first_of_all + k, end, last, false)) break;
