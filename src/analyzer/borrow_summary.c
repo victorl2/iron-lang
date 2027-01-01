@@ -56,6 +56,7 @@ static const struct { const char *word; uint32_t bit; } BEHIND[] = {
     { "writes-sent", IRON_BORROW_TENSOR_WRITES_SENT },
     { "locks-apart", IRON_BORROW_TENSOR_LOCKS_APART },
     { "relocks", IRON_BORROW_TENSOR_RELOCKS },
+    { "locks-tangled", IRON_BORROW_TENSOR_LOCKS_TANGLED },
     { NULL, 0 },
 };
 static const struct { const char *word; uint32_t bit; } OF_RESULT[] = {

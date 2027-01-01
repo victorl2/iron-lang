@@ -1,0 +1,1362 @@
+# Programs for #4205: one tensor behind two locks, locks that are replaced,
+# what a function value made elsewhere does, tensors a callee hands to two
+# places, channels that pass a tensor on, hooks. The format is that of
+# tensor_threads_shapes.txt; each race stands beside correct twins.
+
+:: l5a
+val A: shared Mutex[Tensor] = shared Mutex(zeros())
+val B: shared Mutex[Tensor] = shared Mutex(zeros())
+val C: shared Mutex[Tensor] = shared Mutex(zeros())
+val Q: shared Channel[Tensor] = shared Channel(4)
+func bumpa() -> Int { val g = A.lock()
+    return bump_t(g.get()) }
+func bumpb() -> Int { val g = B.lock()
+    return bump_t(g.get()) }
+func bumpc() -> Int { val g = C.lock()
+    return bump_t(g.get()) }
+func lookb() -> Float { val g = B.lock()
+    return total(g.get()) }
+func move() { val a = A.lock()
+    val b = B.lock()
+    b.set(a.get()) }
+func moveclone() { val a = A.lock()
+    val b = B.lock()
+    b.set(ok(a.get().clone())) }
+func movebc() { val b = B.lock()
+    val c = C.lock()
+    c.set(b.get()) }
+func moveall() { move()
+    movebc() }
+func sendaway() { val a = A.lock()
+    Q.send(a.get()) }
+func takeq() -> Int { return bump_t(Q.recv()) }
+func getter() -> Tensor { val a = A.lock()
+    return a.get() }
+func setb(w: Tensor) { val b = B.lock()
+    b.set(w) }
+
+== race global move @l5a
+--
+move()
+val t = spawn("w") { return bumpa() }
+val n = bumpb()
+val r = await t
+
+== race global move, read under the other @l5a
+--
+move()
+val t = spawn("w") { return bumpa() }
+val n = lookb()
+val r = await t
+
+== ok global move of a clone @l5a
+--
+moveclone()
+val t = spawn("w") { return bumpa() }
+val n = bumpb()
+val r = await t
+
+== ok global move, one lock used @l5a
+--
+move()
+val t = spawn("w") { return bumpb() }
+val n = bumpb()
+val r = await t
+
+== ok global move, a third @l5a
+--
+move()
+val t = spawn("w") { return bumpa() }
+val n = bumpc()
+val r = await t
+
+== race global move twice @l5a
+--
+moveall()
+val t = spawn("w") { return bumpa() }
+val n = bumpc()
+val r = await t
+
+== race global move in two calls @l5a
+--
+move()
+movebc()
+val t = spawn("w") { return bumpa() }
+val n = bumpc()
+val r = await t
+
+== race global move to a channel @l5a
+--
+sendaway()
+val t = spawn("w") { return takeq() }
+val n = bumpa()
+val r = await t
+
+== ok global channel, not sent @l5a
+--
+Q.send(zeros())
+val t = spawn("w") { return takeq() }
+val n = bumpa()
+val r = await t
+
+== race global out and in @l5a
+--
+setb(getter())
+val t = spawn("w") { return bumpa() }
+val n = bumpb()
+val r = await t
+
+== ok global move, awaited @l5a
+--
+move()
+val t = spawn("w") { return bumpa() }
+val r = await t
+val n = bumpb()
+
+:: l5b
+object Two {
+    val m1: shared Mutex[Tensor]
+    val m2: shared Mutex[Tensor]
+}
+object Three {
+    val two: shared Two
+    val m: shared Mutex[Tensor]
+}
+object Made {
+    val m1: shared Mutex[Tensor]
+    val m2: shared Mutex[Tensor]
+    init(w: Tensor) {
+        self.m1 = shared Mutex(w)
+        self.m2 = shared Mutex(w)
+    }
+}
+object Own {
+    val m1: shared Mutex[Tensor]
+    val m2: shared Mutex[Tensor]
+    init() {
+        self.m1 = shared Mutex(zeros())
+        self.m2 = shared Mutex(zeros())
+    }
+}
+func one(s: shared Two) -> Int { val g = s.m1.lock()
+    return bump_t(g.get()) }
+func two(s: shared Two) -> Int { val g = s.m2.lock()
+    return bump_t(g.get()) }
+func m1(s: shared Made) -> Int { val g = s.m1.lock()
+    return bump_t(g.get()) }
+func m2(s: shared Made) -> Int { val g = s.m2.lock()
+    return bump_t(g.get()) }
+func o1(s: shared Own) -> Int { val g = s.m1.lock()
+    return bump_t(g.get()) }
+func o2(s: shared Own) -> Int { val g = s.m2.lock()
+    return bump_t(g.get()) }
+func t1(s: shared Three) -> Int { return one(s.two) }
+func t2(s: shared Three) -> Int { val g = s.m.lock()
+    return bump_t(g.get()) }
+func pair(w: Tensor, u: Tensor) -> shared Two { return shared Two(shared Mutex(w), shared Mutex(u)) }
+func locks(m: shared Mutex[Tensor], k: shared Mutex[Tensor]) -> shared Two { return shared Two(m, k) }
+func crosses(s: shared Two) { val a = s.m1.lock()
+    val b = s.m2.lock()
+    b.set(a.get()) }
+func beside(s: shared Two) { val t = spawn("w") { return one(s) }
+    val n = two(s)
+    val r = await t }
+func beside2(s: shared Two) { beside(s) }
+func first(ms: [shared Mutex[Tensor]]) -> Int { val g = ms[0].lock()
+    return bump_t(g.get()) }
+func second(ms: [shared Mutex[Tensor]]) -> Int { val g = ms[1].lock()
+    return bump_t(g.get()) }
+
+== ok two locks, two tensors @l5b
+--
+val s = shared Two(shared Mutex(zeros()), shared Mutex(zeros()))
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== race two locks, a name of it @l5b
+--
+val w = zeros()
+val s = shared Two(shared Mutex(w), shared Mutex(half(w)))
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== race two locks made by init @l5b
+--
+val s = shared Made(zeros())
+val t = spawn("w") { return m1(s) }
+val n = m2(s)
+val r = await t
+
+== ok two locks made by init, own @l5b
+--
+val s = shared Own()
+val t = spawn("w") { return o1(s) }
+val n = o2(s)
+val r = await t
+
+== race two locks of a factory, one tensor @l5b
+--
+val w = zeros()
+val s = pair(w, w)
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== ok two locks of a factory, two tensors @l5b
+--
+val s = pair(zeros(), zeros())
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== race two locks given to a factory @l5b
+--
+val w = zeros()
+val s = locks(shared Mutex(w), shared Mutex(w))
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== ok one lock in both fields @l5b
+--
+val m = shared Mutex(zeros())
+val s = shared Two(m, m)
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== race locks crossed by a callee @l5b
+--
+val s = shared Two(shared Mutex(zeros()), shared Mutex(zeros()))
+crosses(s)
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== race locks crossed in place @l5b
+--
+val s = shared Two(shared Mutex(zeros()), shared Mutex(zeros()))
+if true {
+    val a = s.m1.lock()
+    val b = s.m2.lock()
+    b.set(a.get())
+}
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== race one tensor put in both locks @l5b
+--
+val s = shared Two(shared Mutex(zeros()), shared Mutex(zeros()))
+val w = zeros()
+s.m1.lock().set(w)
+s.m2.lock().set(w)
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== ok each lock given its own @l5b
+--
+val s = shared Two(shared Mutex(zeros()), shared Mutex(zeros()))
+s.m1.lock().set(zeros())
+s.m2.lock().set(zeros())
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+== race nested object, two locks @l5b
+--
+val w = zeros()
+val s = shared Three(shared Two(shared Mutex(w), shared Mutex(zeros())), shared Mutex(w))
+val t = spawn("w") { return t1(s) }
+val n = t2(s)
+val r = await t
+
+== ok nested object, two tensors @l5b
+--
+val w = zeros()
+val s = shared Three(shared Two(shared Mutex(w), shared Mutex(zeros())), shared Mutex(zeros()))
+val t = spawn("w") { return t1(s) }
+val n = t2(s)
+val r = await t
+
+== race callee starts both, one tensor @l5b
+--
+val w = zeros()
+beside(shared Two(shared Mutex(w), shared Mutex(w)))
+
+== ok callee starts both, two tensors @l5b
+--
+beside(shared Two(shared Mutex(zeros()), shared Mutex(zeros())))
+
+== race callee of a callee starts both, one tensor @l5b
+--
+val w = zeros()
+val s = shared Two(shared Mutex(w), shared Mutex(w))
+beside2(s)
+
+== ok callee of a callee starts both, two tensors @l5b
+--
+val s = pair(zeros(), zeros())
+beside2(s)
+
+== race list of locks over one tensor @l5b
+--
+val w = zeros()
+val ms = [shared Mutex(w), shared Mutex(w)]
+val t = spawn("w") { return first(ms) }
+val n = second(ms)
+val r = await t
+
+== ok list of locks over two @l5b
+--
+val ms = [shared Mutex(zeros()), shared Mutex(zeros())]
+val t = spawn("w") { return first(ms) }
+val n = second(ms)
+val r = await t
+
+== race list of locks filled by a loop, one tensor @l5b
+--
+val w = zeros()
+var ms: [shared Mutex[Tensor]] = []
+for i in range(2) { ms.push(shared Mutex(w)) }
+val us = ms.copy()
+val t = spawn("w") { return first(us) }
+val n = second(us)
+val r = await t
+
+== ok list of locks filled by a loop, own tensors @l5b
+--
+var ms: [shared Mutex[Tensor]] = []
+for i in range(2) { ms.push(shared Mutex(zeros())) }
+val us = ms.copy()
+val t = spawn("w") { return first(us) }
+val n = second(us)
+val r = await t
+
+== race a clone is one tensor in two locks @l5b
+--
+val w = ok(zeros().clone())
+val s = pair(w, ok(w.detach()))
+val t = spawn("w") { return one(s) }
+val n = two(s)
+val r = await t
+
+:: l5c
+object Sw {
+    var m: shared Mutex[Tensor]
+    var n: Int
+    init(w: Tensor) {
+        self.m = shared Mutex(w)
+        self.n = 0
+    }
+    func renew(w: Tensor) { self.m = shared Mutex(w) }
+    func count() { self.n = self.n + 1 }
+}
+func renew(s: shared Sw, w: Tensor) { s.m = shared Mutex(w) }
+func renew2(s: shared Sw, w: Tensor) { renew(s, w) }
+func count(s: shared Sw) { s.n = s.n + 1 }
+func lk(m: shared Mutex[Tensor]) -> Int { val g = m.lock()
+    return bump_t(g.get()) }
+func turned(var ms: [shared Mutex[Tensor]]) { ms.reverse() }
+val GS: shared Sw = shared Sw(zeros())
+func renewg(w: Tensor) { GS.m = shared Mutex(w) }
+
+== ok lock of a var field, never replaced @l5c
+--
+val s = shared Sw(zeros())
+val k = s.m
+val t = spawn("w") { return lk(k) }
+val n = lk(s.m)
+val r = await t
+
+== ok lock of a var field, a count beside it changed @l5c
+--
+val s = shared Sw(zeros())
+count(s)
+s.n = 4
+val k = s.m
+val t = spawn("w") { return lk(k) }
+val n = lk(s.m)
+val r = await t
+
+== race lock replaced by a callee of a callee @l5c
+--
+val w = zeros()
+val s = shared Sw(w)
+val k = s.m
+renew2(s, w)
+val t = spawn("w") { return lk(k) }
+val n = lk(s.m)
+val r = await t
+
+== race lock replaced by a method @l5c
+--
+val w = zeros()
+val s = shared Sw(w)
+val k = s.m
+s.renew(w)
+val t = spawn("w") { return lk(k) }
+val n = lk(s.m)
+val r = await t
+
+== ok lock replaced, then one name of it @l5c
+--
+val w = zeros()
+val s = shared Sw(w)
+renew(s, w)
+val k = s.m
+val t = spawn("w") { return lk(k) }
+val n = lk(k)
+val r = await t
+
+== race list of locks turned by a callee @l5c
+--
+val w = zeros()
+var ms = [shared Mutex(w), shared Mutex(w)]
+val a = ms[0]
+turned(ms)
+val t = spawn("w") { return lk(a) }
+val n = lk(ms[0])
+val r = await t
+
+== ok list of locks turned, the one name @l5c
+--
+val w = zeros()
+var ms = [shared Mutex(w), shared Mutex(w)]
+val a = ms[0]
+ms.reverse()
+val t = spawn("w") { return lk(a) }
+val n = lk(a)
+val r = await t
+
+== race lock swapped for the one of another @l5c
+--
+val w = zeros()
+val s = shared Sw(w)
+val p = shared Sw(w)
+val k = s.m
+s.m = p.m
+val t = spawn("w") { return lk(k) }
+val n = lk(s.m)
+val r = await t
+
+:: l5d
+func gt(w: Tensor) -> threadsafe func() -> Tensor { return func() -> Tensor { return w } }
+func gtv(w: Tensor) -> threadsafe func() -> Tensor { return func() -> Tensor { return half(w) } }
+func gtc(w: Tensor) -> threadsafe func() -> Tensor { return func() -> Tensor { return ok(w.clone()) } }
+func gtn() -> threadsafe func() -> Tensor { return func() -> Tensor { return zeros() } }
+func gt2(w: Tensor) -> threadsafe func() -> Tensor { return gt(w) }
+func gtb(w: Tensor) -> threadsafe func() -> Tensor { val f = gt(w)
+    return f }
+func gtm(m: shared Mutex[Tensor]) -> threadsafe func() -> Tensor { return func() -> Tensor { return m.lock().get() } }
+func gtmc(m: shared Mutex[Tensor]) -> threadsafe func() -> Tensor { return func() -> Tensor { return ok(m.lock().get().clone()) } }
+func mkput(m: shared Mutex[Tensor]) -> threadsafe func(Tensor) -> Int {
+    return func(x: Tensor) -> Int { m.lock().set(x)
+        return 0 } }
+func mkput2(m: shared Mutex[Tensor]) -> threadsafe func(Tensor) -> Int { return mkput(m) }
+func mkputc(m: shared Mutex[Tensor]) -> threadsafe func(Tensor) -> Int {
+    return func(x: Tensor) -> Int { m.lock().set(ok(x.clone()))
+        return 0 } }
+func mksend(c: shared Channel[Tensor]) -> threadsafe func(Tensor) -> Int {
+    return func(x: Tensor) -> Int { c.send(x)
+        return 0 } }
+func mksendc(c: shared Channel[Tensor]) -> threadsafe func(Tensor) -> Int {
+    return func(x: Tensor) -> Int { c.send(ok(x.clone()))
+        return 0 } }
+object H { val f: threadsafe func() -> Tensor }
+object P { val f: threadsafe func(Tensor) -> Int }
+func run(f: threadsafe func() -> Tensor) -> Tensor { return f() }
+func runp(f: threadsafe func(Tensor) -> Int, w: Tensor) -> Int { return f(w) }
+val GW: Tensor = zeros()
+val GM: shared Mutex[Tensor] = shared Mutex(zeros())
+func gtg() -> threadsafe func() -> Tensor { return func() -> Tensor { return GM.lock().get() } }
+func putg() -> threadsafe func(Tensor) -> Int { return func(x: Tensor) -> Int { GM.lock().set(x)
+        return 0 } }
+func bumpgm() -> Int { val g = GM.lock()
+    return bump_t(g.get()) }
+
+== race closure gives a view of what it captured @l5d
+--
+val w = zeros()
+val v = gtv(w)()
+val t = spawn("w") { return bump_t(v) }
+val n = total(w)
+val r = await t
+
+== ok closure gives a clone @l5d
+--
+val w = zeros()
+val f = gtc(w)
+val v = f()
+val t = spawn("w") { return bump_t(v) }
+val n = total(w)
+val r = await t
+
+== ok closure gives a new one @l5d
+--
+val w = zeros()
+val f = gtn()
+val v = f()
+val t = spawn("w") { return bump_t(v) }
+val n = total(w)
+val r = await t
+
+== race closure through two factories @l5d
+--
+val w = zeros()
+val f = gt2(w)
+val v = f()
+val t = spawn("w") { return bump_t(v) }
+val n = total(w)
+val r = await t
+
+== race closure named in a factory @l5d
+--
+val w = zeros()
+val f = gtb(w)
+val v = f()
+val t = spawn("w") { return bump_t(v) }
+val n = total(w)
+val r = await t
+
+== race closure in a field gives it @l5d
+--
+val w = zeros()
+val h = H(gt(w))
+val v = h.f()
+val t = spawn("w") { return bump_t(v) }
+val n = total(w)
+val r = await t
+
+== race closure in a list gives it @l5d
+--
+val w = zeros()
+val fs = [gt(w)]
+val v = fs[0]()
+val t = spawn("w") { return bump_t(v) }
+val n = total(w)
+val r = await t
+
+== race closure run by a callee gives it @l5d
+--
+val w = zeros()
+val v = run(gt(w))
+val t = spawn("w") { return bump_t(v) }
+val n = total(w)
+val r = await t
+
+== ok closure run by a callee gives a clone @l5d
+--
+val w = zeros()
+val v = run(gtc(w))
+val t = spawn("w") { return bump_t(v) }
+val n = total(w)
+val r = await t
+
+== ok two closures, two tensors @l5d
+--
+val w = zeros()
+val u = zeros()
+val v = gt(w)()
+val t = spawn("w") { return bump_t(v) }
+val n = total(u)
+val r = await t
+
+== race closure takes one out of a lock @l5d
+--
+val m = shared Mutex(zeros())
+val f = gtm(m)
+val v = f()
+val t = spawn("w") { return bump_t(v) }
+val g = m.lock()
+val n = total(g.get())
+
+== ok closure takes a clone out of a lock @l5d
+--
+val m = shared Mutex(zeros())
+val f = gtmc(m)
+val v = f()
+val t = spawn("w") { return bump_t(v) }
+val g = m.lock()
+val n = total(g.get())
+
+== race closure takes one out of the lock of a global @l5d
+--
+val f = gtg()
+val v = f()
+val t = spawn("w") { return bump_t(v) }
+val n = bumpgm()
+val r = await t
+
+== race closure puts it in the lock of a global @l5d
+--
+val w = zeros()
+val put = putg()
+put(w)
+val t = spawn("w") { return bumpgm() }
+val n = total(w)
+val r = await t
+
+== race closure of two factories stores it @l5d
+--
+val w = zeros()
+val m = shared Mutex(zeros())
+val put = mkput2(m)
+put(w)
+val t = spawn("w") { return bump_t(m.lock().get()) }
+val n = total(w)
+val r = await t
+
+== ok closure stores a clone @l5d
+--
+val w = zeros()
+val m = shared Mutex(zeros())
+val put = mkputc(m)
+put(w)
+val t = spawn("w") { return bump_t(m.lock().get()) }
+val n = total(w)
+val r = await t
+
+== race closure in a field stores it @l5d
+--
+val w = zeros()
+val m = shared Mutex(zeros())
+val p = P(mkput(m))
+p.f(w)
+val t = spawn("w") { return bump_t(m.lock().get()) }
+val n = total(w)
+val r = await t
+
+== race closure given to a callee stores it @l5d
+--
+val w = zeros()
+val m = shared Mutex(zeros())
+runp(mkput(m), w)
+val t = spawn("w") { return bump_t(m.lock().get()) }
+val n = total(w)
+val r = await t
+
+== race closure stores in the lock, lambda in view @l5d
+--
+val w = zeros()
+val m = shared Mutex(zeros())
+val put = func(x: Tensor) -> Int { m.lock().set(x)
+    return 0 }
+put(w)
+val t = spawn("w") { return bump_t(m.lock().get()) }
+val n = total(w)
+val r = await t
+
+== ok closure sends a clone @l5d
+--
+val w = zeros()
+val c: shared Channel[Tensor] = shared Channel(1)
+val put = mksendc(c)
+val t = spawn("w") { return bump_t(c.recv()) }
+put(w)
+val n = total(w)
+val r = await t
+
+== race closure given to a callee sends it @l5d
+--
+val w = zeros()
+val c: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("w") { return bump_t(c.recv()) }
+runp(mksend(c), w)
+val n = total(w)
+val r = await t
+
+:: l5e
+func loss(m: MlLinear, x: Tensor) -> Tensor { return ok(ok(m.forward(x)).sum()) }
+func xs() -> Tensor { return ok(Ml.ones([1, 4])) }
+func back(l: Tensor) -> Int { must(l.backward())
+    return 0 }
+func backc(c: shared Channel[Tensor]) -> Int { must(c.recv().backward())
+    return 0 }
+func bk(l: Tensor) -> threadsafe func() -> Int { return func() -> Int { must(l.backward())
+        return 0 } }
+func bk2(l: Tensor) -> threadsafe func() -> Int { return bk(l) }
+func bkd(l: Tensor) -> threadsafe func() -> Int { return func() -> Int { val s = total(l)
+        return 0 } }
+func mkl(m: MlLinear) -> func() -> Tensor { return func() -> Tensor { return loss(m, xs()) } }
+func mkld(m: MlLinear) -> func() -> Tensor { return func() -> Tensor { return ok(loss(m, xs()).detach()) } }
+func via(f: func(Tensor) -> Tensor, x: Tensor) -> Tensor { return f(x) }
+func viad(f: func(Tensor) -> Tensor, x: Tensor) -> Tensor { return ok(f(x).detach()) }
+func addto(acc: Tensor, l: Tensor) { val _ = ok(acc.add_tensor_(l)) }
+func hookit(w: Tensor, acc: Tensor) {
+    val h = w.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+        bump_t(acc)
+        return MlResult.Ok(null)
+    })
+}
+func mkhook(acc: Tensor) -> threadsafe func(Tensor) -> MlResult[Tensor?] {
+    return func(g: Tensor) -> MlResult[Tensor?] {
+        bump_t(acc)
+        return MlResult.Ok(null)
+    }
+}
+func leaf() -> Tensor { return ok(zeros().requires_grad_()) }
+func sq(w: Tensor) -> Tensor { return ok(ok(w.mul_tensor(w)).sum()) }
+
+== race function value runs backward, two factories @l5e
+--
+val m = linear()
+val f = bk2(loss(m, xs()))
+val t = spawn("w") { return f() }
+m.zero_grad()
+val r = await t
+
+== ok function value runs backward of another model @l5e
+--
+val m = linear()
+val k = linear()
+val f = bk(loss(k, xs()))
+val t = spawn("w") { return f() }
+m.zero_grad()
+val r = await t
+
+== ok two function values run backward of one model @l5e
+--
+val m = linear()
+val f = bk(loss(m, xs()))
+val g = bk(loss(m, xs()))
+val t = spawn("w") { return f() }
+val n = g()
+val r = await t
+
+== ok function value only reads the loss @l5e
+--
+val m = linear()
+val f = bkd(loss(m, xs()))
+val t = spawn("w") { return f() }
+m.zero_grad()
+val r = await t
+
+== ok function value runs backward, forward beside it @l5e
+--
+val m = linear()
+val f = bk(loss(m, xs()))
+val t = spawn("w") { return f() }
+val y = loss(m, xs())
+val r = await t
+
+== ok loss of a factory closure, detached @l5e
+--
+val m = linear()
+val f = mkld(m)
+val l = f()
+val t = spawn("w") { return back(l) }
+m.zero_grad()
+val r = await t
+
+== ok loss of a factory closure, another model @l5e
+--
+val m = linear()
+val k = linear()
+val f = mkl(k)
+val l = f()
+val t = spawn("w") { return back(l) }
+m.zero_grad()
+val r = await t
+
+== race loss of a factory closure through a callee @l5e
+--
+val m = linear()
+val l = via(func(x: Tensor) -> Tensor { return loss(m, x) }, xs())
+val t = spawn("w") { return back(l) }
+m.zero_grad()
+val r = await t
+
+== ok loss of a lambda through a callee, detached @l5e
+--
+val m = linear()
+val l = viad(func(x: Tensor) -> Tensor { return loss(m, x) }, xs())
+val t = spawn("w") { return back(l) }
+m.zero_grad()
+val r = await t
+
+== ok loss by channel, forward beside it @l5e
+--
+val m = linear()
+val c: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("w") { return backc(c) }
+c.send(loss(m, xs()))
+val y = loss(m, xs())
+val r = await t
+
+== ok loss by channel, another model cleared @l5e
+--
+val m = linear()
+val k = linear()
+val c: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("w") { return backc(c) }
+c.send(loss(m, xs()))
+k.zero_grad()
+val r = await t
+
+== ok loss by channel, detached @l5e
+--
+val m = linear()
+val c: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("w") { return total(c.recv()) }
+c.send(ok(loss(m, xs()).detach()))
+m.zero_grad()
+val r = await t
+
+== race loss by channel, step @l5e
+--
+val m = linear()
+val opt = need(MlOptimizer.sgd(m.parameters(), MlSGDOptions.of(0.1)))
+val c: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("w") { return backc(c) }
+c.send(loss(m, xs()))
+must(opt.step())
+val r = await t
+
+== ok accumulated in another tensor @l5e
+--
+val m = linear()
+val acc = zeros()
+val other = zeros()
+val h = half(other)
+addto(h, loss(m, xs()))
+val l = sq(acc)
+val t = spawn("w") { return back(l) }
+m.zero_grad()
+val r = await t
+
+== race accumulated through a view of a view @l5e
+--
+val m = linear()
+val acc = zeros()
+addto(half(half(acc)), loss(m, xs()))
+val t = spawn("w") { return back(acc) }
+m.zero_grad()
+val r = await t
+
+== race hook put there by a callee @l5e
+--
+val w = leaf()
+val acc = zeros()
+hookit(w, acc)
+val l = sq(w)
+val t = spawn("w") { return back(l) }
+val s = total(acc)
+val r = await t
+
+== race hook made by a factory @l5e
+--
+val w = leaf()
+val acc = zeros()
+val h = w.register_hook(mkhook(acc))
+val l = sq(w)
+val t = spawn("w") { return back(l) }
+val s = total(acc)
+val r = await t
+
+== ok hook on another leaf @l5e
+--
+val w = leaf()
+val v = leaf()
+val acc = zeros()
+val h = v.register_hook(mkhook(acc))
+val l = sq(w)
+val t = spawn("w") { return back(l) }
+val s = total(acc)
+val r = await t
+
+== ok hook changes another tensor @l5e
+--
+val w = leaf()
+val acc = zeros()
+val other = zeros()
+hookit(w, acc)
+val l = sq(w)
+val t = spawn("w") { return back(l) }
+val s = total(other)
+val r = await t
+
+== ok hook, no backward @l5e
+--
+val w = leaf()
+val acc = zeros()
+hookit(w, acc)
+val t = spawn("w") { return total(w) }
+bump_t(acc)
+val r = await t
+
+:: l5f
+val M: shared Mutex[Tensor] = shared Mutex(zeros())
+func lk(m: shared Mutex[Tensor]) -> Int { val g = m.lock()
+    return bump_t(g.get()) }
+func keep(m: shared Mutex[Tensor]) -> Tensor { val w = zeros()
+    m.lock().set(w)
+    return w }
+func keepother(m: shared Mutex[Tensor]) -> Tensor { val w = zeros()
+    m.lock().set(w)
+    return zeros() }
+func keepclone(m: shared Mutex[Tensor]) -> Tensor { val w = zeros()
+    m.lock().set(ok(w.clone()))
+    return w }
+func keep2(m: shared Mutex[Tensor]) -> Tensor { return keep(m) }
+func fillone(m: shared Mutex[Tensor], k: shared Mutex[Tensor]) { val w = zeros()
+    m.lock().set(w)
+    k.lock().set(w) }
+func fillown(m: shared Mutex[Tensor], k: shared Mutex[Tensor]) { m.lock().set(zeros())
+    k.lock().set(zeros()) }
+func stash(m: shared Mutex[Tensor]) -> Int { val w = zeros()
+    m.lock().set(w)
+    return bump_t(w) }
+func stashed(m: shared Mutex[Tensor]) -> Int { val w = zeros()
+    val n = bump_t(w)
+    m.lock().set(w)
+    return n }
+func stashdet(m: shared Mutex[Tensor]) { val w = zeros()
+    m.lock().set(w)
+    spawn("d") { val n = bump_t(w) } }
+func stashg() -> Int { val w = zeros()
+    M.lock().set(w)
+    return bump_t(w) }
+func bumpm() -> Int { val g = M.lock()
+    return bump_t(g.get()) }
+func takec(c: shared Channel[Tensor]) -> Int { return bump_t(c.recv()) }
+func putbump(c: shared Channel[Tensor], w: Tensor) -> Int { c.send(w)
+    return bump_t(w) }
+func bumpput(c: shared Channel[Tensor], w: Tensor) -> Int { val n = bump_t(w)
+    c.send(w)
+    return n }
+func prod(c: shared Channel[Tensor]) -> Int { for i in range(3) { val w = zeros()
+        bump_t(w)
+        c.send(w) }
+    return 0 }
+func prodlate(c: shared Channel[Tensor]) -> Int { val w = zeros()
+    for i in range(3) { bump_t(w)
+        c.send(w) }
+    return 0 }
+func prod2(c: shared Channel[Tensor]) -> Int { return prodlate(c) }
+func twice(c: shared Channel[Tensor]) { val w = zeros()
+    c.send(w)
+    c.send(w) }
+func twicew(c: shared Channel[Tensor], w: Tensor) { c.send(w)
+    c.send(w) }
+func once2(c: shared Channel[Tensor]) { c.send(zeros())
+    c.send(zeros()) }
+func sendkeep(c: shared Channel[Tensor]) -> Tensor { val w = zeros()
+    c.send(w)
+    return w }
+
+== race made by a callee of a callee, in the lock and returned @l5f
+--
+val m = shared Mutex(zeros())
+val w = keep2(m)
+val t = spawn("w") { return lk(m) }
+val n = total(w)
+val r = await t
+
+== ok made by a callee, another one returned @l5f
+--
+val m = shared Mutex(zeros())
+val w = keepother(m)
+val t = spawn("w") { return lk(m) }
+val n = total(w)
+val r = await t
+
+== ok made by a callee, a clone in the lock @l5f
+--
+val m = shared Mutex(zeros())
+val w = keepclone(m)
+val t = spawn("w") { return lk(m) }
+val n = total(w)
+val r = await t
+
+== race made by a callee for two locks @l5f
+--
+val m = shared Mutex(zeros())
+val k = shared Mutex(zeros())
+fillone(m, k)
+val t = spawn("w") { return lk(m) }
+val n = lk(k)
+val r = await t
+
+== ok made by a callee, one for each lock @l5f
+--
+val m = shared Mutex(zeros())
+val k = shared Mutex(zeros())
+fillown(m, k)
+val t = spawn("w") { return lk(m) }
+val n = lk(k)
+val r = await t
+
+== race callee changes what it put in the lock @l5f
+--
+val m = shared Mutex(zeros())
+val t = spawn("w") { return stash(m) }
+val n = lk(m)
+val r = await t
+
+== ok callee changes it, then puts it in the lock @l5f
+--
+val m = shared Mutex(zeros())
+val t = spawn("w") { return stashed(m) }
+val n = lk(m)
+val r = await t
+
+== race callee leaves a task on what it put in the lock @l5f
+--
+val m = shared Mutex(zeros())
+stashdet(m)
+val n = lk(m)
+
+== race callee changes what it put in the lock of a global @l5f
+--
+val t = spawn("w") { return stashg() }
+val n = bumpm()
+val r = await t
+
+== race callee sends it, then changes it @l5f
+--
+val w = zeros()
+val c: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("w") { return putbump(c, w) }
+val n = takec(c)
+val r = await t
+
+== ok callee changes it, then sends it @l5f
+--
+val w = zeros()
+val c: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("w") { return bumpput(c, w) }
+val n = takec(c)
+val r = await t
+
+== ok producer of new ones @l5f
+--
+val c: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("w") { return prod(c) }
+val n = takec(c) + takec(c) + takec(c)
+val r = await t
+
+== race producer of one, changed on each turn @l5f
+--
+val c: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("w") { return prodlate(c) }
+val n = takec(c) + takec(c) + takec(c)
+val r = await t
+
+== race producer of one in a callee of a callee @l5f
+--
+val c: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("w") { return prod2(c) }
+val n = takec(c) + takec(c) + takec(c)
+val r = await t
+
+== ok two producers of new ones @l5f
+--
+val c: shared Channel[Tensor] = shared Channel(8)
+val t = spawn("w") { return prod(c) }
+val n = prod(c)
+val r = await t
+
+== race sent twice by a callee, two receivers @l5f
+--
+val c: shared Channel[Tensor] = shared Channel(4)
+twice(c)
+val t = spawn("w") { return takec(c) }
+val n = takec(c)
+val r = await t
+
+== race given one sent twice by a callee, two receivers @l5f
+--
+val c: shared Channel[Tensor] = shared Channel(4)
+twicew(c, zeros())
+val t = spawn("w") { return takec(c) }
+val n = takec(c)
+val r = await t
+
+== ok two sent by a callee, two receivers @l5f
+--
+val c: shared Channel[Tensor] = shared Channel(4)
+once2(c)
+val t = spawn("w") { return takec(c) }
+val n = takec(c)
+val r = await t
+
+== race callee sends it and returns it @l5f
+--
+val c: shared Channel[Tensor] = shared Channel(4)
+val w = sendkeep(c)
+val t = spawn("w") { return takec(c) }
+val n = total(w)
+val r = await t
+
+== ok callee sends it and returns it, two calls @l5f
+--
+val c: shared Channel[Tensor] = shared Channel(4)
+val d: shared Channel[Tensor] = shared Channel(4)
+val w = sendkeep(c)
+val u = sendkeep(d)
+val t = spawn("w") { return takec(c) }
+val n = total(u)
+val r = await t
+
+:: l5g
+func takec(c: shared Channel[Tensor]) -> Int { return bump_t(c.recv()) }
+func relay(a: shared Channel[Tensor], b: shared Channel[Tensor]) -> Int { b.send(a.recv())
+    return 0 }
+func relayuse(a: shared Channel[Tensor], b: shared Channel[Tensor]) -> Int { val x = a.recv()
+    b.send(x)
+    return bump_t(x) }
+func stage(a: shared Channel[Tensor], b: shared Channel[Tensor]) -> Int { for i in range(3) { val x = a.recv()
+        bump_t(x)
+        b.send(x) }
+    return 0 }
+object J {
+    var c: shared Channel[Tensor]
+    init(c: shared Channel[Tensor]) { self.c = c }
+    func swap(d: shared Channel[Tensor]) { self.c = d }
+    readonly func put(w: Tensor) { self.c.send(w) }
+}
+
+== race relayed by a callee @l5g
+--
+val w = zeros()
+val a: shared Channel[Tensor] = shared Channel(1)
+val b: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("r") { return relay(a, b) }
+val u = spawn("w") { return takec(b) }
+a.send(w)
+val n = total(w)
+val r = await t + await u
+
+== ok relayed, a new one @l5g
+--
+val a: shared Channel[Tensor] = shared Channel(1)
+val b: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("r") { return relay(a, b) }
+val u = spawn("w") { return takec(b) }
+a.send(zeros())
+val r = await t + await u
+
+== ok relayed, another one read @l5g
+--
+val w = zeros()
+val z = zeros()
+val a: shared Channel[Tensor] = shared Channel(1)
+val b: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("r") { return relay(a, b) }
+val u = spawn("w") { return takec(b) }
+a.send(w)
+val n = total(z)
+val r = await t + await u
+
+== race relayed twice @l5g
+--
+val w = zeros()
+val a: shared Channel[Tensor] = shared Channel(1)
+val b: shared Channel[Tensor] = shared Channel(1)
+val c: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("r") { return relay(a, b) }
+val s = spawn("s") { return relay(b, c) }
+val u = spawn("w") { return takec(c) }
+a.send(w)
+val n = total(w)
+val r = await t + await u + await s
+
+== race relay uses it after it sent it on @l5g
+--
+val a: shared Channel[Tensor] = shared Channel(1)
+val b: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("r") {
+    val x = a.recv()
+    b.send(x)
+    return bump_t(x)
+}
+a.send(zeros())
+val n = takec(b)
+val r = await t
+
+== race relay in a callee uses it after it sent it on @l5g
+--
+val a: shared Channel[Tensor] = shared Channel(1)
+val b: shared Channel[Tensor] = shared Channel(1)
+val t = spawn("r") { return relayuse(a, b) }
+a.send(zeros())
+val n = takec(b)
+val r = await t
+
+== ok a pipeline of two stages @l5g
+--
+val a: shared Channel[Tensor] = shared Channel(4)
+val b: shared Channel[Tensor] = shared Channel(4)
+val c: shared Channel[Tensor] = shared Channel(4)
+val t = spawn("r") { return stage(a, b) }
+val u = spawn("s") { return stage(b, c) }
+for i in range(3) { a.send(zeros()) }
+val n = takec(c) + takec(c) + takec(c)
+val r = await t + await u
+
+== ok a pipeline in place @l5g
+--
+val a: shared Channel[Tensor] = shared Channel(4)
+val b: shared Channel[Tensor] = shared Channel(4)
+val t = spawn("r") {
+    for i in range(3) {
+        val x = a.recv()
+        bump_t(x)
+        b.send(x)
+    }
+    return 0
+}
+for i in range(3) { a.send(zeros()) }
+for i in range(3) { bump_t(b.recv()) }
+val r = await t
+
+== ok a channel in a field, never swapped @l5g
+--
+val c: shared Channel[Tensor] = shared Channel(4)
+val w = zeros()
+var j = J(shared Channel(4))
+val t = spawn("w") { return takec(c) }
+c.send(zeros())
+j.put(w)
+val s = total(w)
+val r = await t
+
+== race a channel in a field, replaced in place @l5g
+--
+val c: shared Channel[Tensor] = shared Channel(4)
+val w = zeros()
+var j = J(shared Channel(4))
+j.c = c
+val t = spawn("w") { return takec(c) }
+j.put(w)
+val s = total(w)
+val r = await t
+
+:: l5h
+func mk(w: Tensor) -> threadsafe func() -> Int { return func() -> Int { return bump_t(w) } }
+func rd(w: Tensor) -> threadsafe func() -> Int { return func() -> Int { val s = total(w)
+        return 0 } }
+func own() -> threadsafe func() -> Int { return func() -> Int { return bump_t(zeros()) } }
+func both(f: threadsafe func() -> Int) { val t = spawn("w") { return f() }
+    val s = f()
+    val r = await t }
+func pair(f: threadsafe func() -> Int, g: threadsafe func() -> Int) { val t = spawn("w") { return f() }
+    val s = g()
+    val r = await t }
+func call(h: func(threadsafe func() -> Int) -> Void, f: threadsafe func() -> Int) { h(f) }
+func call2(h: func(threadsafe func() -> Int, threadsafe func() -> Int) -> Void, f: threadsafe func() -> Int, g: threadsafe func() -> Int) { h(f, g) }
+func wk(c: shared Channel[threadsafe func(Tensor) -> Int], x: Tensor) -> Int { val f = c.recv()
+    return f(x) }
+func st(w: Tensor, f: threadsafe func(Tensor) -> Int) -> Task[Int] { val t = spawn("e") { return f(w) }
+    return t.take() }
+func look(w: Tensor) -> Int { val s = total(w)
+    return 0 }
+val HK: shared Mutex[[threadsafe func() -> Int]] = shared Mutex([])
+func hook(w: Tensor) { HK.lock().set([mk(w)]) }
+func hookr(w: Tensor) { HK.lock().set([rd(w)]) }
+func hook2(w: Tensor) { hook(w) }
+func hook3(w: Tensor) { hook2(w) }
+func hookr2(w: Tensor) { hookr(w) }
+func fire() -> Int { val g = HK.lock()
+    var n = 0
+    for f in g.get() { n += f() }
+    return n }
+
+== ok both of a value, a reader @l5h
+--
+val b = both
+b(rd(zeros()))
+
+== ok both of a value, its own @l5h
+--
+val b = both
+b(own())
+
+== race pair of a value @l5h
+--
+val w = zeros()
+val p = pair
+p(mk(w), rd(w))
+
+== ok pair of a value, two tensors @l5h
+--
+val p = pair
+p(mk(zeros()), mk(zeros()))
+
+== race pair given as a value @l5h
+--
+val w = zeros()
+call2(pair, mk(w), rd(w))
+
+== ok pair given as a value, two tensors @l5h
+--
+call2(pair, mk(zeros()), mk(zeros()))
+
+== ok both given as a value, a reader @l5h
+--
+call(both, rd(zeros()))
+
+== race both given in a lambda @l5h
+--
+val w = zeros()
+call(func(f: threadsafe func() -> Int) -> Void { both(f) }, mk(w))
+
+== ok channel of closures that only read @l5h
+--
+val w = zeros()
+val c: shared Channel[threadsafe func(Tensor) -> Int] = shared Channel(1)
+val t = spawn("w") { return wk(c, w) }
+c.send(func(x: Tensor) -> Int { return look(x) })
+val n = total(w)
+val r = await t
+
+== race started by a callee with a function that changes it @l5h
+--
+val w = zeros()
+val t = st(w, bump_t)
+val n = total(w)
+val r = await t
+
+== ok started by a callee with a function that reads it @l5h
+--
+val w = zeros()
+val t = st(w, look)
+val n = total(w)
+val r = await t
+
+== race hooked through three functions @l5h
+--
+val w = zeros()
+hook3(w)
+val t = spawn("w") { return fire() }
+val s = total(w)
+val r = await t
+
+== ok hooked through two functions, a reader @l5h
+--
+val w = zeros()
+hookr2(w)
+val t = spawn("w") { return fire() }
+val s = total(w)
+val r = await t
+
+== race hooked through two functions, a reader, written here @l5h
+--
+val w = zeros()
+hookr2(w)
+val t = spawn("w") { return fire() }
+val s = bump_t(w)
+val r = await t
+
+== ok hooked through two functions, another tensor @l5h
+--
+val w = zeros()
+val u = zeros()
+hook2(u)
+val t = spawn("w") { return fire() }
+val s = total(w)
+val r = await t
