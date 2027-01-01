@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Book.drop_page`, which changes the map that lends list `self.pages[..].items`, while a `for` loop over it is running

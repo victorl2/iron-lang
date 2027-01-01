@@ -32,7 +32,14 @@ function(_iron_timeout_floor_dir dir)
         if("${_timeout}" STREQUAL "" OR _timeout LESS _iron_timeout_floor)
             set_property(TEST "${_test}" DIRECTORY "${dir}"
                 PROPERTY TIMEOUT "${_iron_timeout_floor}")
+            set(_timeout "${_iron_timeout_floor}")
             math(EXPR _iron_timeout_raised "${_iron_timeout_raised} + 1")
+        endif()
+        # The program generator watches its process group against the
+        # final limit so no worker can hold CTest's output open (#2457).
+        if(UNIX AND _test MATCHES "^prog_fuzz(_|$)")
+            set_property(TEST "${_test}" DIRECTORY "${dir}" APPEND
+                PROPERTY ENVIRONMENT "PF_CTEST_TIMEOUT=${_timeout}")
         endif()
     endforeach()
     get_property(_subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)

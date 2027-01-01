@@ -780,7 +780,7 @@ object MysqlPoolOptions {
 -- the statement reached the server); acquire hands out a connection for
 -- several statements, such as a transaction, and the connection returns to
 -- the pool when its binding goes out of scope.
-object MysqlPool {
+threadsafe object MysqlPool {
     val handle: Int
 
     drop {

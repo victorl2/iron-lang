@@ -904,7 +904,8 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->shared_lock ? 262144u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
-                   (s->returns_pointer_arg ? 2048u : 0u) | (s->steady ? 524288u : 0u));
+                   (s->returns_pointer_arg ? 2048u : 0u) | (s->steady ? 524288u : 0u) |
+                   (s->passes ? 1048576u : 0u));
     /* The label is in the text of the report. */
     h = mix_str(h, s->calls_field);
     h = mix(h, (uint64_t)s->take_count);
@@ -1080,8 +1081,10 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
             if (!pn || pn->kind != IRON_NODE_PARAM) continue;
             const Iron_Type *pt = ((const Iron_Param *)pn)->resolved_type;
             /* B7 reads whether it only reads through a `shared` parameter. */
-            if (pt && pt->kind == IRON_TYPE_RC)
+            if (pt && pt->kind == IRON_TYPE_RC) {
                 h = mix(h, 0x726400u + (iron_borrow_param_only_read(k->summaries, d, pn) ? 1u : 0u));
+                h = mix(h, 0x726500u + (iron_borrow_param_plainly_read(k->summaries, d, pn) ? 1u : 0u));
+            }
         }
         /* B3 reads the bodies of a callee that takes a function, and of
          * what it hands the function to, for the loops that are running
