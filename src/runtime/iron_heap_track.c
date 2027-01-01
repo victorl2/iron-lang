@@ -826,6 +826,20 @@ void iron_view_range_check(const void *from, size_t bytes) {
     if (pinned) iron_view_pinned_panic();
 }
 
+/* Whether the order `from` (iron_list_permuting) puts another element where
+ * a call has one of the list pinned by `buf` (iron_list_row_pin). */
+bool iron_list_row_leaves(const void *buf, size_t count, const size_t *from) {
+    bool moves = false;
+    pin_lock_no_guards();
+    for (size_t i = 0; i < s_npins && !moves; i++) {
+        if (s_pins[i].buf != buf || s_pins[i].kind != 0 || s_pins[i].row == 0) continue;
+        size_t at = (size_t)(s_pins[i].row - 1);
+        moves = at < count && from[at] != at;
+    }
+    pin_unlock();
+    return moves;
+}
+
 /* A pinned view that starts in the `size` bytes at `place`. */
 static void iron_view_range_starts(const void *place, size_t size) {
     bool pinned = false;
@@ -848,8 +862,8 @@ void iron_view_text_check(const void *place, size_t size) {
 
 /* IRON_VIEW_ROWS_CHECK: a pinned view that starts in the `size` bytes at
  * offset `at` of one of the `count` rows of `stride` bytes at `base`. */
-void iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t at,
-                          size_t size, int how) {
+static void view_rows_check(const void *base, int64_t count, size_t stride, size_t at,
+                            size_t size, int how, const size_t *from) {
     if (count <= 0 || !stride) return;
     int64_t middle = (how & IRON_VIEW_ROWS_TURNED) && count % 2 ? count / 2 : -1;
     bool pinned = false;
@@ -858,10 +872,20 @@ void iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t
         if (s_pins[i].kind != 5 && !(s_pins[i].kind == 4 && (how & IRON_VIEW_ROWS_ANY))) continue;
         uintptr_t off = (uintptr_t)s_pins[i].buf - (uintptr_t)base;
         if (off / stride >= (uintptr_t)count || (int64_t)(off / stride) == middle) continue;
+        if (from && from[off / stride] == off / stride) continue;
         pinned = off % stride - at < size;
     }
     pin_unlock();
     if (pinned) iron_view_pinned_panic();
+}
+void iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t at,
+                          size_t size, int how) {
+    view_rows_check(base, count, stride, at, size, how, NULL);
+}
+/* IRON_VIEW_ROWS_SORT_CHECK. */
+void iron_view_rows_sort_check(const void *base, int64_t count, size_t stride, size_t at,
+                               size_t size, int how, const size_t *from) {
+    view_rows_check(base, count, stride, at, size, how, from);
 }
 
 void iron_view_left_check(const void *data, int64_t len, int64_t cap, size_t size) {
@@ -1176,6 +1200,19 @@ bool iron_recv_pinned_in(const void *place, size_t size) {
     return pinned;
 }
 
+/* An interface value pinned in an element that the order `from` moves
+ * (iron_list_permuting). */
+static bool recv_pinned_permuted(const void *base, size_t count, size_t size, const size_t *from) {
+    bool pinned = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++) {
+        uintptr_t off = (uintptr_t)s_pins[i].buf - (uintptr_t)base;
+        if (off >= count * size || from[off / size] == off / size) continue;
+        pinned = recv_pin_at(i);
+    }
+    pin_unlock();
+    return pinned;
+}
 /* An interface value pinned in an element that a reverse of `count`
  * elements moves: all but the middle one of an odd number. */
 bool iron_recv_pinned_reversed(const void *base, size_t count, size_t size) {
@@ -3828,10 +3865,11 @@ void iron_match_shifted_slow(const void *from, const void *to, size_t size) {
     if (ended != few) free(ended);
 }
 
-/* The values at `base` are about to be reversed where they are
- * (IRON_MATCH_REVERSED): the value at index i goes to count - 1 - i, and
- * what holds it, or a place inside it, goes with it. */
-void iron_match_reversed_slow(const void *base, size_t count, size_t size) {
+/* The values at `base` are about to change places where they are: the
+ * value at index i goes to to[i], or to count - 1 - i where `to` is NULL (a
+ * reverse, IRON_MATCH_REVERSED), and what holds it, or a place inside it,
+ * goes with it. */
+static void match_permuted(const void *base, size_t count, size_t size, const size_t *to) {
     uintptr_t lo = (uintptr_t)base;
     if (!base || count < 2 || size == 0) return;
     size_t    span = count * size;
@@ -3845,7 +3883,7 @@ void iron_match_reversed_slow(const void *base, size_t count, size_t size) {
         uintptr_t at = s_guards[g].at;
         if (at - lo >= span) continue;
         size_t from = (at - lo) / size;
-        s_guards[g].at = at + (uintptr_t)(((ptrdiff_t)(count - 1 - from) - (ptrdiff_t)from) *
+        s_guards[g].at = at + (uintptr_t)(((ptrdiff_t)(to ? to[from] : count - 1 - from) - (ptrdiff_t)from) *
                                           (ptrdiff_t)size);
     }
     for (size_t i = 0; i < s_nholds; i++) {
@@ -3853,7 +3891,7 @@ void iron_match_reversed_slow(const void *base, size_t count, size_t size) {
         /* A parked entry reads its own block and waits for no release. */
         if (s_holds[i].parked || at < lo || at - lo >= span) continue;
         size_t    from = (at - lo) / size;
-        ptrdiff_t by = ((ptrdiff_t)(count - 1 - from) - (ptrdiff_t)from) * (ptrdiff_t)size;
+        ptrdiff_t by = ((ptrdiff_t)(to ? to[from] : count - 1 - from) - (ptrdiff_t)from) * (ptrdiff_t)size;
         if (by == 0) continue;
         s_holds[i].place = (const void *)(at + (uintptr_t)by);
         s_holds[i].home = s_holds[i].place;
@@ -3887,6 +3925,31 @@ void iron_match_reversed_slow(const void *base, size_t count, size_t size) {
     pin_unlock();
     for (size_t i = 0; i < nended; i++) (void)iron_gen_end(ended[i]);
     if (ended != few) free(ended);
+}
+void iron_match_reversed_slow(const void *base, size_t count, size_t size) {
+    match_permuted(base, count, size, NULL);
+}
+
+/* What a sort_by owes before it moves the `count` values of `size` bytes at
+ * `base`: what a reverse owes (IRON_LIST_REVERSING), for the order in which
+ * the value at from[i] goes to i. An element that keeps its place keeps the
+ * pointers into it, and the call that is using it goes on. */
+void iron_list_permuting(const void *base, size_t count, size_t size, const size_t *from) {
+    if (!base || count < 2 || size == 0) return;
+    if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) &&
+        recv_pinned_permuted(base, count, size, from))
+        iron_recv_pinned_panic();
+    if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))
+        for (size_t i = 0, end; i < count; i = end + 1) {
+            for (end = i; end < count && from[end] != end;) end++;
+            if (end > i) iron_payload_replaced((const char *)base + i * size, (end - i) * size);
+        }
+    if (!atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed)) return;
+    size_t *to = iron_mem_alloc(count * sizeof(size_t));
+    if (!to) iron_oom_abort("sort_by");
+    for (size_t i = 0; i < count; i++) to[from[i]] = i;
+    match_permuted(base, count, size, to);
+    iron_mem_free(to);
 }
 
 /* IRON_LIST_REVERSING, when something is pinned, pointed into or held. */

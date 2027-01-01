@@ -25,10 +25,14 @@
 const char *iron_c_type_name(const Iron_Type *t, const IronLIR_Module *mod,
                              Iron_Arena *arena);
 
-/* The C type of `t` as part of an identifier: spaces and `*` become `_`,
- * and a `weak T` is prefixed weak_ (it has the C type of `shared T` but
- * releases differently, so its glue needs a name of its own). The element
- * part of a Box, table, lock or channel name. */
+/* The C type of `t` as part of an identifier. Two types with different glue
+ * never share it, also when their C type is the same (#4151): spaces and
+ * `*` become `_`, a `weak T` is prefixed weak_ (it has the C type of
+ * `shared T` but releases differently), a lock or a channel names its value
+ * (handle_Mutex_<T>; its C type is `Iron_Mutex *` for every T), and a type
+ * whose own name ends in `_` is prefixed named_. The element part of the
+ * name of every type and helper built over an element: spell it with this
+ * function, never from the C type. */
 const char *iron_c_type_escaped(const Iron_Type *t, const IronLIR_Module *mod,
                                 Iron_Arena *arena);
 

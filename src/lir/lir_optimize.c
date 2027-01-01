@@ -42,8 +42,9 @@
  * iron_lir_pin_views_of_tasks, and `sharedcolumns` what
  * iron_lir_object_crosses_library says of an archive; the two are for
  * correct programs and optimize nothing, so `all` does not name them
- * (scripts/regen_protocol_kernels.py). */
-static bool lir_skip_names(const char *name) {
+ * (scripts/regen_protocol_kernels.py). `prelude` compiles an archive
+ * without the library's prelude (src/cli/build.c), for the same script. */
+bool iron_lir_skip_names(const char *name) {
     const char *env = getenv("IRON_LIR_SKIP");
     if (!env || !*env) return false;
     size_t n = strlen(name);
@@ -58,7 +59,7 @@ static bool lir_skip_names(const char *name) {
 }
 
 static bool lir_pass_skipped(const char *name) {
-    return lir_skip_names(name) || lir_skip_names("all");
+    return iron_lir_skip_names(name) || iron_lir_skip_names("all");
 }
 
 /* ── Internal helpers ─────────────────────────────────────────────────────── */
@@ -339,7 +340,7 @@ bool iron_lir_archive_abi(void) {
  * `IRON_LIR_SKIP=sharedcolumns`.) */
 bool iron_lir_object_crosses_library(const Iron_ObjectDecl *decl) {
     if (!decl) return false;
-    if (g_archive_abi) return !lir_skip_names("sharedcolumns");
+    if (g_archive_abi) return !iron_lir_skip_names("sharedcolumns");
     return iron_origin_is_library_stub(decl->span.filename);
 }
 
@@ -1170,8 +1171,10 @@ static bool lir_vid_is_caller_address(IronLIR_Func *fn, IronLIR_ValueId vid) {
     if ((ptrdiff_t)vid < arrlen(fn->value_table) && fn->value_table[vid])
         return false;
     /* (`self` of a method that is given its receiver by address: `var b =
-     * self` read what the method did to `self` later, #3356.) */
-    if (vid == 1 && (fn->is_mut_receiver_method || fn->is_init)) return true;
+     * self` read what the method did to `self` later, #3356. A readonly one
+     * is given the address of an object that has no copy, which holds a lock:
+     * what it lends to a task is that place, not a load of it.) */
+    if (vid == 1 && ((fn->is_mut_receiver_method && !fn->is_readonly) || fn->is_init)) return true;
     return fn->param_is_var && fn->param_is_var[vid - 1];
 }
 
@@ -3160,6 +3163,60 @@ static IronLIR_Instr *field_element_read(IronLIR_Func *fn, IronLIR_OptimizeInfo 
     return NULL;
 }
 
+/* The last instruction of the block that computes the index of an element
+ * where C may name that element, or a part of it, by its place. */
+typedef struct {
+    IronLIR_ValueId key;
+    int value;
+} PlaceIndexUse;
+
+/* Whether `in` may be written with the place `v` was read from. A number or a
+ * Bool is named by its place only where its address is given away; anything else
+ * that is done with one is done with the value that was read. */
+static bool use_may_name_place(IronLIR_Func *fn, const IronLIR_Instr *in, IronLIR_ValueId v) {
+    const IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                             ? fn->value_table[v] : NULL;
+    if (!d || !d->type || (!iron_type_is_numeric(d->type) && d->type->kind != IRON_TYPE_BOOL)) return true;
+    return in->kind == IRON_LIR_CALL || in->kind == IRON_LIR_ADDR_OF || in->kind == IRON_LIR_SPAWN ||
+           in->kind == IRON_LIR_PARALLEL_FOR || in->kind == IRON_LIR_MAKE_CLOSURE;
+}
+
+/* Instruction `at` of block `blk` uses `v`. An operation that is given an
+ * element by its address (the receiver of a method that changes it, a `var`
+ * argument, the pin of a list for a call) is written with the place spelled out
+ * again (emit_place_addr), its indexes included: `rows[at[0]].push(f())` names
+ * `rows[at[0]]` after `f` has run. The place is where the program names it, so
+ * its indexes are the values they had there (manual 7.5.1), and each of them is
+ * used here as well (#4083). One that is computed in another block is a value
+ * with a name of its own (`excluded`). The place itself is meant to be found
+ * here: a list the arguments have made longer is pushed to where it now is. */
+static void note_place_indexes(IronLIR_Func *fn, IronLIR_OptimizeInfo *info, IronLIR_BlockId blk, int at,
+                               IronLIR_ValueId v, PlaceIndexUse **last_use, IronLIR_InlineEligEntry **excluded) {
+    while (v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)) {
+        const IronLIR_Instr *d = fn->value_table[v];
+        if (!d) return;
+        if (d->kind == IRON_LIR_GET_FIELD) {
+            v = d->field.object;
+        } else if (d->kind == IRON_LIR_CAST) {
+            v = d->cast.value;
+        } else if (d->kind == IRON_LIR_GET_INDEX) {
+            IronLIR_ValueId index = d->index.index;
+            const IronLIR_Instr *id = index < (IronLIR_ValueId)arrlen(fn->value_table)
+                                      ? fn->value_table[index] : NULL;
+            ptrdiff_t def = id && id->kind != IRON_LIR_CONST_INT ? hmgeti(info->value_block, index) : -1;
+            if (def >= 0 && info->value_block[def].value != blk) {
+                hmput(*excluded, index, true);
+            } else if (def >= 0) {
+                ptrdiff_t known = hmgeti(*last_use, index);
+                if (known < 0 || (*last_use)[known].value < at) hmput(*last_use, index, at);
+            }
+            v = d->index.array;
+        } else {
+            return;
+        }
+    }
+}
+
 void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                                       IronLIR_OptimizeInfo *info) {
     /* Build exclusion sets for values that must NOT be inlined:
@@ -3173,6 +3230,8 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
      *   5. Values that have a memory-mutating instruction between their definition and
      *      use site within the same block (ordering hazard: the inlined expression would
      *      read memory after it was modified, producing wrong results).
+     *   6. Indexes of a place that is used in another block than the one they are
+     *      computed in, or after a memory-mutating instruction (note_place_indexes).
      */
 
     /* Map: ValueId -> BlockId of (first) use site */
@@ -3180,7 +3239,8 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
     /* Map: ValueId -> instr index of (first) use site within its block */
     struct { IronLIR_ValueId key; int value; }            *use_site_pos  = NULL;
     /* Set of values excluded from inlining */
-    struct { IronLIR_ValueId key; bool value; } *excluded = NULL;
+    IronLIR_InlineEligEntry *excluded = NULL;
+    PlaceIndexUse *place_index_use = NULL;
 
     /* Pass 1: collect exclusions and use-site blocks/positions */
     for (int bi = 0; bi < fn->block_count; bi++) {
@@ -3367,9 +3427,13 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             /* Record use-site block/position for all operands; mark cross-block uses.
              * (The question asked of a place is the use site of a value
              * only where the value has no other, below.) */
+            IronLIR_Operands named = iron_lir_operands(in);
+            IronLIR_ValueId op;
+            while (iron_lir_next_operand(&named, &op))
+                if (use_may_name_place(fn, in, op))
+                    note_place_indexes(fn, info, blk->id, ii, op, &place_index_use, &excluded);
             if (instr_is_place_question(fn, in)) continue;
             IronLIR_Operands operands = iron_lir_operands(in);
-            IronLIR_ValueId op;
             while (iron_lir_next_operand(&operands, &op)) {
                 ptrdiff_t ub_idx = hmgeti(use_site_block, op);
                 if (ub_idx < 0) {
@@ -3517,6 +3581,9 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 ptrdiff_t up_idx = hmgeti(use_site_pos, in->id);
                 if (up_idx >= 0) {
                     int use_pos = read_pos >= 0 ? read_pos : use_site_pos[up_idx].value;
+                    ptrdiff_t placed = hmgeti(place_index_use, in->id);
+                    if (placed >= 0 && place_index_use[placed].value > use_pos)
+                        use_pos = place_index_use[placed].value;
                     bool hazard = false;
                     for (int ki = ii + 1; ki < use_pos && !hazard; ki++) {
                         IronLIR_Instr *k = blk->instrs[ki];
@@ -3623,6 +3690,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
     hmfree(asked_reads);
     hmfree(use_site_block);
     hmfree(use_site_pos);
+    hmfree(place_index_use);
     hmfree(excluded);
     hmfree(stops);
 }
@@ -14101,7 +14169,7 @@ static void task_pin_function(TaskViews *tv, int fi) {
 }
 
 void iron_lir_pin_views_of_tasks(IronLIR_Module *module) {
-    if (!module || lir_skip_names("taskpins")) return;
+    if (!module || iron_lir_skip_names("taskpins")) return;
     bool views = false;
     for (int fi = 0; fi < module->func_count && !views; fi++) {
         IronLIR_Func *fn = module->funcs[fi];

@@ -850,7 +850,10 @@ changes is where the bytes are<!-- unreleased -->, and that such a list has no v
 - When a method, pointer parameter, or `var` parameter borrows a whole
   element, field access refers directly to the corresponding column.
   A whole-value read gathers the current fields and assignment updates all
-  columns immediately. Other references to the same row observe those writes.
+  columns immediately. Other references to the same row observe those writes.<!-- unreleased -->
+  A by-value parameter that borrows its argument (one of a `nocopy` type,
+  6.7) refers to the columns in the same way: `read(ps[1])` reads what the
+  row is, also after another name has changed it.<!-- /unreleased -->
   The lifetime rules are the same as for the default layout. The pointer lives for the
   call (a copy the callee keeps is stale afterwards), the list is pinned
   while the call runs, and the address cannot be kept (`E0330`).
@@ -2400,6 +2403,10 @@ Patterns:
 - For an interface subject, `Type(name)` matches when the value holds a
   `Type` and binds it as `name`, giving access to the object's fields. The
   arm takes a single name; a nested pattern in its place is an error (`E0202`).
+<!-- unreleased -->
+  To match without binding, write `Type` or `Type(_)`. Empty parentheses
+  (`Type()`) are an error (`E0225`).
+<!-- /unreleased -->
 
 A binding of an arm is immutable. Whether it is a copy of the payload or a
 view of it inside the subject depends on the payload's type, and an arm
@@ -2559,6 +2566,30 @@ val name = match subject {
 An arm that ends in anything else (a declaration, an assignment, an `if`,
 a loop), an empty arm, and a match of which no arm gives a value are
 errors (`E0397`). A call that returns nothing is not a value (`E0388`).
+<!-- unreleased -->
+
+Even `OS.exit(1)` gives the arm no value. To leave the function when
+conversion fails, use `return` in that arm. If failure should stop the
+program, the whole match can be written `text.to_int().expect("an integer")`.
+
+```iron
+func show(text: String) {
+    val n = match text.to_int() {
+        Ok(v) -> v
+        Err(_) -> return
+    }
+    println("{n}")
+}
+
+func main() {
+    show("12")
+    show("bad")
+}
+```
+```output
+12
+```
+<!-- /unreleased -->
 
 **Type.** When the match initializes a binding with a declared type, is
 assigned to a place, or is returned, that type is the one every arm must
@@ -17381,6 +17412,11 @@ name of the output file (`target/<name>`, `target/lib<name>.a`), so it may
 not be empty, `.` or `..`, or contain `/ \ : " < > | ? *` or control
 characters; `iron init` without a name derives it from the directory, with
 such characters replaced by `_`. `type` is `"bin"` or `"lib"`.
+<!-- unreleased -->A library uses the standard library as a program does, imports included; its
+stub imports the modules it imports, so that a program that uses it has their
+types. `Channel`, `Mutex` and `RWLock` are the exception: the stub cannot say
+which objects a function hands to another thread, so naming one of them in a
+library is an error (`E0202`).<!-- /unreleased -->
 
 The `iron` constraint uses full `X.Y.Z` versions with the operators `>=`,
 `>`, `<=`, `<`, `=` (or no operator for an exact version), `^` (same
