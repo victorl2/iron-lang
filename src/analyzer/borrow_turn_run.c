@@ -117,7 +117,7 @@ enum {
     START_MAX = 1024,    /* objects and places that `main` may have made by then: each order starts from a copy */
     PACK_AFTER = 128,    /* objects that the rounds of a loop of `main` made, before the ones that nothing leads to are left out */
     ALIKE_AFTER = 64,    /* rounds of a loop that only fills a list or a channel, before the rest is counted */
-    WAITS_AFTER = 4,     /* ... of a `while` in a turn of a loop before this one, and then the other turns run (others_while_waiting) */
+    WAITS_AFTER = 4,     /* rounds of a `while` in a turn of a loop before this one: one of them leaves all as it was, or it is no wait for others */
     TRIED_ALL = 400000,  /* values that are tried for what two turns assumed (borrow_turn_answers.c), in all */
     PATHS_MAX = 512,     /* ways to the loop that are followed, of `main` and of the function that has it (follow_paths) */
     ORDERS_MAIN = 20000, /* orders of the steps of `main` and the tasks before the loop, as far as they come to other places (was_here) */
@@ -9570,15 +9570,28 @@ typedef struct Rest {
     ptrdiff_t           names, held;    /* what there was before the turn */
 } Rest;
 
-/* `while f.get() == 0 { h.set(1) }` in a turn of a loop that runs before this one (#4306): it goes
- * on, so it waits for another turn. The others run now, each from its start to its end, and then
- * it goes on. That is one of the orders that they have. */
+/* Is it a name that the loop declares, its variable or one in its body? */
+static bool declared_in(const Iron_Node *decl, const Iron_ForStmt *loop) {
+    if (decl == (const Iron_Node *)loop) return true;
+    const Iron_Span in = loop->span, at = decl->span;
+    if (!in.filename || !at.filename || strcmp(in.filename, at.filename) != 0) return false;
+    return (at.line > in.line || (at.line == in.line && at.col >= in.col)) && (at.line < in.end_line || (at.line == in.end_line && at.col <= in.end_col));
+}
+
+/* `while f.get() == 0 { h.set(1) }` in a turn of a loop that runs before this one (#4306): the round
+ * left all as it was, so it goes on for ever unless another turn does something. The others run
+ * now, each from its start to its end, and then it goes on. That is one of the orders that they
+ * have, and the way is lost without it. Not while a task of this turn waits, which would find the
+ * names of another one. */
 static void others_while_waiting(Run *r) {
     Rest *rest = r->rest;
-    if (!rest || r->left || r->closures || arrlast(r->frames).id != rest->frame || arrlen(r->held) != rest->held || rest->at + 1 >= rest->count) return;
-    Binding *own = NULL;   /* stb_ds: the names of this turn, which the others have as well */
-    for (ptrdiff_t i = rest->names; i < arrlen(r->bindings); i++) {
-        arrput(own, r->bindings[i]);
+    if (!rest || r->left || r->closures || arrlen(r->waiting) || arrlast(r->frames).id != rest->frame || arrlen(r->held) != rest->held || rest->at + 1 >= rest->count) return;
+    struct { ptrdiff_t at; Binding was; } *own = NULL;   /* stb_ds: the names of this turn, which the others have as well */
+    for (ptrdiff_t i = arrlast(r->frames).first; i < arrlen(r->bindings); i++) {
+        if (i < rest->names && !declared_in(r->bindings[i].decl, rest->loop)) continue;
+        arraddnptr(own, 1);
+        arrlast(own).at = i;
+        arrlast(own).was = r->bindings[i];
         r->bindings[i].decl = rest->loop->body;   /* (no name is declared there) */
     }
     const ptrdiff_t count = arrlen(r->bindings);
@@ -9592,7 +9605,7 @@ static void others_while_waiting(Run *r) {
     }
     r->within--;
     r->one_order = true;
-    for (ptrdiff_t i = 0; i < arrlen(own); i++) r->bindings[rest->names + i] = own[i];
+    for (ptrdiff_t i = 0; i < arrlen(own); i++) r->bindings[own[i].at] = own[i].was;
     arrfree(own);
     r->oldest = CHANGED;
 }
@@ -10348,7 +10361,6 @@ static Go run_one(Run *r, const Iron_Node *s) {
             Kinds kinds = { .r = r, .loop = s, .body = w->body };
             const bool rises = counts_up(w, &kinds);
             for (int k = 0; !r->left; k++) {
-                if (k == WAITS_AFTER) others_while_waiting(r);
                 if (!tried && (k == ALIKE_AFTER || r->steps - steps > r->steps_max / 4 || numbers - r->numbers > NUMBERS_SOON)) {
                     tried = true;
                     if (calculates(r, s, 0, 0, false, false)) break;
@@ -10360,12 +10372,13 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 if (r->left) break;
                 const int pauses_before = pauses_done(r), between = r->came_between;
                 Trace round;
-                if (paused) round = trace_round(r);
+                const bool on_way = r->rest && !paused && k >= 1 && k <= WAITS_AFTER;
+                if (paused || on_way) round = trace_round(r);
                 ptrdiff_t held = arrlen(r->held), temps = arrlen(r->temps);
                 bool yes = holds(r, eval(r, w->condition));
                 if (!r->left) header_ends(r, held, w->condition, temps);
                 if (!yes || r->left) {
-                    if (paused) (void)left_nothing(r, &round);
+                    if (paused || on_way) (void)left_nothing(r, &round);
                     break;
                 }
                 const ptrdiff_t names = arrlen(r->bindings);
@@ -10373,6 +10386,10 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 const ptrdiff_t taken = paused ? round.taken : 0;
                 const bool waits = paused && round_over(r, &round, go == GO_ON || go == GO_CONTINUE ? pauses_before : -1, k > 0);
                 if (waits && r->gives_up && between == r->came_between && (go == GO_ON || go == GO_CONTINUE)) passes_wait(&kinds, taken);
+                if (on_way) {
+                    round.events = r->events, round.taken = arrlen(r->taken);   /* (to ask alone changes nothing) */
+                    if (left_nothing(r, &round) && (go == GO_ON || go == GO_CONTINUE)) others_while_waiting(r);
+                }
                 if (go == GO_BREAK) break;
                 if (go == GO_RETURN) {
                     free_apart(&kinds);

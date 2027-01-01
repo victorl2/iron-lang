@@ -920,66 +920,20 @@ static void closure_scan_post(Iron_Visitor *v, Iron_Node *n) {
 }
 
 /* `func go(f: func() -> Void) { spawn("a") { f() } }` (#4306): a task that `go` leaves behind runs
- * what it was given for `param`, and does not wait for a lock that the turn holds. */
+ * what it was given for `param`, and does not wait for a lock that the turn holds. Said only where
+ * that is sure: nobody has a handle of the task, and neither it nor a function on the way there
+ * uses anything that may put it in an order with the turn (may_order). */
 typedef struct {
     ConcurrencyCtx   *ctx;
     const Iron_Node  *param;
-    const Iron_Node  *handle;    /* of the task that runs it */
     const Iron_Node **parents;   /* stb_ds */
-    int               in_task, depth, named, awaited;
-    bool              found;
+    const Iron_Node ***seen;     /* stb_ds: the parameters that were looked at */
+    int               in_task;
+    bool              found, orders;
 } TaskRuns;
 
 static const Iron_Node *turn_param_node(const Iron_Node *callee, int k);
 static const Iron_Node *turn_method_called(ConcurrencyCtx *ctx, const Iron_MethodCallExpr *mc);
-static const Iron_Node *callee_in_view(ConcurrencyCtx *ctx, const Iron_Node *call);
-static bool task_runs_param(ConcurrencyCtx *ctx, const Iron_Node *fn, int index, int depth);
-
-static bool names_decl(const Iron_Node *n, const Iron_Node *d) {
-    return n && n->kind == IRON_NODE_IDENT && ((const Iron_Ident *)n)->resolved_sym && ((const Iron_Ident *)n)->resolved_sym->decl_node == d;
-}
-
-static bool handle_uses_visit(Iron_Visitor *v, Iron_Node *n) {
-    TaskRuns *s = v->ctx;
-    s->named += names_decl(n, s->handle);
-    s->awaited += n->kind == IRON_NODE_AWAIT && names_decl(((const Iron_AwaitExpr *)n)->handle, s->handle);
-    return true;
-}
-
-/* Is the task over when the function is? A handle that ends waits for it, and only one that is
- * moved does not end there. */
-static bool task_ends_here(const Iron_Node *fn_body, const Iron_Node *parent) {
-    if (!parent || (parent->kind != IRON_NODE_VAL_DECL && parent->kind != IRON_NODE_VAR_DECL)) return false;
-    TaskRuns of = { .handle = parent };
-    Iron_Visitor v = { .ctx = &of, .visit_node = handle_uses_visit, .post_visit = NULL };
-    iron_ast_walk((Iron_Node *)fn_body, &v);
-    return of.named == of.awaited;
-}
-
-static bool task_runs_visit(Iron_Visitor *v, Iron_Node *n) {
-    TaskRuns *s = v->ctx;
-    if (s->found) return false;
-    if (n->kind == IRON_NODE_SPAWN) {
-        const Iron_Node *parent = arrlen(s->parents) ? arrlast(s->parents) : NULL;
-        if (task_ends_here(s->parents[0], parent)) return false;
-        s->in_task++;
-    } else if (n->kind == IRON_NODE_IDENT && s->in_task && names_decl(n, s->param)) {
-        s->found = true;
-    } else if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
-        Iron_Node *const *args = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->args : ((const Iron_MethodCallExpr *)n)->args;
-        const int argc = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->arg_count : ((const Iron_MethodCallExpr *)n)->arg_count;
-        for (int i = 0; i < argc && !s->found; i++)
-            if (names_decl(args[i], s->param)) s->found = task_runs_param(s->ctx, callee_in_view(s->ctx, n), i, s->depth + 1);
-    }
-    arrpush(s->parents, n);
-    return !s->found;
-}
-
-static void task_runs_post(Iron_Visitor *v, Iron_Node *n) {
-    TaskRuns *s = v->ctx;
-    if (arrlen(s->parents) && arrlast(s->parents) == n) (void)arrpop(s->parents);
-    if (n->kind == IRON_NODE_SPAWN && s->in_task) s->in_task--;
-}
 
 static const Iron_Node *callee_in_view(ConcurrencyCtx *ctx, const Iron_Node *call) {
     if (call->kind == IRON_NODE_METHOD_CALL) return turn_method_called(ctx, (const Iron_MethodCallExpr *)call);
@@ -988,17 +942,66 @@ static const Iron_Node *callee_in_view(ConcurrencyCtx *ctx, const Iron_Node *cal
     return sym && sym->sym_kind == IRON_SYM_FUNCTION ? sym->decl_node : NULL;
 }
 
-static bool task_runs_param(ConcurrencyCtx *ctx, const Iron_Node *fn, int index, int depth) {
+static bool task_runs_param(ConcurrencyCtx *ctx, const Iron_Node *fn, int index, const Iron_Node ***seen);
+
+static bool names_decl(const Iron_Node *n, const Iron_Node *d) {
+    return n && n->kind == IRON_NODE_IDENT && ((const Iron_Ident *)n)->resolved_sym && ((const Iron_Ident *)n)->resolved_sym->decl_node == d;
+}
+
+/* A lock, an atomic, a channel, a task or a group of them, `await`, and another function, which may
+ * use one. */
+static bool may_order(ConcurrencyCtx *ctx, const Iron_Node *n, bool followed) {
+    static const char *const ORDERS[] = { "Mutex", "MutexGuard", "RWLock", "RWReadGuard", "RWWriteGuard", "Channel", "AtomicInt", "AtomicBool", "AtomicCell", "TaskGroup", "Tasks", "Pool", "IronTaskHandle", "Task" };
+    if (n->kind == IRON_NODE_AWAIT || n->kind == IRON_NODE_WHILE) return true;
+    if (!followed && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) && callee_in_view(ctx, n)) return true;
+    if (n->kind != IRON_NODE_IDENT && n->kind != IRON_NODE_FIELD_ACCESS && n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_Type *t = closure_type_of(n);
+    const char *name = t && t->kind == IRON_TYPE_OBJECT && t->object.decl ? t->object.decl->name : NULL;
+    for (size_t i = 0; name && i < sizeof(ORDERS) / sizeof(*ORDERS); i++)
+        if (strcmp(name, ORDERS[i]) == 0) return true;
+    return false;
+}
+
+static bool task_runs_visit(Iron_Visitor *v, Iron_Node *n) {
+    TaskRuns *s = v->ctx;
+    bool followed = false;
+    if (n->kind == IRON_NODE_SPAWN) {
+        const Iron_Node *parent = arrlen(s->parents) ? arrlast(s->parents) : NULL;
+        if (!parent || parent->kind != IRON_NODE_BLOCK || ((const Iron_SpawnStmt *)n)->pool_expr || ((const Iron_SpawnStmt *)n)->handle_name) s->orders = true;
+        s->in_task++;
+    } else if (n->kind == IRON_NODE_IDENT && s->in_task && names_decl(n, s->param)) {
+        s->found = true;
+    } else if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_Node *const *args = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->args : ((const Iron_MethodCallExpr *)n)->args;
+        const int argc = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->arg_count : ((const Iron_MethodCallExpr *)n)->arg_count;
+        for (int i = 0; i < argc; i++)
+            if (names_decl(args[i], s->param)) s->found |= followed = task_runs_param(s->ctx, callee_in_view(s->ctx, n), i, s->seen);
+    }
+    s->orders |= may_order(s->ctx, n, followed);
+    arrpush(s->parents, n);
+    return !s->orders;
+}
+
+static void task_runs_post(Iron_Visitor *v, Iron_Node *n) {
+    TaskRuns *s = v->ctx;
+    if (arrlen(s->parents) && arrlast(s->parents) == n) (void)arrpop(s->parents);
+    if (n->kind == IRON_NODE_SPAWN && s->in_task) s->in_task--;
+}
+
+static bool task_runs_param(ConcurrencyCtx *ctx, const Iron_Node *fn, int index, const Iron_Node ***seen) {
     const bool method = fn && fn->kind == IRON_NODE_METHOD_DECL;
-    if (!fn || depth > 8 || (!method && fn->kind != IRON_NODE_FUNC_DECL)) return false;
+    if (!fn || (!method && fn->kind != IRON_NODE_FUNC_DECL)) return false;
     const Iron_Node *param = turn_param_node(fn, index);
     Iron_Node *body = method ? ((const Iron_MethodDecl *)fn)->body : ((const Iron_FuncDecl *)fn)->body;
-    if (!body || !param) return false;
-    TaskRuns s = { .ctx = ctx, .param = param, .depth = depth };
+    if (!body || !param || arrlen(*seen) >= 8) return false;
+    for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+        if ((*seen)[i] == param) return false;
+    arrput(*seen, param);
+    TaskRuns s = { .ctx = ctx, .param = param, .seen = seen };
     Iron_Visitor v = { .ctx = &s, .visit_node = task_runs_visit, .post_visit = task_runs_post };
     iron_ast_walk(body, &v);
     arrfree(s.parents);
-    return s.found;
+    return s.found && !s.orders;
 }
 
 /* (Who has the handle that the call gives back is not looked up.) */
@@ -1008,7 +1011,12 @@ static bool left_to_task(ConcurrencyCtx *ctx, const Iron_Node *call, const Iron_
     const Iron_Type *gives = closure_type_of(call);
     if (gives && gives->kind != IRON_TYPE_VOID) return false;
     for (int i = 0; i < argc; i++)
-        if (args[i] == arg) return task_runs_param(ctx, callee_in_view(ctx, call), i, 0);
+        if (args[i] == arg) {
+            const Iron_Node **seen = NULL;
+            const bool runs = task_runs_param(ctx, callee_in_view(ctx, call), i, &seen);
+            arrfree(seen);
+            return runs;
+        }
     return false;
 }
 
