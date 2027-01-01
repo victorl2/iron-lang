@@ -732,30 +732,55 @@ object MlOptimSupport {
 }
 
 patch object MlNative {
+    //iron:summary hands-part(h>result)
     static func tensor_retain(h: Int) -> Int {}
+    //iron:summary hands-part(params>result)
     static func optimizer_new(kind: Int, params: [Int], nums: [Float], ints: [Int]) -> (Int, Int, String) {}
+    //iron:summary none
     static func optimizer_release(o: Int) {}
+    //iron:summary writes-within(o), hands-part(params>o)
     static func optimizer_add_param_group(o: Int, params: [Int], has_options: Bool, nums: [Float], ints: [Int]) -> (Int, String) {}
+    //iron:summary none
     static func optimizer_group_count(o: Int) -> Int {}
+    //iron:summary none
     static func optimizer_group_lr(o: Int, group: Int) -> (Float, Int, String) {}
+    //iron:summary writes-within(o)
     static func optimizer_set_group_lr(o: Int, group: Int, lr: Float) -> (Int, String) {}
+    //iron:summary hands-part(o>result)
     static func optimizer_group_params(o: Int, group: Int) -> ([Int], Int, String) {}
+    //iron:summary writes-within(o)
     static func optimizer_zero_grad(o: Int, set_to_none: Bool) -> (Int, String) {}
+    //iron:summary writes-within(o)
     static func optimizer_step(o: Int) -> (Int, String) {}
+    //iron:summary calls(closure), writes-within(o)
     static func optimizer_step_closure(o: Int, closure: func() -> Int) -> (Float, Int, String) {}
+    //iron:summary writes-within(a), hands-part(o>a)
     static func optimizer_save(o: Int, a: Int) -> (Int, String) {}
+    //iron:summary writes-within(o)
     static func optimizer_load(o: Int, a: Int) -> (Int, String) {}
+    //iron:summary hands-part(o>result)
     static func step_lr_new(o: Int, step_size: Int, gamma: Float) -> (Int, Int, String) {}
+    //iron:summary hands-part(o>result)
     static func plateau_new(o: Int, max_mode: Bool, factor: Float, patience: Int, threshold: Float, absolute_threshold: Bool, cooldown: Int, min_lr: [Float], eps: Float) -> (Int, Int, String) {}
+    //iron:summary none
     static func scheduler_release(s: Int) {}
+    //iron:summary writes-within(s)
     static func scheduler_step(s: Int, has_metric: Bool, metric: Float) -> (Int, String) {}
     static func grad_scaler_new(device_type: Int, device_index: Int, init_scale: Float, growth_factor: Float, backoff_factor: Float, growth_interval: Int, enabled: Bool) -> (Int, Int, String) {}
+    //iron:summary none
     static func grad_scaler_release(s: Int) {}
+    //iron:summary writes-within(s), hands-part(outputs>result)
     static func grad_scaler_scale(s: Int, outputs: Int) -> (Int, Int, String) {}
+    //iron:summary writes-within(s), writes-within(o)
     static func grad_scaler_unscale(s: Int, o: Int) -> (Int, String) {}
+    //iron:summary writes-within(s), writes-within(o)
     static func grad_scaler_step(s: Int, o: Int) -> (Bool, Int, String) {}
+    //iron:summary writes-within(s)
     static func grad_scaler_update(s: Int, has_new_scale: Bool, new_scale: Float) -> (Int, String) {}
+    //iron:summary none
     static func grad_scaler_get(s: Int, field: Int) -> (Int, Int, Float, Int, String) {}
+    //iron:summary writes-within(s)
     static func grad_scaler_set(s: Int, field: Int, f: Float, i: Int) {}
+    //iron:summary writes-within(s)
     static func grad_scaler_load_state(s: Int, scale: Float, growth_factor: Float, backoff_factor: Float, growth_interval: Int, growth_tracker: Int) -> (Int, String) {}
 }

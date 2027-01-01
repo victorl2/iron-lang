@@ -84,7 +84,7 @@ enum OpenMode {
 -- a handle that was closed is IOError.Closed. A negative count, offset
 -- or size is a panic.
 //iron:caps io
-nocopy object FileHandle {
+threadsafe nocopy object FileHandle {
     -- The descriptor the file was opened under. It stays as it is when
     -- the file is closed (the system may then give the number to another
     -- file): the handle does not change once it is made.

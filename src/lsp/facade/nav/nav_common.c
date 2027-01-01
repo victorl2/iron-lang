@@ -535,7 +535,8 @@ static Iron_Node *find_method(const Iron_Program *program, const Iron_Type *recv
         Iron_Node *d = program->decls[i];
         if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
         Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-        if (!md->method_name || strcmp(md->method_name, method) != 0) continue;
+        if (!md->method_name || md->is_copy || md->is_drop ||
+            strcmp(md->method_name, method) != 0) continue;
         if (is_list ? md->is_array_extension
                     : (!md->is_array_extension && md->type_name && type_name &&
                        strcmp(md->type_name, type_name) == 0)) {

@@ -1,0 +1,23 @@
+-- B3 (#2341): the callee is given the pointer and the object it leads into.
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Bag {
+    var k: Cell
+    init() { self.k = Cell(1, [1, 2]) }
+    func cell() -> *Cell { return self.k }
+    func grow() { self.k = Cell(7, [7]) }
+}
+func walk(p: *Cell, var b: Bag) {
+    for m in p.marks {
+        b.grow()
+        println("{m}")
+    }
+}
+
+//iron:borrow
+func main() {
+    var b = Bag()
+    walk(b.cell(), b)
+}

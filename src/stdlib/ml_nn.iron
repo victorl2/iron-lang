@@ -491,7 +491,7 @@ object MlLinear impl MlLayer {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlLinear.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlLinear.forward")
     }
 }
 
@@ -563,7 +563,7 @@ object MlConv1d impl MlLayer {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlConv1d.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlConv1d.forward")
     }
 }
 
@@ -635,7 +635,7 @@ object MlConv2d impl MlLayer {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlConv2d.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlConv2d.forward")
     }
 }
 
@@ -707,7 +707,7 @@ object MlConv3d impl MlLayer {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlConv3d.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlConv3d.forward")
     }
 }
 
@@ -767,7 +767,7 @@ object MlBatchNorm1d impl MlLayer {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlBatchNorm1d.forward")
+        return MlNnSupport.forward_stats([x], self.core, "MlBatchNorm1d.forward")
     }
 }
 
@@ -827,7 +827,7 @@ object MlBatchNorm2d impl MlLayer {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlBatchNorm2d.forward")
+        return MlNnSupport.forward_stats([x], self.core, "MlBatchNorm2d.forward")
     }
 }
 
@@ -887,7 +887,7 @@ object MlBatchNorm3d impl MlLayer {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlBatchNorm3d.forward")
+        return MlNnSupport.forward_stats([x], self.core, "MlBatchNorm3d.forward")
     }
 }
 
@@ -941,7 +941,7 @@ object MlLayerNorm impl MlLayer {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlLayerNorm.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlLayerNorm.forward")
     }
 }
 
@@ -998,7 +998,7 @@ object MlGroupNorm impl MlLayer {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlGroupNorm.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlGroupNorm.forward")
     }
 }
 
@@ -1148,7 +1148,7 @@ object MlEmbedding impl MlLayer {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlEmbedding.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlEmbedding.forward")
     }
 }
 
@@ -3127,11 +3127,11 @@ object MlRNNCell {
 
     // The next hidden state, from a zero state.
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlRNNCell.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlRNNCell.forward")
     }
 
     readonly func forward_from(x: Tensor, h: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x, h], self.core, "MlRNNCell.forward_from")
+        return MlNnSupport.forward_new([x, h], self.core, "MlRNNCell.forward_from")
     }
 }
 
@@ -3265,11 +3265,11 @@ object MlGRUCell {
 
     // The next hidden state, from a zero state.
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlGRUCell.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlGRUCell.forward")
     }
 
     readonly func forward_from(x: Tensor, h: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x, h], self.core, "MlGRUCell.forward_from")
+        return MlNnSupport.forward_new([x, h], self.core, "MlGRUCell.forward_from")
     }
 }
 
@@ -3345,7 +3345,7 @@ object MlConvTranspose1d {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlConvTranspose1d.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlConvTranspose1d.forward")
     }
 
     // forward with the size of the output (its spatial sizes, or all its
@@ -3433,7 +3433,7 @@ object MlConvTranspose2d {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlConvTranspose2d.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlConvTranspose2d.forward")
     }
 
     // forward with the size of the output (its spatial sizes, or all its
@@ -3521,7 +3521,7 @@ object MlConvTranspose3d {
     }
 
     readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x], self.core, "MlConvTranspose3d.forward")
+        return MlNnSupport.forward_new([x], self.core, "MlConvTranspose3d.forward")
     }
 
     // forward with the size of the output (its spatial sizes, or all its
@@ -6379,7 +6379,7 @@ object MlBilinear {
     }
 
     readonly func forward(x1: Tensor, x2: Tensor) -> MlResult[Tensor] {
-        return MlNnSupport.forward_one([x1, x2], self.core, "MlBilinear.forward")
+        return MlNnSupport.forward_new([x1, x2], self.core, "MlBilinear.forward")
     }
 }
 
@@ -8515,6 +8515,38 @@ object MlNnSupport {
         }
     }
 
+    // forward_one of a layer that keeps running statistics, which a training
+    // step updates: for the thread rule it writes the layer.
+    static func forward_stats(inputs: [Tensor], m: MlModule, op: String) -> MlResult[Tensor] {
+        val (hs, code, message) = MlNative.layer_forward_stats(m.owner.raw, MlSupport.handles(inputs))
+        match MlSupport.tensor_list(hs, code, message, op) {
+            MlResult.Ok(ts) -> {
+                val ok: MlResult[Tensor] = MlResult.Ok(ts[0])
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[Tensor] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    // forward_one of a layer whose output is never its input: for the thread
+    // rule a write to the output is no write to the input.
+    static func forward_new(inputs: [Tensor], m: MlModule, op: String) -> MlResult[Tensor] {
+        val (hs, code, message) = MlNative.layer_forward_new(m.owner.raw, MlSupport.handles(inputs))
+        match MlSupport.tensor_list(hs, code, message, op) {
+            MlResult.Ok(ts) -> {
+                val ok: MlResult[Tensor] = MlResult.Ok(ts[0])
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[Tensor] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
     static func lstm(m: MlModule, inputs: [Tensor], op: String) -> MlResult[MlLSTMOutput] {
         match MlNnSupport.forward(inputs, m, op) {
             MlResult.Ok(ts) -> {
@@ -8587,27 +8619,53 @@ object MlNnSupport {
 
 patch object MlNative {
     static func module_new(name: String) -> (Int, Int, String) {}
+    //iron:summary none
     static func module_release(m: Int) {}
+    //iron:summary none
     static func module_name(m: Int) -> String {}
+    //iron:summary none
     static func module_describe(m: Int) -> String {}
+    //iron:summary writes-within(m), hands-part(t>m), hands-part(t>result)
     static func module_register_parameter(m: Int, name: String, t: Int, requires_grad: Bool) -> (Int, Int, String) {}
+    //iron:summary writes-within(m), hands-part(t>m), hands-part(t>result)
     static func module_register_buffer(m: Int, name: String, t: Int) -> (Int, Int, String) {}
+    //iron:summary writes-within(m), hands-part(child>m)
     static func module_register_module(m: Int, name: String, child: Int) -> (Int, String) {}
+    //iron:summary hands-part(m>result)
     static func module_named_tensors(m: Int, buffers: Bool, recurse: Bool, every_name: Bool) -> ([Int], String, Int, String) {}
+    //iron:summary hands-part(m>result)
     static func module_named_children(m: Int, recurse: Bool) -> ([Int], String, Int, String) {}
+    //iron:summary writes-within(m)
     static func module_train(m: Int, on: Bool) -> (Int, String) {}
+    //iron:summary none
     static func module_is_training(m: Int) -> Bool {}
+    //iron:summary writes-within(m)
     static func module_to(m: Int, has_device: Bool, device_type: Int, device_index: Int, has_dtype: Bool, dtype: Int) -> (Int, String) {}
+    //iron:summary writes-within(m)
     static func module_zero_grad(m: Int, set_to_none: Bool) -> (Int, String) {}
+    //iron:summary writes-within(a), hands-part(m>a)
     static func module_save(m: Int, a: Int) -> (Int, String) {}
+    //iron:summary writes-within(m), hands-part(a>m)
     static func module_load(m: Int, a: Int) -> (Int, String) {}
+    //iron:summary hands-part(tensors>result)
     static func layer_new(kind: Int, ints: [Int], floats: [Float], tensors: [Int]) -> (Int, Int, String) {}
+    //iron:summary runs(m), hands-part(inputs>result)
     static func layer_forward(m: Int, inputs: [Int]) -> ([Int], Int, String) {}
+    //iron:summary updates(m)
+    static func layer_forward_stats(m: Int, inputs: [Int]) -> ([Int], Int, String) {}
+    //iron:summary none
+    static func layer_forward_new(m: Int, inputs: [Int]) -> ([Int], Int, String) {}
+    //iron:summary runs(m), hands-part(inputs>result)
     static func layer_call(m: Int, method: Int, inputs: [Int], ints: [Int]) -> ([Int], Int, String) {}
     static func init_calculate_gain(nonlinearity: Int, param: Float) -> (Float, Int, String) {}
+    //iron:summary writes-within(t), hands-part(t>result)
     static func init_apply(kind: Int, t: Int, a: Float, b: Float, mode: Int, nonlinearity: Int) -> (Int, Int, String) {}
+    //iron:summary writes-within(params)
     static func clip_grad_norm(params: [Int], max_norm: Float, norm_type: Float, error_if_nonfinite: Bool) -> (Float, Int, String) {}
+    //iron:summary writes-within(params)
     static func clip_grad_value(params: [Int], clip_value: Float) -> (Int, String) {}
+    //iron:summary none
     static func parameters_to_vector(params: [Int]) -> (Int, Int, String) {}
+    //iron:summary writes-within(params), hands-part(vec>params)
     static func vector_to_parameters(vec: Int, params: [Int]) -> (Int, String) {}
 }
