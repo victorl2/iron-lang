@@ -20357,7 +20357,7 @@ pub func fwalk(var o: Book) {
 | `loop(N..)PLACE` | a loop around a call of the function given for `params[N]` |
 | `does PLACE`, `may PLACE` | an effect (`effects_of`), one held to views alone (`routed_of`) |
 | `exact` | every effect is listed. Without it `//iron:changes` answers as well |
-| `unlisted` | a clash or a loop could not be written: it is behind a handle to a type the stub cannot name (a generic instance, a type of the standard library). A consumer does not see it; no program of the corpus has one |
+| `unlisted` | a clash or a loop could not be written: it is behind a handle to a type the stub cannot name (a generic instance, a type of the standard library). A consumer does not see it; two fixtures have one (`KNOWN` in `tests/integration/stub_clashes/split.py`) |
 | `fresh(NAME)` | above the function that lists the types, and nowhere else: the global is a `val` bound to a `shared T(..)`, so its handle is to an object of its own |
 
 The comment above the writer in `borrow_structural.c` has the grammar. The

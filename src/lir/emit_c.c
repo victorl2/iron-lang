@@ -19620,7 +19620,12 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
 void emit_defined_func_prototypes(EmitCtx *ctx) {
     for (int i = 0; i < ctx->module->func_count; i++) {
         IronLIR_Func *fn = ctx->module->funcs[i];
-        if (fn && !fn->is_extern) emit_func_signature(&ctx->prototypes, fn, ctx, true);
+        if (!fn || fn->is_extern) continue;
+        /* The program that links a library compiles the standard library's
+         * functions it calls itself: those of the archive are its own (#2540). */
+        if (fn->from_stdlib && fn->block_count > 0 && iron_lir_archive_abi())
+            iron_strbuf_appendf(&ctx->prototypes, "static ");
+        emit_func_signature(&ctx->prototypes, fn, ctx, true);
     }
 }
 

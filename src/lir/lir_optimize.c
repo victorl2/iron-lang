@@ -42,8 +42,9 @@
  * iron_lir_pin_views_of_tasks, and `sharedcolumns` what
  * iron_lir_object_crosses_library says of an archive; the two are for
  * correct programs and optimize nothing, so `all` does not name them
- * (scripts/regen_protocol_kernels.py). */
-static bool lir_skip_names(const char *name) {
+ * (scripts/regen_protocol_kernels.py). `prelude` compiles an archive
+ * without the library's prelude (src/cli/build.c), for the same script. */
+bool iron_lir_skip_names(const char *name) {
     const char *env = getenv("IRON_LIR_SKIP");
     if (!env || !*env) return false;
     size_t n = strlen(name);
@@ -58,7 +59,7 @@ static bool lir_skip_names(const char *name) {
 }
 
 static bool lir_pass_skipped(const char *name) {
-    return lir_skip_names(name) || lir_skip_names("all");
+    return iron_lir_skip_names(name) || iron_lir_skip_names("all");
 }
 
 /* ── Internal helpers ─────────────────────────────────────────────────────── */
@@ -339,7 +340,7 @@ bool iron_lir_archive_abi(void) {
  * `IRON_LIR_SKIP=sharedcolumns`.) */
 bool iron_lir_object_crosses_library(const Iron_ObjectDecl *decl) {
     if (!decl) return false;
-    if (g_archive_abi) return !lir_skip_names("sharedcolumns");
+    if (g_archive_abi) return !iron_lir_skip_names("sharedcolumns");
     return iron_origin_is_library_stub(decl->span.filename);
 }
 
@@ -14058,7 +14059,7 @@ static void task_pin_function(TaskViews *tv, int fi) {
 }
 
 void iron_lir_pin_views_of_tasks(IronLIR_Module *module) {
-    if (!module || lir_skip_names("taskpins")) return;
+    if (!module || iron_lir_skip_names("taskpins")) return;
     bool views = false;
     for (int fi = 0; fi < module->func_count && !views; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
