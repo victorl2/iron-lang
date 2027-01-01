@@ -1871,6 +1871,233 @@ func run(b: W) {
     }
 }
 func main() { run(W(shared Page())) }
+== right an earlier loop in a loop waits
+func run(b: W) {
+    val a = AtomicInt.new(0)
+    
+    for j in range(2) {
+        val f = AtomicInt.new(0)
+        for i in range(2) parallel {
+            val x = f.add(1)
+            while f.get() < 2 { Time.sleep(1) }
+            val y = a.add(i)
+        }
+    }
+    for i in range(2) parallel { if a.get() != 2 { val c = b } }
+}
+func main() { run(W(shared Page())) }
+== right a waiting task has the var of its own turn
+func run(b: W) {
+    val a = AtomicInt.new(0)
+    val f = AtomicInt.new(0)
+    for i in range(2) parallel {
+        var mine = i
+        val t = spawn("a") { if mine == 1 { val z = a.add(1) } }
+        val x = f.add(1)
+        while f.get() < 2 { Time.sleep(1) }
+        await t
+    }
+    for i in range(2) parallel { if a.get() != 1 { val c = b } }
+}
+func main() { run(W(shared Page())) }
+== race the turns of an earlier loop that only counts run in any order
+func run(b: W) {
+    val last = AtomicInt.new(0)
+    for i in range(3) parallel {
+        var k = 0
+        while k < 5 { k += 1 }
+        last.set(last.get() * 10 + i + 1)
+    }
+    for i in range(2) parallel { if last.get() == 312 { val c = b } }
+}
+func main() { run(W(shared Page())) }
+== race the turns of an earlier loop count and then wait for their number
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    val a = AtomicInt.new(0)
+    for i in range(3) parallel {
+        var k = 0
+        while k < 8 { k += 1 }
+        while f.get() != (i + 1) % 3 { Time.sleep(1) }
+        val z = f.add(1)
+        val y = a.add(k)
+    }
+    for i in range(2) parallel { if a.get() == 24 { val c = b } }
+}
+func main() { run(W(shared Page())) }
+== right a turn that only counts keeps its own number
+func run(b: W) {
+    val a = AtomicInt.new(0)
+    
+    for j in range(2) {
+        
+        for i in range(2) parallel {
+            var k = 0
+            while k < 6 { k += 1 }
+            val y = a.add(i)
+        }
+    }
+    for i in range(2) parallel { if a.get() != 2 { val c = b } }
+}
+func main() { run(W(shared Page())) }
+== right closure run in a task whose moved handle is awaited
+func go(f: func() -> Void) {
+    val t = spawn("a") { f() }
+    val u = t.take()
+    await u
+}
+func run() {
+    val k: Mutex[Int] = Mutex(0)
+    var total = 0
+    for i in range(2) parallel {
+        val g = k.lock()
+        go(func() { total += 1 })
+    }
+}
+func main() { run() }
+== right closure run in a task of a list that ends
+func go(f: func() -> Void) {
+    var hs: [Task[Void]] = []
+    val t = spawn("a") { f() }
+    hs.push(t.take())
+}
+func run() {
+    val k: Mutex[Int] = Mutex(0)
+    var total = 0
+    for i in range(2) parallel {
+        val g = k.lock()
+        go(func() { total += 1 })
+    }
+}
+func main() { run() }
+== right closure run in a task that a channel waits for
+func go(f: func() -> Void) {
+    val ch: Channel[Int] = Channel(1)
+    spawn("a") { 
+        f()
+        ch.send(1)
+    }
+    val x = ch.recv()
+}
+func run() {
+    val k: Mutex[Int] = Mutex(0)
+    var total = 0
+    for i in range(2) parallel {
+        val g = k.lock()
+        go(func() { total += 1 })
+    }
+}
+func main() { run() }
+== right closure run in a task that an atomic waits for
+func go(f: func() -> Void) {
+    val done = AtomicBool.new(false)
+    spawn("a") {
+        f()
+        done.set(true)
+    }
+    while not done.get() { Time.sleep(1) }
+}
+func run() {
+    val k: Mutex[Int] = Mutex(0)
+    var total = 0
+    for i in range(2) parallel {
+        val g = k.lock()
+        go(func() { total += 1 })
+    }
+}
+func main() { run() }
+== right closure run in a task that takes the lock
+func go(k: Mutex[Int], f: func() -> Void) { spawn("a") { 
+    val g = k.lock()
+    f() } }
+func run() {
+    val k: Mutex[Int] = Mutex(0)
+    var total = 0
+    for i in range(2) parallel {
+        val g = k.lock()
+        go(k, func() { total += 1 })
+    }
+}
+func main() { run() }
+== right closure given on by many calls
+func go(f: func() -> Void, n: Int) {
+    if n > 0 {
+        go(f, n - 1)
+        go(f, n - 2)
+        go(f, n - 3)
+        go(f, n - 4)
+        go(f, n - 5)
+        go(f, n - 6)
+    }
+    f()
+}
+func run() {
+    val k: Mutex[Int] = Mutex(0)
+    var total = 0
+    for i in range(2) parallel {
+        val g = k.lock()
+        go(func() { total += 1 }, 3)
+    }
+}
+func main() { run() }
+== gap race a wait counts in a list
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    for i in range(2) parallel {
+        if i == 0 {
+            val c = b
+            f.set(1)
+        } else {
+            var xs = [0]
+            while f.get() < 1 {
+                xs[0] += 1
+                if xs[0] > 100000 { break }
+            }
+            val c = b
+        }
+    }
+}
+func main() { run(W(shared Page())) }
+== gap closure a task runs it by another name
+func go(f: func() -> Void) {
+    val h = f
+    spawn("a") { h() }
+}
+func run() {
+    val k: Mutex[Int] = Mutex(0)
+    var total = 0
+    for i in range(2) parallel {
+        val g = k.lock()
+        go(func() { total += 1 })
+    }
+}
+func main() { run() }
+== gap closure the function returns a number
+func go(f: func() -> Void) -> Int {
+    spawn("a") { f() }
+    return 1
+}
+func run() {
+    val k: Mutex[Int] = Mutex(0)
+    var total = 0
+    for i in range(2) parallel {
+        val g = k.lock()
+        val z = go(func() { total += 1 })
+    }
+}
+func main() { run() }
+== gap race two turns read before either writes
+func run(b: W) {
+    val f = AtomicInt.new(0)
+    for i in range(3) parallel {
+        val s = f.get()
+        var k = 0
+        while k < 8 { k += 1 }
+        f.set(s + 1)
+    }
+    for i in range(2) parallel { if f.get() == 2 { val c = b } }
+}
+func main() { run(W(shared Page())) }
 '''
 
 def programs():
@@ -1878,8 +2105,8 @@ def programs():
         name, text = part.split("\n", 1)
         words = name.split()
         gap = words[0] == "gap"
-        race = words[gap] == "race"
-        yield name, "E0208" if words[gap] == "closure" else "E0379" if race != gap else None, turn_left_matrix.HEAD + text
+        race = words[gap] != "right"
+        yield name, None if race == gap else "E0208" if words[0] == "closure" else "E0379", turn_left_matrix.HEAD + text
 
 
 def main():
@@ -1896,7 +2123,7 @@ def main():
                 return None
             return "%s: %s\n%s" % (name, sorted(codes) or p.returncode, text[len(turn_left_matrix.HEAD):])
         all_of = list(programs())
-        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
             bad = [b for b in pool.map(wrong, enumerate(all_of)) if b]
     for b in bad:
         print(b)
