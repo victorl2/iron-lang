@@ -8241,7 +8241,9 @@ stage as well.
   list another name can reach does with `__for_list`: each round reads
   its element in the pinned buffer, and the element is kept for the call
   by its kind.
-- A fixed array or a bounded vector is its elements, and a loop over one
+- (Since #2670 the next lines hold only for an array whose loop takes no
+  copy of its own: "A stage over an array is the loop over it", below.)
+  A fixed array or a bounded vector is its elements, and a loop over one
   reads a copy of the bytes: a later round would read an element that an
   earlier round replaced, which was the second half of #2136 for a `for`
   loop (closed since: "The copy a loop over an array owns"). main kept the array as the receiver of the call (a copy that ran
@@ -8400,8 +8402,8 @@ reach, `ROUND_PARTS_UNREACHED`), the stage has none either, as the
   array of elements that own a list has done since #2266. Before, such
   a program ran when the replacement came after the last read and read
   freed memory when it came before
-  (`stopped_stage_array_of_interface.iron`,
-  `stopped_stage_array_interface_beside_box.iron`).
+  (`stopped_stage_array_interface_beside_box.iron`; an interface value in
+  the element goes on since #2670).
   The guard of #2390 is taken beside the keep, as before: the operand
   of such an array has one where a part of an element is released by
   code (a lock, a channel, a `nocopy` object, an object with a `drop`
@@ -8414,16 +8416,13 @@ reach, `ROUND_PARTS_UNREACHED`), the stage has none either, as the
   no guard at all (`kept_stage_array_nocopy_parts.iron`). A `for` loop
   over such an array is not changed here: its variable still reads the
   copy that nothing keeps (#2136, #2398).
-  One kind of program that ran before is stopped now: over an array of
+  One kind of program that ran before was stopped until #2670: over an array of
   interface values, or of elements that hold one beside a lock, each
   round held the place of the interface value it was handed, so a
   function that replaced it went on (and one that replaced a later
   element read freed memory); with an implementor that holds a `Box`
   the cell is now pinned for the stage. 15 of the 4,563 programs of the
-  new matrix kinds are of this kind (#2670). Keeping the place of every
-  element for the stage, or reading each element where it lies as a
-  list does, would let them run; both need the loop over an array to
-  read its elements in place, which is the open question of #2136.
+  new matrix kinds are of this kind.
 - The start value of a `reduce` (the same loop, #2266): a handle read
   from a binding was stored in the accumulator without a count, the
   first round released it when the result replaced it, and the binding
@@ -8451,15 +8450,58 @@ reach, `ROUND_PARTS_UNREACHED`), the stage has none either, as the
 
 What a program sees: the function reads the element it was handed; what
 was replaced is released when the round is over. An element that also
-owns a list, a map or a set, and an array whose elements own the cell
-of a `Box`, stop at the pin when the replacement would free the buffer
-or the cell (`stopped_stage_nocopy_implementor_array.iron`). Of the
+owns a list, a map or a set, or a `Box` of its own, stops at the pin
+when the replacement would free the buffer or the cell. Of the
 4,563 programs the twenty `gate_*` and `part_*` kinds add to
 `tests/integration/stage_keep/matrix.py`, 813 read freed memory before
 (2,472 ran to the end, 876 were stopped by a pin and 402 by the guard
 of #2390); now 3,057 run to the end, 1,056 are stopped by a pin and 450
 by the guard, and 15 that ran to the end before are stopped by a pin
 (above). No verdict of `ironc check` changes.
+
+**A stage over an array is the loop over it (#2670).** The two keeps
+above, of a whole fixed array or bounded vector for as long as the stage
+runs, were written when a `for` loop over an array kept nothing. The loop
+has kept its own copy since #2136 and #2398 were closed ("The copy a loop
+over an array owns"), and keeps it better: element by element, each until
+its own round is over, with the places of the interface values and enums
+held, and the objects with a `drop` block guarded only until they were
+read. So `lower_list_stage_loop` leaves the array to the loop wherever the
+loop takes a copy (`stage_is_array_loop`: the place is not a part of a
+`val`, nor of a loop variable nothing keeps, and `loop_copy_kind` is not
+`LOOP_COPY_NONE`). The loop it writes is then lowered as one the program
+wrote, without any of the exemptions of a stage (`stage_operand`).
+
+- The array is read before the start value of a `reduce` and the function
+  are evaluated, as before. They are evaluated by the loop, after it took
+  its keeps and before its first round (`StageOperands`,
+  `lower_stage_operands`), so what they replace is kept like what a round
+  replaces.
+- A stage let its function take an element out of a bounded vector
+  (`pop()`, `remove()`, `take()` of an optional part), where a loop that
+  holds places stops. The holds of a stage go on doing so:
+  `iron_match_hold_stage` parks what is released at its place and lets go
+  of the place when the value is handed out (`iron_match_held_in`), which
+  leaves the pins and counts of the loop, and those follow the value. Freeing
+  a buffer or a cell of a value that was taken out and is still to be read
+  stops at the pin. The start of the loop says it is a stage's by
+  `call.loop_holds`.
+- What a program sees: a replaced interface value or enum is read as it
+  was, also when it owns a `Box`, a list or a lock, whether the function
+  replaces its own element, a later one or the whole array; an element
+  whose round is over may be replaced, whatever it owns. A replacement that
+  frees a buffer or a cell of the element's own (a `[Int]`, a `Box` in a
+  field) stops while the element is still to be read. Replacing an object
+  with a `drop` block that is still to be read stops with the message of a
+  loop (`an element that a for loop is reading was released`).
+- Arrays for which the loop takes no copy keep the walk of the whole array.
+
+`tests/integration/stage_keep/matrix.py` has the changes `finished` (an
+element whose round is over), `pop` and `popkeep` for arrays, and says
+which programs have to run (`must_run`); `test_stage_array_fixed` and
+`test_stage_array_bounded` run one in eleven.
+`operand_kept/kept_stage_array_of_interface.iron` and
+`kept_stage_nocopy_implementor_array.iron` are the programs that stopped.
 
 **The function a stage runs (#2377).** The loop above retains the
 function value for as long as it runs. The emitter's loop, which every

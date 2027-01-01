@@ -11972,8 +11972,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 bool holds = start ? instr->call.arg_count == 2 : instr->call.loop_holds;
                 if (holds) {
                     Iron_StrBuf hw = iron_strbuf_create(256);
+                    ctx->parts_hold_stage = start && instr->call.loop_holds;
                     emit_parts_holds(ctx, &hw, kt->array.elem, "(*_rat).data[_at]", "(*_rkey).data[_at]",
                                      start, NULL);
+                    ctx->parts_hold_stage = false;
                     if (hw.len == 0) {
                         /* No part of an element releases anything (an
                          * interface whose implementors own nothing). */

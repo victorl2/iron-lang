@@ -1,0 +1,131 @@
+-- #2670: a stage over a fixed array or a bounded vector of interface values
+-- one of whose implementors holds a `Box`. The stage is the `for` loop over
+-- the array: it holds the place of every element it has still to read, so
+-- an element that is replaced there is parked and its round reads it as it
+-- was. Kept whole for the stage, the array stopped the program at the pin
+-- of the box (#2623), also where the element was replaced after its last
+-- read or after its round.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Gate { readonly func size() -> Int }
+object Open impl Gate {
+    var t: String
+    init(s: String) { self.t = s }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+object Sealed impl Gate {
+    var t: String
+    var b: Box[Int]
+    init(s: String) {
+        self.t = s
+        self.b = Box(7)
+    }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+func nop() { }
+var hook: func() -> Void = nop
+var round = 0
+var fx: [Gate; 3] = [Sealed(name(1)), Sealed("ab"), Sealed(name(3))]
+var bv: [Gate; <=4] = []
+var keep: Gate = Open("k")
+
+func refill() { fx = [Sealed(name(1)), Sealed("ab"), Sealed(name(3))] }
+func first() { fx[0] = Open("new") }
+func next() { fx[1] = Open(name(100)) }
+func whole() { fx = [Open("a"), Sealed("b"), Open("c")] }
+func last() { if bv.len() == 3 { keep = bv.pop() } }
+func gone() { bv.clear() }
+
+func each(say: String, f: func() -> Void) {
+    println(say)
+    hook = f
+    refill()
+    fx.forEach(func(p: Gate) {
+        hook()
+        println("{p.size()}")
+    })
+}
+
+-- The array is read before the start value and the function are evaluated.
+func start() -> Int {
+    fx[0] = Open("abc")
+    return 1000
+}
+func adding() -> func(Int, Gate) -> Int {
+    fx[1] = Open("abcdef")
+    return func(a: Int, g: Gate) -> Int { return a + g.size() }
+}
+
+-- Behind a handle, and in an element of a list that grows.
+object Hold {
+    var gates: [Gate; 2]
+    init() { self.gates = [Sealed(name(1)), Sealed("x")] }
+}
+var h = shared Hold()
+var holds: [Hold] = [Hold()]
+func other() { h = shared Hold() }
+func grow() {
+    holds[0].gates[1] = Open("new")
+    for i in range(40) { holds.push(Hold()) }
+}
+
+func main() {
+    each("the element handed out", first)
+    each("the next", next)
+    each("the whole array", whole)
+    println("after its round")
+    refill()
+    round = 0
+    fx.forEach(func(p: Gate) {
+        if round == 1 { first() }
+        round += 1
+        println("{p.size()}")
+    })
+    println("operands")
+    refill()
+    println("{fx.reduce(start(), adding())}")
+    println("{fx.reduce(0, func(a: Int, g: Gate) -> Int { return a + g.size() })}")
+    println("one stage in another")
+    refill()
+    hook = whole
+    val sizes = fx.map(func(p: Gate) -> Int {
+        return fx.map(func(q: Gate) -> Int {
+            hook()
+            return p.size() * 100 + q.size()
+        }).reduce(0, func(a: Int, n: Int) -> Int { return a + n })
+    })
+    for n in sizes { println("{n}") }
+    println("taken out")
+    bv.push(Sealed(name(1)))
+    bv.push(Sealed("ab"))
+    bv.push(Sealed("abc"))
+    bv.forEach(func(p: Gate) {
+        last()
+        println("{p.size()} {keep.size()}")
+    })
+    bv.push(Sealed(name(1)))
+    bv.push(Sealed("ab"))
+    bv.forEach(func(p: Gate) {
+        gone()
+        println("{p.size()}")
+    })
+    println("behind a handle")
+    hook = other
+    h.gates.forEach(func(p: Gate) {
+        hook()
+        println("{p.size()}")
+    })
+    println("in a list that grows")
+    hook = grow
+    holds[0].gates.forEach(func(p: Gate) {
+        hook()
+        println("{p.size()}")
+    })
+    println("a local the lambda shares")
+    var mine: [Gate; 2] = [Sealed(name(1)), Sealed("x")]
+    mine.forEach(func(p: Gate) {
+        mine[0] = Open("new")
+        mine[1] = Sealed("newer")
+        println("{p.size()}")
+    })
+    println("end")
+}
