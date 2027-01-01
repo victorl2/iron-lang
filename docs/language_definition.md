@@ -791,7 +791,7 @@ object, a tuple or an optional that holds it, is lent to a parameter that is
 not `var` with those lists, as an object with a list field is, wherever the
 argument is read from (5.2). A change that would move or free one of those
 lists where the array is kept stops the program while the call runs, and so
-does a write inside one of an object that was given to the call (6.9.7).
+does a write inside a list that an object in the value owns (6.9.7).
 <!-- /unreleased -->
 One kind is not copied by naming it: a fixed array or a bounded vector
 whose elements are or hold an interface value (`[Shape; 2]`,

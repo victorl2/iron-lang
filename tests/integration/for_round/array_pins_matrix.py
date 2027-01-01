@@ -87,6 +87,7 @@ LIST_KINDS['ioptshape'] = (SHAPES + '''func osz(s: Shape?) -> Int {
 N = 3
 BOUND = 'bounded vector access out of bounds'
 CHANGED = 'an object that is in use was changed'
+WRITTEN = 'a value that is in use was changed'
 GUARD = ('a part of a value that is in use was released', 'of an element that is in use')
 # The guard of the loop on an object with a `drop` block (#2398): the
 # release of an element the loop has not finished reading, or pop().
@@ -167,8 +168,8 @@ WHOLE = ('all', 'pop', 'clear', 'push', 'listgrow')
 
 
 def effect_of(kind, change, place='global', container='fixed'):
-    # an array taken by value is the function's own: the change is made
-    # to the caller's
+    # an array taken by value is the function's own where its elements can
+    # be copied for the call: the change is made to the caller's
     drop, changes = EFFECTS[kind]
     if place == 'byvalue':
         # (a lock is shared, like a handle; a value with a `Box` is never
@@ -176,6 +177,17 @@ def effect_of(kind, change, place='global', container='fixed'):
         # so the change stops whatever element it names)
         if changes.get(change) == 'behind' and kind in ('locked', 'rwlocked'):
             return 'behind'
+        # (so is one whose elements are or own a list or a map, #2430: the
+        # call pins the buffers of every element, and a write inside a list
+        # that an object owns stops as well, #2876. A write inside a list
+        # that is the element itself is read, as it is without the call)
+        if kind in ('order', 'book', 'mapel', 'listel'):
+            e = changes.get(change)
+            if change in ('all', 'pop', 'clear') or e in ('drop', 'stop'):
+                return 'held'
+            if kind == 'order' and e == 'behind':
+                return 'written'
+            return e or 'keep'
         if kind == 'boxed' and (change in ('all', 'pop', 'clear') or changes.get(change) == 'drop'):
             return 'held'
         # (an element with a drop block or a lock and no list is not
@@ -335,7 +347,7 @@ def expected(kind, change, target, exit_, place='global', container='fixed'):
             return lines, True
         # the change of this round, before anything is printed
         t = None if whole else target_of(target, r)
-        if effect in ('held', 'guard', 'changed') and (whole or t is not None):
+        if effect in ('held', 'guard', 'changed', 'written') and (whole or t is not None):
             return lines, True
         if effect in ('stop', 'taken', 'drops'):
             # what the copy has pinned, and what the loop guards: the
@@ -403,7 +415,7 @@ def run_one(ironc, work, case, expect_unkept):
     if p.returncode != 0:
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'
     want, stops = expected(kind, change, target, exit_, place, container)
-    said = {'guard': GUARD, 'bounds': (BOUND,), 'taken': (TAKEN,), 'changed': (CHANGED,), 'drops': DROPS}.get(effect_of(kind, change, place, container), (PIN,))
+    said = {'guard': GUARD, 'bounds': (BOUND,), 'taken': (TAKEN,), 'changed': (CHANGED,), 'written': (WRITTEN,), 'drops': DROPS}.get(effect_of(kind, change, place, container), (PIN,))
     leaks = 'none' if stops else 'definite,indirect'
     p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
                         f'--errors-for-leak-kinds={leaks}', exe],
