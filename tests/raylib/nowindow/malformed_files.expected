@@ -18,6 +18,9 @@ bad/levels_missing.dds: Decode Decode
 bad/product_leaves_int.dds: Decode Decode
 bad/header_only.qoi: Decode Decode
 bad/huge.qoi: Decode Decode
+bad/pixels_missing.png: Decode Decode
+bad/data_of_1_gb.png: Decode Decode
+bad/pixels_missing.bmp: Decode Decode
 good/sixteen_bits.wav: 256 256
 good/sixty_four_bits.wav: 128 128
 good/tone.qoa: 100 100
@@ -32,6 +35,10 @@ bad/many_comments.ogg: Decode Decode
 good/adpcm.wav: 1012 1012
 bad/rate_of_4_ghz.ogg: 400 Decode
 bad/rate_of_4_ghz.wav: Decode Decode
+bad/sixteen_million_codes.ogg: Decode Decode
+bad/table_past_the_end.ogg: Decode Decode
+good/sixteen_bits.wav: a sound
+bad/rate_of_1_hz.wav: Decode
 good/song.mod: 30227 30227
 good/starts_again.mod: 2887 2887
 bad/one_byte.mod: Decode Decode

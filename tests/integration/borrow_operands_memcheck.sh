@@ -282,20 +282,21 @@
 #       list a `filter` goes over and a list given to `reduce` as the
 #       start value are read once, and stay whole.
 #       kept_stage_nocopy_implementor.iron,
-#       stopped_stage_nocopy_implementor_array.iron (#2623): an element
+#       kept_stage_nocopy_implementor_array.iron (#2623, #2670): an element
 #       that holds an interface value one of whose declared implementors
 #       holds a part that is never copied has no keep as an operand; the
 #       round of the loop the stage is lowered to keeps it by what it
-#       owns, and a fixed array is kept whole for the stage.
+#       owns, and over a fixed array the loop holds the place of the
+#       interface value in every element it has still to read.
 #       borrow_accept/operand_stage_nocopy_implementor.iron is the
 #       program of the issue, which the checker accepts in every mode.
 #       kept_stage_array_nocopy_parts.iron,
-#       stopped_stage_array_of_interface.iron,
+#       kept_stage_array_of_interface.iron (#2670),
 #       stopped_stage_array_interface_beside_box.iron (#2623): a fixed
 #       array or a bounded vector whose elements hold a lock, a channel
 #       or a `nocopy` object, are such interface values, or hold one
-#       beside a `Box` of their own, is kept whole for the stage too,
-#       and the stage reads the kept bytes.
+#       beside a `Box` of their own: the stage is the loop over the
+#       array, which keeps each element until its round is over.
 #       kept_stage_reduce_handle.iron (#2623): the accumulator of a
 #       `reduce` takes a count of a handle it is started with from a
 #       binding.

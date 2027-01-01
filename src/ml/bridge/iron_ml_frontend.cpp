@@ -426,6 +426,17 @@ std::optional<bool> retain_of(int32_t v) {
 }
 
 }  // namespace
+
+std::string archive_path(const char *path, int64_t len) { return path_of(path, len); }
+
+void check_archive_file(const std::string &path) { verify_archive_checksums(path); }
+
+void write_archive_file(const std::string &path, const std::function<void(const ArchiveWriter &)> &write) {
+    ArchiveFile file(path);
+    write(file.writer());
+    file.commit();
+}
+
 }  // namespace iron_ml
 
 using namespace iron_ml;
@@ -696,14 +707,15 @@ IronMlStatus iron_ml_input_archive_read_archive(IronMlInputArchive *a, const cha
 
 IronMlStatus iron_ml_input_archive_read_value(IronMlInputArchive *a, const char *key,
                                               int64_t key_len, int32_t kind, int64_t *i,
-                                              double *f, char **s, char **message) {
+                                              double *f, char **s, int64_t *s_len, char **message) {
     if (s) *s = nullptr;
+    if (s_len) *s_len = 0;
     int64_t iv = 0;
     double fv = 0.0;
     std::string sv;
     IronMlStatus st = checked(message, [&] {
         require_archive(a);
-        if (!i || !f || !s) throw ArgumentError{"no output slot"};
+        if (!i || !f || !s || !s_len) throw ArgumentError{"no output slot"};
         std::string k = key_of(key, key_len);
         c10::IValue v;
         a->archive.read(k, v);
@@ -730,7 +742,10 @@ IronMlStatus iron_ml_input_archive_read_value(IronMlInputArchive *a, const char 
     if (st == IRON_ML_OK) {
         *i = iv;
         *f = fv;
-        if (kind == IRON_ML_VALUE_STRING) *s = copy_message(sv);
+        if (kind == IRON_ML_VALUE_STRING) {
+            *s = copy_message(sv);
+            *s_len = static_cast<int64_t>(sv.size());
+        }
     }
     return st;
 }

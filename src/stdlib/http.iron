@@ -408,7 +408,11 @@ patch object HttpClient {
     }
     -- One request on a connection of the pool. Waiting for a free
     -- connection counts against `timeout` (HttpError.TimedOut with the
-    -- phase "pool"); a client that was closed is HttpError.Closed.
+    -- phase "pool"); a client that was closed is HttpError.Closed. A
+    -- connection the server has closed since its last answer is replaced
+    -- before anything is sent. When the server closes it just as the
+    -- request goes out, a GET or HEAD without a body is sent once more; any
+    -- other request fails, and whether the server acted on it is not known.
     static func request(client: HttpClient, method: String, target: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> Result[HttpResponse, HttpError] {
         val response = HttpClient._request(client, method, target, headers, body, max_body_bytes, timeout)
         if Http._error_kind() != 0 { return Result.Err(Http._failure(target)) }

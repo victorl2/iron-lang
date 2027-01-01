@@ -1,11 +1,9 @@
--- #2623: a stage over a fixed array whose elements hold an interface
--- value with an implementor that holds a `Box`. The array is its
--- elements, so the stage keeps everything the bytes it read own for as
--- long as it runs, as it does for an array of any element the caller
--- keeps (#2266): the cell of the box is pinned. The lambda replaces,
--- through a function it calls, an element the stage has not handed out
--- yet: freeing the box stops the program instead of leaving a later
--- round a freed cell.
+-- #2670: a stage over a fixed array whose elements hold an interface value
+-- with an implementor that holds a `Box`. The lambda replaces, through a
+-- function it calls, an element the stage has not handed out yet: the stage
+-- holds the place of the interface value in it, so the value is parked and
+-- a later round reads it. The stage stopped here at the pin of the box
+-- while it kept the array whole (#2623).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Gate { readonly func size() -> Int }
 object Open impl Gate {
@@ -43,5 +41,5 @@ func main() {
         chg()
         println("{k.gate.size() + k.n}")
     })
-    println("not reached")
+    println("end")
 }

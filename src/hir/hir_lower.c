@@ -2832,8 +2832,9 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             match_blk = iron_hir_block_create(mod);
             IronHIR_VarId sv = iron_hir_alloc_var(mod, "__match_subj", scrut_ty, false);
             subj_var = sv;
-            iron_hir_block_add_stmt(match_blk,
-                iron_hir_stmt_let(mod, sv, scrut_ty, scrut, false, span));
+            IronHIR_Stmt *let = iron_hir_stmt_let(mod, sv, scrut_ty, scrut, false, span);
+            let->let.match_subject = true;
+            iron_hir_block_add_stmt(match_blk, let);
             scrut = iron_hir_expr_ident(mod, sv, "__match_subj", scrut_ty, span);
         }
 
@@ -5490,6 +5491,8 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
         globals[gi].is_pub     = decl->kind == IRON_NODE_VAR_DECL
                                      ? ((Iron_VarDecl *)decl)->is_pub
                                      : vd->is_pub;
+        /* (Not a name the library's stub declares: each side has its own.) */
+        if (iron_stdlib_origin_classify(vd->span.filename) == 1) globals[gi].is_pub = false;
         if (g_stub_globals && shgeti(g_stub_globals, nm) >= 0)
             globals[gi].is_pub = true;
         {

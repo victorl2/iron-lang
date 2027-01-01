@@ -503,7 +503,7 @@ func run(b: W) {
     }
 }
 func main() { run(W(shared Page())) }
-== gap right one turn drops
+== right one turn drops
 func run(b: W) {
     for i in range(3) parallel {
         if i == 0 { val d = D(b.p) }
