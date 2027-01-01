@@ -52,6 +52,11 @@
  * own while a function it is given runs (`lends(N)PLACE`, #1534). A stub
  * of format 7 does not say: its functions lend any place.
  *
+ * A place of that line may be followed by `~`: what is replaced there
+ * frees nothing and runs a `drop` block, which the variable of a `for` loop
+ * alone minds (#2392). A compiler that does not know the mark cannot read
+ * the line, and the function may change anything.
+ *
  * Format 10 adds what a function holds of a list it is given a view of
  * while it makes a change (`while=CHANGE held(o)PLACE`), and the views it
  * gives to a function it is given (`gives(N:S)PLACE`), which the call
