@@ -138,6 +138,40 @@ void test_worker_wakes_others_for_its_jobs(void) {
     Iron_pool_destroy(g_pool);
 }
 
+/* Each worker submits one job while all workers are here. The starts
+ * observed by each must advance by one, not by MEETING (#3614). No job
+ * can finish until all the readings have been taken. */
+static _Atomic int g_arrived, g_sampled, g_submitted, g_read;
+static uint64_t g_delta[MEETING];
+static void submit_at_meeting(void *arg) {
+    int i = (int)(intptr_t)arg;
+    atomic_fetch_add(&g_arrived, 1);
+    until(&g_arrived, MEETING);
+    uint64_t before = iron_pool_test_starts();
+    atomic_fetch_add(&g_sampled, 1);
+    until(&g_sampled, MEETING);
+    Iron_pool_submit(g_pool, held, NULL);
+    atomic_fetch_add(&g_submitted, 1);
+    until(&g_submitted, MEETING);
+    g_delta[i] = iron_pool_test_starts() - before;
+    atomic_fetch_add(&g_read, 1);
+    until(&g_read, MEETING);
+}
+
+void test_jobs_counted_on_the_submitting_workers(void) {
+    g_pool = Iron_pool_create("test-counts", MEETING);
+    atomic_store(&g_arrived, 0);
+    atomic_store(&g_sampled, 0);
+    atomic_store(&g_submitted, 0);
+    atomic_store(&g_read, 0);
+    atomic_store(&g_let_go, 1);
+    for (int i = 0; i < MEETING; i++)
+        Iron_pool_submit(g_pool, submit_at_meeting, (void *)(intptr_t)i);
+    TEST_ASSERT_FALSE(iron_runtime_tasks_running());
+    Iron_pool_destroy(g_pool);
+    for (int i = 0; i < MEETING; i++) TEST_ASSERT_EQUAL_UINT64(1, g_delta[i]);
+}
+
 /* The barrier waits for jobs that jobs submit, on whatever worker each of
  * them runs, and nothing starts after it. */
 static _Atomic int g_ran;
@@ -200,6 +234,7 @@ void test_children_of_several_workers(void) {
         for (int i = 0; i < 4; i++) h[i] = start_task(many_children, (void *)(intptr_t)n);
         for (int i = 0; i < 4; i++) end_task(h[i]);
         TEST_ASSERT_EQUAL_INT(8 * n, atomic_load(&g_ran));
+        TEST_ASSERT_FALSE(iron_runtime_tasks_running());
         Iron_pool_barrier(g_pool);
     }
     Iron_pool_destroy(g_pool);
@@ -226,6 +261,7 @@ void test_turns_of_loops_on_several_threads(void) {
         loop_of((void *)(intptr_t)n);
         Iron_pool_barrier(g_pool);
         TEST_ASSERT_EQUAL_INT(8 * n, atomic_load(&g_ran));
+        TEST_ASSERT_FALSE(iron_runtime_tasks_running());
     }
     Iron_pool_destroy(g_pool);
 }
@@ -236,6 +272,7 @@ int main(void) {
     RUN_TEST(test_order_of_jobs_that_come);
     RUN_TEST(test_order_when_a_second_queue_begins);
     RUN_TEST(test_worker_wakes_others_for_its_jobs);
+    RUN_TEST(test_jobs_counted_on_the_submitting_workers);
     RUN_TEST(test_barrier_waits_for_jobs_of_jobs);
     RUN_TEST(test_end_with_jobs_of_jobs);
     RUN_TEST(test_children_of_several_workers);

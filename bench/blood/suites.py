@@ -20,7 +20,8 @@ IRON_SAFE, IRON_UNCHECKED, RUNTIME_C = "iron-safe", "iron-unchecked", "runtime-c
 # and "runtime-c" as soon as one of them is C of the runtime or of the standard
 # library, however little Iron calls it. A change that moves such work into
 # Iron changes the entry here.
-_JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
+_JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])            # makes the strings; the steps are Iron
+_JSON = (IRON_SAFE, ["src/stdlib/json.iron", "src/stdlib/kernels/json.iron", "src/stdlib/float_text.iron"])   # a document of numbers
 _COMPRESS = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _PNG = (IRON_SAFE, ["src/stdlib/image_png.iron", "src/stdlib/image.iron", "src/stdlib/compress.iron"])
 _JPEG = (IRON_SAFE, ["src/stdlib/image_jpeg.iron"])
@@ -33,8 +34,8 @@ _REGEX = (IRON_SAFE, ["src/stdlib/regex_search.iron", "src/stdlib/regex_engine.i
 _TO_FLOAT = (IRON_SAFE, ["src/stdlib/float_text.iron"])
 HOT_PATHS = {
     "log-regex": _REGEX, "log-count": _SEARCH, "json-filter": _JSON_C, "floats-canada": _TO_FLOAT,
-    "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
-    "typed-twitter": _JSON_C, "typed-citm_catalog": _JSON_C, "typed-canada": _JSON_C,
+    "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON, "stream-gsoc-2018": _JSON_C,
+    "typed-twitter": _JSON_C, "typed-citm_catalog": _JSON_C, "typed-canada": _JSON,
     "decompress": _COMPRESS, "compress-1": _COMPRESS, "compress-6": _COMPRESS, "compress-9": _COMPRESS,
     "lz4-block-decompress": _COMPRESS, "lz4-block-compress": _COMPRESS,
     "lz4-frame-decompress": _COMPRESS, "lz4-frame-compress": _COMPRESS,
