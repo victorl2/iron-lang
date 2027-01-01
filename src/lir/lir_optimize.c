@@ -3591,6 +3591,9 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
      * it carries its operands' checks there. Filled in program order, so an
      * operand is decided before its user. */
     struct { IronLIR_ValueId key; bool value; } *stops = NULL;
+    /* The ones among them that carry the bounds check of an element read,
+     * their own or one of an operand folded into them. */
+    struct { IronLIR_ValueId key; bool value; } *checks_index = NULL;
     /* The ones among them that carry a check of a place read where it lies
      * (place_read below), which would otherwise stand where the place was
      * copied: the place itself and every value it is folded into. */
@@ -3603,6 +3606,8 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->id == IRON_LIR_VALUE_INVALID) continue;
             bool may_stop = instr_may_stop(fn, in);
+            bool has_index_check = in->kind == IRON_LIR_GET_INDEX && !in->index.bounds_elide &&
+                                   !in->index.bounds_unchecked;
             bool moves_place = false;   /* a place read where it lies is folded into it */
             {
                 IronLIR_Operands ops = iron_lir_operands(in);
@@ -3610,10 +3615,12 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 while (iron_lir_next_operand(&ops, &op)) {
                     if (hmgeti(info->inline_eligible, op) < 0) continue;
                     if (hmgeti(stops, op) >= 0) may_stop = true;
+                    if (hmgeti(checks_index, op) >= 0) has_index_check = true;
                     if (hmgeti(carries_place, op) >= 0) moves_place = true;
                 }
             }
             if (may_stop) hmput(stops, in->id, true);
+            if (has_index_check) hmput(checks_index, in->id, true);
 
             /* Must have exactly one use, unless it is an array whose
              * elements alone are used. */
@@ -3696,17 +3703,34 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
              * that can stop the program is not moved past another one that
              * can either: which check fires first is observable (manual
              * 7.5), so `val q = a / z; val v = xs[i]; f(v + q)` must report
-             * the division, not the index. */
+             * the division, not the index. Nor is a bounds check moved past
+             * a read whose own check was left out because an earlier one
+             * covers it: that may be this one, and the read would run
+             * before it, or beside it in one C expression, whose operands
+             * C evaluates in any order (#2958). */
             {
                 ptrdiff_t up_idx = hmgeti(use_site_pos, in->id);
                 if (up_idx >= 0) {
                     int use_pos = read_pos >= 0 ? read_pos : use_site_pos[up_idx].value;
+                    /* (the store that uses it may be covered too:
+                     * `xs[i] = xs[i] + 1`) */
+                    IronLIR_Instr *user = blk->instrs[use_pos];
+                    bool hazard = has_index_check && user->kind == IRON_LIR_SET_INDEX &&
+                                  user->index.bounds_elide && !user->index.bounds_in_range;
                     ptrdiff_t placed = hmgeti(place_index_use, in->id);
-                    if (placed >= 0 && place_index_use[placed].value > use_pos)
+                    if (placed >= 0 && place_index_use[placed].value > use_pos) {
                         use_pos = place_index_use[placed].value;
-                    bool hazard = false;
+                        user = blk->instrs[use_pos];
+                        hazard = hazard || (has_index_check && user->kind == IRON_LIR_SET_INDEX &&
+                                            user->index.bounds_elide && !user->index.bounds_in_range);
+                    }
                     for (int ki = ii + 1; ki < use_pos && !hazard && !place_unread; ki++) {
                         IronLIR_Instr *k = blk->instrs[ki];
+                        if (has_index_check && k->kind == IRON_LIR_GET_INDEX && k->index.bounds_elide &&
+                            !k->index.bounds_in_range) {
+                            hazard = true;
+                            break;
+                        }
                         /* (it writes nothing, and where it stops the
                          * program the value is not read) */
                         if (instr_is_place_question(fn, k)) continue;
@@ -3823,6 +3847,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
     hmfree(place_index_use);
     hmfree(excluded);
     hmfree(stops);
+    hmfree(checks_index);
     hmfree(carries_place);
 }
 
@@ -6781,6 +6806,7 @@ static int t2_elide_loop(IronLIR_Func *fn, IronLIR_DomEntry *idom, IronLIR_LoopI
             if (is_list && !loop_barrier_free &&
                 bce_region_has_barrier(fn, hdr, br, A, g, &from, 1)) continue;
             g->index.bounds_elide = true;
+            g->index.bounds_in_range = true;
             elided++;
         }
     }
@@ -7113,6 +7139,7 @@ static int bce_elide_guarded_views(IronLIR_Func *fn, IronLIR_DomEntry *idom) {
                 if (!bce_mask_upper_bound(fn, access->index.index, &upper)) continue;
                 if (exact ? upper >= length : access->index.index != test->binop.left) continue;
                 access->index.bounds_elide = true;
+                access->index.bounds_in_range = true;
                 elided++;
             }
         }
@@ -7354,6 +7381,7 @@ static bool run_bounds_check_elimination(IronLIR_Module *module,
                 bce_insert_before_terminator(pre, gc);
 
                 g->index.bounds_elide = true;
+                g->index.bounds_in_range = true;
                 if (stat) stat->hoisted_t3++;
                 any_changed = true;
             }
