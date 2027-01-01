@@ -72,7 +72,9 @@ static void index_decl(Iron_MethodIndex *index, Iron_Node *d) {
     char buf[256];
     char *k = make_key(buf, sizeof(buf), md->type_name, md->method_name);
     if (!k) return;
-    add_method(&index->by_name, k, md);
+    /* A `copy` or `drop` block is not what a call of that name runs: an
+     * object may have a method `copy` beside its block (#3323). */
+    if (!md->is_copy && !md->is_drop) add_method(&index->by_name, k, md);
     if (k != buf) free(k);
     add_method(&index->by_type, md->type_name, md);
     if (md->is_init) add_method(&index->inits, md->type_name, md);

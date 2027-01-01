@@ -51,7 +51,7 @@ import tempfile
 from pathlib import Path
 
 import split_manual
-from released_docs import released_view
+from released_docs import released_sample, released_view
 
 REPO = Path(__file__).resolve().parent.parent
 SITE_URL = "https://ironlang.dev"
@@ -138,6 +138,7 @@ OPTIONAL_MODULES = {
     "image_jpeg": "image: Jpeg, which reads and writes JPEG files",
     "image_webp": "image: Webp, which reads WebP files and writes lossless ones",
     "image_png": "image: Png, which reads and writes PNG files",
+    "ml_jit": "ml: TorchScript modules exported from Python, and their values",
     "time_zones": "time: the generated table of the zones Zone.named knows (no declarations to call)",
     "regex_parse": "regex: the parser of the engine written in Iron (no declarations to call)",
     "regex_program": "regex: the compiler of the engine written in Iron (no declarations to call)",
@@ -266,7 +267,7 @@ def examples_page() -> str:
         "`iron run <file>` (`game.iron` opens a window).\n",
     ]
     for path in sorted(EXAMPLES_DIR.glob("*.iron")):
-        parts.append(f"\n## {path.name}\n\n```iron\n{path.read_text().rstrip()}\n```\n")
+        parts.append(f"\n## {path.name}\n\n```iron\n{released_sample(path).rstrip()}\n```\n")
     return "".join(parts)
 
 

@@ -572,6 +572,21 @@ static SoaMember *soa_members(EmitCtx *ctx, Iron_ObjectDecl *od, const char *bar
     return ms;
 }
 
+/* The number of columns a list of `od` has when it is kept in columns. */
+int emit_soa_column_count(EmitCtx *ctx, Iron_ObjectDecl *od) {
+    SoaMember *ms = soa_members(ctx, od, od->name);
+    int n = (int)arrlen(ms);
+    arrfree(ms);
+    return n;
+}
+
+const Iron_Type *emit_soa_column_type(EmitCtx *ctx, Iron_ObjectDecl *od, int at) {
+    SoaMember *ms = soa_members(ctx, od, od->name);
+    const Iron_Type *t = ms[at].type;
+    arrfree(ms);
+    return t;
+}
+
 /* Appends `text` with @ replaced by the list type and $ by the element. */
 static void soa_template(Iron_StrBuf *sb, const char *text, const char *elem) {
     for (const char *p = text; *p; p++) {
@@ -996,6 +1011,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof($), \"pop\");\n"
         "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof($), \"pop\");\n"
+        "  else IRON_LENT_VALUE_OUT(NULL, 0);\n"
         "  $ out = @_read(*self, --self->count);\n"
         "  if (self->soa) @_left(self, self->count);\n"
         "  if (!self->soa) IRON_SLOT_LEFT(&self->items[self->count], sizeof($));\n"
@@ -1006,6 +1022,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[i], sizeof($), \"remove\");\n"
         "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[i], sizeof($), \"remove\");\n"
+        "  else IRON_LENT_VALUE_OUT(NULL, 0);\n"
         "  $ out = @_read(*self, i);\n"
         "  if (self->soa) @_left(self, i);\n"
         "  if (!self->soa) IRON_MATCH_SHIFTED(&self->items[i + 1], &self->items[i], (size_t)(self->count - i - 1) * sizeof($));\n"
@@ -3002,6 +3019,8 @@ void emit_settle_lent_holds(EmitCtx *ctx) {
                         emit_place_may_be_iface_ref(fn, in->call.args[0]))
                         continue;
                 }
+                /* (what the operation is given: the key may take it, #2517) */
+                if (in->call.arg_count == 3) in->call.round_given = in->call.args[2];
                 iron_lir_hold_yield_place(fn, in);
             }
         }
