@@ -173,6 +173,41 @@ uint64_t iron_gen_new(bool arena) {
     }
 }
 
+/* The sources of the generations of interface descriptors, in chunks that
+ * mirror the table's and are allocated when a slot of theirs first has one.
+ * An entry names the generation it was written for, which never comes back
+ * (I2 of POINTER-SAFETY.md), so one left by an earlier owner of the slot
+ * answers nothing and none is cleared. */
+typedef struct { iron_atomic_u64 gen, source; } GenSource;
+static _Atomic(GenSource *) s_gen_sources[IRON_GEN_CHUNKS];
+
+void iron_gen_set_source(uint64_t gen, uint64_t source) {
+    uint32_t s = IRON_GEN_SLOT_OF(gen);
+    _Atomic(GenSource *) *cp = &s_gen_sources[s >> IRON_GEN_CHUNK_BITS];
+    GenSource *c = atomic_load_explicit(cp, memory_order_acquire);
+    if (!c) {
+        GenSource *nc = (GenSource *)calloc((size_t)1 << IRON_GEN_CHUNK_BITS, sizeof(GenSource));
+        if (!nc) iron_oom_abort("generation table");
+        if (atomic_compare_exchange_strong_explicit(cp, &c, nc, memory_order_acq_rel, memory_order_acquire))
+            c = nc;
+        else
+            free(nc);
+    }
+    GenSource *e = &c[s & ((1u << IRON_GEN_CHUNK_BITS) - 1)];
+    atomic_store_explicit(&e->source, source, memory_order_relaxed);
+    atomic_store_explicit(&e->gen, gen, memory_order_release);
+}
+
+uint64_t iron_gen_source(uint64_t gen) {
+    if (!(gen & IRON_GEN_SLOT_TAG) || (gen & IRON_STACK_TAG)) return gen;
+    uint32_t s = IRON_GEN_SLOT_OF(gen);
+    GenSource *c = atomic_load_explicit(&s_gen_sources[s >> IRON_GEN_CHUNK_BITS], memory_order_acquire);
+    if (!c) return gen;
+    GenSource *e = &c[s & ((1u << IRON_GEN_CHUNK_BITS) - 1)];
+    if (atomic_load_explicit(&e->gen, memory_order_acquire) != gen) return gen;
+    return atomic_load_explicit(&e->source, memory_order_relaxed);
+}
+
 /* Receiver pins (iron_runtime.h): few at a time, in an array under a
  * spin lock; iron_gen_pin_count is read without it on every end. */
 _Atomic uint64_t iron_gen_pin_count;

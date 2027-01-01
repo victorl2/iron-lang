@@ -20587,7 +20587,7 @@ part of such a view, and one made for reading of a writable one), the
 element has what it has by the name of the array: the scope of the
 variable (`scope_of_place`, so a pointer kept past the round or the block
 the array belongs to stops), the generation of its slot in a bounded
-vector (#2848), the generation of the receiver (`mark_self_gen`). An
+vector (#2848), the generation of the receiver (`mark_self_and_var_gens`). An
 element that holds an interface value ends the pointers into that value
 when it is written through the view as well
 (`iron_lir_store_replaces_iface` did not know a view: a pointer to a
