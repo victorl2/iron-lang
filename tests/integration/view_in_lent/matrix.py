@@ -247,7 +247,7 @@ ROUTES = [
     ('generic', 'reject', callee(head='func use[T]', params='x: T, e: El'), LOOP % 'use(1, r)'),
     ('copy', 'runs', USE, LOOP % 'use(r.copy())'),
     ('local_list', 'runs', USE, 'val l = make()\n    for r in l { use(r) }'),
-    ('array_of_lists_is_copied', 'runs',
+    ('array_of_lists', 'reject',
      'var ga: [[String]; 2] = [[name(1)], [name(2)]]\n' +
      callee('ga[0][0] = name(9)', 'v[0][0].bytes()', 'v: [[String]; 2]'), 'use(ga)'),
     # chains

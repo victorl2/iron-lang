@@ -1,0 +1,31 @@
+-- #1839: the default body of an interface method only reads the object it is
+-- given, but an implementation has a body of its own, which writes it.
+object C {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+interface G {
+    readonly func go(m: shared C) -> Int {
+        return m.v
+    }
+}
+object A impl G {
+    val z: Int
+    readonly func go(m: shared C) -> Int {
+        m.v += 1
+        return m.v
+    }
+}
+object B impl G {
+    val z: Int
+}
+func main() {
+    val m = shared C(4)
+    val g: G = A(1)
+    for i in range(200000) parallel {
+        val q = g.go(m)
+    }
+    println("{m.v}")
+}

@@ -52,6 +52,12 @@
  * own while a function it is given runs (`lends(N)PLACE`, #1534). A stub
  * of format 7 does not say: its functions lend any place.
  *
+ * A place of that line may be followed by `~`: what is replaced there
+ * frees nothing and runs a `drop` block, which the variable of a `for` loop
+ * and a value that is lent mind (#2392, #2581). After the place of `lends`
+ * and `held`: the value there is held for such a part alone. A compiler that does not know the mark cannot read
+ * the line, and the function may change anything.
+ *
  * Format 10 adds what a function holds of a list it is given a view of
  * while it makes a change (`while=CHANGE held(o)PLACE`), and the views it
  * gives to a function it is given (`gives(N:S)PLACE`), which the call
@@ -98,7 +104,12 @@
  * the function it is given with places it names: a clash `for(..)` with
  * `runs(N) run_with[..]`, or with `calls[..] held[..]` for a list of its own
  * (`table,` when that is a map or a set), and `loop(N,given)` for a loop over
- * what lies behind a global handle that a callee was given (#2130). */
+ * what lies behind a global handle that a callee was given (#2130).
+ *
+ * Format 24 adds the summary items `into(self.a>result)`, `reads(self.p)`,
+ * `reads-late(self.p)`, `sets(self.p)` and `reads(none)` (#2278). In a stub of an older
+ * format nothing is said: a pointer into the value of an interface place
+ * that a function of the library hands out is not followed, as it was. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -111,7 +122,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 19
+#define IRON_STUB_BORROW_VERSION 24
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot

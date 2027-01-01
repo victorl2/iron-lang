@@ -1,0 +1,17 @@
+-- B1: as closure_var_stored_later, where the checker does not know which closure
+-- the list holds: every `var` a closure in it reads is asked at the call.
+object World {
+    var seed: Int
+    init(seed: Int) { self.seed = seed }
+}
+
+func main() {
+    val world = heap World(42)
+    val keep = heap World(1)
+    var p: *World = keep
+    val fs = [func() -> Int { return p.seed }, func() -> Int { return 2 }]
+    p = world
+    free world
+    for f in fs { println("{f()}") }
+    free keep
+}

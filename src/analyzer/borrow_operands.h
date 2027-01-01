@@ -125,6 +125,13 @@ typedef struct Iron_OperandWrite {
      * this (#2288). Not set: the place may lose or replace what it holds.
      * Written to a stub as `+` after the place. */
     bool                  adds;
+    /* What the place holds is given another value, owns no memory, and has a
+     * `drop` block (an object of numbers with one, or what holds such an
+     * object): nothing is freed, and the block runs. Shown to the variable
+     * of a `for` loop, which is a copy of the bytes of its element (#2392),
+     * and to what an operation was lent (#2581). Of IRON_OPW_LENDS and
+     * IRON_OPW_HELD: the place is held for a part with such a block alone. Written to a stub as `~` after the place. */
+    bool                  drops;
     /* IRON_OPW_ALL read from a library stub: what the function changes far
      * from what the call gives it (through a handle it kept, by running a
      * function it kept, in the methods and blocks of the program) is listed
@@ -261,6 +268,10 @@ void iron_borrow_shown_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const
 typedef enum { IRON_COPY_NOT_SHOWN, IRON_COPY_MAYBE_HERE, IRON_COPY_HERE } Iron_CopyTime;
 Iron_CopyTime iron_borrow_copy_time(const Iron_Node *n, const Iron_BlockReads *set,
                                     const Iron_Node *block);
+/* Is a value with a block copied where `n` is written: a name or a part of a
+ * value that is kept, a slice, or what `copy()` or `get` read out? `set` as
+ * there. */
+bool iron_borrow_copied_at(const Iron_Node *n, const Iron_BlockReads *set);
 /* The `drop` blocks that run where something ends that no expression and
  * no assignment stands for (#3130), each a stb_ds array of the caller's in
  * which a block may be there twice. `owned`: those of what ends there for
@@ -447,12 +458,30 @@ void iron_payload_watch_free(Iron_PayloadWatch *w);
 /* The number of the place `e` names (the same for the same place), or -1
  * when it names none. */
 int iron_payload_watch_place(Iron_PayloadWatch *w, const Iron_Node *e);
+/* The place a summary says a pointer is into (Iron_BorrowInto), named from
+ * the argument `arg` of the call; -1 when it has no name here. */
+int iron_payload_watch_into(Iron_PayloadWatch *w, const struct Iron_BorrowInto *in,
+                            const Iron_Node *arg);
+/* The watched place as the summary of `decl` states it; false when no
+ * caller of `decl` can name it. `to` and `field` are the caller's to fill. */
+bool iron_payload_watch_named(const Iron_PayloadWatch *w, int place, const Iron_Node *decl,
+                              struct Iron_BorrowInto *in);
 /* The place as it is written: `h.sh`. */
+/* Does the watched place lie in the local or parameter `decl`, and not
+ * behind a pointer or a handle it holds? */
+bool iron_payload_watch_inside(const Iron_PayloadWatch *w, int place, const Iron_Node *decl);
+/* The field of its root the watched place is in, or NULL. */
+const char *iron_payload_watch_field(const Iron_PayloadWatch *w, int place);
+
 const char *iron_payload_watch_text(const Iron_PayloadWatch *w, int place);
 /* Every watched place the node `n` itself (not the nodes under it, but
  * the body of a lambda written as its argument that `followed` denies, and
  * the body of a task) may give another value. */
 void iron_payload_watch_node(Iron_PayloadWatch *w, Iron_Node *n, Iron_PayloadLambdaFn followed,
                              Iron_PayloadEndFn hit, void *ctx);
+/* Every watched place that the `drop` blocks of the local `decl` may give
+ * another value where its block ends. */
+void iron_payload_watch_dropped(Iron_PayloadWatch *w, const Iron_Node *decl, Iron_PayloadEndFn hit,
+                                void *ctx);
 
 #endif
