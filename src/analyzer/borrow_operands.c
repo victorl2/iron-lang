@@ -1064,7 +1064,8 @@ static void add_lend(Iron_OperandWrite **list, const Iron_OperandWrite *w) {
         if (o->kind != IRON_OPW_LENDS) continue;
         if (o->drops) drops++;
         else lends++;
-        if (o->base == IRON_OPW_ALL && (o->index < 0 || o->index == w->index)) return;
+        /* (Which says nothing of a part with a `drop` block.) */
+        if (!w->drops && o->base == IRON_OPW_ALL && (o->index < 0 || o->index == w->index)) return;
         if (iron_borrow_operand_writes_same(o, w)) return;
     }
     /* (More than are kept: the run-time guard of the value stops them.) */
@@ -1084,7 +1085,7 @@ static void add_lend(Iron_OperandWrite **list, const Iron_OperandWrite *w) {
     any.cause = w->cause;
     int kept = 0;
     for (int i = 0; i < (int)arrlen(*list); i++)
-        if ((*list)[i].kind != IRON_OPW_LENDS) (*list)[kept++] = (*list)[i];
+        if ((*list)[i].kind != IRON_OPW_LENDS || (*list)[i].drops) (*list)[kept++] = (*list)[i];
     arrsetlen(*list, kept);
     arrput(*list, any);
 }
@@ -1624,6 +1625,8 @@ static void emit_place(ChangeSink sink, void *ctx, const Path *p, const Iron_Nod
 }
 
 static const Iron_Node *held_lambda(const Iron_Node *x);
+static const Iron_Node *val_lambda(const Iron_Node *e);
+static const Iron_Node *val_function(const Iron_Node *e);
 static void lambda_changes(const Operands *c, const Iron_BorrowSummaries *table,
                            const Iron_Node *lambda, ChangeSink sink, void *ctx);
 static bool is_stub_function(const Iron_Node *decl);
@@ -1750,8 +1753,11 @@ static void write_changes(const Operands *c, const Iron_BorrowSummaries *table,
                     /* A lambda kept in a `val` is that lambda: what its
                      * body does is known as well (#1534). For the list of
                      * a function its body was read where it is written. */
-                    const Iron_Node *kept = fn ? held_lambda(fn) : NULL;
+                    const Iron_Node *kept = fn ? val_lambda(fn) : NULL;
                     if (kept && (c || g_lend_walk) && !g_view_walk) lambda_changes(c, table, kept, sink, ctx);
+                    /* So is a function a `val` names. */
+                    const Iron_Node *named = fn && !g_view_walk && !function_named(fn) ? val_function(fn) : NULL;
+                    if (named) callee_changes(c, table, call, named, true, sink, ctx);
                 } else if (only_far && w->index >= recv && w->index < count) {
                     Change ch;
                     memset(&ch, 0, sizeof(ch));
@@ -2775,6 +2781,25 @@ static const Iron_Node *called_lambda(const Iron_Node *callee) {
 static void lambda_changes(const Operands *c, const Iron_BorrowSummaries *table,
                            const Iron_Node *lambda, ChangeSink sink, void *ctx);
 
+/* What the lambda of a global changes, for the list of a function that
+ * calls it: a part that only has a `drop` block is changed by what the
+ * list names alone (#2581). One that runs itself is read once. */
+static _Thread_local const Iron_Node **g_globals_read;   /* stb_ds */
+
+static void global_lambda_changes(const Iron_BorrowSummaries *table, const Iron_Node *lambda,
+                                  ChangeSink sink, void *ctx) {
+    for (int i = 0; i < (int)arrlen(g_globals_read); i++)
+        if (g_globals_read[i] == lambda) return;
+    if (arrlen(g_globals_read) >= 5) return;   /* (More is read as "anything", lambda_changes.) */
+    arrput(g_globals_read, lambda);
+    lambda_changes(NULL, table, lambda, sink, ctx);
+    (void)arrpop(g_globals_read);
+    if (arrlen(g_globals_read) == 0) {
+        arrfree(g_globals_read);
+        g_globals_read = NULL;
+    }
+}
+
 /* The function a `val`, a global one too, is bound to by name. */
 static const Iron_Node *val_function(const Iron_Node *e) {
     for (int hop = 0; e && hop < 64 && e->kind == IRON_NODE_IDENT; hop++) {
@@ -2927,6 +2952,7 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
                  * read out of storage too, as a call of a global bound to
                  * a named function is (#2639). */
                 if (held != target && global_lambda(target)) {
+                    if (!c && !g_lend_walk && !g_view_walk) global_lambda_changes(table, held, sink, ctx);
                     emit_unknown(sink, ctx, n, NULL, (Iron_Span){0}, target);
                     value_call_arguments(c, table, n, args, argc, sink, ctx);
                 }
@@ -2935,10 +2961,14 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
             if (value_call(ce)) {
                 emit_unknown(sink, ctx, n, NULL, (Iron_Span){0}, target);
                 value_call_arguments(c, table, n, args, argc, sink, ctx);
-                const Iron_Node *named = g_view_walk ? val_function(target) : NULL;
+                /* A `val` that names a function or a lambda is that one.
+                 * Any value is taken to be changed by a function that is
+                 * not known, but for a part that only has a `drop` block:
+                 * for that one the change must be seen (#2581). */
+                const Iron_Node *named = val_function(target);
                 bool was = g_named_walk;
                 g_named_walk = true;
-                const Iron_Node *kept = g_view_walk ? val_lambda(target) : NULL;
+                const Iron_Node *kept = g_view_walk || c || g_lend_walk ? val_lambda(target) : NULL;
                 if (named) callee_changes(c, table, n, named, false, sink, ctx);
                 else if (kept) lambda_changes(c, table, kept, sink, ctx);
                 g_named_walk = was;
@@ -2998,11 +3028,12 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
         }
         if (!calls) continue;
         emit_unknown(sink, ctx, n, callee, (Iron_Span){0}, a);
-        /* The view rule takes what is written at the call to run, and a
-         * `val` that names a lambda or a function is that one (#3019). */
-        if (!g_view_walk) continue;
+        /* What is written at the call is taken to run, and a `val` that
+         * names a lambda or a function is that one (#3019, #2581). For the
+         * list of a function a lambda is read where it is written. */
         if (!callee && !may_run_argument(n)) continue;
         const Iron_Node *kept = val_lambda(a), *named = kept ? NULL : val_function(a);
+        if (kept && !g_view_walk && !(g_later_walk && (c || g_lend_walk))) continue;
         bool was = g_named_walk;
         g_named_walk = true;
         if (kept) lambda_changes(c, table, kept, sink, ctx);
@@ -4812,6 +4843,21 @@ void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const 
     arrfree(impls);
 }
 
+typedef struct {
+    const Iron_BorrowSummaries *table;
+    const Iron_Node          ***out;
+} EdgeWalk;
+
+static bool edge_visit(Iron_Visitor *v, Iron_Node *n) {
+    EdgeWalk *w = v->ctx;
+    const Iron_Node *callee = n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+                                      n->kind == IRON_NODE_CONSTRUCT
+                                  ? iron_borrow_callee_of(w->table, n) : NULL;
+    if (callee) arrput(*w->out, callee);
+    iron_borrow_operand_write_edges(w->table, n, w->out);
+    return true;
+}
+
 void iron_borrow_operand_write_edges(const Iron_BorrowSummaries *table, Iron_Node *n,
                                      const Iron_Node ***out) {
     if (is_expression(n)) {
@@ -4828,9 +4874,22 @@ void iron_borrow_operand_write_edges(const Iron_BorrowSummaries *table, Iron_Nod
     const Iron_Node *receiver;
     call_parts(n, &receiver, &args, &argc);
     for (int i = 0; i < argc; i++) {
-        const Iron_Node *fn = function_named(args[i]);
+        const Iron_Node *fn = args[i] ? val_function(args[i]) : NULL;
         if (fn) arrput(*out, fn);
     }
+    /* A `val` that names a function, called. */
+    const Iron_Node *fn = !callee && n->kind == IRON_NODE_CALL ? val_function(((const Iron_CallExpr *)n)->callee) : NULL;
+    if (fn) arrput(*out, fn);
+    /* The lambda of a global, called: what it calls. */
+    const Iron_Node *target = !callee && n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->callee : NULL;
+    const Iron_Node *lambda = target && global_lambda(target) ? held_lambda(target) : NULL;
+    static _Thread_local int depth;
+    if (!lambda || !((const Iron_LambdaExpr *)lambda)->body || depth >= 5) return;
+    depth++;
+    EdgeWalk w = { table, out };
+    Iron_Visitor v = { &w, edge_visit, NULL };
+    iron_ast_walk(((const Iron_LambdaExpr *)lambda)->body, &v);
+    depth--;
 }
 
 /* ── Holds ───────────────────────────────────────────────────────────────── */
@@ -6078,12 +6137,52 @@ static const Iron_Node *change_written(const Change *ch) {
     return ch->at->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)ch->at)->object : NULL;
 }
 
+/* Does the operation `op`, or a lambda it is given, move elements of a list
+ * of the variable `of` is a place of? */
+typedef struct {
+    const Operands *c;
+    const Path     *of;
+    int             depth;
+    bool            found;
+} MovedWalk;
+
+static bool moved_visit(Iron_Visitor *v, Iron_Node *n) {
+    MovedWalk *m = v->ctx;
+    if (m->found) return false;
+    if (n->kind == IRON_NODE_IDENT && m->depth < 6) {
+        const Iron_Node *lambda = val_lambda(n);
+        if (lambda && ((const Iron_LambdaExpr *)lambda)->body) {
+            m->depth++;
+            iron_ast_walk(((const Iron_LambdaExpr *)lambda)->body, v);
+            m->depth--;
+        }
+        return true;
+    }
+    if (n->kind != IRON_NODE_METHOD_CALL) return true;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    static const char *const moving[] = { "insert", "remove", "reverse", "sort" };
+    Path p;
+    for (int i = 0; mc->method && i < (int)(sizeof(moving) / sizeof(moving[0])); i++)
+        if (strcmp(mc->method, moving[i]) == 0 &&
+            builtin_recv(expr_type(mc->object)) == IRON_BORROW_BUILTIN_LIST &&
+            path_of(m->c, m->c->summaries, mc->object, &p) && one_root(&p, m->of))
+            m->found = true;
+    return !m->found;
+}
+
+static bool elements_moved(const Operands *c, const Iron_Node *op, const Path *of) {
+    MovedWalk m = { c, of, 0, false };
+    Iron_Visitor v = { &m, moved_visit, NULL };
+    iron_ast_walk((Iron_Node *)op, &v);
+    return m.found;
+}
+
 /* A part with a `drop` block of another element than the one that is lent:
  * both are written with literal indices that differ at the first list or
  * array they have in common (`show(hs[0], func() { hs[1].r = Res(2) })`).
- * Nothing here says that the elements stay where they are. They nearly
- * always do, and where one that moved is ended the program stops: the
- * guard goes with the element. */
+ * Not when the operation itself moves the elements of that variable. What
+ * a function it calls moves is not asked: where an element that moved is
+ * ended the program stops, for the guard goes with the element. */
 static bool lent_another_element(const Later *l, const Hold *h, const Change *ch) {
     const Path *p = &h->path, *q = &ch->path;
     if (!h->ends_only && !q->drops) return false;
@@ -6097,7 +6196,9 @@ static bool lent_another_element(const Later *l, const Hold *h, const Change *ch
     if (pn > STEPS || qn > STEPS || pn > p->depth || qn > q->depth) return false;
     for (int k = 0; k < pn && k < qn; k++) {
         if (!step_eq(p->steps[k], q->steps[k])) return false;
-        if (!p->steps[k]) return pi[k] >= 0 && qi[k] >= 0 && pi[k] != qi[k];
+        if (p->steps[k]) continue;
+        if (pi[k] < 0 || qi[k] < 0) return false;
+        if (pi[k] != qi[k]) return !elements_moved(l->c, l->op, p);
     }
     return false;
 }
@@ -6876,7 +6977,7 @@ static void lend_argument(const Iron_BorrowSummaries *table, LendSink *s, Iron_N
             lend_note(s, index);
             return;
         }
-        const Iron_Node *held = held_lambda(a);
+        const Iron_Node *held = val_lambda(a);
         if (held) lambda_changes(NULL, table, held, lend_sink, s);
         return;
     }
@@ -7030,13 +7131,11 @@ static void check_lends(Operands *c, Iron_Node *n, const Iron_Node *callee, Iron
         for (int k = first; k <= last && !l.done; k++) {
             Iron_Node *a = args[k];
             if (!a) continue;
-            const Iron_Node *named = function_named(a);
-            const Iron_Node *kept = held_lambda(a);
-            if (named) {
-                callee_changes(c, c->summaries, n, named, true, later_sink, &l);
-            } else if (kept) {
-                lambda_changes(c, c->summaries, kept, later_sink, &l);
-            } else {
+            const Iron_Node *named = val_function(a);
+            const Iron_Node *kept = val_lambda(a);
+            if (named) callee_changes(c, c->summaries, n, named, true, later_sink, &l);
+            else if (kept) lambda_changes(c, c->summaries, kept, later_sink, &l);
+            if (!function_named(a) && !held_lambda(a)) {
                 Iron_Visitor v = { &l, given_visit, NULL };
                 iron_ast_walk(a, &v);
                 if (!l.done && a->kind != IRON_NODE_LAMBDA && is_expression(a) &&
@@ -7310,8 +7409,8 @@ static bool given_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
  * lambdas written in the argument. */
 static void given_changes(const Operands *c, const Iron_BorrowSummaries *table, Iron_Node *n,
                           Iron_Node *a, ChangeSink sink, void *ctx) {
-    const Iron_Node *named = function_named(a);
-    const Iron_Node *kept = held_lambda(a);
+    const Iron_Node *named = val_function(a);
+    const Iron_Node *kept = val_lambda(a);
     if (named) {
         callee_changes(c, table, n, named, true, sink, ctx);
     } else if (kept) {
@@ -9163,9 +9262,9 @@ static void check_call_own(Operands *c, Iron_Node *n, const Iron_Node *callee, H
      * put it in, which its summary does not say. */
     for (int i = 0; i < argc && !l.done; i++) {
         if (!args[i]) continue;
-        const Iron_Node *named = function_named(args[i]);
+        const Iron_Node *named = val_function(args[i]);
         /* A lambda kept in a `val` is the same lambda. */
-        const Iron_Node *kept_lambda = held_lambda(args[i]);
+        const Iron_Node *kept_lambda = val_lambda(args[i]);
         Later inner = { c, n, holds, count, false, true };
         if (named) {
             callee_changes(c, c->summaries, n, named, true, later_sink, &inner);

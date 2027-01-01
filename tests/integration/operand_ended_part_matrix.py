@@ -20,7 +20,9 @@ One program for each combination that makes sense of
   change  what is done there: the part replaced, the whole value replaced, a
           method that replaces the part, a number beside it, another value of
           the type, the part of another element, the list added to, emptied
-  route   who does it: a lambda the callee runs, a named function it is given,
+  route   who does it: a lambda the callee runs, one that is named by a second
+          `val` (`second`), a named function it is given, by way of a `val` too
+          (`val`, `valcall` as a later operand),
           the callee itself, a later operand, a callee that lends the value
           to another while it runs a function (`relay`), a method called
           through an interface, and before or after the call (`before`,
@@ -173,7 +175,8 @@ PLACES = {
 }
 
 CHANGES = ('part', 'whole', 'method', 'number', 'other', 'grow', 'clear')
-ROUTES = ('lambda', 'named', 'callee', 'later', 'relay', 'iface', 'before', 'after')
+ROUTES = ('lambda', 'second', 'named', 'val', 'callee', 'later', 'valcall', 'relay', 'iface', 'before', 'after')
+NAMED = ('named', 'val', 'callee', 'later', 'valcall', 'relay')   # by a function that has a name
 GLOBAL = ('global', 'gelement')
 
 
@@ -205,26 +208,32 @@ def cell(value, place, change, route, n):
     if does is None or (change == 'clear' and route == 'before'):
         return None
     # A function that has a name reaches a global alone.
-    if route in ('named', 'callee', 'later', 'relay') and place not in GLOBAL:
+    if route in NAMED and place not in GLOBAL:
         return None
     # A list and an array have no tuples for elements (E0202).
     if value == 'tuple' and place in ('element', 'gelement', 'slot', 'bounded'):
         return None
-    # A lambda given to a method of an interface may be kept: E0328 for a list.
-    if route == 'iface' and (place in ('element', 'gelement') or value in ('list', 'listed', 'parts', 'ints')):
+    # A lambda given to a method of an interface may be kept, and one that a second
+    # name holds too: E0328 for a list.
+    if route in ('iface', 'second') and (place in ('element', 'gelement') or value in ('list', 'listed', 'parts', 'ints')):
         return None
     body = pstmt.format(T=t, one=make.format(i=1), two=make.format(i=2)).split('\n') if pstmt else []
     lam = f'func() {{ {does} }}'
-    decls = f'func alter{n}() {{ {does} }}\n' if route in ('named', 'later', 'callee', 'relay') else ''
+    decls = f'func alter{n}() {{ {does} }}\n' if route in NAMED else ''
     got = read.format(x='v')
     call = {'lambda': f'use({x}, {lam})', 'named': f'use({x}, alter{n})', 'callee': f'own{n}({x})',
+            'second': f'use({x}, g)', 'val': f'use({x}, f)', 'valcall': f'show({x}, f())',
             'later': f'show({x}, next{n}())', 'relay': f'relay({x}, alter{n})',
             'iface': f'r.rd({x}, {lam})', 'before': f'use({x}, func() {{ }})',
             'after': f'show({x}, 0)'}[route]
     if route == 'callee':
         decls += f'func own{n}(v: {t}) -> Int {{\n    alter{n}()\n    return {got}\n}}\n'
-    elif route == 'later':
+    elif route in ('later', 'valcall'):
         decls += f'func next{n}() -> Int {{\n    alter{n}()\n    return 0\n}}\n'
+    if route == 'second':
+        body += [f'val f = {lam}', 'val g = f']
+    elif route in ('val', 'valcall'):
+        body.append(f'val f = ' + (f'alter{n}' if route == 'val' else f'next{n}'))
     elif route == 'iface':
         body.append('val r: Reader = R1()')
     elif route == 'before':
@@ -265,17 +274,27 @@ object R1 impl Reader {{
     return text + '}\n', where
 
 
+PRECISE = (('local', 'other'), ('shared', 'number'), ('shared', 'other'))
+
+
 def known(value, place, change, route):
     """Why this cell may differ from the oracle, or None."""
     owns = value in ('string', 'list', 'listed', 'ints', 'parts')
-    if change == 'other' and place == 'gelement' and route in ('named', 'callee', 'later', 'relay') \
+    if change == 'other' and place == 'gelement' and route in NAMED \
             and PARTED[value]:
         return 'a change made by a function that has a name does not say which element, as for a String'
     if change == 'grow' and route not in ('before', 'after'):
         if route == 'relay':
             return 'an element given to a `var` parameter while its list grows, refused before'
-        if owns or (value == 'nocopy' and place != 'bounded' and route != 'later'):
+        if owns or (value == 'nocopy' and place != 'bounded' and route not in ('later', 'valcall')):
             return 'a list that grows under an element that owns memory, or is `nocopy`, refused before'
+    # A local that the lambda of a `val` captures, or a handle.
+    if value == 'string' and route == 'second' and (place, change) in PRECISE:
+        return None
+    if owns and route in ('second', 'val', 'valcall') and change in ('part', 'number', 'other'):
+        if value == 'listed' or change != 'part':
+            return None if value == 'ints' else \
+                'a function a `val` holds may change any value that owns memory, refused before'
     if value == 'ints' and change == 'number' and route not in ('before', 'after'):
         return 'a number written into a list of the value is no change for the checker (#4261)'
     return None

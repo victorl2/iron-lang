@@ -5705,7 +5705,15 @@ after any other, so nothing that is only possible is reported
   An element of a list the value owns does count: the program stops there
   (#2384);
 - two literal indices that differ, both written in the function that is
-  checked, are two elements (`lent_another_element`).
+  checked, are two elements (`lent_another_element`), unless the operation
+  itself inserts, removes, sorts or reverses elements of that variable.
+
+A function value nothing is known of refuses a value that owns memory and not
+this one, so what a `val` names must be known: a function (`val f = renew`), a
+lambda by way of a second `val`, and the lambda of a global that a callee runs
+(`val_function`, `val_lambda`, `global_lambda_changes`). Not followed, accepted
+and stopped at run time: a function out of a field, a list, a `var` or the
+result of a call.
 
 A value that owns memory and has such a part is held both ways. A place a
 callee lends, or holds under a view, for that part alone has the mark
@@ -5714,7 +5722,7 @@ these entries are counted apart (`DROPS_MAX`), so no list becomes "any
 place" for them, and one that cannot be named is left out.
 
 `tests/integration/operand_ended_part_matrix.py` holds the verdict to the
-run: 14 values by eight places, seven changes and eight routes. Its
+run: 14 values by eight places, seven changes and eleven routes. Its
 `known()` has the cells that differ. Fixtures:
 `compile_fail/borrow/operand_ended_part_*`,
 `borrow_accept/operand_ended_part.iron`. Not followed, accepted and stopped

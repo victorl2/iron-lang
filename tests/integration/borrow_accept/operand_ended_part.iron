@@ -63,5 +63,10 @@ func main() {
     var hs = [Holder(5), Holder(6)]
     println("another element {read(hs[0], func() { hs[1].r = Res(7) })}")
     println("the list grows {read(hs[0], func() { hs.push(Holder(8)) })}")
+    var grid = [[Holder(1), Holder(2)], [Holder(3), Holder(4)]]
+    println("another inner element {read(grid[0][0], func() { grid[0][1].r = Res(9) })}")
+    val beside = func() { p.b.r = Res(10) }
+    val named = beside
+    println("by a second name {read(p.a, named)}")
     println("another object {others(shared Pair(), shared Pair())}")
 }
