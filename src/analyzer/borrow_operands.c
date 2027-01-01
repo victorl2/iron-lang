@@ -13538,6 +13538,21 @@ void iron_payload_watch_node(Iron_PayloadWatch *w, Iron_Node *n, Iron_PayloadLam
     }
 }
 
+void iron_payload_watch_dropped(Iron_PayloadWatch *w, const Iron_Node *decl, Iron_PayloadEndFn hit,
+                                void *ctx) {
+    if (!w || !decl || arrlen(w->places) == 0 || !iron_borrow_operand_any_blocks()) return;
+    const Iron_Type *t;
+    if (decl->kind == IRON_NODE_VAL_DECL) t = ((const Iron_ValDecl *)decl)->declared_type;
+    else if (decl->kind == IRON_NODE_VAR_DECL) t = ((const Iron_VarDecl *)decl)->declared_type;
+    else return;   /* a parameter is the caller's; a loop variable and a pattern own nothing */
+    if (!t) return;
+    scan(&w->c);
+    PayloadSink s = { w, hit, ctx, NULL, false, NULL };
+    const Iron_Node **blocks = owned_blocks_of(t);
+    for (int i = 0; i < (int)arrlen(blocks); i++)
+        callee_changes(&w->c, w->c.summaries, decl, blocks[i], true, payload_sink, &s);
+}
+
 static bool kept_operands_visit(Iron_Visitor *v, Iron_Node *n) {
     Operands *c = v->ctx;
     if (n->kind == IRON_NODE_FOR) {
