@@ -241,6 +241,9 @@ typedef struct {
     /* Checking an arm value of a value match as an assignment
      * (check_match_arm_value). */
     bool               in_match_arm_value;
+    /* Only the call that supplies the arm's value gets the arm help.
+     * A Void argument inside it has the ordinary value diagnostic. */
+    const Iron_Node   *arm_value;
     /* The subject of the match being checked is a value nothing else owns
      * (result_receiver_is_temporary), and, while an arm that binds the one
      * payload of its variant is checked, that arm's pattern and the store
@@ -11406,6 +11409,9 @@ static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
                 report_void(ctx, node->span,
                             node->kind == IRON_NODE_UNARY ? VOID_HELP_TRY
                             : node->kind == IRON_NODE_AWAIT ? VOID_HELP_AWAIT
+                            : node == ctx->arm_value
+                            ? "this call gives the arm no value. Leave with `return`, "
+                              "or use `expect` on a Result instead of matching it"
                             : VOID_HELP_VALUE);
                 t = iron_type_make_primitive(IRON_TYPE_ERROR);
                 ((Iron_ExprNode *)node)->resolved_type = t;
@@ -17569,10 +17575,13 @@ static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
     int first = ctx->diags->count;
     bool inferred = vd && !vd->type_ann;
     move_payload_into_arm_value(ctx, (const Iron_Node *)as, &as->value);
+    const Iron_Node *outer_value = ctx->arm_value;
+    ctx->arm_value = as->value;
     if (vd && !vd->declared_type) {
         /* The first arm that gives a value: as `var name = value`. */
         int errs_before = ctx->diags->error_count;
         Iron_Type *vt = check_expected(ctx, &as->value, NULL, vd->name, false);
+        ctx->arm_value = outer_value;
         if (vt && vt->kind == IRON_TYPE_VOID) {
             emit_error(ctx, IRON_ERR_MATCH_ARM_NO_VALUE, as->value->span,
                        "this arm of a match that gives a value gives nothing",
@@ -17610,6 +17619,7 @@ static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
     Iron_Type *want = vd ? vd->declared_type : NULL;
     ctx->in_match_arm_value = true;
     check_stmt(ctx, (Iron_Node *)as);
+    ctx->arm_value = outer_value;
     ctx->in_match_arm_value = false;
     Iron_Type *got = as->value ? ((Iron_ExprNode *)as->value)->resolved_type : NULL;
     /* A mismatch against a type the arms chose themselves is a
@@ -20046,7 +20056,14 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                "name an object that implements the interface, e.g. `Circle(c) -> ...`");
                 } else if (mc->pattern && mc->pattern->kind == IRON_NODE_PATTERN) {
                     Iron_Pattern *p = (Iron_Pattern *)mc->pattern;
-                    if (p->binding_count > 1) {
+                    if (p->binding_count == 0 && !p->interface_qualifier) {
+                        /* A bare implementor is an identifier, not a pattern.
+                         * (`Sh.Sq` is a pattern without parentheses, and has
+                         * its error from the resolver.) */
+                        emit_error(ctx, IRON_ERR_PATTERN_ARITY, p->span,
+                                   "a type match arm cannot have empty parentheses",
+                                   "omit the parentheses or write `_` in them to match without binding");
+                    } else if (p->binding_count > 1) {
                         emit_error(ctx, IRON_ERR_PATTERN_ARITY, p->span,
                                    "a type match arm binds the whole value: use one name, e.g. `Circle(c)`",
                                    NULL);
@@ -20212,8 +20229,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                         emit_error(ctx, IRON_ERR_MATCH_ARM_NOT_CONSTANT, mc->pattern->span,
                                    "match arm is not a constant: an integer subject takes"
                                    " integer literals and constant expressions as arms",
-                                   "a binding, a call or any other computed value is compared"
-                                   " with `if` / `elif`, or written as its literal value");
+                                   "write the literal value or compare with `if` / `elif`. "
+                                   "For named codes, use an enum with explicit integer values");
                     }
                 } else if (pt && pt->kind != IRON_TYPE_ERROR &&
                            ((subj && iron_type_is_integer(subj)) ||
