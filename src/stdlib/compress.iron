@@ -579,7 +579,7 @@ func __lz4_slots(small: Bool) -> Int {
 //iron:inline
 func __lz4_hash(word: UInt64, small: Bool) -> Int {
     if small { return Int(((word & 4294967295) * 2654435761 & 4294967295) >> 19) }
-    return Int(((word << 24) * 889523592379) >> 52)
+    return Int((word << 24).wrapping_mul(889523592379) >> 52)
 }
 
 -- How many bytes from `a` on are those from `b` on (b < a), the first eight
@@ -1015,7 +1015,7 @@ func __lz4_decode(src: Bytes, out: ViewMut[UInt8], start: Int) -> Int {
 
 //iron:inline
 func __lz4_round(lane: UInt32, word: UInt32) -> UInt32 {
-    return (lane + word * 2246822519).rotate_left(13) * 2654435761
+    return lane.wrapping_add(word.wrapping_mul(2246822519)).rotate_left(13).wrapping_mul(2654435761)
 }
 
 -- Adds the whole stripes of 16 bytes of `data` to the four lanes.
@@ -1046,22 +1046,22 @@ func __lz4_hash_stripes(lanes: ViewMut[UInt32], data: Bytes) {
 func __lz4_hash_end(lanes: View[UInt32], tail: Bytes, length: Int) -> UInt32 {
     var h: UInt32 = 374761393
     if length >= 16 {
-        h = lanes[0].rotate_left(1) + lanes[1].rotate_left(7) + lanes[2].rotate_left(12) + lanes[3].rotate_left(18)
+        h = lanes[0].rotate_left(1).wrapping_add(lanes[1].rotate_left(7)).wrapping_add(lanes[2].rotate_left(12)).wrapping_add(lanes[3].rotate_left(18))
     }
-    h = h + UInt32(length & 4294967295)
+    h = h.wrapping_add(UInt32(length & 4294967295))
     var i = 0
     while tail.len() - i >= 4 {
-        h = h + UInt32(tail.load_u64_le_or(i, 0) & 4294967295) * 3266489917
-        h = h.rotate_left(17) * 668265263
+        h = h.wrapping_add(UInt32(tail.load_u64_le_or(i, 0) & 4294967295).wrapping_mul(3266489917))
+        h = h.rotate_left(17).wrapping_mul(668265263)
         i += 4
     }
     while i < tail.len() {
-        h = h + UInt32(tail[i]) * 374761393
-        h = h.rotate_left(11) * 2654435761
+        h = h.wrapping_add(UInt32(tail[i]).wrapping_mul(374761393))
+        h = h.rotate_left(11).wrapping_mul(2654435761)
         i += 1
     }
-    h = (h ^ (h >> 15)) * 2246822519
-    h = (h ^ (h >> 13)) * 3266489917
+    h = (h ^ (h >> 15)).wrapping_mul(2246822519)
+    h = (h ^ (h >> 13)).wrapping_mul(3266489917)
     return h ^ (h >> 16)
 }
 
@@ -2127,7 +2127,7 @@ func __flate_inflate_near(var z: __FlateInflater, input: Bytes, out: ViewMut[UIn
         if distance > dst { break }
         val len = __flate_inflate_reach(e, word)
         buf = rest >> ((d >> 56) & 63)
-        cnt -= step + (d >> 56)
+        cnt -= (step & 63) + (d >> 56)
         __flate_inflate_copy(out, dst, distance, len)
         dst += len
     }
@@ -2979,7 +2979,7 @@ func __flate_link_all(data: Bytes, from: Int, to: Int, factor: UInt64, mask: UIn
                 last.store(link, i & 65535)
                 val next = last + 16
                 next.store(link, (i & 65535) + 16)
-                head[Int(((__flate_load_u64(data, i) * factor) >> 47) & mask)] = UInt16((i + 31) & 65535)
+                head[Int((__flate_load_u64(data, i).wrapping_mul(factor) >> 47) & mask)] = UInt16((i + 31) & 65535)
                 i += 32
                 continue
             }
@@ -2987,7 +2987,7 @@ func __flate_link_all(data: Bytes, from: Int, to: Int, factor: UInt64, mask: UIn
         var stop = to
         if to - i > 32 { stop = i + 32 }
         while i < stop {
-            val h = Int(((__flate_load_u64(data, i) * factor) >> 47) & mask)
+            val h = Int((__flate_load_u64(data, i).wrapping_mul(factor) >> 47) & mask)
             link[i & 65535] = head[h]
             head[h] = UInt16(i & 65535)
             i += 1
@@ -3045,7 +3045,7 @@ func __flate_lay_out(link: View[UInt16], before: UInt16, ahead: ViewMut[UInt16],
         i += 16
     }
     while i < n {
-        var b = before + UInt16(i & 65535) - link[i]
+        var b = before.wrapping_add(UInt16(i & 65535)).wrapping_sub(link[i])
         if b >= 32768 { b = 0 }
         ahead[i] = 32767 - b
         sym[i] = __flate_near_slot(Int(b))
@@ -3326,7 +3326,7 @@ func __flate_follow_piece(var z: __FlateDeflater, data: Bytes, start: Int, stop:
         if linked + 3 <= link_to {
             val next = data.slice(linked, linked + 10)
             for k in range(3) {
-                val h = Int(((__flate_load_u64(next, k) * factor) >> 47) & mask)
+                val h = Int((__flate_load_u64(next, k).wrapping_mul(factor) >> 47) & mask)
                 link[(linked + k) & 65535] = head[h]
                 head[h] = UInt16((linked + k) & 65535)
             }
@@ -3393,12 +3393,12 @@ val __FLATE_QUICK_PIECE = 2048           -- tokens between two marks
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 //iron:inline
 func __flate_note(recent: ViewMut[UInt32], next: UInt64, at: Int) -> UInt32 {
-    val product = next * __FLATE_QUICK_FACTOR
+    val product = next.wrapping_mul(__FLATE_QUICK_FACTOR)
     val slot = Int((product >> 24) & 65535)
-    val now = UInt32((product + UInt64(at)) & 0xffffffff)
+    val now = UInt32(product.wrapping_add(UInt64(at)) & 0xffffffff)
     val before = recent[slot]
     recent[slot] = now
-    return now - before
+    return now.wrapping_sub(before)
 }
 
 -- Tokens for the data from `start` to `stop`, and past it where a match goes
@@ -3415,14 +3415,14 @@ func __flate_search(recent: ViewMut[UInt32], data: Bytes, start: Int, stop: Int,
     var one = __flate_note(recent, cur, at)
     var two = __flate_note(recent, cur >> 8, at + 1)
     while UInt64(at) < UInt64(stop) {
-        val here = one - 1 < 32768
+        val here = one.wrapping_sub(1) < 32768
         var far = two
         val later = two
         if here { far = one }
         val next = __flate_load_u64(data, at + stride)
         one = __flate_note(recent, next, at + stride)
         two = __flate_note(recent, next >> 8, at + stride + 1)
-        if far - 1 < 32768 {
+        if far.wrapping_sub(1) < 32768 {
             var more = 1
             if here { more = 0 }
             var place = at + more
@@ -3434,7 +3434,7 @@ func __flate_search(recent: ViewMut[UInt32], data: Bytes, start: Int, stop: Int,
                 var on = 0
                 if a == 0 { on = b.trailing_zeros() >> 3 }
                 len += on
-                if more == 0 and len < 16 and later - 1 < 32768 and at + 1 >= Int(later) {
+                if more == 0 and len < 16 and later.wrapping_sub(1) < 32768 and at + 1 >= Int(later) {
                     val c = __flate_load_u64(data, at + 1) ^ __flate_load_u64(data, at + 1 - Int(later))
                     val d = __flate_load_u64(data, at + 9) ^ __flate_load_u64(data, at + 9 - Int(later))
                     var len2 = c.trailing_zeros() >> 3
