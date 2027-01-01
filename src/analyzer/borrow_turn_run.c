@@ -331,6 +331,7 @@ typedef struct {
     bool      content; /* is there anything in a value at all (holds_some) */
     bool      there;   /* the program asks whether a value is null, or which variant it is */
     bool      order;   /* which one goes on, and nothing about a value (stays_back) */
+    bool      own;     /* of what others left under a lock: the turn took both answers, and it may be that only one can be */
     uint64_t  datum, mask;
 } Assumed;
 
@@ -2500,6 +2501,17 @@ static bool draw_values(Run *r, const Path *w) {
  * make it so; -1: it is not told what it is about. (from_each_way) */
 static int may_be_so(Run *r, const Assumed *x, bool value);
 
+/* Where the turns are run from what one way left, both answers are only taken
+ * when it is told what the value is calculated from. `"abcdef".substring(0, 3).len()
+ * == 3` has one answer, and no place that could have another value is in it. */
+static bool may_be_any(const Run *r, uint64_t about, About place) {
+    if (!r->way || place.raw) return true;
+    uint64_t *in = NULL;   /* stb_ds */
+    const bool told = iron_turn_term_places(r->terms, about, &in);
+    arrfree(in);
+    return told;
+}
+
 /* A question about a value that is not known: the answer that this way of
  * the turn assumes. `of` and `n`: the value and the constant it is held
  * against, for one that is no ASK_YES. */
@@ -2557,7 +2569,8 @@ static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long 
     a.mask = place.mask;
     a.content = r->content;
     a.there = r->there;
-    bool free = !r->worlds || drawn >= 0 || is_free(r, place);
+    a.own = own;
+    bool free = !r->worlds || drawn >= 0 || (is_free(r, place) && may_be_any(r, a.ask == ASK_YES ? key : of, place));
     if (r->way && r->worlds && drawn < 0) {
         /* (`v > 2` and then `v + 1 > 2`: the numbers that there may be tell which
          * answers go together) */
@@ -9615,6 +9628,19 @@ static bool agrees(Run *r, const Write *a, const Write *b, bool *alone) {
     return !apart && (!any || writes_anyway(r, a, b, extra));
 }
 
+/* Does `a` make the write whatever it found under a lock? `M.lock().set(1)` and
+ * then `if M.lock().get() == 0 { n += 1 }`: no turn leaves a 0 there, which is not
+ * told here, so the write is held against nothing. */
+static bool whatever_was_left(Run *r, const Write *a, const Write *b) {
+    bool left[ASSUMED_MAX] = { false }, any = false;
+    for (int i = 0; i < a->assumed_count; i++) {
+        if (!a->assumed[i].own) continue;
+        if (i >= ASSUMED_MAX) return false;
+        any = left[i] = true;
+    }
+    return !any || (a->assumed_count <= ASSUMED_MAX && writes_anyway(r, a, b, left));
+}
+
 /* Is there a number for each that either of them asked about? `for i in range(n)
  * { if n - 1 <= i { ... } }`: that n is 1 is no answer beside turn 1. */
 static bool possible(const Run *r, const Write *a, const Write *b) {
@@ -10877,7 +10903,8 @@ static bool asks_type(const Write *w) {
  * that each assumed something else may never both be right.) */
 static bool both_happen(Run *r, const Write *a, const Write *b) {
     if (asks_type(a) || asks_type(b) || in_doubt(r, a) || in_doubt(r, b)) return false;
-    if (strcmp(a->path, a->global_name) == 0) return within(a, b) || within(b, a);
+    if (strcmp(a->path, a->global_name) == 0)
+        return (within(a, b) || within(b, a)) && whatever_was_left(r, a, b) && whatever_was_left(r, b, a);
     /* (what is taken back is looked for once: set_aside) */
     if (r->withheld && said_before(r, a, b) == IRON_CLAIMS_NEVER && all_followed(r, &a->turns)) {
         r->not_ever = true;
@@ -11469,7 +11496,8 @@ static void take_back(Run *r, const Write *met, Iron_TurnClash **out) {
 /* When other code changes a lock, an atomic or a global that the turns ask,
  * any value may be there when the loop starts. Many of them never are: a
  * count of free places is not set to what makes the turns collide. So the
- * turns must collide from the declared values as well. */
+ * turns must collide from the declared values as well. Where they do then is what
+ * is told: it may be another element of the list (`P[y]`, `y` read under a lock). */
 static void against_each_other(Run *r, bool reads, Iron_TurnClash **out) {
     Iron_TurnClash *found = NULL, *again = NULL;
     r->unsure = r->set_by_hand = false;
@@ -11484,8 +11512,9 @@ static void against_each_other(Run *r, bool reads, Iron_TurnClash **out) {
         r->trusts = false;
     }
     if (arrlen(found) && (!declared || (arrlen(again) && again[0].global == found[0].global && strcmp(again[0].name, found[0].name) == 0)))
-        arrput(*out, found[0]);
+        arrput(*out, declared ? again[0] : found[0]);
     take_back(r, met, out);
+    if (declared) take_back(r, r->met, out);
     arrfree(found);
     arrfree(again);
 }
