@@ -416,6 +416,7 @@ c.add(en_(mken(c, 1), c) + en_(mken(c, 2), c) * en_(mken(c, 0), c))
 val n = match mken(c, 2) {| En.Has(d) -> d.k| En.Two(a, b) -> a.k + see(b)| En.No -> 0|}|c.add(n)
 var d = D(c, 1)|d = match num(c, 2) {| 1 -> D(c, 4)| else -> { val t = D(c, 5)| c.add(77)| D(c, t.k + 1) }|}|c.add(d.k)
 var xs: [Sh] = [S1(c, 1), S2(c, 2), S3(3)]|for x in xs { c.add(what(x, c)) }|c.add(715)
+var a = shared D(c, 1)|val w = a.weak()|var s = w.shared()|a = shared D(c, 2)|c.add(714)|s = null|c.add(715)
 ''',
      r'''
 val a = shared WN(c, 1)|c.add(715)
@@ -429,7 +430,6 @@ var a = shared D(c, 1)|val w = a.weak()|a = shared D(c, 2)|if w.shared() == null
 val w = (shared D(c, 1)).weak()|if w.shared() == null { c.add(701) }|c.add(715)
 var xs = [shared D(c, 1)]|val w = xs[0].weak()|xs.clear()|if w.shared() == null { c.add(701) }|c.add(715)
 var xs = [shared D(c, 1)]|val w = xs[0].weak()|val k = xs[0]|xs.clear()|if w.shared() == null { c.add(701) }|c.add(715)
-var a = shared D(c, 1)|val w = a.weak()|var s = w.shared()|a = shared D(c, 2)|c.add(714)|s = null|c.add(715)
 val x = shared CH(c, 1, shared CH(c, 2, shared CH(c, 3, null)))|c.add(715)
 var x = shared CH(c, 1, shared CH(c, 2, null))|val y = x.next|x = shared CH(c, 5, null)|c.add(715)
 var x = shared CH(c, 1, shared CH(c, 2, null))|val n = x.next|if n != null { x = n }|c.add(715)
