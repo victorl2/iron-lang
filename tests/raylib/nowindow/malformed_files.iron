@@ -107,9 +107,9 @@ func main() -> Int32 {
     }
     for name in ["good/sixteen_bits.wav", "bad/rate_of_1_hz.wav"] {
         match Sound.load("tests/raylib/assets/{name}") {
-            Result.Ok(sound) -> {
+            Result.Ok(loaded) -> {
                 println("{name}: a sound")
-                sound.unload()
+                loaded.unload()
             }
             Result.Err(e) -> println("{name}: {e}")
         }
