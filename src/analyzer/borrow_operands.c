@@ -10081,6 +10081,7 @@ static void view_emit_in(Operands *c, int m, bool always, const Change *ch, cons
     if (iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRUCTURAL, ch->at->span) &&
         !(always && iron_borrow_violation_yield(c->fn, IRON_ERR_BORROW_STRUCTURAL, ch->at->span)))
         return;
+    if (!always && iron_borrow_told_elsewhere(ch->at)) return;
     char held[160], what[160], who[160], msg[520], label[520], where[320], used[240];
     path_text(&vm->hold.path, held, sizeof(held));
     where[0] = '\0';
@@ -12156,6 +12157,7 @@ static void arm_report(Iron_Flow *f, int i, bool always, const Iron_Node *use, c
     if (iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRUCTURAL, ch->at->span) &&
         !(always && iron_borrow_violation_yield(c->fn, IRON_ERR_BORROW_STRUCTURAL, ch->at->span)))
         return;
+    if (!always && iron_borrow_told_elsewhere(ch->at)) return;
     char held[160], what[160], who[160], msg[640], label[520], where[320], used[320];
     path_text(&arm->path, held, sizeof(held));
     where[0] = who[0] = '\0';

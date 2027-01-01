@@ -357,6 +357,9 @@ const Iron_Node *iron_borrow_view_source(const Iron_Node *e);
  * view a name stands for in such a reading (borrow_structural.c, #2427). */
 void iron_borrow_read_site(const Iron_Node *decl, void (*run)(void *ctx, Iron_Node *n), void *ctx,
                            Iron_Node *n);
+/* Did the structural rule report what `call` changes at another place, in a
+ * lambda that the call runs and no name shows (#2582)? */
+bool iron_borrow_told_elsewhere(const Iron_Node *call);
 const Iron_Node *iron_borrow_view_origin_read(const Iron_Node *e);
 /* In such a reading: the name of a view parameter of a lambda stands for a
  * view a callee gives it, a view of the place `root` and `steps[0..*depth)`
