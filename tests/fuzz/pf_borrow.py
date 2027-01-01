@@ -43,6 +43,7 @@ import random
 import re
 import subprocess
 
+import pf_watch
 from pf_lang import Expected
 
 PRELUDE = '''object Cell {
@@ -901,7 +902,7 @@ def enclosing(stamps, line):
 
 def run_cmd(cmd, timeout=120, cwd=None, env=None):
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8',
+        r = pf_watch.timed_run(cmd, text=True, encoding='utf-8',
                            errors='replace', timeout=timeout, cwd=cwd, env=env)
         return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired:
