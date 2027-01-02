@@ -39,7 +39,7 @@ func load_blip() -> Sound? {
     }
 }
 
-func main() -> Int32 {
+func main() {
 -- ── WIN: Window + target-fps lifecycle ───────────────────────────────
     Window.init(Int32(800), Int32(600), "raylib_showcase — Iron v2.0.0-alpha").expect("Window.init")
     Window.set_target_fps(Int32(60))
@@ -144,7 +144,6 @@ func main() -> Int32 {
 
     -- Keep-alive reference so MATH's forward local isn't DCE'd away.
     if forward.z > Float32(0.0) {
-        return Int32(0)
+        return
     }
-    return Int32(0)
 }

@@ -107,7 +107,7 @@ object Random {
 patch object Random {
     func next() -> Int {
         self.state = self.state * 6364136223846793005 + 1442695040888963407
-        return Int((self.state >> 1) ^ (self.state >> 33))
+        return Int.from_bits(UInt((self.state >> 1) ^ (self.state >> 33)))
     }
 }
 

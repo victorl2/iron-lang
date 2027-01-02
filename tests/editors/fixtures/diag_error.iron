@@ -19,7 +19,7 @@
 --   * Phase 6 fixture used `//` + `int` which v3's parser/typechecker reject
 --     with extra noise diagnostics, masking the intended one.
 
-func main() -> Int {
+func main() {
     val x: Int = undefined_symbol
-    return x
+    println("{x}")
 }

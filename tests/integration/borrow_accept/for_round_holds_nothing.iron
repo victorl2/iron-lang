@@ -1,0 +1,129 @@
+-- #2659: the guard of a round goes by what is in the element, and not by
+-- what its type can hold. Nothing with a `drop` block is in an optional that
+-- is null or in the empty variant of an enum, and what is stored there under
+-- the round is not what the round reads: each of these stopped with `an element that a for loop is reading was released`
+-- (the vector with the panic of pop(), the optional that was replaced and
+-- then taken with that of take()).
+var made = 0
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init() {
+        made = made + 1
+        self.label = name(made)
+    }
+    drop { println("drop {self.label}") }
+}
+enum Item { Empty, One(Res) }
+func show(it: Item) -> String {
+    match it {
+        Item.One(r) -> { return r.label }
+        Item.Empty -> { return "empty" }
+    }
+}
+func show_optional(o: Item?) -> String {
+    if o != null { return show(o) }
+    return "null"
+}
+func eat(o: Item?) { println("eaten") }
+func discard(it: Item) { println("discarded") }
+object Slot {
+    var tok: Res?
+    var n: Int
+    init(n: Int) {
+        self.tok = null
+        self.n = n
+    }
+}
+object Pay {
+    var pay: Item?
+    init(full: Bool) {
+        self.pay = null
+        if full { self.pay = Item.One(Res()) }
+    }
+}
+object Bag {
+    var its: [Item; <= 4]
+    init() { self.its = [Item.One(Res()), Item.Empty] }
+}
+object Store {
+    var slots: [Slot]
+    var pays: [Pay]
+    var bags: [Bag]
+    var bench: [Res?; 3]
+    var hook: func(Int) -> Void
+    init() {
+        self.slots = [Slot(0), Slot(1)]
+        self.pays = [Pay(false), Pay(false), Pay(true)]
+        self.bags = [Bag(), Bag()]
+        self.bench = [Res(), null, null]
+        self.hook = func(i: Int) {}
+    }
+    func run_slots() {
+        var i = 0
+        for x in self.slots {
+            self.hook(i)
+            println("slot {x.n}")
+            i = i + 1
+        }
+    }
+    func run_pays() {
+        var i = 0
+        for x in self.pays {
+            self.hook(i)
+            println("pay {show_optional(x.pay)}")
+            i = i + 1
+        }
+    }
+    func run_bags() {
+        var i = 0
+        for x in self.bags {
+            self.hook(i)
+            println("bag {show(x.its[0])} {show(x.its[1])} {x.its.len()}")
+            i = i + 1
+        }
+    }
+    func run_bench() {
+        var i = 0
+        for r in self.bench {
+            self.hook(i)
+            if r != null { println("bench {r.label}") } else { println("bench null") }
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+-- The whole element, whose optional is null, twice.
+func new_slot(i: Int) {
+    store.slots[i] = Slot(i + 10)
+    store.slots[i] = Slot(i + 20)
+}
+-- A null optional set twice: what the second one releases was not there when
+-- the round began. The last element has a value, which is kept for the round.
+func set_pay(i: Int) {
+    store.pays[i].pay = Item.One(Res())
+    if i == 2 { eat(store.pays[i].pay.take()) } else { store.pays[i].pay = Item.Empty }
+}
+-- An element added to a vector in the element, and given away again.
+func push_pop(i: Int) {
+    store.bags[i].its.push(Item.One(Res()))
+    discard(store.bags[i].its.pop())
+}
+-- Elements the loop has still to read: they are null in its copy.
+func fill_bench(i: Int) {
+    if i == 0 {
+        store.bench[1] = Res()
+        store.bench[1] = Res()
+    }
+}
+func main() {
+    store.hook = new_slot
+    store.run_slots()
+    store.hook = set_pay
+    store.run_pays()
+    store.hook = push_pop
+    store.run_bags()
+    store.hook = fill_bench
+    store.run_bench()
+    println("end")
+}

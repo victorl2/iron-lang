@@ -14,7 +14,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     Window.init(Int32(800), Int32(600), "Phase 70 models_smoke").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
@@ -172,5 +172,4 @@ func main() -> Int32 {
     print("PHASE 70 SMOKE: ALL MODEL-01..10 SECTIONS EXERCISED")
 
     Window.close()
-    return Int32(0)
 }
