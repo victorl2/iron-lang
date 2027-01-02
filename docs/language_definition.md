@@ -9429,6 +9429,45 @@ the argument's concrete type or the captures of a closure. An error there
 names the parameter, the function giving it to a task and the unsafe
 part of the argument. The timing exceptions below require the actual task
 to be visible. Library stubs carry these summaries across package boundaries.
+<!-- unreleased -->
+A task that is over before the function returns gives its caller nothing to
+time: the call is a use of the handle for as long as it lasts, as the call of
+a function that starts no task is, and the summary does not record
+`task(parameter)`. The function awaits the task on every way out, or it is a
+parallel `for`, and the task leaves none running. What the function does while
+the task runs is held to the rules below inside the function, where two
+parameters may be the same object. The fact stays where that is not enough:
+when the function itself has an error of this rule; when it runs, beside the
+task, a function value, a method of an interface value, or a function that uses
+a global which may hold a shared object; when a value in it has a `drop` or
+`copy` block (a lock, a channel and an atomic do), or is a function value,
+whose type does not say; and when another parameter (a `var` parameter, a lent list or
+object, `self`) may be a part of the object the task uses.
+
+```iron
+func total(xs: shared [Int]) -> Int {
+    var t = 0
+    for x in xs {
+        t += x
+    }
+    return t
+}
+
+func total_in_task(prices: shared [Int]) -> Int {
+    val h = spawn("total") {
+        return total(prices)
+    }
+    return await h
+}
+
+func main() {
+    val prices: shared [Int] = shared [1, 2, 3]
+    println("{total_in_task(prices)}")
+    prices.push(4)
+    println("{total_in_task(prices)}")
+}
+```
+<!-- /unreleased -->
 
 A field or interface fact covers every instance of that type, including
 instances never shared. Such facts appear in `--report-borrow`. Checking
@@ -10543,7 +10582,7 @@ given, and the caller is checked against that:
 | `globals(r: g h)`, `globals(w: g h)` | it may read, or write, the globals `g` and `h`, itself or through what it calls. Names are separated by spaces. A global that is a lock, a channel or an atomic is not listed |
 | `globals(r)`, `globals(w)`, `globals(rw)` | it reads, writes, or reads and writes mutable globals it does not name. The thread rule follows only named globals, so name them when they are known; the standard library always does |
 | `stale(a)` | it may leave in `a` a pointer to an element of a growable list, which is stale when the call returns |
-| `task(a)`, `task(T)` | the parameter or a value of the type parameter reaches a task |
+| `task(a)`, `task(T)` | the parameter or a value of the type parameter reaches a task<!-- unreleased --> that may run after the function returns, or beside code the function does not show (6.9.8)<!-- /unreleased --> |
 | `task-field(O.f)`, `task-interface(I)` | a value read from this field or of this interface type reaches a task |
 | <!-- unreleased -->`task-reads(T)`, `task-writes(T)`, `task-locked(T)` | a task the function leaves running reads, writes, or uses under a lock of the caller or a global one, an object `T` that the caller may hold too (6.9.8)<!-- /unreleased --> |
 | <!-- unreleased -->`result-reads(T)`, `result-writes(T)`, `result-locked(T)` | the same of the task whose handle is the result: an `await` of the result ends it<!-- /unreleased --> |
