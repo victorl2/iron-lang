@@ -246,6 +246,11 @@ func each(f: func(Int) -> Void) {
 """
 
 
+# `main` is followed to the loop, and the turns through the field: the race itself
+# is reported at the call, and a place has one report (#4362).
+SEEN = {("task_before_method/global", "off"): "turns 0 and 1 both write `last`"}
+
+
 def main():
     ironc = os.path.abspath(sys.argv[1])
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else ""
@@ -280,7 +285,8 @@ def main():
             else:
                 # Another rule may report the loop too, and never instead.
                 ok = r.returncode == 1 and "E0380" in codes and set(codes) <= {"E0379", "E0380"} and \
-                    "function value that is not `threadsafe`" in r.stdout
+                    ("function value that is not `threadsafe`" in r.stdout or
+                     ((name, mode) in SEEN and SEEN[name, mode] in r.stdout))
             return None if ok else "%s [%s]: wanted %s, got %s\n%s" % (
                 name, mode, "accepted" if want else "E0380", codes or r.returncode, r.stdout[:600])
 

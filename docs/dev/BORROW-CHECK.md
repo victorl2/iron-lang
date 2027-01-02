@@ -3955,9 +3955,22 @@ does. The order below was measured on compiled programs, and
   are what an arm of a `match` binds and the value in `for (k, v) in m`: they
   end with the use, the arm and the round. `get` of a list reads the element
   where it is, as `xs[i]` does, and only what keeps it makes a copy.
-- A lambda has a copy of a `val` that it captured, which ends with the lambda.
-  So has a task, but a `var` and a value of an interface it reads where they
-  are.
+- A lambda has a copy of each `val` and parameter that it captured, as their
+  `copy` blocks left it, and they end with the last one that has the lambda
+  (`captured`, `keeps_copy`; #4362). It shares a `var` with its name: the value
+  lies in a cell (`Obj.of_frame`), and ends with the block of the name or with
+  the last lambda that has the cell, whichever is later (`var_cell_of`).
+  Handles, functions and cells go first, and then the values, each in the order
+  they were captured in (`ends_after_handles`, as the environment of the
+  compiled program does). Where the lambda runs its copies have the names
+  (`bind_own`). What it only borrows, a list or a value of an interface, does
+  not end with it. A task has copies in the same way, but reads a `var` and a
+  value of an interface where they are; one that has such a copy is only run
+  where it starts (#4378). What lies outside the loop is there for longer than a
+  closure of a turn (`before_loop`). A lambda written in another one that is
+  done finds the names around it as long as no later round has given them a new
+  value (`Env.born`). `turn_capture_matrix.py` holds 27 kinds of capture in 34
+  uses against the program, and `turn_capture_fuzz.py` random ones.
   What a task returns ends with its handle, or belongs to who awaits it.
 
 - `D(1).copy()` hands on the value it was called on, and one end is left. What
@@ -4018,6 +4031,19 @@ that a lambda or a task captures is borrowed, a payload that an arm views
 (`iron_type_pattern_views_payload`: a list, an interface value) stays in the
 subject, and a map lends its values of an interface
 (`iron_type_map_value_lends`).
+
+A function value may hold anything, so `iron_borrow_operand_blocks_of` gives its
+type every block of the program. The pass does not ask that list (#4353): one
+`copy` block that wrote a global, of a type no turn has a value of, made each
+copy of a function value one that is not followed, and the turn was left before
+the call. A copy of a function value or of a handle runs no block, since the
+copies share what is in it (`iron_borrow_copy_blocks_of`), also where it is a
+part of a list, an object or a tuple. The end of one runs the blocks of what
+some lambda of the program captured (`iron_borrow_end_blocks_of`), and that of a
+function that captured nothing runs none, where a task has it too
+(`ends_with_task`). `turn_unused_block_matrix.py` runs each loop with and without
+such a block in the program. The rule that asks no turn still takes the long
+list (#4361).
 
 An object that is a key of a map or a set of the turn is found as the program
 finds it, by its own `equals` and `hash` (`entry_of`). The keys lie in an object
@@ -6811,8 +6837,8 @@ has no `var` parameter).
 `operand_kept/stopped_address_pointer_callee_*` (the result of a call, of
 a method, an element of a list of functions whose index makes the change)
 and `stopped_address_lent_callee_call` (a `nocopy` element) stop at the
-pin after printing "before", and read freed memory before. The checker
-accepts the three pointer programs in every mode (#2807).
+pin after printing "before", and read freed memory before; with the
+checker on they are `E0377` ("The callee that is an expression", #2807).
 `kept_address_pointer_operands` goes on running: the handle on the way
 replaced by a later argument or by the callee expression (the callee
 reads the object named first), another element assigned, the list grown
@@ -6833,6 +6859,98 @@ the form (`pointer`: the element of a local or a global list given to a
 `*String` parameter, with the near misses of the call form; an element
 replaced where it lies is read through the pointer and is no break),
 from a copy of the stream.
+
+**The callee that is an expression (#2807).** The checker read it before
+the arguments, as the syntax tree has it. Three rules were wrong for it:
+the operands of a call held no argument while the callee ran; the flow
+engine, and so every rule built on it (loans, views, handles, takes), saw
+a change the callee makes before the borrow an argument takes, and
+`pick(xs)(xs.view(), 1)`, where `pick` grows the local list, read freed
+memory in every mode; and the type checker let the callee rely on a null
+check an argument had ended (`fs[show(n)](clear(n))` printed 0 for a null).
+The order is now said in one place, `iron_flow_callee_last`
+(`borrow_flow.h`), which must agree with the CALL arm of `hir_to_lir.c`: a
+callee that is no name and no field is evaluated after the arguments
+(`make().f.copy()` is lowered as the field). The
+flow engine and `operand_at` (`borrow_operands.c`) follow it. The type
+checker cannot: the type of the callee decides those of the arguments. It
+asks afterwards whether the callee reads what a test found and an argument
+ended (`check_callee_keeps_narrowing`, `E0377` on every build); a test the
+callee makes itself runs after the arguments too and holds. In
+exchange `fs[0](grow(fs))` is accepted: the element is read when the list
+has grown. `tests/integration/callee_expression_matrix.py` compares each
+program with the one that has the callee's work as an argument, written
+where it is evaluated. Not done: the lowering reads a function in an
+optional field that a null check found after the arguments (#4337).
+
+**The same order in the turns of a parallel `for` (#4336).**
+`borrow_turn_run.c` runs the turns on its own, and ran the callee first: with
+the checker off a race was accepted (`pick(k)(zero(k))`, where `zero` sets
+`k` to 0 and `pick(k)` writes the page `k`), and the reverse was refused.
+`call_value` evaluates the arguments first now (`callee_first` says for
+which callees), for parameters as the type of the callee has them, since the
+function is not known yet; one with a `var` parameter is no value (E0395). A
+name comes last there too, unlike in the flow engine, where reading it does
+nothing: `f(swap(f))` calls the function that `swap` put in `f`.
+A `nocopy` argument is read again after the callee, which may have put
+another object where it lies. An argument that may not be followed through a
+pointer (below) and only reads gives a number that is not known
+(`over_pointers`, `goes_on_from`), so that what the callee writes after it is
+still seen.
+`tests/integration/turn_callee_matrix.py` runs each loop without `parallel`
+and has every turn print what it writes, which says whether two turns meet.
+
+**A turn is followed through a checked pointer that has a name (#4354).**
+`borrow_turn_run.c` left the turn at every expression of a pointer type, since
+what lies where a pointer leads may be replaced. With the checker off a race
+in a function value with a `*T` parameter was then accepted: no other rule
+sees into a function value there. A `*T` or `?*T` parameter and a `val` of
+such a type are names of a place now (`Binding.pointer`), as a `var` parameter
+is, and what is read through them is what lies there at the time
+(`read_pointer`). One that leads to a field of a value keeps the way to it
+(`Binding.part`), which is walked at each read: after `o = Outer(1)` a pointer
+to `o.c` leads to the new object's `c`, while one through a handle stays with
+the old object. `p == null` and `p == q` compare the places, where the names
+they lead to have a place of their own: a parameter and `self` may lie where
+the caller's value does, and a lambda has a copy of a `val`. `self` is still
+bound to the object that lay there and not to its place; another one that is
+put there while the method runs takes its place (`lies_there`, #4357). A
+pointer that is returned, or lies in a field, a list or a closure that outlives
+its function, still ends what is known of the turn (#4364).
+`tests/integration/turn_pointer_matrix.py` has the ways to read through a
+pointer by what it leads to, how the function is called and when the place is
+changed, with the same oracle; `tests/fuzz/turn_pointer_fuzz.py` makes random
+turns of these parts.
+
+**What a call was given, in the turns of a parallel `for` (#4357).** The
+turns were run as if a call saw the later value of an argument that a later
+operand changes, or said that it may be either. With the checker off,
+`last(l, grow(l, i))` with `l = [0]` was accepted, and every turn writes page
+0; with `l = [i]` and `grow(l, 0)` the correct loop was refused. What the
+program does, measured over every kind of value and followed now:
+
+| What is given | What the call has |
+|---|---|
+| a number, an object of any size, an interface value, an enum, an optional, a tuple, a fixed array; what a `readonly` method is called on | the value as it was read, whatever a later argument, the callee that is an expression or the function itself writes there |
+| a list that can grow, alone or in such a value | its length from then, and its elements as they are: one that is written is seen, one that is added is not |
+| a `nocopy` object; what a method that may change it is called on; a `var` argument | the place: what is written there is seen, also when the whole object is replaced |
+
+A list that loses an element, moves or is replaced while a call has it, or
+that grows past its capacity, stops the program, so nothing is said of the
+turn after that.
+
+In `borrow_turn_run.c` a parameter has a copy (`passed`), which is no longer
+marked `either` for an interface parameter (#2088 settled that the callee
+reads the value as it was). A list is not copied: it is the list itself until
+it grows, and `grows` then gives each call that has it (`Run.pending`, the
+parameters in `Run.bindings` and the lists in copies that are `handed`) a view
+of its old length, `V_VIEW` with `as_given`. `lies_there` gives a call that has
+an object where it lies the one that replaced it. `Run.pending` holds the
+arguments that wait for the later ones. A `for` loop over a list that grows in
+its own rounds is still not followed (#4370).
+
+`tests/integration/turn_kept_matrix.py` runs each loop without `parallel` and
+compares; `tests/fuzz/turn_kept_fuzz.py` does the same with random calls.
 
 **The value of an optional place given by address (#2336).** A null
 check narrows a `var` parameter of type `T?` and a path of fields, and a
