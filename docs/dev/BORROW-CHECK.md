@@ -12909,49 +12909,12 @@ it was and the row as it is now: `73` for a value that was `6` and is
   stopped correct programs: a list the method had copied and then changed,
   a part given to a `var` parameter that only replaces a number of it, a
   stage over a list of lists, a method of a large interface value in the
-  receiver, a read-only view. The receiver is asked about only where no
-  statement of the build writes: a part of it is handed to a function of C
-  (`extern func`) or of a library built on its own
-  (`emit_fn_change_sites`, `IRON_LENT_LIST_CHANGE_AT`). A program that
-  calls no such code has no such question (`emit_outside_code`).
-  `emit_fn_change_scan` follows what is derived from the receiver (a
-  pointer `Ptr.of` makes of a number read from one of its lists too)
-  through the functions of the program, the methods of every implementor of
-  an interface, and function values: if no function value the program makes
-  hands a parameter of its own to C, none does
-  (`emit_function_values_outside`). A derived value that is stored in a
-  global or returned asks as well, in such a program. The answer is kept per
-  function and parameter. A function that is being scanned (it calls
-  itself, or two call each other) is taken to hand nothing on, since it
-  does only where one of its statements does and those are seen by the scan
-  that is running; what was concluded on that assumption is kept only if
-  the outermost scan finds nothing, and dropped otherwise. C that only
-  reads is stopped too: nothing says which it does (#4334, where the same
-  write under a call that reads a plain object is not seen at all).
-  A pointer that is put away by a native (`push`, `put`, `send`) makes the
-  container derived; put where it outlives the function, it asks.
+  receiver, a read-only view. What a function of C writes is seen by its
+  call (#4334, below); a library built on its own has both questions in its
+  own code.
   A native of the runtime that is given a place by its address (`update` of
   a `Timer`) or a writable view (`read_into` of a file) writes there, and
   the statement asks by that address (`emit_lent_write_checks`).
-  A statement that is not written out as one in C (a block nothing
-  reaches, an expression kind this does not name) makes the method ask
-  at its head.
-  The method asks once, at its head, whether its receiver lies in
-  recorded bytes (`IRON_LENT_HIT`), and each statement tests the answer:
-  what is lent while one of its own statements runs was lent when it was
-  entered, because a call that was lent the value later has returned
-  before the method goes on, and the value is not assigned whole while a
-  method runs on it (the pin of the receiver). So a loop that assigns
-  elements tests a local `bool`. Two kinds of method ask anew at each
-  statement instead: one that awaits or spawns, and one that lends
-  something itself (any `$` hold: `with_number(g, poke(self))` in a
-  method of `g` starts the lend after the head was passed; found by the
-  probing pass, cells `selflend_*` of the matrix). Where such a method
-  would ask at its head, its head and every statement of it ask. The
-  answer of the head is that of one task: a second task that starts to
-  read the value between the head and the write is not seen, and asking
-  at the write would only narrow that window. Such a program is a race
-  that the thread rule accepts today (#2445).
 - **Why the method and not the store.** The table of the issue has writes
   of a number into a list of numbers. A check at every element store of
   every program is what option B of the issue costs; the fields of an
@@ -12999,13 +12962,51 @@ it was and the row as it is now: `73` for a value that was `6` and is
   compiler before #2384 432 of the 540
   must-stop programs of the first group read a mix. Run the whole matrix
   after a change to the hold of an interface value, to
-  `emit_fn_change_scan` or to the record. The generator knows the stop
+  `emit_lent_write_checks` or to the record. The generator knows the stop
   too (`prog_fuzz_borrow_ifaceowned`: a method that grows a list, a map
   or a set of the value, or writes an element, under a call that reads a
   copy).
   `operand_kept/changed_interface_list_*` (15) and
   `kept_interface_list_contents` run in four builds under valgrind in
   `test_borrow_operands_*_memcheck`.
+- **A function of C (#4334).** No statement writes what C writes, so its call
+  asks (`emit_lent_c_before`, `IRON_LENT_C_*` in iron_runtime.h): the
+  recorded blocks it can reach are compared after the call with what they
+  held before, and the program stops when they differ. Before, a method asked
+  by its receiver before it gave C a part, which stopped C that only reads,
+  and a plain object lent by value was not asked about at all.
+  What C can reach follows from the types of the arguments. A pointer, a view
+  and a list of plain elements name an address: the block it lies in. A
+  pointer to `Void`, or to elements that own blocks, names every block when
+  it lies in one. A value that holds a pointer or a list leads to every
+  block. Numbers, `String`s and function values lead nowhere (C that calls
+  back runs code that asks for itself). `Ptr.cast` is looked through. Where
+  the program casts a pointer to a value that leads on to a type that does not
+  say so (`emit_pointers_hide`), a pointer that was not made in the function
+  that calls C leads to every block too.
+  A recorded block is not written by anything while its keep lasts, so it is
+  copied once, at the first call that is given it. The keeps of a value that
+  is lent on share the copy, and so do the turns of a parallel loop and the
+  tasks a block always waits for (the copy lies in the group they were told
+  of). Up to 4096 bytes are compared whole at each
+  call. A longer block is compared whole at the first 16 calls, then by the
+  4096 bytes around the address, and whole again when as many bytes were
+  compared in part as it is long, and at the end of the outermost keep
+  (`IRON_LENT_C_END`, written before the parts are let go). Otherwise a loop
+  that gives C each element would cost the square of the length. Measured
+  (`--release`, one million calls that read one number, user time): 0.02 s
+  with nothing lent; while the value is lent 0.09 s for a list of 500, 0.22 s
+  for 100,000 and 0.52 s for a million.
+  One call of C for each call that lends the value still costs passes over the
+  blocks: 20,000 calls of `func at(s: Wide, i: Int)` that give C the address
+  of one of 200,000 elements took 3.5 s, and 0.002 s without the question.
+  Lending the value once around the loop takes that away.
+  A block of a keep that a task may outlive is copied for each call, whole.
+  Not seen: C that kept an address from before the keep and writes through
+  it in a call that is given no address (one given it under the keep is seen
+  at the end of the keep); a pointer inside an object that is given to C by a
+  task that may outlive the call which lent the value.
+  Cells: `tests/integration/lent_list_changed/outside.py`.
 
 **A write that no method of the value makes (#2876).** The stop above is
 asked by the methods of an interface value, by where the bytes of the

@@ -8723,10 +8723,13 @@ keeps an operand that is in use by value, in every mode:
   then changes, a function that is given such a part and does not write
   inside it, a method that does not change its receiver, a change made
   before the call or when it is done, a change of another value, or
-  assigning the whole value. What a function of C (`extern func`) does with
-  a pointer or a list it is given is not known: a method that gives it
-  such a part of its receiver stops before the call, also when the C only
-  reads. This
+  assigning the whole value. What a function of C (`extern func`) writes
+  there through a pointer, a list or an object it is given is seen when it
+  returns: the program stops if the C changed what it can reach of the value,
+  and goes on if it only read. In a block of more than 4096 bytes a change
+  far from the address the C was given may be seen later, at the latest when
+  the outermost operation that reads the value is done. C that kept an address from before the operation
+  and writes through it in a call that is given none is not seen. This
   holds for an interface value in a variable, a field, an element of an
   array or of a list of interface values, small or large, and for the
   variable of a `for` loop over such a list that is given to a call; the
