@@ -15,7 +15,7 @@ func uniform(shader: Shader, name: String) -> Int32 {
     return at
 }
 
-func main() -> Int32 {
+func main() {
     Window.init(Int32(320), Int32(240), "shader_test").expect("Window.init")
 
     val sh_file = Shader.load("", "tests/assets/shaders/grayscale.fs").expect("Shader.load")
@@ -49,6 +49,4 @@ func main() -> Int32 {
     val _k0 = ok_file
     val _k1 = ok_mem
     val _k2 = loc_attr
-
-    return Int32(0)
 }

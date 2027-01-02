@@ -832,9 +832,19 @@ void   iron_match_hold_round(const void *place, const void *key, size_t size);
  * behind the bytes. That is the value the round read, and it is parked
  * until the round ends. Anything else released there is not the round's.
  * The hold stops no `take()`, `pop()` or `remove()`: what the round reads
- * is kept by the pins of the round wherever the value goes. */
+ * is kept by the pins of the round wherever the value goes.
+ *
+ * A value that was changed where it is since the round started no longer
+ * names all of that (#2774). `type` is the C type of the part and `pins`
+ * the walk of what a round pins in one: it asks `seen(part, arg)` of each
+ * such part and answers true at the first that does. What is released as
+ * the same type and owns something the round's copy names as well waits
+ * like the value itself. */
+typedef bool (*IronPartSeen)(const void *part, const void *arg);
+typedef bool (*IronPinsOf)(const void *value, IronPartSeen seen, const void *arg);
 void   iron_match_hold_round_view(const void *place, const void *key, size_t size,
-                                  bool (*same)(const void *place, const void *key));
+                                  bool (*same)(const void *place, const void *key),
+                                  const char *type, IronPinsOf pins);
 /* The hold of a round for a list stage over an array of fixed size or a
  * bounded vector (#2670). The stage keeps what each element owns by its
  * pins and counts wherever the value goes, so this hold parks what is
@@ -900,10 +910,16 @@ static inline uint64_t iron_match_view_gen(uint64_t *gen) {
     return *gen ? *gen : iron_match_view_gen_new(gen);
 }
 void   iron_match_view_gen_end(uint64_t *gen);
-bool   iron_match_park_slow(void *place, size_t size, size_t align);
-static inline bool iron_match_park(void *place, size_t size, size_t align) {
+bool   iron_match_park_slow(void *place, size_t size, size_t align, const char *type);
+/* `type` names the C type of the value in the release glue of that type: a
+ * round of a loop over a view reads the bytes as its own type only when
+ * they are released as that type (#2774). */
+static inline bool iron_match_park_as(void *place, size_t size, size_t align, const char *type) {
     return atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed) &&
-           iron_match_park_slow(place, size, align);
+           iron_match_park_slow(place, size, align, type);
+}
+static inline bool iron_match_park(void *place, size_t size, size_t align) {
+    return iron_match_park_as(place, size, align, NULL);
 }
 /* The same for a value that is not kept at `place` in the form the arms
  * read (an element of a list of interface values, kept in the array of its
@@ -1396,6 +1412,38 @@ void   iron_lent_guard_span(const void *span, const void *addr, size_t size, siz
 void   iron_lent_guard_span_held(const void *span, const void *addr, size_t size, size_t count,
                                  const void *slot, size_t slot_size);
 void   iron_lent_guard_span_next(const void *span, size_t index, const void *key);
+/* The same three for a value that may hold no object with a `drop` block,
+ * or several (#2659): an optional that is null, an enum in a variant
+ * without one, an interface value with another implementor. Replacing
+ * what holds none runs no block under the round, and what is stored there
+ * after the round has begun is no value it reads. So only the objects that
+ * are in the value when the round begins are guarded, each where it lies:
+ * `live`, written for the type (`<T>_round_live`), names them. `own`: the
+ * bytes are such an object, and not the interface value it lies in a cell
+ * of. A loop over an array is asked for its elements at the first change
+ * that touches one. iron_lent_round_settle is that question for a change
+ * no other check comes before: elements of a bounded vector that is, or
+ * lies in, such an element are about to move, or a slot to be filled, or
+ * an array to be released with all that is in it. */
+typedef void (*IronLentLivePart)(void *to, const void *at, size_t size, bool own);
+typedef void (*IronLentLive)(const void *value, IronLentLivePart part, void *to);
+void   iron_lent_guard_round_live(const void *key, const void *addr, size_t size,
+                                  const void *slot, size_t slot_size, IronLentLive live);
+/* One member of an element that has a `drop` block itself and is kept in
+ * columns: the member is released with the element, or assigned alone,
+ * which runs no block of the element. */
+void   iron_lent_guard_round_own(const void *key, const void *addr, size_t size,
+                                 const void *slot, size_t slot_size);
+void   iron_lent_guard_span_live(const void *span, const void *addr, size_t size, size_t count,
+                                 const void *slot, size_t slot_size, IronLentLive live);
+void   iron_lent_guard_cell_live(const void *key, const void *addr, size_t size, int how,
+                                 const void *owner, IronLentLive live);
+void   iron_lent_round_settle(const void *place, size_t size);
+#define IRON_LENT_ROUND_SETTLE(place, size)                                         \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS())                                                     \
+            iron_lent_round_settle((const void *)(place), (size_t)(size));          \
+    } while (0)
 #define IRON_LENT_GUARD_SPAN_NEXT(span, index, key)                                 \
     do {                                                                            \
         if (IRON_LENT_GUARDS())                                                     \

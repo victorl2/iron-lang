@@ -1,0 +1,11 @@
+// A String never converts to an interface, so a patch of it cannot
+// promise that it does (#1512).
+interface Shouty {
+    readonly func upper() -> String
+}
+
+patch object String impl Shouty { }
+
+func main() {
+    println("hi".upper())
+}

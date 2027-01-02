@@ -1466,6 +1466,28 @@ static bool lir_lent_guard_of_round(IronLIR_Func *fn, IronLIR_Instr *in) {
  * to the stored value would turn "the slot's field" into "a temporary's
  * field", so store-to-load forwarding and copy propagation both skip them. */
 typedef struct { IronLIR_ValueId key; bool value; } LirRecvLoadEntry;
+
+/* `vid` given by address, when it is the result of a keep that yields
+ * (`$lent_pin(slot, value)`) and `value` is read out of the variable of a
+ * `for` loop: where the keep yields nothing the callee is given the place
+ * of `value`, which is a part of the variable. Forwarded to the value
+ * stored in the variable, the read of the element, it was the part of
+ * whatever the list holds there by then (#2659; ssa_mark_kept_for_variable
+ * in hir_to_lir.c is the same for the slot). */
+static void lir_keep_load_of_for_variable(IronLIR_Func *fn, IronLIR_ValueId vid,
+                                          LirRecvLoadEntry **set) {
+    if (vid == IRON_LIR_VALUE_INVALID || (ptrdiff_t)vid >= arrlen(fn->value_table)) return;
+    IronLIR_Instr *keep = fn->value_table[vid];
+    if (!keep || keep->kind != IRON_LIR_CALL || keep->call.arg_count != 2 ||
+        !iron_lir_hold_yields(fn, keep))
+        return;
+    IronLIR_ValueId load = IRON_LIR_VALUE_INVALID;
+    IronLIR_ValueId root = lir_storage_chain_root(fn, keep->call.args[1], &load);
+    if (root != IRON_LIR_VALUE_INVALID && load != IRON_LIR_VALUE_INVALID &&
+        fn->value_table[root]->alloca.for_variable)
+        hmput(*set, load, true);
+}
+
 static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
     LirRecvLoadEntry *set = NULL;
     for (int bi = 0; bi < fn->block_count; bi++) {
@@ -1483,6 +1505,7 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                     if (lir_storage_chain_root(fn, in->call.args[ai], &arg_load) !=
                             IRON_LIR_VALUE_INVALID && arg_load != IRON_LIR_VALUE_INVALID)
                         hmput(set, arg_load, true);
+                    lir_keep_load_of_for_variable(fn, in->call.args[ai], &set);
                 }
             }
             /* A borrowed capture (the env points at the binding) of the
@@ -1511,6 +1534,8 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                         hmput(set, cap_load, true);
                 }
             }
+            if (in->kind == IRON_LIR_CALL && in->call.self_by_addr && in->call.arg_count > 0)
+                lir_keep_load_of_for_variable(fn, in->call.args[0], &set);
             if (in->kind == IRON_LIR_CALL && in->call.self_by_addr &&
                 in->call.arg_count > 0)
                 chain = in->call.args[0];

@@ -2,7 +2,7 @@
 
 import mod_a
 
-func main() -> String {
+func main() {
     val g: Greeter = Greeter("Alice")
-    return g.greet()
+    val _ = g.greet()
 }

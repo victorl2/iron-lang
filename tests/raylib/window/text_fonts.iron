@@ -15,7 +15,7 @@ func count_lit(img: Image, w: Int, h: Int) -> Int {
     return n
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.WARNING)
     -- Before a window the default font is empty.
     val bad = Font.default()
@@ -63,5 +63,4 @@ func main() -> Int32 {
     ti.unload()
     bad.unload()
     Window.close()
-    return Int32(0)
 }

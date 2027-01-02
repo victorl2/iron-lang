@@ -7,9 +7,8 @@ object Point {
     val y: Int
 }
 
-func main() -> Int {
+func main() {
     val p = shared Point(1, 2)
     val w = p.weak()
     val x = w.x   -- E0299: cannot dereference weak T directly
-    return x
 }
