@@ -12903,6 +12903,11 @@ it was and the row as it is now: `73` for a value that was `6` and is
   the outermost scan finds nothing, and dropped otherwise. C that only
   reads is stopped too: nothing says which it does (#4334, where the same
   write under a call that reads a plain object is not seen at all).
+  A pointer that is put away by a native (`push`, `put`, `send`) makes the
+  container derived; put where it outlives the function, it asks.
+  A native of the runtime that is given a place by its address (`update` of
+  a `Timer`) or a writable view (`read_into` of a file) writes there, and
+  the statement asks by that address (`emit_lent_write_checks`).
   A statement that is not written out as one in C (a block nothing
   reaches, an expression kind this does not name) makes the method ask
   at its head.
