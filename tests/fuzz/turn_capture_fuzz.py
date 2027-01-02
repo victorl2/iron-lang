@@ -156,7 +156,7 @@ class Maker:
                     "%s.push(%s)" % (fs[0], self.value("F")), "%s.clear()" % fs[0],
                     "if %s.len() > 0 { c.add(%s[0]()) }" % (fs[0], fs[0]), "if %s.len() > 0 { %s[0] = %s }" % (fs[0], fs[0], self.value("F")),
                     "if %s.len() > 0 { %s.remove(0) }" % (fs[0], fs[0]),
-                    "for g%d in %s { c.add(g%d()) }" % (self.left, fs[0], self.left)])]
+                    "for g in %s { c.add(g()) }" % fs[0]])]
         if way == 18:
             return ["c.add(run2(c, %s) + num(c, 3))" % self.value("F")]
         if way == 19:
