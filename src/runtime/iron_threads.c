@@ -2430,6 +2430,67 @@ void Iron_channel_destroy(Iron_Channel *ch) {
     Iron_channel_destroy_with(ch, NULL);
 }
 
+/* The queued function values that nothing but the queue has, or, for `env`,
+ * the queue and the caller, and that have a reference to the channel. The
+ * lock is held: a count that is read here cannot grow, since whoever could
+ * take another share would have one already. */
+static uint64_t channel_own_closures(Iron_Channel *ch, const void *env) {
+    uint64_t own = 0;
+    for (int i = 0; i < ch->count; i++) {
+        const Iron_Closure *c = (const Iron_Closure *)channel_slot(ch, i);
+        if (env && c->env == env ? iron_cell_count(c->env) == 2 : iron_closure_env_only_in(c, ch)) own++;
+    }
+    return own;
+}
+
+/* The queue is emptied into a block of its own. The lock is held. */
+static Iron_Closure *channel_take_closures(Iron_Channel *ch, int *n) {
+    *n = ch->count;
+    Iron_Closure *out = (Iron_Closure *)malloc((size_t)*n * sizeof(Iron_Closure));
+    if (!out) iron_oom_abort("iron_threads.c:channel_take_closures");
+    for (int i = 0; i < *n; i++) memcpy(&out[i], channel_slot(ch, i), sizeof(Iron_Closure));
+    ch->count = 0;
+    return out;
+}
+
+static void channel_release_closures(Iron_Closure *dead, int n) {
+    for (int i = 0; i < n; i++) iron_closure_release(dead[i]);
+    free(dead);
+}
+
+bool Iron_channel_end_closures(Iron_Channel *ch, void *env) {
+    if (!ch || !iron_mutex_try_lock(&ch->lock)) return false;
+    Iron_Closure *dead = NULL;
+    int n = 0;
+    bool last = false;
+    for (int i = 0; i < ch->count; i++)
+        if (((const Iron_Closure *)channel_slot(ch, i))->env == env) last = iron_cell_count(env) == 2;
+    if (last && IRON_ATOMIC_U64_LOAD_ACQUIRE(ch->refs) == channel_own_closures(ch, env))
+        dead = channel_take_closures(ch, &n);
+    IRON_MUTEX_UNLOCK(ch->lock);
+    channel_release_closures(dead, n);
+    return n > 0;
+}
+
+void Iron_channel_destroy_closures(Iron_Channel *ch, void (*elem_drop)(void *)) {
+    if (!ch) return;
+    IRON_MUTEX_LOCK(ch->lock);
+    uint64_t own = channel_own_closures(ch, NULL);
+    if (own == 0) {
+        IRON_MUTEX_UNLOCK(ch->lock);
+        Iron_channel_destroy_with(ch, elem_drop);
+        return;
+    }
+    /* (Not the last reference: each of those has one.) */
+    IRON_HB_BEFORE(&ch->refs);
+    Iron_Closure *dead = NULL;
+    int n = 0;
+    if (IRON_ATOMIC_U64_FETCH_SUB_RELEASE(ch->refs, 1) == own + 1)
+        dead = channel_take_closures(ch, &n);
+    IRON_MUTEX_UNLOCK(ch->lock);
+    channel_release_closures(dead, n);
+}
+
 /* ── Iron_Mutex ──────────────────────────────────────────────────────────── */
 
 Iron_Mutex *Iron_mutex_create(void *initial_value, size_t size) {
@@ -2508,6 +2569,43 @@ void Iron_mutex_destroy_with(Iron_Mutex *m, void (*elem_drop)(void *)) {
 void Iron_mutex_destroy(Iron_Mutex *m) {
     /* Back-compat shim: existing emit_helpers.c glue calls this arity. */
     Iron_mutex_destroy_with(m, NULL);
+}
+
+bool Iron_mutex_end_closure(Iron_Mutex *m, void *env) {
+    /* (A guard has a reference of its own: with one reference this thread
+     * is not inside the lock, which it may not try to take twice.) */
+    if (!m || IRON_ATOMIC_U64_LOAD_ACQUIRE(m->refs) != 1 || !iron_mutex_try_lock(&m->lock)) return false;
+    Iron_Closure dead;
+    bool ends = iron_closure_take_last((Iron_Closure *)m->value, env, &m->refs, &dead);
+    IRON_MUTEX_UNLOCK(m->lock);
+    iron_closure_release(dead);
+    return ends;
+}
+
+bool iron_rwlock_end_closure(iron_rwlock_t *lock, iron_atomic_u64 *refs, Iron_Closure *at, void *env) {
+    if (IRON_ATOMIC_U64_LOAD_ACQUIRE(*refs) != 1 || !iron_rwlock_try_wrlock(lock)) return false;
+    Iron_Closure dead;
+    bool ends = iron_closure_take_last(at, env, refs, &dead);
+    IRON_RWLOCK_WRUNLOCK(*lock);
+    iron_closure_release(dead);
+    return ends;
+}
+
+void Iron_mutex_destroy_closure(Iron_Mutex *m, void (*elem_drop)(void *)) {
+    if (!m) return;
+    /* A guard of this thread has the lock: the guard's own reference is let
+     * go after it, and asks then. */
+    if (__atomic_load_n(&m->holder, __ATOMIC_RELAXED) != iron_thread_os_id() &&
+        iron_mutex_try_lock(&m->lock)) {
+        Iron_Closure dead;
+        bool done = iron_closure_left_alone((Iron_Closure *)m->value, m, &m->refs, &dead);
+        IRON_MUTEX_UNLOCK(m->lock);
+        if (done) {
+            iron_closure_release(dead);
+            return;
+        }
+    }
+    Iron_mutex_destroy_with(m, elem_drop);
 }
 
 /* ── Lock order by rank (#3344) ────────────────────────────────────────────

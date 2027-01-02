@@ -2007,6 +2007,14 @@ static char closure_handle_capture(const Iron_CaptureEntry *cap) {
     return k == 'm' || k == 'c' || k == 'w' || k == 'a' ? k : 0;
 }
 
+/* A lock or a channel of function values that the env has a reference to:
+ * the closure itself may be stored in it (#2932, iron_closure_left_alone). */
+static bool closure_captures_lock_of_closure(const Iron_CaptureEntry *cap) {
+    char k = closure_handle_capture(cap);
+    return (k == 'm' || k == 'c' || k == 'w') && cap->type->object.elem &&
+           cap->type->object.elem->kind == IRON_TYPE_FUNC;
+}
+
 /* `<lambda>_env_ends`: the objects declared `nocopy` that end with the env
  * of a closure (#3234): in a `var` it captured, with the last share of its
  * cell, and in what it has a share or a copy of. False, and nothing
@@ -18529,22 +18537,27 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* `holds` companion (#246): does this env own a share of a
                  * given capture cell? Lets a frame break the cycle of a
                  * lambda stored in the var it captures. */
-                bool any_cell = false;
-                for (int ci = 0; ci < cap_count; ci++)
+                bool any_cell = false, any_handle = false;
+                for (int ci = 0; ci < cap_count; ci++) {
                     if (cap_meta[ci].is_mutable && cap_meta[ci].is_boxed) any_cell = true;
-                if (any_cell) {
+                    else if (closure_captures_lock_of_closure(&cap_meta[ci])) any_handle = true;
+                }
+                if (any_cell || any_handle) {
                     iron_strbuf_appendf(&ctx->struct_bodies,
                         "static bool %s_env_holds(void *env_void, void *cell) {\n"
                         "    %s *_env = (%s *)env_void;\n"
                         "    return ", func_name, env_type, env_type);
                     bool first = true;
                     for (int ci = 0; ci < cap_count; ci++) {
-                        if (!(cap_meta[ci].is_mutable && cap_meta[ci].is_boxed)) continue;
+                        if (!(cap_meta[ci].is_mutable && cap_meta[ci].is_boxed) &&
+                            !closure_captures_lock_of_closure(&cap_meta[ci])) continue;
                         iron_strbuf_appendf(&ctx->struct_bodies, "%s(void *)_env->%s == cell",
                                             first ? "" : " || ", cap_c_name(cap_meta[ci].name, ctx));
                         first = false;
                     }
                     iron_strbuf_appendf(&ctx->struct_bodies, ";\n}\n");
+                }
+                if (any_cell || any_handle) {
                     /* The env side: when the last outside copy of this
                      * closure goes while a closure-typed cell this env
                      * alone holds still stores it, clear and release it. */
@@ -18552,6 +18565,20 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         "static void %s_env_cycle_break(void *env_void) {\n"
                         "    %s *_env = (%s *)env_void;\n", func_name, env_type, env_type);
                     for (int ci = 0; ci < cap_count; ci++) {
+                        if (closure_captures_lock_of_closure(&cap_meta[ci])) {
+                            /* the same for the lock or the channel it is stored in (#2932) */
+                            char k = closure_handle_capture(&cap_meta[ci]);
+                            iron_strbuf_appendf(&ctx->struct_bodies, "    if (");
+                            if (k == 'w')
+                                iron_strbuf_appendf(&ctx->struct_bodies, "Iron_RWLock_%s_end_closure",
+                                                    emit_elem_c_escaped(ctx, cap_meta[ci].type->object.elem));
+                            else
+                                iron_strbuf_appendf(&ctx->struct_bodies, "%s",
+                                                    k == 'm' ? "Iron_mutex_end_closure" : "Iron_channel_end_closures");
+                            iron_strbuf_appendf(&ctx->struct_bodies, "(_env->%s, env_void)) return;\n",
+                                                cap_c_name(cap_meta[ci].name, ctx));
+                            continue;
+                        }
                         if (!(cap_meta[ci].is_mutable && cap_meta[ci].is_boxed)) continue;
                         if (!cap_meta[ci].type || cap_meta[ci].type->kind != IRON_TYPE_FUNC) continue;
                         const char *cn = cap_c_name(cap_meta[ci].name, ctx);
@@ -18576,10 +18603,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, "%s *_env_%u = (%s *)iron_closure_env_alloc(sizeof(%s), %s_env_drop);\n",
                                 env_type, instr->id, env_type, env_type, func_name);
             {
-                bool any_cell = false;
-                for (int ci = 0; ci < cap_count; ci++)
+                bool any_cell = false, any_handle = false;
+                for (int ci = 0; ci < cap_count; ci++) {
                     if (cap_meta[ci].is_mutable && cap_meta[ci].is_boxed) any_cell = true;
-                if (any_cell) {
+                    else if (closure_captures_lock_of_closure(&cap_meta[ci])) any_handle = true;
+                }
+                if (any_cell || any_handle) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "iron_closure_env_set_holds(_env_%u, %s_env_holds, %s_env_cycle_break);\n",
                                         instr->id, func_name, func_name);

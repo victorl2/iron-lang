@@ -1838,6 +1838,19 @@ void iron_mutex_lock(iron_mutex_t *lock) {
     }
 }
 
+bool iron_mutex_try_lock(iron_mutex_t *lock) {
+    VtMutex *m = VT_MUTEX(lock);
+    uint32_t free_ = 0;
+    if (!atomic_compare_exchange_strong_explicit(&m->state, &free_, 1, memory_order_acquire,
+                                                 memory_order_relaxed)) return false;
+    VT_TAKES(m);
+    if (__builtin_expect(iron_sched_on, 0)) {
+        mutex_name(m->holder, sizeof(m->holder));
+        m->holder_id = mutex_who();
+    }
+    return true;
+}
+
 void iron_mutex_unlock(iron_mutex_t *lock) {
     VtMutex *m = VT_MUTEX(lock);
     VT_GIVES(m);
@@ -1942,6 +1955,16 @@ void iron_rwlock_wrlock(iron_rwlock_t *lock) {
     atomic_store(&l->writer, iron_thread_os_id());
     VT_TAKES(l);
     VT_TAKES((char *)l + 1);
+}
+
+bool iron_rwlock_try_wrlock(iron_rwlock_t *lock) {
+    VtRwLock *l = VT_RW(lock);
+    uint32_t s = 0;
+    if (!atomic_compare_exchange_strong(&l->state, &s, RW_WRITER)) return false;
+    atomic_store(&l->writer, iron_thread_os_id());
+    VT_TAKES(l);
+    VT_TAKES((char *)l + 1);
+    return true;
 }
 
 void iron_rwlock_rdunlock(iron_rwlock_t *lock) {

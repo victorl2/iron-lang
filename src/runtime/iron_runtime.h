@@ -3453,6 +3453,9 @@ iron_thread_t iron_thread_self(void);
 bool iron_thread_equal(iron_thread_t a, iron_thread_t b);
 void iron_mutex_init(iron_mutex_t *m);
 void iron_mutex_lock(iron_mutex_t *m);
+/* Whether the lock was free and is the caller's now; never waits. Not asked
+ * by a thread that has it (on Windows it would get it again). */
+bool iron_mutex_try_lock(iron_mutex_t *m);
 void iron_mutex_unlock(iron_mutex_t *m);
 void iron_mutex_destroy(iron_mutex_t *m);
 void iron_cond_init(iron_cond_t *c);
@@ -3463,6 +3466,8 @@ void iron_cond_destroy(iron_cond_t *c);
 void iron_rwlock_init(iron_rwlock_t *l);
 void iron_rwlock_rdlock(iron_rwlock_t *l);
 void iron_rwlock_wrlock(iron_rwlock_t *l);
+/* For writing; false also when the caller reads or writes under it. */
+bool iron_rwlock_try_wrlock(iron_rwlock_t *l);
 void iron_rwlock_rdunlock(iron_rwlock_t *l);
 void iron_rwlock_wrunlock(iron_rwlock_t *l);
 void iron_rwlock_destroy(iron_rwlock_t *l);
@@ -4198,6 +4203,9 @@ void          Iron_channel_retain(Iron_Channel *ch);
 void          Iron_channel_destroy_with(Iron_Channel *ch,
                                         void (*elem_drop)(void *));
 void          Iron_channel_destroy(Iron_Channel *ch);
+/* The same for a channel of function values (iron_closure_left_alone). */
+void          Iron_channel_destroy_closures(Iron_Channel *ch, void (*elem_drop)(void *));
+bool          Iron_channel_end_closures(Iron_Channel *ch, void *env);
 /* The shares of a channel, and the items in its queue, for the question
  * whether an object ends with it (iron_lent_ends_behind). */
 uint64_t      Iron_channel_shares(Iron_Channel *ch);
@@ -4245,6 +4253,9 @@ void        Iron_mutex_destroy(Iron_Mutex *m);
  * on the wrapped value before freeing its storage (NULL = free only). */
 void        Iron_mutex_destroy_with(Iron_Mutex *m,
                                     void (*elem_drop)(void *));
+/* The same for a Mutex of a function value (iron_closure_left_alone). */
+void        Iron_mutex_destroy_closure(Iron_Mutex *m, void (*elem_drop)(void *));
+bool        Iron_mutex_end_closure(Iron_Mutex *m, void *env);
 
 /* ── Lock order by rank (#3344, a prototype) ─────────────────────────────────
  * Mutex(value, rank) and RWLock(value, rank) opt in. A thread that holds
@@ -4331,6 +4342,30 @@ void  iron_closure_env_free(void *env);          /* called by the env drop */
 /* `holds(env, cell)`: does this env own a share of that capture cell? Set
  * for envs that capture a `var` (see iron_cell_release_closure); NULL
  * otherwise. */
+/* A function value stored in the lock or the channel it captured (#2932).
+ * The env has a reference to the handle and the handle has the env, so once
+ * nothing else has either, nothing would end them. Whoever lets a reference
+ * go asks, under the lock that guards the stored value:
+ * iron_closure_env_only_in, whether `c` is the only holder of an env that
+ * has a reference to `handle`; iron_closure_left_alone gives back the
+ * caller's reference when that is so (answering true) and, when the env's
+ * was the only other one, moves the function value out to `dead`, which the
+ * caller releases after the lock: that ends the env and with it the handle.
+ * The env's side is the *_end_closure of each handle: the caller has a share
+ * of `env`, and when the only other one is stored in the handle, which only
+ * the env has, that one is released (answering true). What the caller read
+ * before is old by the time it has the lock: a thread that runs the closure
+ * may have stored it since. iron_closure_take_last asks everything again
+ * under the lock: the env is in the slot, it has two shares and the handle
+ * one reference. Neither side waits for a lock a program can hold: the
+ * holder may itself be waiting for what the caller does next.
+ * When two threads let go at the same moment, or one does while another has
+ * the lock, neither may see that it is the last and the pair stays; it is
+ * never ended while somebody has it. */
+bool  iron_closure_env_only_in(const Iron_Closure *c, void *handle);
+bool  iron_closure_left_alone(Iron_Closure *c, void *handle, iron_atomic_u64 *refs, Iron_Closure *dead);
+bool  iron_closure_take_last(Iron_Closure *at, void *env, iron_atomic_u64 *refs, Iron_Closure *dead);
+bool  iron_rwlock_end_closure(iron_rwlock_t *lock, iron_atomic_u64 *refs, Iron_Closure *at, void *env);
 void  iron_closure_env_set_holds(void *env, bool (*holds)(void *env, void *cell),
                                  void (*cycle_break)(void *env));
 /* `ends(env)` names what ends with the env (IronLentEndsFn, #3234), and
