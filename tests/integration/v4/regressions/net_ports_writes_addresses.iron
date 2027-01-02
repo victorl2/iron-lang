@@ -39,6 +39,19 @@ func count(r: Result[[Address], NetError]) -> Int {
     return -1
 }
 
+func closed(r: Result[Int, NetError]) -> Bool {
+    match r {
+        Result.Err(e) -> {
+            match e {
+                NetError.Closed -> return true
+                else -> return false
+            }
+        }
+        else -> return false
+    }
+    return false
+}
+
 func main() {
     val nul = String.from_byte(0)
     val e = outcome(IPv4Addr.parse("127.0.0.1" + nul + "junk"))
@@ -57,6 +70,7 @@ func main() {
     val se2 = sent(Net.udp_sendto_v4(tx, "x", IPv4Addr(127, 0, 0, 300), 9, 100))
     println("{se1} {se2}")
     UdpSocket.close(tx)
+    assert(closed(UdpSocket.port(tx)), "closed UDP socket")
     -- a name holding a zero byte is no host: it is not looked up as its prefix
     val dns = outcome(Net.lookup_host("127.0.0.1" + nul + "evil", 5000))
     println("{dns} {count(Net.lookup_host("127.0.0.1", 5000))}")
@@ -66,19 +80,8 @@ func main() {
     val none = Net.lookup_host("x".repeat(300), 5000)
     println("{lit6} {none.is_err()}")
 
-    var port = 0
-    var listener = TcpListener(-1, 0)
-    var p = 34611
-    while port == 0 and p < 34700 {
-        match Net.tcp_listen("127.0.0.1", p) {
-            Result.Ok(cand) -> {
-                listener = cand
-                port = p
-            }
-            Result.Err(_) -> {}
-        }
-        p += 1
-    }
+    val listener = Net.tcp_listen("127.0.0.1", 0).expect("listen")
+    val port = TcpListener.port(listener).expect("bound port")
     val drain = spawn("drain") {
         var total = 0
         match TcpListener.accept(listener, 10000) {
@@ -108,4 +111,5 @@ func main() {
     TcpSocket.close(client)
     println("{we} {await drain}")
     TcpListener.close(listener)
+    assert(closed(TcpListener.port(listener)), "closed listener")
 }

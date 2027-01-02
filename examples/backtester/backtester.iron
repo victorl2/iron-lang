@@ -134,25 +134,6 @@ func fail(message: String) {
 
 -- ── Failures as text ────────────────────────────────────────────────────
 
--- The path and what the system refused, for "cannot read ..." and
--- "cannot write ...".
-func io_reason(e: IOError) -> String {
-    return match e {
-        IOError.NotFound(path) -> "{path}: file not found"
-        IOError.PermissionDenied(path) -> "{path}: permission denied"
-        IOError.IsDirectory(path) -> "{path}: path is a directory"
-        IOError.NotDirectory(path) -> "{path}: a part of the path is not a directory"
-        IOError.AlreadyExists(path) -> "{path}: already exists"
-        IOError.InvalidPath(path) -> "'{path}': not a usable path"
-        IOError.TooLarge(path, limit) -> "{path}: the file is larger than {limit} bytes"
-        IOError.DiskFull(path, reached) -> "{path}: the disk is full after {reached} bytes"
-        IOError.Closed(path) -> "{path}: the file was closed"
-        IOError.Changed(path) -> "{path}: the file changed while it was mapped"
-        IOError.Unsupported(path) -> "{path}: the file cannot be mapped"
-        IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
-    }
-}
-
 -- What is wrong with `text` as a number, to follow the name of the thing.
 func number_problem(text: String, why: ParseError) -> String {
     return match why {
@@ -164,7 +145,7 @@ func number_problem(text: String, why: ParseError) -> String {
 
 func load_problem(e: LoadError) -> String {
     return match e {
-        LoadError.Unreadable(why) -> "cannot read {io_reason(why)}"
+        LoadError.Unreadable(why) -> "cannot read {IO.describe(why)}"
         LoadError.BadNumber(path, line, field, text, why) -> "{path}:{line}: field {field} {number_problem(text, why)}"
         LoadError.BadBars(place, what) -> "{place}: {what}"
     }
@@ -191,7 +172,7 @@ func writer_open(path: String) -> Writer {
     var w = Writer(path)
     match IO.write_file(path, "") {
         Result.Ok(_) -> {}
-        Result.Err(e) -> { w.failed = "cannot write {io_reason(e)}" }
+        Result.Err(e) -> { w.failed = "cannot write {IO.describe(e)}" }
     }
     return w
 }
@@ -215,7 +196,7 @@ func writer_flush(var w: Writer, var out: StringBuilder, all: Bool) {
                     w.bytes += reached
                     w.failed = "cannot write {path}: the disk is full after {w.bytes} bytes"
                 }
-                else -> { w.failed = "cannot write {io_reason(e)}" }
+                else -> { w.failed = "cannot write {IO.describe(e)}" }
             }
         }
     }
@@ -555,7 +536,7 @@ func run_bars(bars: [Bar], directory: String, fast: Int, slow: Int) {
 func write_outcome(bars: [Bar], result: Outcome, directory: String, fast: Int, slow: Int) {
     match IO.make_dir(directory, false) {
         Result.Ok(_) -> {}
-        Result.Err(e) -> { fail("cannot create the directory {io_reason(e)}") }
+        Result.Err(e) -> { fail("cannot create the directory {IO.describe(e)}") }
     }
 
     var trades = writer_open(IO.join_path(directory, "trades.csv"))

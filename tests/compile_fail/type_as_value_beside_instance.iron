@@ -1,0 +1,39 @@
+// #4272: a type written where a value goes is an error also when the program
+// has a generic instance. The instance makes the checker start again, and the
+// second time these were accepted: the first round had marked them as reported.
+object Box2 {
+    val n: Int
+}
+enum Color { RED, BLUE }
+
+func id[T](x: T) -> T { return x }
+func take_int(x: Int) -> Int { return x }
+
+func bound() {
+    val a = Int                      // E0202
+    println("{a}")
+}
+func returned() -> Int {
+    return Box2                      // E0202
+}
+func statement() {
+    Color                            // E0202
+}
+func argument() {
+    println("{take_int(String)}")    // E0202
+}
+func element() {
+    val xs = [1, Float]              // E0202
+    println("{xs.len()}")
+}
+func operand() {
+    val s = 1 + Bool                 // E0202
+    println("{s}")
+}
+func told() {
+    println("{Color}")               // E0202
+}
+
+func main() {
+    println("{id[Int](2)}")
+}

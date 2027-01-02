@@ -14,13 +14,6 @@ func main() {
     )
     match response {
         Result.Ok(answer) -> println("HTTPS {answer.status}: {answer.body}")
-        Result.Err(e) -> {
-            match e {
-                HttpError.Connect(host, port, _, message) -> println("HTTPS request failed: no connection to {host}:{port}: {message}")
-                HttpError.TimedOut(phase, _, timeout) -> println("HTTPS request failed: {phase} took longer than {timeout} ms")
-                HttpError.Tls(cause) -> println("HTTPS request failed: TLS: {cause}")
-                else -> println("HTTPS request failed: {e}")
-            }
-        }
+        Result.Err(e) -> println("HTTPS request failed: {Http.describe(e)}")
     }
 }

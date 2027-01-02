@@ -39,7 +39,7 @@ func serve(server: HttpServer) {
                 spawn("http-request") {
                     match handle(connection) {
                         Result.Ok(_) -> {}
-                        Result.Err(e) -> println("request failed: {e}")
+                        Result.Err(e) -> println("request failed: {Http.describe(e)}")
                     }
                 }
             }
@@ -53,11 +53,6 @@ func serve(server: HttpServer) {
 func main() {
     match Http.listen("127.0.0.1", 8080) {
         Result.Ok(server) -> serve(server)
-        Result.Err(e) -> {
-            match e {
-                HttpError.Connect(host, port, _, message) -> println("listen failed: {host}:{port}: {message}")
-                else -> println("listen failed: {e}")
-            }
-        }
+        Result.Err(e) -> println("listen failed: {Http.describe(e)}")
     }
 }

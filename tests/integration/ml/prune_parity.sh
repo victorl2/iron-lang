@@ -69,6 +69,10 @@ check_programs() {   # $1: worker (0 or 1)
             *prune_implementors.iron)
                 grep -q 'Iron_MlSequential' "$W/pruned.c" ||
                     { echo "FAIL prune_implementors: MlSequential, an implementor of MlLayer, was pruned"; fails=$((fails + 1)); } ;;
+            # A program that must be refused has no C; its diagnostics were compared.
+            tests/compile_fail/*)
+                grep -q '^rc=1$' "$W/pruned.check" ||
+                    { echo "FAIL not refused: $f"; cat "$W/pruned.check"; fails=$((fails + 1)); } ;;
             *)
                 [ -s "$W/pruned.c" ] || { echo "FAIL no C for $f"; cat "$W/pruned.emit"; fails=$((fails + 1)); } ;;
         esac

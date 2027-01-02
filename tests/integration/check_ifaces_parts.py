@@ -26,6 +26,8 @@ ARGUED = {
                     "library",
     "library names": "a declaration with a name of the library is an error (E0201), and the library "
                      "is in every slice",
+    "handles": "only the thread rule reads the facts about handles, and a program with a task is "
+               "checked whole; check_ifaces_edits.py (HANDED) compares the interfaces",
 }
 
 NAMES = '''\

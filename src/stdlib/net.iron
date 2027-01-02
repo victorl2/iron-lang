@@ -95,6 +95,35 @@ object TcpListener {
 object Net {}
 
 patch object Net {
+    -- `error` as one line of text, for a log or a message to a person.
+    //iron:caps none
+    static func describe(error: NetError) -> String {
+        return match error {
+            NetError.InvalidArgument(name) -> "invalid argument: {name}"
+            NetError.BadAddress(text) -> "'{text}' is not an IP address"
+            NetError.Resolve(host, _, message) -> "cannot resolve {host}: {message}"
+            NetError.Refused(endpoint, _) -> "{endpoint}: connection refused"
+            NetError.Unreachable(endpoint, _) -> "{endpoint}: unreachable"
+            NetError.AddressInUse(endpoint, _) -> "{endpoint}: address already in use"
+            NetError.AddressNotAvailable(endpoint, _) -> "{endpoint}: not an address of this machine"
+            NetError.PermissionDenied(endpoint, _) -> "{endpoint}: permission denied"
+            NetError.Reset(endpoint, _, written) -> "{endpoint}: connection reset after {written} bytes written"
+            NetError.TimedOut(endpoint, timeout, written) -> Net._where(endpoint) + "timed out after {timeout} ms, {written} bytes written"
+            NetError.Cancelled(endpoint, written) -> Net._where(endpoint) + "the task was asked to stop, {written} bytes written"
+            NetError.MessageTooLarge(endpoint, length) -> "{endpoint}: a datagram of {length} bytes is too large"
+            NetError.OutOfMemory -> "out of memory"
+            NetError.Closed -> "the socket is closed"
+            NetError.Other(endpoint, code, message) -> Net._where(endpoint) + "{message} (system error {code})"
+        }
+    }
+
+    -- An endpoint before what happened there; a poller has none.
+    //iron:caps none
+    static func _where(endpoint: String) -> String {
+        if endpoint == "" { return "" }
+        return endpoint + ": "
+    }
+
     -- The NetError for the failure the runtime recorded last on this thread;
     -- the operation that failed calls it at once. `host` is what a Resolve
     -- names, `given` the endpoint when the runtime knows no address, and
@@ -120,10 +149,11 @@ patch object Net {
         return NetError.Other(endpoint, Net._error_errno(), Net._error_message())
     }
 
-    -- Connects to host:port. The host is an address or a name; every
-    -- address the name has is tried in turn within the one budget, and
-    -- when none connects the error is that of the last one tried, with
-    -- its address. Name resolution itself is not bounded by `timeout`.
+    -- Connects to host:port. The host is an address or a name; looking
+    -- the name up and trying each of its addresses in turn share the one
+    -- budget. When none connects the error is that of the last one tried,
+    -- with its address. A lookup that is not over in time is
+    -- NetError.TimedOut with the host and port as they were given.
     static func tcp_dial(host: String, port: Int, timeout: Int) -> Result[TcpSocket, NetError] {
         val socket = Net._tcp_dial(host, port, timeout)
         if Net._error_kind() != 0 { return Result.Err(Net._error(host, "{host}:{port}", timeout)) }
@@ -157,6 +187,15 @@ patch object Net {
 }
 
 patch object TcpListener {
+    -- The local port, including the one the system chose for port 0.
+    static func port(l: TcpListener) -> Result[Int, NetError] {
+        val port = TcpListener._port(l)
+        if Net._error_kind() != 0 { return Result.Err(Net._error("", "", 0)) }
+        return Result.Ok(port)
+    }
+
+    static func _port(l: TcpListener) -> Int {}
+
     -- The next connection. No client within the budget is
     -- NetError.TimedOut; a listener another task closed meanwhile is
     -- NetError.Closed, which is how an accept loop is told to stop.
@@ -281,6 +320,15 @@ patch object Net {
 }
 
 patch object UdpSocket {
+    -- The local port, including the one the system chose for port 0.
+    static func port(s: UdpSocket) -> Result[Int, NetError] {
+        val port = UdpSocket._port(s)
+        if Net._error_kind() != 0 { return Result.Err(Net._error("", "", 0)) }
+        return Result.Ok(port)
+    }
+
+    static func _port(s: UdpSocket) -> Int {}
+
     -- Receives one datagram. `max_bytes` must be positive. No datagram
     -- within the budget is NetError.TimedOut; a datagram of length zero
     -- is a packet whose `data` is "".
