@@ -11,6 +11,12 @@ optimize_for_inference: output as on the cpu: true
 fused_relu: as the plain operators: true
 fused_add_relu: as the plain operators: true
 fused_add_relu_no_alpha: as the plain operators: true
+optimized, z of one value a channel, first: as on the cpu: true
+optimized, z of the output's size: as on the cpu: true
+optimized, z of one value a channel: as on the cpu: true
+optimized, z of one image: as on the cpu: true
+optimized, z in Float64: as on the cpu: true
+optimized, x and z without a batch: as on the cpu: true
 cudnn_convolution: a value
 cudnn_convolution_transpose: a value
 cudnn_batch_norm: a value
