@@ -127,6 +127,7 @@ if iron_rc_enabled && [ -n "$root" ]; then
     if [ $GPU = 0 ] && [ -z "${IRON_ML_PARITY_EVIDENCE:-}" ] && [ -n "$ref_digest" ]; then
         rc_dir=$(iron_rc_dir "$(iron_rc_inputs "ml parity asan=$ASAN tsan=$TSAN" "file:$0" \
             "file:$SRC/tests/support/result_cache.sh" "file:$HERE/parity.iron" \
+            "file:$HERE/../native_facts.py" "file:$SRC/src/ml/gen/ml_ops.py" "file:$SRC/src/ml/gen/policy.txt" \
             "text:$ref_digest" "text:$(iron_rc_cpu)")") || rc_dir=
     fi
 fi
@@ -238,6 +239,11 @@ errors=$(grep -c " error kind=" "$WORK/iron.out")
 if [ "$bad" != "0" ]; then
     head -200 "$WORK/diff.txt"
     echo "parity FAIL: $bad of $cases cases differ ($IRON_ML_PARITY_DEVICE)"
+    exit 1
+fi
+# What the thread rule is told of each operator is what LibTorch did (#4184).
+if ! python3 "$HERE/../native_facts.py" "$WORK/ref.out"; then
+    echo "parity FAIL: the storage facts of the native entries"
     exit 1
 fi
 iron_rc_record "$rc_dir" "$WORK/key"

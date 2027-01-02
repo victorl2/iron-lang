@@ -1,9 +1,8 @@
 // @expect-panic: stale pointer dereference
 // #2340 (left over from #2124): the callee makes the pointer it returns
-// and a `defer` of its own then assigns the `var` parameter. Nothing in
-// the callee reads the pointer after the `defer`, and the caller takes
-// the result to point into the value the place holds after the call. The
-// borrow checker accepts the program; the run-time check of #2105 stops it.
+// and a `defer` of its own then assigns the `var` parameter. The caller
+// reads the result after the `defer` ran: E0376 at the `return` with the
+// borrow checker. Without it the run-time check of #2105 stops the program.
 interface Shape {
     func cell() -> *Cell
     func grow(n: Int)

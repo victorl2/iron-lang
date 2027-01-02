@@ -26,8 +26,7 @@ This writes one program for every combination of
 builds each without the borrow checker, by turns optimized and not, and runs
 it under valgrind (without valgrind: runs it). Each prints what the variable
 had and makes no memory error; the one exception is a list inside the element,
-whose buffer the round has pinned (a list of enums is copied for the round): a
-change that frees it stops with the panic
+whose buffer the round has pinned: a change that frees it stops with the panic
 of that pin. A part that the variable itself does not have still stops, an
 index that is computed runs once, and a program with no change is the same.
 
@@ -229,7 +228,7 @@ def cases():
                             continue
                         src = program(kind, decls, elem, value, stmt.replace('P', at), c)
                         out.append(('_'.join((layout, kind, use, change, read)), src, reads + ['done 0'],
-                                    PIN if layout == 'list' and kind != 'tree' else None))
+                                    PIN if layout == 'list' else None))
     # An index that is computed runs once for each use, also for the keep.
     for kind in KINDS:
         for layout, part in (('field', 'x.v[self.next()]'), ('nested', 'x.rows[self.next()].v[1]'),

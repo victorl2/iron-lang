@@ -659,11 +659,17 @@ object MlDataSupport {
 
 patch object MlNative {
     static func sampler_new(kind: Int, size: Int, replicas: Int, rank: Int, allow_duplicates: Bool) -> (Int, Int, String) {}
+    //iron:summary none
     static func sampler_release(s: Int) {}
+    //iron:summary none
     static func sampler_reset(s: Int, has_size: Bool, size: Int) -> (Int, String) {}
+    //iron:summary none
     static func sampler_next(s: Int, batch_size: Int) -> ([Int], Int, String) {}
+    //iron:summary none
     static func sampler_set_epoch(s: Int, epoch: Int) -> (Int, String) {}
+    //iron:summary writes-within(a)
     static func sampler_save(s: Int, a: Int) -> (Int, String) {}
+    //iron:summary none
     static func sampler_load(s: Int, a: Int) -> (Int, String) {}
     static func mnist_load(root: String, train: Bool) -> ([Int], Int, String) {}
 }

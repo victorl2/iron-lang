@@ -1,0 +1,25 @@
+-- B3 (#1826): `walk` loops over the list behind its copy of the global and
+-- changes the list behind its parameter, and is given another copy of it.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var h: shared G = shared G()
+
+func walk(g: shared G) {
+    val k = h
+    for x in k.list {
+        g.list = []
+        println("{x}")
+    }
+    h = shared G()
+}
+
+//iron:borrow
+func main() {
+    val a = h
+    walk(a)
+    h = shared G()
+}

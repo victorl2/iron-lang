@@ -303,6 +303,12 @@ func first_after(xs: [[String]], f: func() -> Int) -> Int {
 -- The same through a handle, and through another function of the library.
 pub func visit(c: shared Cell, f: func() -> Int) -> Int { return first_after(c.grid, f) }
 pub func visit_far(c: shared Cell, f: func() -> Int) -> Int { return visit(c, f) + 1 }
+pub func visit_kept(c: shared Cell, f: func() -> Int) -> Int {
+    var g = f
+    val kept = [hand_back(g)]
+    return first_after(c.grid, kept[0])
+}
+pub func hand_back(f: func() -> Int) -> func() -> Int { return f }
 pub func count_hidden() -> Int { return hidden_names.len() }
 pub func swap_read(k: String, c: shared Cell) -> String {
     c.s = "another string that is long enough for the heap"
@@ -386,7 +392,7 @@ STUB="${WORK}/lib/target/cells.iron-stub"
 [ -f "${STUB}" ] || fail "no stub written"
 
 # What the stub states.
-grep -q '^-- iron-stub-borrow: 27$' "${STUB}" || fail "the stub is not of borrow format 27"
+grep -q '^-- iron-stub-borrow: 50$' "${STUB}" || fail "the stub is not of borrow format 50"
 expect_line() {   # $1: the declaration line, $2: the changes line above it
     grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qxF -- "$2" ||
         { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
@@ -425,6 +431,7 @@ changes_of() {   # $1: the declaration line, $2: what its line of changes holds 
     grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qE -- "^ *//iron:changes .*$2" ||
         { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
 }
+changes_of 'pub func visit_kept(c: shared Cell, f: func() -> Int) -> Int {' 'runs\(1\).* lends\(1\)param\(0\)\{shared Cell\}\.grid'
 changes_of 'pub func over(v: View[Row], f: func() -> Int) -> Int {' 'lends\(1\)param\(0\)\{View\[Row\]\}\[\]'
 changes_of 'pub func over_two(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=param\(1\)\{ViewMut\[Row\]\}\[\] held\(o\)param\(0\)\{View\[Row\]\}\[\]'
 changes_of 'pub func over_two_far(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=param\(1\)\{ViewMut\[Row\]\}\[\] held\(o\)param\(0\)\{View\[Row\]\}\[\]'
@@ -710,6 +717,15 @@ both lent_far E0377 pinned <<'IRON'
     })
     println("{got}")
 IRON
+# The library put the function in a `var` and a list first (#2148).
+both lent_kept E0377 pinned <<'IRON'
+    val c = make_cell(name(1))
+    val got = visit_kept(c, func() -> Int {
+        c.grid = [[name(2)]]
+        return 1
+    })
+    println("{got}")
+IRON
 both lent_receiver E0377 pinned <<'IRON'
     val c = make_cell(name(1))
     val got = c.walk(func() -> Int {
@@ -971,7 +987,7 @@ unread() {   # $1: what was done to the stub; the stub is on stdin
 }
 pack "${STUB}" strict
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "strict: rejected with the stub as written"; }
-grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 27$/-- iron-stub-borrow: 6/' | unread "format 6"
+grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 50$/-- iron-stub-borrow: 6/' | unread "format 6"
 awk '{ if (NR > 1 && !(prev ~ /iron:changes/ && $0 ~ /^pub func peek\(/)) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "no line"
 awk '/^pub func peek\(/ { print "//iron:changes none" } { print }' "${STUB}" | unread "two lines"
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "handle{Nothing}{shared Cell}.s", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a type that is not listed"
@@ -992,7 +1008,7 @@ func main() {
     println("{got}")
 }
 IRON
-sed -e 's/^-- iron-stub-borrow: 27$/-- iron-stub-borrow: 7/' -e '/iron:changes/s/ lends[_a-z]*([0-9_]*)[^ ]*//g' "${STUB}" > edited.iron-stub
+sed -e 's/^-- iron-stub-borrow: 50$/-- iron-stub-borrow: 7/' -e '/iron:changes/s/ lends[_a-z]*([0-9_]*)[^ ]*//g' "${STUB}" > edited.iron-stub
 grep -q 'iron:changes.*lends' edited.iron-stub && fail "format 7: a lends item is left"
 pack edited.iron-stub lends
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 && { cat check.log; fail "format 7: accepted"; }
@@ -1065,7 +1081,7 @@ IRON
 pack "${STUB}" held
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "held: rejected with the stub as written"; }
 # (A type in braces may hold a space: `{shared Cell}`.)
-sed -E -e 's/^-- iron-stub-borrow: 27$/-- iron-stub-borrow: 9/' \
+sed -E -e 's/^-- iron-stub-borrow: 50$/-- iron-stub-borrow: 9/' \
     -e '/iron:changes/s/ (while=([^ {]|\{[^}]*\})* )?held[_a-z]*\([ol]\)([^ {]|\{[^}]*\})*//g' \
     -e '/iron:changes/s/ (gives|passes)\([0-9_:]*\)([^ {]|\{[^}]*\})*//g' "${STUB}" > edited.iron-stub
 grep -qE 'iron:changes.* (while=|held[_a-z]*\(|gives\(|passes\()' edited.iron-stub && fail "format 9: a held item is left"
@@ -1123,7 +1139,7 @@ relayed_verdict() {   # $1: what was done, $2: ok or E0377; the stub is on stdin
     fi
 }
 relayed_verdict "relayed: the stub as written" ok < "${STUB}"
-sed -E -e 's/^-- iron-stub-borrow: 27$/-- iron-stub-borrow: 11/' \
+sed -E -e 's/^-- iron-stub-borrow: 50$/-- iron-stub-borrow: 11/' \
     -e '/iron:changes/s/ passes\([0-9_:]*\)([^ {]|\{[^}]*\})*//g' "${STUB}" > format11.iron-stub
 grep -q 'iron:changes.* passes(' format11.iron-stub && fail "format 11: a passes item is left"
 relayed_verdict "format 11" E0377 < format11.iron-stub
