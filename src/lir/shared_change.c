@@ -1088,7 +1088,6 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
               (has_suffix(name, "_lock") ||
                (has_suffix(name, "_get") && !type_glue_runs_code(module, in->type, true))))))
             return false;
-        if (what == CHANGE_CELLS && atomic_operation(module, fn, in)) return false;
         if (what == CHANGE_ROWS &&
             (atomic_operation(module, fn, in) || net_native_of_values(module, fn, in, name, cf)))
             return false;

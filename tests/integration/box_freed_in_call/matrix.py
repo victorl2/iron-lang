@@ -60,11 +60,19 @@ THEN = {
     "last": ("", "return 9", False, "9"),
     "read_before": ("val had = self.k\n        ", "return had + 1", False, "4"),
     "text_before": ("val had = self.s\n        ", "return had.len()", False, "1"),
+    "object_before": ("val had = self.p\n        ", "return had.k", False, "3"),
+    "enum_before": ("val had = self.c\n        ", "match had {\n            Hue.One(v) -> { return v }\n            Hue.Two -> { return 0 }\n        }\n        return 9",
+                    False, "3"),
+    "optional_before": ("val had = self.o\n        ", "if had != null { return had }\n        return 8", False, "3"),
+    "array_before": ("val had = self.a\n        ", "return had[1].k", False, "3"),
+    "self_before": ("val had = self.copy()\n        ", "return had.k + had.xs[0]", False, "6"),
     "list_before": ("val had = self.xs.copy()\n        ", "return had.len() + had[0]", False, "4"),
 }
 
 HEAD = """
 import os
+import time
+import atomic
 object Plain {
     var k: Int
     init(k: Int) { self.k = k }
@@ -217,6 +225,30 @@ ALONE = {
                       "return g.unwrap().narrowed_41()", "1"),
     "narrowed_task_last": ("func f42(var n: Int) -> Int {\n    n += 1\n    val h = spawn(\"s\") { swap() }\n    await h\n    return 1\n}",
                            "return g.unwrap().narrowed_42()", "1"),
+    "operand_object": ("func two(p: Plain, n: Int) -> Int { return p.k + n }\nfunc f50(var p: Plain) -> Int { return two(p, swapped_7()) }",
+                       "return f50(g.unwrap().p)", "10"),
+    "operand_by_address": ("func raise(var n: Int, by: Int) -> Int {\n    n += by\n    return n\n}\nfunc f51(var n: Int) -> Int { return raise(n, swapped_7()) }",
+                           "return f51(g.unwrap().k)", STOP),
+    "operand_element": ("func f52(var a: [Plain; 2]) -> Int { return a[swapped_7() - 6].k }", "return f52(g.unwrap().a)", STOP),
+    "loop_over_array_part": ("func f53(var a: [Plain; 2]) -> Int {\n    var t = 0\n    for x in a {\n        t += x.k\n        if t == 6 { swap() }\n    }\n    return t\n}",
+                             "return f53(g.unwrap().a)", "6"),
+    "task_then_branches": ("func f54(var n: Int, m: Int) -> Int {\n    val h = spawn(\"s\") { swap() }\n    if m > 0 { print(\"\") }\n"
+                           "    Time.sleep(50)\n    if m > 1 { print(\"\") }\n    await h\n    return n\n}", "return f54(g.unwrap().k, 1)", STOP),
+    "task_by_atomic": ("func f55(var n: Int) -> Int {\n    val done = AtomicInt.new(0)\n    val h = spawn(\"s\") {\n        swap()\n        done.set(1)\n    }\n"
+                       "    while done.get() == 0 { }\n    val r = n\n    await h\n    return r\n}", "return f55(g.unwrap().k)", STOP),
+    "lambda_after": ("object Num {\n    var k: Int\n    init(k: Int) { self.k = k }\n    func go() -> Int {\n"
+                     "        val f = func() -> Int { return self.k }\n        nswap()\n        return f()\n    }\n"
+                     "    func early() -> Int {\n        val f = func() -> Int { return self.k }\n        val r = f()\n        nswap()\n        return r\n    }\n"
+                     "    func inside() -> Int {\n        val f = func() -> Int {\n            nswap()\n            return self.k\n        }\n        return f()\n    }\n"
+                     "    func each() -> Int {\n        [1, 2].forEach(func(x: Int) {\n            nswap()\n            self.k += x\n        })\n        return 1\n    }\n"
+                     "    func in_task() -> Int {\n        val h = spawn(\"s\") {\n            nswap()\n            print(\"{self.k}\")\n        }\n        await h\n        return 1\n    }\n}\n"
+                     "var nb = Box[Num](Num(3))\nfunc nswap() { nb = Box[Num](Num(8)) }", "return nb.unwrap().go()", STOP),
+    "lambda_called_before": ("", "return nb.unwrap().early()", "3"),
+    "lambda_frees": ("", "return nb.unwrap().inside()", STOP),
+    "lambda_given_to_a_method": ("", "return nb.unwrap().each()", STOP),
+    "task_body": ("", "return nb.unwrap().in_task()", STOP),
+    "lambda_changes_var": ("func f56(var n: Int) -> Int {\n    [1, 2].forEach(func(x: Int) {\n        swap()\n        n += x\n    })\n    return 1\n}",
+                           "return f56(g.unwrap().k)", STOP),
     "generic": ("object Pair[T] {\n    var a: T\n    var k: Int\n    init(a: T, k: Int) {\n        self.a = a\n        self.k = k\n    }\n"
                 "    func go() -> Int {\n        pair = Box[Pair[Int]](Pair[Int](4, 4))\n        self.k += 1\n        return self.k\n    }\n}\n"
                 "var pair = Box[Pair[Int]](Pair[Int](1, 1))", "return pair.unwrap().go()", STOP),

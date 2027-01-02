@@ -8512,6 +8512,12 @@ keeps an operand that is in use by value, in every mode:
   as in a later statement, it is for the program to know that the `Box` is
   still there.
   What `f` changes inside the `Box` is not stopped: the operation sees it.
+  Once the call has begun, the method or the function that was given the
+  place may free the `Box` itself, as the last thing it does with the place:
+  `func close() { conn.free() }`, called as `conn.unwrap().close()`, runs. If
+  it reads or writes its receiver, or the `var` parameter that lies in the
+  `Box`, after the `Box` was freed by it or by anything it called, the program
+  stops there with the same message.
 <!-- /unreleased -->
 - An interface value, and an optional one, is never copied implicitly
   either. The place it was read from is held for the operation instead:

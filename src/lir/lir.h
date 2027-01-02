@@ -1123,9 +1123,9 @@ struct IronLIR_Func {
 
     /* The var parameter flags select the C by-reference ABI and exclude caller-owned storage from value optimizations. */
     bool              *param_is_var;
-    /* The parameters given by address that iron_lir_watch_cells put a note
-     * of the function for (bit i: parameter i, #4368). */
-    uint64_t           watched_params;
+    /* The places iron_lir_watch_cells put a note for (stb_ds, #4368): a
+     * parameter given by address, or the slot of a capture. */
+    IronLIR_ValueId   *watched;
     bool              *param_is_lent; /* const pointer to caller storage */
     /* A parameter that is given the address of the caller's place beside
      * its value (#2781, iron_func_type_lends_source): the C parameter is

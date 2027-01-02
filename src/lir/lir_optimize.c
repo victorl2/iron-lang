@@ -14992,7 +14992,7 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
 
     /* Phase 0: Structural passes (always run, not skippable) */
     iron_lir_prune_stack_scopes(module);
-    iron_lir_watch_cells(module);
+    if (!lir_pass_skipped("cellwatch")) iron_lir_watch_cells(module);
     if (!skip_new_passes) iron_lir_conditions_as_branches(module);
     phi_eliminate(module);
     if (dump_passes) {

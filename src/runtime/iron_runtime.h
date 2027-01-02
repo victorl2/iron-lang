@@ -277,22 +277,29 @@ IRON_NORETURN void iron_cell_in_use_panic(void);
  * parameter) notes it here while it runs something that may free the `Box`
  * the address lies in (#4368, src/lir/cell_watch.c). The free goes on and
  * says so in the note, and the function stops where it uses the address
- * again: one that frees its own `Box` last uses nothing afterwards. The
- * notes lie in the frames of the functions, by address in a small table, so
- * a deep recursion adds little to a free. */
+ * again: one that frees its own `Box` last uses nothing afterwards. A note
+ * stays until the function returns. The notes lie in the frames of the
+ * functions, by address in a small table, so a deep recursion adds little to
+ * a free. */
 typedef struct IronCellWatch {
     struct IronCellWatch *next, *prev;
     const void *addr;
-    bool on;                /* in the table */
-    bool gone;              /* written under the lock while it is on */
+    bool on;                /* in the table; only its own function reads or writes it */
+    _Atomic bool gone;      /* written by who frees the `Box`, which may be another task */
 } IronCellWatch;
 extern _Atomic uint64_t iron_cell_watch_count;
 void iron_cell_watch(IronCellWatch *w, const void *addr);
 void iron_cell_unwatch(IronCellWatch *w);
 void iron_cell_gone(const void *cell, size_t size);
+static inline void iron_cell_watch_init(IronCellWatch *w) {
+    w->on = false;
+    atomic_init(&w->gone, false);
+}
+#define IRON_CELL_WATCH(w, at)  do { if (!(w).on) iron_cell_watch(&(w), (at)); } while (0)
+#define IRON_CELL_UNWATCH(w)    do { if ((w).on) iron_cell_unwatch(&(w)); } while (0)
 IRON_NORETURN void iron_cell_gone_panic(void);
 #define IRON_CELL_WATCHED(w)                                                        \
-    do { if (__builtin_expect((w).gone, 0)) iron_cell_gone_panic(); } while (0)
+    do { if (__builtin_expect(atomic_load_explicit(&(w).gone, memory_order_relaxed), 0)) iron_cell_gone_panic(); } while (0)
 void     iron_list_lent_panic(void);              /* an element is lent by value (#2310) */
 void     iron_sb_pinned_panic(void);              /* a builder in the element of a for loop (#2539) */
 bool     iron_list_is_pinned(const void *buf);
@@ -554,7 +561,11 @@ bool     iron_opt_pinned_null(void);
  * `need`). The first IRON_OPT_PINS_INLINE entries of a thread are kept in
  * place and are written here, without a call: a call that pins is often
  * a short one. A deeper nest of calls goes out of line. */
-typedef struct IronOptPin { const void *flag; uint32_t need; } IronOptPin;
+typedef struct IronOptPin {
+    const void *flag;
+    uint32_t need;
+    uint32_t id;    /* of a shared one (iron_elem_pins_share): its entry in the table */
+} IronOptPin;
 #define IRON_OPT_PINS_INLINE 32
 #ifdef IRON_TASKS_VIRTUAL
 #define iron_opt_pins_first ((IronOptPin *)(void *)iron_tl()->opt_pins_first)

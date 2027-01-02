@@ -12,9 +12,13 @@
  * (`$cell_watch_use`). The callee does not know whether it was given an
  * address in a `Box`, so the way the caller reached it makes no difference.
  *
- * A note is open over a run of instructions of one block and is ended
- * (`$cell_watch_end`) before the next use of the address or the end of the
- * block. That it found the memory gone stays in it until the function ends.
+ * A note is open from the first thing that may free the `Box`, starts a task
+ * or waits for one, until the function returns (`$cell_watch_end`): a task may
+ * free the `Box` at any moment in between. That the memory went stays in it.
+ *
+ * A lambda that captured the receiver or a `var` parameter has the same
+ * address in its environment and is asked the same; in the function around it,
+ * a use of the function value is a use of the place.
  *
  * Runs after the passes that decide what is kept and pinned and before
  * any function is inlined (the inliner takes no function with a parameter
@@ -49,60 +53,172 @@ static bool ends_a_hold(const char *name) {
     return false;
 }
 
-static bool type_is_number(const Iron_Type *t) {
-    return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL ||
-                 (t->kind == IRON_TYPE_ENUM && t->enu.decl && !t->enu.decl->has_payloads));
+/* Whether a value of type `t` shares memory with the place it was read from:
+ * read and not copied, it is good only as long as the place is. Any other is
+ * whole in the bytes that were read (a number, an object, an enum, an optional
+ * or a tuple of them), and the C that reads it makes a variable of it. */
+static bool shares_memory(const Iron_Type *t, int *budget) {
+    if (!t || --*budget < 0) return true;     /* (a type that holds itself has it in a cell) */
+    if (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_NULL ||
+        t->kind == IRON_TYPE_SIMD)
+        return false;
+    switch ((int)t->kind) {
+    case IRON_TYPE_NULLABLE:
+        return shares_memory(t->nullable.inner, budget);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!t->tuple.elem_types || shares_memory(t->tuple.elem_types[i], budget)) return true;
+        return false;
+    case IRON_TYPE_ARRAY:
+        return (t->array.size < 0 && !t->array.is_bounded) || shares_memory(t->array.elem, budget);
+    case IRON_TYPE_ENUM: {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed) return true;
+        if (!ed->has_payloads) return false;
+        if (!t->enu.variant_payload_types) return true;
+        for (int j = 0; j < ed->variant_count; j++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+            if (!ev || (ev->payload_count > 0 && !t->enu.variant_payload_types[j])) return true;
+            for (int k = 0; k < ev->payload_count; k++)
+                if (shares_memory(t->enu.variant_payload_types[j][k], budget)) return true;
+        }
+        return false;
+    }
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od || t->object.elem || t->object.elem2 || od->field_count == 0) return true;
+        for (int i = 0; i < od->field_count; i++) {
+            const Iron_Node *f = od->fields[i];
+            if (!f || f->kind != IRON_NODE_FIELD || shares_memory(((const Iron_Field *)f)->resolved_type, budget)) return true;
+        }
+        return false;
+    }
+    default:
+        return true;
+    }
 }
 
-/* The values that stand for the place of parameter `p` or for a part of it
- * that is still read where it lies. A number read out of it is a value. */
-static void mark_places(IronLIR_Func *fn, IronLIR_ValueId p, bool *place, IronLIR_ValueId count) {
-    memset(place, 0, (size_t)count * sizeof(*place));
-    place[p] = true;
+/* What a value has to do with the place that is asked about. */
+enum { AT = 1,      /* it is the place or a part of it, for who takes its address */
+       READS = 2 }; /* it shares memory with the place, so that its use reads there */
+
+static bool same_root(const IronLIR_Func *fn, const IronLIR_Instr *in, IronLIR_ValueId root) {
+    const IronLIR_Instr *r = root > (IronLIR_ValueId)fn->param_count ? fn->value_table[root] : NULL;
+    return r && in->kind == IRON_LIR_ALLOCA && r->kind == IRON_LIR_ALLOCA && r->alloca.capture > 0 &&
+           in->alloca.capture == r->alloca.capture;
+}
+
+static void mark_places(IronLIR_Func *fn, IronLIR_ValueId root, unsigned char *place, IronLIR_ValueId count) {
+    memset(place, 0, (size_t)count);
+    place[root] = AT | READS;
     for (bool more = true; more;) {
         more = false;
         for (int bi = 0; bi < fn->block_count; bi++) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
-                /* (the slot of a receiver stands for the receiver) */
-                if (in->kind == IRON_LIR_STORE && bi == 0 && in->store.value == p && in->store.ptr < count &&
-                    !place[in->store.ptr]) {
-                    place[in->store.ptr] = true;
-                    more = true;
+                if (in->kind == IRON_LIR_STORE && in->store.ptr < count && !place[in->store.ptr]) {
+                    /* The slot of a receiver stands for the receiver, and a
+                     * function value that captured the place has its address. */
+                    const IronLIR_Instr *vd = in->store.value < count ? fn->value_table[in->store.value] : NULL;
+                    bool own = bi == 0 && in->store.value == root;
+                    bool closure = vd && place[in->store.value] && in->store.value != root && vd->type &&
+                                   vd->type->kind == IRON_TYPE_FUNC && vd->kind == IRON_LIR_MAKE_CLOSURE;
+                    if (own || closure) {
+                        place[in->store.ptr] = AT | READS;
+                        more = true;
+                    }
                 }
                 if (in->id == IRON_LIR_VALUE_INVALID || in->id >= count || place[in->id]) continue;
                 IronLIR_ValueId of = IRON_LIR_VALUE_INVALID;
                 switch ((int)in->kind) {
-                case IRON_LIR_ALLOCA:    of = in->alloca.reference_param; break;
+                case IRON_LIR_ALLOCA:    of = same_root(fn, in, root) ? root : in->alloca.reference_param; break;
                 case IRON_LIR_LOAD:      of = in->load.ptr; break;
                 case IRON_LIR_GET_FIELD: of = in->field.object; break;
                 case IRON_LIR_GET_INDEX: of = in->index.array; break;
                 case IRON_LIR_CAST:      of = in->cast.value; break;
                 case IRON_LIR_ADDR_OF:   of = in->addr_of.target; break;
+                case IRON_LIR_MAKE_CLOSURE: {
+                    IronLIR_Operands ops = iron_lir_operands(in);
+                    /* (A `val` is captured as the value it has.) */
+                    for (int i = 0; i < ops.remaining; i++) {
+                        const Iron_CaptureEntry *cap = in->make_closure.capture_metadata
+                                                       ? &in->make_closure.capture_metadata[i] : NULL;
+                        bool lent = !cap || cap->is_mutable || cap->is_borrowed;
+                        if (ops.tail[i] < count && (place[ops.tail[i]] & (lent ? AT : READS))) of = ops.tail[i];
+                    }
+                    break;
+                }
                 default: break;
                 }
                 if (of == IRON_LIR_VALUE_INVALID || of >= count || !place[of]) continue;
-                if (in->kind != IRON_LIR_ALLOCA && type_is_number(in->type)) continue;
-                place[in->id] = true;
+                int budget = 500;
+                bool reads = in->kind == IRON_LIR_ALLOCA || shares_memory(in->type, &budget);
+                place[in->id] = (unsigned char)(AT | (reads ? READS : 0));
                 more = true;
             }
         }
     }
 }
 
+/* Whether the callee is given argument `i` by its address. */
+static bool by_address(IronLIR_Module *module, IronLIR_Func *fn, const IronLIR_Instr *in, int i, const char *glue) {
+    if (glue && glue[0] == '$') return true;
+    if ((i == 0 && in->call.self_by_addr) || (in->call.args_by_addr && in->call.args_by_addr[i]) ||
+        (in->call.var_scopes && in->call.var_scopes[i] >= 0))
+        return true;
+    const char *name = in->call.func_decl ? in->call.func_decl->name : glue_name(fn, in);
+    const IronLIR_Func *cf = name ? iron_lir_module_find_func(module, name) : NULL;
+    return cf && i < cf->param_count && ((cf->param_is_var && cf->param_is_var[i]) ||
+                                         (i == 0 && cf->is_mut_receiver_method));
+}
+
 /* Whether `in` reads or writes the place, or hands its address on. */
-static bool uses_place(IronLIR_Func *fn, IronLIR_Instr *in, IronLIR_ValueId p, const bool *place,
-                       IronLIR_ValueId count) {
-    if (in->kind == IRON_LIR_ALLOCA || in->kind == IRON_LIR_PHI) return false;
-    if (in->kind == IRON_LIR_STORE && in->store.value == p) return false;
-    if (ends_a_hold(glue_name(fn, in))) return false;
-    IronLIR_Operands ops = iron_lir_operands(in);
-    for (int i = 0; i < ops.count; i++)
-        if (ops.fixed[i] != IRON_LIR_VALUE_INVALID && ops.fixed[i] < count && place[ops.fixed[i]]) return true;
-    for (int i = 0; i < ops.remaining; i++)
-        if (ops.tail[i] != IRON_LIR_VALUE_INVALID && ops.tail[i] < count && place[ops.tail[i]]) return true;
-    return false;
+static bool uses_place(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in, IronLIR_ValueId root,
+                       const unsigned char *place, IronLIR_ValueId count) {
+#define HAS(v, bits) ((v) != IRON_LIR_VALUE_INVALID && (v) < count && (place[v] & (bits)))
+    switch ((int)in->kind) {
+    case IRON_LIR_ALLOCA:
+    case IRON_LIR_PHI:
+    case IRON_LIR_MAKE_CLOSURE:     /* (takes the address along) */
+        return false;
+    case IRON_LIR_STORE: {
+        if (in->store.value == root || (HAS(in->store.ptr, AT) && HAS(in->store.value, AT) &&
+                                        fn->value_table[in->store.value]->kind == IRON_LIR_MAKE_CLOSURE))
+            return false;
+        return HAS(in->store.ptr, AT) || HAS(in->store.value, READS);
+    }
+    case IRON_LIR_SET_FIELD:
+        return HAS(in->field.object, AT) || HAS(in->field.value, READS);
+    case IRON_LIR_SET_INDEX:
+        return HAS(in->index.array, AT) || HAS(in->index.value, READS);
+    case IRON_LIR_ADDR_OF:
+        return HAS(in->addr_of.target, AT);
+    case IRON_LIR_CALL: {
+        const char *glue = glue_name(fn, in);
+        if (ends_a_hold(glue)) return false;
+        if (!in->call.func_decl && HAS(in->call.func_ptr, READS)) return true;
+        /* (The end of a function value that captured the place, or its copy.) */
+        if (glue && glue[0] == '$' && in->call.arg_count == 1 && HAS(in->call.args[0], AT)) {
+            const IronLIR_Instr *slot = fn->value_table[in->call.args[0]];
+            if (in->call.args[0] != root && slot && slot->kind == IRON_LIR_ALLOCA && !slot->alloca.reference_param &&
+                !slot->alloca.capture && slot->alloca.alloc_type && slot->alloca.alloc_type->kind == IRON_TYPE_FUNC)
+                return false;
+        }
+        for (int i = 0; i < in->call.arg_count; i++)
+            if (HAS(in->call.args[i], by_address(module, fn, in, i, glue) ? AT : READS)) return true;
+        return false;
+    }
+    default: {
+        IronLIR_Operands ops = iron_lir_operands(in);
+        for (int i = 0; i < ops.count; i++)
+            if (HAS(ops.fixed[i], READS)) return true;
+        for (int i = 0; i < ops.remaining; i++)
+            if (HAS(ops.tail[i], READS)) return true;
+        return false;
+    }
+    }
+#undef HAS
 }
 
 static int block_at(IronLIR_Func *fn, IronLIR_BlockId id) {
@@ -150,15 +266,16 @@ static void put_glue(IronLIR_Func *fn, IronLIR_Block *blk, int at, const char *n
     blk->instrs[at + 1] = call;
 }
 
-/* Note the parameter `p` of type `t` of `fn` where that is needed. */
-static bool watch_param(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_ValueId p, const Iron_Type *t,
+/* Note the place `p` of `fn`, of type `t`, where that is needed: a parameter,
+ * or the slot of what a lambda captured. */
+static bool watch_place(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_ValueId p, const Iron_Type *t,
                         IronLIR_SharedChangeEntry *map) {
     IronLIR_ValueId count = (IronLIR_ValueId)arrlen(fn->value_table);
     if (p >= count) return false;
     int n = fn->block_count;
     enum { USES = 1, FREES = 2 };
     unsigned char **what = calloc((size_t)n, sizeof(*what));
-    bool *place = calloc((size_t)count, sizeof(*place));
+    unsigned char *place = calloc((size_t)count, 1);
     bool *live = calloc((size_t)n, sizeof(*live));       /* the place may be used from the start of the block on */
     bool *gone = calloc((size_t)n, sizeof(*gone));       /* it may be gone at the start of the block */
     if (!what || !place || !live || !gone) iron_oom_abort("cell_watch.c");
@@ -176,7 +293,7 @@ static bool watch_param(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_ValueI
     if (!frees) goto out;
     for (int bi = 0; bi < n; bi++)
         for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++)
-            if (uses_place(fn, fn->blocks[bi]->instrs[ii], p, place, count)) what[bi][ii] |= USES;
+            if (uses_place(module, fn, fn->blocks[bi]->instrs[ii], p, place, count)) what[bi][ii] |= USES;
 
     int *succ = NULL;
     for (bool more = true; more;) {
@@ -218,28 +335,27 @@ static bool watch_param(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_ValueI
             if (after) w[ii] |= LATER;
             if (w[ii] & USES) after = true;
         }
-        bool open = false, g = gone[bi];
+        bool g = gone[bi];
         int at = 0;
         for (int ii = 0; ii < had; ii++, at++) {
             IronLIR_Instr *in = blk->instrs[at];
-            if (open && ((w[ii] & USES) || iron_lir_is_terminator(in->kind))) {
-                put_glue(fn, blk, at, "$cell_watch_end", p, in->span);
-                at += 2;
-                open = false;
-            }
             if ((w[ii] & USES) && g) {
                 put_glue(fn, blk, at, "$cell_watch_use", p, in->span);
                 at += 2;
                 g = false;
             }
-            if (!(w[ii] & FREES) || !(w[ii] & LATER)) continue;
-            if (!open) {
-                put_glue(fn, blk, at, "$cell_watch", p, in->span);
-                at += 2;
-                open = done = true;
-            }
+            if (!(w[ii] & FREES)) continue;
             g = true;
+            if (!(w[ii] & LATER)) continue;
+            put_glue(fn, blk, at, "$cell_watch", p, in->span);
+            at += 2;
+            done = true;
         }
+    }
+    for (int bi = 0; done && bi < n; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        IronLIR_Instr *t = blk->instr_count > 0 ? blk->instrs[blk->instr_count - 1] : NULL;
+        if (t && t->kind == IRON_LIR_RETURN) put_glue(fn, blk, blk->instr_count - 1, "$cell_watch_end", p, t->span);
     }
     arrfree(succ);
 out:
@@ -277,6 +393,19 @@ static const Iron_Type **box_types(IronLIR_Module *module, bool *unknown) {
     return types;
 }
 
+/* The table for places of type `t`, or NULL where no `Box` can hold one. */
+static CellTable *table_of(IronLIR_Module *module, CellTable **tables, const Iron_Type **types, bool unknown,
+                           const Iron_Type *t) {
+    for (ptrdiff_t at = 0; at < arrlen(*tables); at++)
+        if ((*tables)[at].type == t || (t && (*tables)[at].type && iron_type_equals((*tables)[at].type, t)))
+            return (*tables)[at].any ? &(*tables)[at] : NULL;
+    CellTable made = { t, NULL, unknown };
+    for (ptrdiff_t k = 0; k < arrlen(types) && !made.any; k++) made.any = iron_lir_type_holds_in_place(types[k], t);
+    if (made.any) made.map = iron_lir_cells_change_compute(module, t);
+    arrput(*tables, made);
+    return made.any ? &(*tables)[arrlen(*tables) - 1] : NULL;
+}
+
 void iron_lir_watch_cells(IronLIR_Module *module) {
     if (!module) return;
     bool unknown = false;
@@ -284,23 +413,28 @@ void iron_lir_watch_cells(IronLIR_Module *module) {
     CellTable *tables = NULL;
     for (int fi = 0; (unknown || arrlen(types) > 0) && fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
-        if (fn->is_extern || fn->block_count == 0 || fn->watched_params) continue;
-        for (int i = 0; i < fn->param_count && i < 64; i++) {
+        if (fn->is_extern || fn->block_count == 0 || arrlen(fn->watched) > 0) continue;
+        for (int i = 0; i < fn->param_count; i++) {
             if (!(i == 0 && fn->is_mut_receiver_method) && !(fn->param_is_var && fn->param_is_var[i])) continue;
             const Iron_Type *t = fn->params[i].type;
             if (t && t->kind == IRON_TYPE_PTR && i == 0 && fn->is_mut_receiver_method) t = t->ptr.pointee;
-            ptrdiff_t at = 0;
-            while (at < arrlen(tables) && !(tables[at].type == t || iron_type_equals(tables[at].type, t))) at++;
-            if (at == arrlen(tables)) {
-                CellTable made = { t, NULL, unknown };
-                for (ptrdiff_t k = 0; k < arrlen(types) && !made.any; k++)
-                    made.any = iron_lir_type_holds_in_place(types[k], t);
-                if (made.any) made.map = iron_lir_cells_change_compute(module, t);
-                arrput(tables, made);
-            }
-            if (tables[at].any && watch_param(module, fn, (IronLIR_ValueId)(i + 1), t, tables[at].map))
-                fn->watched_params |= 1ULL << i;
+            CellTable *table = table_of(module, &tables, types, unknown, t);
+            if (table && watch_place(module, fn, (IronLIR_ValueId)(i + 1), t, table->map))
+                arrput(fn->watched, (IronLIR_ValueId)(i + 1));
         }
+        /* What a lambda or the body of a task captured by its address. */
+        bool *seen = fn->capture_count > 0 ? calloc((size_t)fn->capture_count, sizeof(*seen)) : NULL;
+        for (ptrdiff_t v = fn->param_count + 1, had = arrlen(fn->value_table); seen && v < had; v++) {
+            const IronLIR_Instr *slot = fn->value_table[v];
+            const Iron_CaptureEntry *cap = iron_lir_slot_capture(fn, slot);
+            if (!cap || !(cap->is_mutable || cap->is_borrowed) || seen[slot->alloca.capture - 1]) continue;
+            seen[slot->alloca.capture - 1] = true;
+            const Iron_Type *t = slot->alloca.alloc_type;
+            CellTable *table = table_of(module, &tables, types, unknown, t);
+            if (table && watch_place(module, fn, (IronLIR_ValueId)v, t, table->map))
+                arrput(fn->watched, (IronLIR_ValueId)v);
+        }
+        free(seen);
     }
     for (ptrdiff_t i = 0; i < arrlen(tables); i++) iron_lir_shared_change_free(tables[i].map);
     arrfree(tables);

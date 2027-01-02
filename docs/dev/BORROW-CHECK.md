@@ -11294,10 +11294,30 @@ the `drop` block ran twice, before an arm of a match had read the object.
   in the copy too, and an index is no part of the place (`note_place_use`).
   The pointers of a compound assignment are held
   from the `let` that evaluates each (`let.holds_target`,
-  `assign.held_pointers`). Not covered (#4368): a callee that itself frees
-  the `Box` its receiver or `var` parameter lies in, and a pointer `Ptr.of`
-  made into the buffer of a list.
+  `assign.held_pointers`). Not covered: a pointer `Ptr.of` made into the
+  buffer of a list (#4372).
   Test: `tests/integration/box_cell_in_use/matrix.py`.
+- **A callee that frees the `Box` it was given a place in (#4368).** The pin
+  above ends before the call is made. For the call itself the callee asks
+  (`src/lir/cell_watch.c`), not the caller: a pin for the length of a call
+  would stop a method that frees its own `Box` last, which is correct, and
+  would cost every `b.unwrap().m()`. A method that changes its receiver, and a
+  function with a `var` parameter, notes the address (`$cell_watch`,
+  `IronCellWatch`, a record in its own frame) while it runs something that may
+  free a `Box`, if it uses the address afterwards. The `_free` of a `Box`
+  marks the notes that lie in its cell and goes on, and the function stops at
+  its next use of the address (`$cell_watch_use`). "May free" is a table of
+  its own (`iron_lir_cells_change_compute`): only a `Box` whose cell can hold
+  a value of the parameter's type in place counts, so nothing is emitted in a
+  program without such a `Box`. A library, and a program that uses one, take
+  every type for one that may lie in a `Box`. The callee does not know how the
+  caller reached the place, so the way does not matter: a pointer with a name,
+  a part, a box in a list. An interface parameter that was given an object
+  where it lies notes the address of the object. The pins of an optional place
+  and of an element of a bounded vector or an array (`iron_opt_pin`,
+  `iron_bvec_pin`) read the place they pin after a write; those in the cell
+  are marked when it goes (`PIN_GONE`) and read nothing any more.
+  Test: `tests/integration/box_freed_in_call/matrix.py`.
 - `try_walk_operand` lets the temporary wait for a later `try`, not the
   part, where the part is a receiver, an indexed list or the object of a
   field read, or cannot be copied. The temporary has no other name, so the

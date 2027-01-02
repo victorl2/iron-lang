@@ -12056,22 +12056,32 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                  fn->value_table[gfp] &&
                                  fn->value_table[gfp]->kind == IRON_LIR_FUNC_REF)
                                 ? fn->value_table[gfp]->func_ref.func_name : NULL;
-            /* (cell_watch.c, #4368: the parameter is the address itself) */
             if (gname && strncmp(gname, "$cell_watch", 11) == 0) {
+                /* (cell_watch.c, #4368) A parameter is the address itself; a
+                 * lambda has it in its environment. */
                 unsigned p = (unsigned)instr->call.args[0];
                 emit_indent(sb, ind);
+                if (strcmp(gname + 11, "_end") == 0) {
+                    iron_strbuf_appendf(sb, "IRON_CELL_UNWATCH(_cellw%u);\n", p);
+                    break;
+                }
+                if (gname[11]) {
+                    iron_strbuf_appendf(sb, "IRON_CELL_WATCHED(_cellw%u);\n", p);
+                    break;
+                }
+                bool param = p <= (unsigned)fn->param_count;
+                const Iron_CaptureEntry *cap = param ? NULL : iron_lir_slot_capture(fn, emit_def_instr(fn, p));
+                const Iron_Type *pt = param ? fn->params[p - 1].type : emit_def_instr(fn, p)->alloca.alloc_type;
+                char at[300];
+                if (cap) snprintf(at, sizeof at, "_e->%s", cap_c_name(cap->name, ctx));
+                else snprintf(at, sizeof at, "_v%u", p);
                 /* (An interface parameter may be given the address of an
                  * object: what counts is where the object is.) */
-                const Iron_Type *pt = p <= (unsigned)fn->param_count ? fn->params[p - 1].type : NULL;
-                if (gname[11] == 0 && pt && pt->kind == IRON_TYPE_INTERFACE)
-                    iron_strbuf_appendf(sb, "iron_cell_watch(&_cellw%u, _v%u->tag & IRON_IFACE_REF ? "
-                                            "(const void *)_v%u->data._iron_source : (const void *)_v%u);\n", p, p, p, p);
-                else if (gname[11] == 0)
-                    iron_strbuf_appendf(sb, "iron_cell_watch(&_cellw%u, (const void *)_v%u);\n", p, p);
-                else if (strcmp(gname + 11, "_end") == 0)
-                    iron_strbuf_appendf(sb, "iron_cell_unwatch(&_cellw%u);\n", p);
+                if (pt && pt->kind == IRON_TYPE_INTERFACE)
+                    iron_strbuf_appendf(sb, "IRON_CELL_WATCH(_cellw%u, %s->tag & IRON_IFACE_REF ? "
+                                            "(const void *)%s->data._iron_source : (const void *)%s);\n", p, at, at, at);
                 else
-                    iron_strbuf_appendf(sb, "IRON_CELL_WATCHED(_cellw%u);\n", p);
+                    iron_strbuf_appendf(sb, "IRON_CELL_WATCH(_cellw%u, (const void *)%s);\n", p, at);
                 break;
             }
             if (gname && (strcmp(gname, "$iter_pin") == 0 || strcmp(gname, "$iter_unpin") == 0 ||
@@ -23039,10 +23049,10 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         emit_indent(sb, 1);
         iron_strbuf_appendf(sb, "uint64_t _iron_fg = iron_stack_gen; (void)_iron_fg;\n");
     }
-    for (int i = 0; i < fn->param_count && i < 64; i++) {
-        if (!(fn->watched_params >> i & 1)) continue;
+    for (ptrdiff_t i = 0; i < arrlen(fn->watched); i++) {
         emit_indent(sb, 1);
-        iron_strbuf_appendf(sb, "IronCellWatch _cellw%d; _cellw%d.on = _cellw%d.gone = false;\n", i + 1, i + 1, i + 1);
+        iron_strbuf_appendf(sb, "IronCellWatch _cellw%u; iron_cell_watch_init(&_cellw%u);\n",
+                            (unsigned)fn->watched[i], (unsigned)fn->watched[i]);
     }
     for (int i = 0; fn->param_is_var && i < fn->param_count; i++) {
         if (!fn->param_is_var[i]) continue;

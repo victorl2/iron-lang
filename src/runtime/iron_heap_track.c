@@ -462,9 +462,7 @@ static const void *opt_pin_addr(const IronOptPin *p) {
 static IronOptPin *shared_entry(const IronOptPin *p) {
     uint32_t n = atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed);
     for (uint32_t i = 0; i < n; i++)
-        if (s_shared_elems[i].flag == opt_pin_addr(p) &&
-            (s_shared_elems[i].need & ~PIN_GONE) == (p->need & ~PIN_GONE))
-            return &s_shared_elems[i];
+        if (s_shared_elems[i].id == p->id) return &s_shared_elems[i];
     return NULL;
 }
 
@@ -551,8 +549,9 @@ void iron_elem_pins_share_slow(void) {
             s_shared_elem_cap = cap;
         }
         if (!pin_need(p)) p->need |= PIN_OPT_SHARED;
-        s_shared_elems[n].flag = p->flag;
-        s_shared_elems[n].need = p->need;
+        static uint32_t last_id;
+        p->id = ++last_id;
+        s_shared_elems[n] = *p;
         atomic_store_explicit(&iron_shared_elem_count, n + 1, memory_order_relaxed);
         if (p->need & PIN_OPT_SHARED) p->flag = (const void *)((uintptr_t)p->flag | PIN_ADDR_MARK);
         else p->flag = (const char *)p->flag + 1;
@@ -1145,7 +1144,7 @@ static iron_spin_t s_watch_lock = IRON_SPIN_INIT;
 static IronCellWatch *s_watched[CELL_WATCH_ROWS];
 static size_t cell_watch_row(uintptr_t row) { return (size_t)((row ^ (row >> 10)) % CELL_WATCH_ROWS); }
 void iron_cell_watch(IronCellWatch *w, const void *addr) {
-    if (!addr || w->gone || w->on) return;       /* (nothing more to learn) */
+    if (!addr || w->on) return;
     size_t at = cell_watch_row((uintptr_t)addr >> 6);
     iron_spin_lock(&s_watch_lock);
     w->addr = addr;
@@ -1174,7 +1173,8 @@ void iron_cell_gone(const void *cell, size_t size) {
     iron_spin_lock(&s_watch_lock);
     for (uintptr_t r = 0; r < rows && r < CELL_WATCH_ROWS; r++)
         for (IronCellWatch *w = s_watched[rows < CELL_WATCH_ROWS ? cell_watch_row((from >> 6) + r) : r]; w; w = w->next)
-            if ((uintptr_t)w->addr - from < size || w->addr == cell) w->gone = true;
+            if ((uintptr_t)w->addr - from < size || w->addr == cell)
+                atomic_store_explicit(&w->gone, true, memory_order_relaxed);
     iron_spin_unlock(&s_watch_lock);
 }
 /* The loops that walk a map by entry (iron_runtime.h, #4081). They are few,
