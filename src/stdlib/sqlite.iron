@@ -2378,7 +2378,7 @@ patch object Database {
     -- `error` as one line of text, for a log or a message to a person.
     static func describe(error: DbError) -> String {
         match error {
-            DbError.Io(inner) -> { return "file error: {inner}" }
+            DbError.Io(inner) -> { return "file error: " + __io_error_text(inner) }
             DbError.NotADatabase(path) -> { return "{path} is not an SQLite 3 database" }
             DbError.Corrupt(page, what) -> {
                 if page == 0 { return "the database is damaged: {what}" }
