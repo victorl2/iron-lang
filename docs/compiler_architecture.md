@@ -362,6 +362,13 @@ phi_eliminate  ->  array_param_modes  ->  array_repr_optimize
 7. **Store/Load elimination**: Forward dataflow scan per basic block. Tracks last-stored value per alloca. Non-escaped allocas survive CALL instructions (escape analysis via address-taken tracking). SET_INDEX/SET_FIELD invalidate tracked entries.
 8. **Strength reduction**: Detects affine `a*i + b` patterns in loop bodies (where `i` is an induction variable and `a`, `b` are loop-invariant). Replaces multiply with an induction variable that increments by `a` each iteration. Uses dominator tree and natural loop analysis infrastructure (nested loop tree with parent references).
 
+**Local shared objects (#2034).** After matching retains with releases,
+`rc_local_cells` in `src/lir/lir_optimize.c` examines the remaining uses
+of each fresh shared allocation. When only its scalar fields are read,
+the reads can use the original construction. The pass removes the cell
+and its count operations together. The proof and its limits are in
+[RC-ELISION.md](dev/RC-ELISION.md).
+
 **Verified check elision (`elide_checks.c`, #1133):** before the analyses below, a release build with `elide_checks` on removes the generation checks and loop, receiver and interface pins of functions the borrow checker found fully verified (`Iron_BorrowFunc.elidable`, matched through `IronLIR_Func.source_decl`), for checks whose rules are all eligible in `src/analyzer/borrow_elide.c`. No rule is, so the pass removes nothing in a real build; `ironc_elide_measure` with `IRON_ELIDE_FORCE` exercises it for the differential oracle and the benchmarks. See `docs/dev/BORROW-CHECK.md`, "Dropping run-time checks".
 
 **Integer overflow checks (`overflow_ranges.c`, #3613):** in a build with `--check-overflow` the lowering marks the integer operators written in the source (`overflow_checked`; compiler-added arithmetic and `wrapping_add` and its like are not marked), and the emitter writes them as the `iron_ck_*` helpers of `iron_runtime.h`. A marked instruction can stop the program, so no pass drops it, moves it or merges it with one of another round. After inlining, `iron_lir_overflow_ranges` computes the values each integer can hold, takes the mark off an operator whose result always fits, and notes the loop counters that are never negative, which the emitter states to the C compiler so that it can prove more. `iron_lir_conditions_as_branches` keeps each side of `a or b` a branch of its own for the same reason. In any other build nothing is marked and both passes do nothing.
