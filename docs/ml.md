@@ -903,6 +903,9 @@ LibTorch does not make this check itself, and would load the damaged
 tensor as other numbers. A record written with checksums turned off (its
 entry holds 0) is not checked.
 <!-- unreleased -->
+A record may be larger than 4 GiB, and what follows it is read and checked
+as well.
+
 ### Files torch.save wrote
 
 A model trained in Python usually leaves its weights as `torch.save` of a
@@ -2242,6 +2245,13 @@ the package's `libtorch/lib` is on `LD_LIBRARY_PATH`.
   tasks and the channels between them; hooks and custom functions run by
   two threads at once and released on another thread than the one that
   made them); LibTorch is not;
+<!-- unreleased -->
+- `run_ml_tests.sh IRON SRC_DIR --big`, by hand only: `big_archive.iron`
+  saves a tensor of 4.6 GB between two small ones and loads all three in
+  another process, and one changed byte past 4 GiB, in the large record or
+  in the one after it, is an error. It takes 10 GB of memory and 5 GB of
+  `TMPDIR`;
+<!-- /unreleased -->
 - `test_ml_gpu`: the CUDA package on a GPU (device name, autograd on
   `cuda:0`, CPU and GPU results within tolerance, GPU faster than CPU on a
   4096 x 4096 matmul, a host copy outliving its GPU owner, a missing device
