@@ -44,6 +44,7 @@ tests/integration/time_failure_convention.sh 1
 tests/integration/turn_barrier_matrix.py 1
 tests/integration/turn_between_matrix.py 7
 tests/integration/turn_left_matrix.py 1
+tests/integration/turn_lock_place_matrix.py 2
 tests/integration/turn_past_clock_matrix.py 1
 tests/integration/v4/regressions/globals_wait_for_global_pool.iron 2
 tests/integration/v4/regressions/http_close_wakes_accept.iron 1
