@@ -1,0 +1,23 @@
+-- The element is read before the tried call, which may change it. What is
+-- built owns a copy of it, and a copy made ahead of that one would run the
+-- `copy` block once more: refused, as `cs[0]` is there.
+object Counted {
+    var n: String
+    init(n: Int) { self.n = "number {n}" }
+    copy { println("copied") }
+}
+object Pair {
+    val c: Counted
+    val n: Int
+}
+var cs = [Counted(1)]
+func zero() -> Int { return 0 }
+func change() -> Result[Int, String] {
+    cs[0] = Counted(2)
+    return Result.Ok(0)
+}
+func f() -> Result[Int, String] {
+    val p = Pair(cs[zero()], try change())
+    return Result.Ok(p.c.n.len())
+}
+func main() { f() }

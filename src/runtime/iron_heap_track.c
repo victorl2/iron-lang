@@ -59,19 +59,15 @@ struct GuardShelf;
 typedef struct { uintptr_t at, from; size_t size; const void *slot; uint64_t handed; } LeftValue;
 typedef struct {
     struct GuardShelf *shelf;
-    IronOptPin *opt_more;
     LeftValue *left;
     size_t left_cap;
     uintptr_t gap_lo, gap_span;
-    uint32_t opt_more_cap;
     uint64_t guard_out;
     bool recv_hit_narrowed, opt_hit_element, opt_hit_moved, guard_hit_round;
     _Alignas(16) char epin_thread;      /* its address names the task */
 } HeapTl;
 #define HEAP_TL ((HeapTl *)(void *)&iron_tl()->heap)
 #define t_shelf             (HEAP_TL->shelf)
-#define s_opt_more          (HEAP_TL->opt_more)
-#define s_opt_more_cap      (HEAP_TL->opt_more_cap)
 #define s_opt_hit_element   (HEAP_TL->opt_hit_element)
 #define s_opt_hit_moved     (HEAP_TL->opt_hit_moved)
 #define s_recv_hit_narrowed (HEAP_TL->recv_hit_narrowed)
@@ -275,8 +271,10 @@ bool iron_gen_end(uint64_t gen) {
 }
 
 static void guard_shelf_thread_exit(void);
+static void opt_pins_thread_exit(void);
 void iron_gen_thread_exit(void) {
     guard_shelf_thread_exit();
+    opt_pins_thread_exit();
 #ifdef IRON_TASKS_VIRTUAL
     if (iron_tl()->vt) return;          /* a task ends, not the thread under it */
 #endif
@@ -417,16 +415,77 @@ static bool addr_is_pinned(const void *buf, int kind) {
  * call of another thread is a byte that thread may be writing (a place
  * given another value). The first pins are kept in place; a deeper nest
  * of calls moves to the heap and gives the memory back when the nest is
- * that shallow again. */
+ * that shallow again.
+ *
+ * Who frees a `Box` marks the pins in its cell, of whatever thread
+ * (#4373). A pin that has to be found was taken before the free by the order
+ * of the program, whatever gives that order (a channel, a lock, an atomic, a
+ * C library), and the order of the program also makes its entry visible. So
+ * nothing is told when a pin is taken: who frees looks at the entries of
+ * every thread that ever pinned. It reads without a lock what may change
+ * under it, from the last entry to the first, since an entry only ever moves
+ * towards the first one and is written there before it is overwritten. What
+ * it finds it marks under the lock of those entries, and the owner holds
+ * that lock while it reads the flags: the memory is there until it is done.
+ *
+ * The entries of a thread are never freed and never move (those of a deep
+ * nest do, under the lock), and go to the next thread when it ends, as the
+ * shelves of guards do. */
+typedef struct IronOptPinsOf {
+    _Alignas(64) IronOptPins pins;
+    iron_spin_t lock;
+    IronOptPin *more;               /* changes under `lock` */
+    uint32_t more_cap;
+    struct IronOptPinsOf *next;      /* all of them; never changes once linked */
+    struct IronOptPinsOf *next_free; /* under the pin lock */
+} IronOptPinsOf;
+#define OPT_PINS_FIRST 64           /* without the allocator */
+static IronOptPinsOf s_first_opt_pins[OPT_PINS_FIRST];
+static size_t s_nfirst_opt_pins;            /* under the pin lock */
+static IronOptPinsOf *s_free_opt_pins;      /* under the pin lock */
+_Atomic(IronOptPinsOf *) iron_opt_pin_all;
+IronOptPins iron_opt_pins_none;
 /* (`need` of an entry: iron_runtime.h.) */
 #ifndef IRON_TASKS_VIRTUAL
-_Thread_local uint32_t iron_opt_pin_count;
-_Thread_local IronOptPin iron_opt_pins_first[IRON_OPT_PINS_INLINE];
-static _Thread_local IronOptPin *s_opt_more;
-static _Thread_local uint32_t s_opt_more_cap;
+_Thread_local IronOptPins *iron_opt_pins = &iron_opt_pins_none;
 static _Thread_local bool s_opt_hit_element;
 static _Thread_local bool s_opt_hit_moved;   /* with s_opt_hit_element */
 #endif
+static void opt_pins_set(IronOptPinsOf *t) {
+#ifdef IRON_TASKS_VIRTUAL
+    iron_tl()->opt_pins = t ? &t->pins : NULL;
+#else
+    iron_opt_pins = t ? &t->pins : &iron_opt_pins_none;
+#endif
+}
+
+/* The entries of this thread, or NULL when it never pinned. */
+static IronOptPinsOf *opt_pins_own(void) {
+    IronOptPins *t = iron_opt_pins;
+    return t->limit ? (IronOptPinsOf *)(void *)t : NULL;
+}
+
+static IronOptPinsOf *opt_pins_make(void) {
+    pin_lock_no_guards();
+    IronOptPinsOf *t = s_free_opt_pins;
+    if (t) {
+        s_free_opt_pins = t->next_free;
+    } else {
+        if (s_nfirst_opt_pins < OPT_PINS_FIRST) {
+            t = &s_first_opt_pins[s_nfirst_opt_pins++];
+        } else {
+            t = iron_mem_alloc_aligned(sizeof *t, 64);
+            if (!t) { pin_unlock(); iron_oom_abort("optional pins"); }
+            memset(t, 0, sizeof *t);
+        }
+        t->pins.limit = IRON_OPT_PINS_INLINE;
+        t->next = atomic_load_explicit(&iron_opt_pin_all, memory_order_relaxed);
+        atomic_store_explicit(&iron_opt_pin_all, t, memory_order_release);
+    }
+    pin_unlock();
+    opt_pins_set(t);
+    return t;
+}
 
 /* The elements of bounded vectors pinned by a thread that has started work
  * on another one since (iron_elem_pins_share), under the pin lock. The
@@ -434,36 +493,53 @@ static _Thread_local bool s_opt_hit_moved;   /* with s_opt_hit_element */
  * which is the address of a length: 4 divides it. The mark also keeps the
  * inline iron_opt_unpin from taking the entry off without this table. */
 _Atomic uint32_t iron_shared_elem_count;
-static IronOptPin *s_shared_elems;
+static struct { uintptr_t at; uint32_t need, id; } *s_shared_elems;
 static uint32_t s_shared_elem_cap;
 
-static bool opt_pin_shared(const IronOptPin *p) { return p->need && ((uintptr_t)p->flag & 1); }
-static const void *opt_pin_addr(const IronOptPin *p) {
-    return opt_pin_shared(p) ? (const char *)p->flag - 1 : p->flag;
+/* In the address of an entry: the `Box` the place lies in was freed (#4368),
+ * so nothing is read there any more; the function that was given the place
+ * asks for itself whether it uses it again. The highest bit, which no address
+ * of a process has: the flag of an optional may lie at any address. It also
+ * sends the unpin out of line. */
+#define PIN_GONE ((uintptr_t)1 << (sizeof(uintptr_t) * 8 - 1))
+
+/* (The entries are read by their own thread, unless it says otherwise.) */
+static uintptr_t opt_pin_word(const IronOptPin *p) { return atomic_load_explicit(&p->flag, memory_order_relaxed); }
+static bool opt_pin_shared(const IronOptPin *p) { return p->need && (opt_pin_word(p) & 1); }
+static uintptr_t opt_pin_addr(const IronOptPin *p) {
+    return (opt_pin_word(p) & ~PIN_GONE) - (opt_pin_shared(p) ? 1 : 0);
 }
 
-static IronOptPin *opt_pin_slot(uint32_t i) {
-    return i < IRON_OPT_PINS_INLINE ? &iron_opt_pins_first[i] : &s_opt_more[i - IRON_OPT_PINS_INLINE];
+static IronOptPin *opt_pin_slot(IronOptPinsOf *t, uint32_t i) {
+    return i < IRON_OPT_PINS_INLINE ? &t->pins.first[i] : &t->more[i - IRON_OPT_PINS_INLINE];
 }
 
+/* With the lock of the entries: who frees the memory marks the pin first. */
 static bool opt_pin_gone(const IronOptPin *p) {
+    if (opt_pin_word(p) & PIN_GONE) return false;
     if (p->need) return *(const volatile uint32_t *)opt_pin_addr(p) < p->need;
-    return !*(const volatile unsigned char *)p->flag;
+    return !*(const volatile unsigned char *)opt_pin_addr(p);
 }
 
 void iron_opt_pin_slow(const void *flag, uint32_t need) {
-    uint32_t n = iron_opt_pin_count;
-    if (n >= IRON_OPT_PINS_INLINE && n - IRON_OPT_PINS_INLINE == s_opt_more_cap) {
-        uint32_t cap = s_opt_more_cap ? s_opt_more_cap * 2 : 64;
-        void *m = realloc(s_opt_more, (size_t)cap * sizeof(*s_opt_more));
+    IronOptPinsOf *t = opt_pins_own();
+    if (!t) t = opt_pins_make();
+    uint32_t n = atomic_load_explicit(&t->pins.count, memory_order_relaxed);
+    if (n >= IRON_OPT_PINS_INLINE && n - IRON_OPT_PINS_INLINE == t->more_cap) {
+        uint32_t cap = t->more_cap ? t->more_cap * 2 : 64;
+        iron_spin_lock(&t->lock);
+        void *m = realloc(t->more, (size_t)cap * sizeof(*t->more));
+        if (m) {
+            t->more = m;
+            t->more_cap = cap;
+        }
+        iron_spin_unlock(&t->lock);
         if (!m) iron_oom_abort("optional pins");
-        s_opt_more = m;
-        s_opt_more_cap = cap;
     }
-    IronOptPin *p = opt_pin_slot(n);
-    p->flag = flag;
+    IronOptPin *p = opt_pin_slot(t, n);
+    atomic_store_explicit(&p->flag, (uintptr_t)flag, memory_order_release);    /* (as in iron_bvec_pin) */
     p->need = need;
-    iron_opt_pin_count = n + 1;
+    atomic_store_explicit(&t->pins.count, n + 1, memory_order_release);
 }
 
 void iron_opt_pin(const void *flag) {
@@ -478,11 +554,11 @@ void iron_opt_pin(const void *flag) {
     iron_opt_pin_slow(flag, 0);
 }
 
-static void shared_elem_end(const void *len, uint32_t need) {
-    pin_lock();
+static void shared_elem_end(uint32_t id) {
+    pin_lock_no_guards();
     uint32_t n = atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed);
     for (uint32_t i = 0; i < n; i++) {
-        if (s_shared_elems[i].flag != len || s_shared_elems[i].need != need) continue;
+        if (s_shared_elems[i].id != id) continue;
         s_shared_elems[i] = s_shared_elems[n - 1];
         atomic_store_explicit(&iron_shared_elem_count, n - 1, memory_order_relaxed);
         break;
@@ -490,12 +566,50 @@ static void shared_elem_end(const void *len, uint32_t need) {
     pin_unlock();
 }
 
+/* The `Box` whose cell is at `cell` is about to be freed: the pins in it,
+ * also those marked as shared, which is one byte further on in a word. */
+static void opt_pins_gone(const void *cell, size_t size) {
+    uintptr_t from = (uintptr_t)cell;
+    bool marked = false;
+    for (IronOptPinsOf *t = atomic_load_explicit(&iron_opt_pin_all, memory_order_acquire); t; t = t->next) {
+        uint32_t n = atomic_load_explicit(&t->pins.count, memory_order_acquire);
+        bool found = n > IRON_OPT_PINS_INLINE;
+        for (uint32_t i = n; i > 0 && !found; i--)
+            found = atomic_load_explicit(&t->pins.first[i - 1].flag, memory_order_acquire) - from < size;
+        if (!found) continue;
+        iron_spin_lock(&t->lock);
+        n = atomic_load_explicit(&t->pins.count, memory_order_acquire);
+        /* (A nest that grows now was not told of by the order of the program.) */
+        if (n > IRON_OPT_PINS_INLINE + t->more_cap) n = IRON_OPT_PINS_INLINE + t->more_cap;
+        for (uint32_t i = 0; i < n; i++) {
+            IronOptPin *p = opt_pin_slot(t, i);
+            uintptr_t at = atomic_load_explicit(&p->flag, memory_order_relaxed);
+            /* The owner may pin another place in this entry meanwhile, which
+             * must not get the mark, or share the entry, which then does. */
+            marked |= at - from < size;
+            while (at - from < size &&
+                   !atomic_compare_exchange_weak_explicit(&p->flag, &at, at | PIN_GONE,
+                                                          memory_order_relaxed, memory_order_relaxed)) {}
+        }
+        iron_spin_unlock(&t->lock);
+    }
+    /* (A pin in the table is one of those above, and the owner of one that was
+     * marked may be entering it now, before it counts.) */
+    if (!marked) return;
+    pin_lock_no_guards();
+    uint32_t n = atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed);
+    for (uint32_t i = 0; i < n; i++)
+        if (s_shared_elems[i].at - from < size) s_shared_elems[i].at |= PIN_GONE;
+    pin_unlock();
+}
+
 /* Called before this thread hands work to another one: what starts the
  * work orders the entries before it. */
 void iron_elem_pins_share_slow(void) {
-    pin_lock();
+    IronOptPinsOf *t = opt_pins_own();
+    pin_lock_no_guards();
     for (uint32_t i = 0; i < iron_opt_pin_count; i++) {
-        IronOptPin *p = opt_pin_slot(i);
+        IronOptPin *p = opt_pin_slot(t, i);
         if (!p->need || opt_pin_shared(p)) continue;
         uint32_t n = atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed);
         if (n == s_shared_elem_cap) {
@@ -505,29 +619,38 @@ void iron_elem_pins_share_slow(void) {
             s_shared_elems = m;
             s_shared_elem_cap = cap;
         }
-        s_shared_elems[n] = *p;
+        static uint32_t last_id;
+        p->id = ++last_id;
+        /* (Who frees a `Box` at this moment marks the entry of the thread
+         * first: the mark is copied here, or set here under the pin lock.) */
+        s_shared_elems[n].at = atomic_fetch_add_explicit(&p->flag, 1, memory_order_relaxed);
+        s_shared_elems[n].need = p->need;
+        s_shared_elems[n].id = p->id;
         atomic_store_explicit(&iron_shared_elem_count, n + 1, memory_order_relaxed);
-        p->flag = (const char *)p->flag + 1;
     }
     pin_unlock();
 }
 
 /* The index of the element of the vector (its length at `len`, its elements
- * at `data`) that is pinned by `p`, or has what is pinned in its bytes: a
- * place the element holds by value goes with it. -1 when there is none. */
-static int64_t pinned_elem_index(const IronOptPin *p, const void *len, const char *data, size_t elem_size) {
-    const char *at = opt_pin_addr(p);
-    if (at == (const char *)len && p->need) return (int64_t)p->need - 1;
-    uintptr_t off = (uintptr_t)at - (uintptr_t)data;
+ * at `data`) that is pinned at `at`, or has what is pinned in its bytes: a
+ * place the element holds by value goes with it. -1 when there is none
+ * (a pin that is marked PIN_GONE has an address no vector has). */
+static int64_t pinned_elem_index(uintptr_t at, uint32_t need, const void *len, const char *data,
+                                 size_t elem_size) {
+    if (at == (uintptr_t)len && need) return (int64_t)need - 1;
+    uintptr_t off = at - (uintptr_t)data;
     if (elem_size == 0 || off >= (uintptr_t)*(const uint32_t *)len * elem_size) return -1;
     return (int64_t)(off / elem_size);
 }
 
-/* Whether the element pinned by `p` is one of those that leave their
+/* The address `p` pins, with the mark of one that is gone. */
+static uintptr_t opt_pin_at(const IronOptPin *p) { return opt_pin_addr(p) | (opt_pin_word(p) & PIN_GONE); }
+
+/* Whether the element pinned at `at` is one of those that leave their
  * slots, or lies in one. */
-static bool elem_shifted(const IronOptPin *p, const void *len, const char *data, size_t elem_size,
+static bool elem_shifted(uintptr_t at, uint32_t need, const void *len, const char *data, size_t elem_size,
                          int64_t index, int64_t gone) {
-    int64_t i = pinned_elem_index(p, len, data, elem_size);
+    int64_t i = pinned_elem_index(at, need, len, data, elem_size);
     if (i < 0 || i < index) return false;
     s_opt_hit_element = true;
     s_opt_hit_moved = i >= index + gone;
@@ -536,13 +659,14 @@ static bool elem_shifted(const IronOptPin *p, const void *len, const char *data,
 
 bool iron_bvec_shift_hits(const void *len, const void *data, size_t elem_size, int64_t index, int64_t gone) {
     bool hit = false;
+    IronOptPinsOf *t = opt_pins_own();
     for (uint32_t i = iron_opt_pin_count; i > 0 && !hit; i--)
-        hit = elem_shifted(opt_pin_slot(i - 1), len, data, elem_size, index, gone);
+        hit = elem_shifted(opt_pin_at(opt_pin_slot(t, i - 1)), opt_pin_slot(t, i - 1)->need, len, data, elem_size, index, gone);
     if (!hit && atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) {
         pin_lock();
         uint32_t n = atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed);
         for (uint32_t i = 0; i < n && !hit; i++)
-            hit = elem_shifted(&s_shared_elems[i], len, data, elem_size, index, gone);
+            hit = elem_shifted(s_shared_elems[i].at, s_shared_elems[i].need, len, data, elem_size, index, gone);
         pin_unlock();
     }
     return hit;
@@ -550,11 +674,11 @@ bool iron_bvec_shift_hits(const void *len, const void *data, size_t elem_size, i
 
 /* Whether a reverse or a sort of the elements at `data`, of a bounded vector
  * or an array of fixed size whose length is kept at `len`, takes the element
- * pinned by `p` out of its slot. A reverse leaves the middle one of an odd
+ * pinned at `at` out of its slot. A reverse leaves the middle one of an odd
  * number where it is. */
-static bool elem_reordered(const IronOptPin *p, const void *len, const char *data, size_t elem_size,
+static bool elem_reordered(uintptr_t at, uint32_t need, const void *len, const char *data, size_t elem_size,
                            bool reversed) {
-    int64_t i = pinned_elem_index(p, len, data, elem_size);
+    int64_t i = pinned_elem_index(at, need, len, data, elem_size);
     if (i < 0 || (reversed && i == (int64_t)*(const uint32_t *)len - 1 - i)) return false;
     s_opt_hit_element = s_opt_hit_moved = true;
     return true;
@@ -563,13 +687,14 @@ static bool elem_reordered(const IronOptPin *p, const void *len, const char *dat
 bool iron_elems_reordered_hit(const void *len, const void *data, size_t elem_size, bool reversed) {
     if (*(const uint32_t *)len < 2) return false;
     bool hit = false;
+    IronOptPinsOf *t = opt_pins_own();
     for (uint32_t i = iron_opt_pin_count; i > 0 && !hit; i--)
-        hit = elem_reordered(opt_pin_slot(i - 1), len, data, elem_size, reversed);
+        hit = elem_reordered(opt_pin_at(opt_pin_slot(t, i - 1)), opt_pin_slot(t, i - 1)->need, len, data, elem_size, reversed);
     if (!hit && atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) {
         pin_lock();
         uint32_t n = atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed);
         for (uint32_t i = 0; i < n && !hit; i++)
-            hit = elem_reordered(&s_shared_elems[i], len, data, elem_size, reversed);
+            hit = elem_reordered(s_shared_elems[i].at, s_shared_elems[i].need, len, data, elem_size, reversed);
         pin_unlock();
     }
     return hit;
@@ -578,37 +703,73 @@ bool iron_elems_reordered_hit(const void *len, const void *data, size_t elem_siz
 /* The entry is not the last one, or the nest of calls is deeper than the
  * entries kept in place, or other threads were told of it. */
 void iron_opt_unpin_slow(const void *flag) {
-    if (!flag) return;
+    IronOptPinsOf *t = opt_pins_own();
+    if (!flag || !t) return;
     uint32_t n = iron_opt_pin_count;
     for (uint32_t i = n; i > 0; i--) {
-        if (opt_pin_addr(opt_pin_slot(i - 1)) != flag) continue;
-        if (opt_pin_shared(opt_pin_slot(i - 1))) shared_elem_end(flag, opt_pin_slot(i - 1)->need);
-        for (uint32_t k = i; k < n; k++) *opt_pin_slot(k - 1) = *opt_pin_slot(k);
-        iron_opt_pin_count = --n;
+        IronOptPin *p = opt_pin_slot(t, i - 1);
+        if (opt_pin_addr(p) != (uintptr_t)flag) continue;
+        if (opt_pin_shared(p)) shared_elem_end(p->id);
+        /* Each entry is in its new place before the next one takes its old
+         * one, and a mark set meanwhile comes along. */
+        iron_spin_lock(&t->lock);
+        for (uint32_t k = i; k < n; k++) {
+            const IronOptPin *from = opt_pin_slot(t, k);
+            p = opt_pin_slot(t, k - 1);
+            atomic_store_explicit(&p->flag, opt_pin_word(from), memory_order_release);
+            p->need = from->need;
+            p->id = from->id;
+        }
+        atomic_store_explicit(&t->pins.count, --n, memory_order_release);
+        iron_spin_unlock(&t->lock);
         break;
     }
-    if (n <= IRON_OPT_PINS_INLINE && s_opt_more) {
-        free(s_opt_more);
-        s_opt_more = NULL;
-        s_opt_more_cap = 0;
+    if (n <= IRON_OPT_PINS_INLINE && t->more) {
+        iron_spin_lock(&t->lock);
+        free(t->more);
+        t->more = NULL;
+        t->more_cap = 0;
+        iron_spin_unlock(&t->lock);
     }
+}
+
+/* This thread ends: its entries go to the next one. */
+static void opt_pins_thread_exit(void) {
+    IronOptPinsOf *t = opt_pins_own();
+    if (!t) return;
+    iron_spin_lock(&t->lock);
+    atomic_store_explicit(&t->pins.count, 0, memory_order_relaxed);
+    free(t->more);
+    t->more = NULL;
+    t->more_cap = 0;
+    iron_spin_unlock(&t->lock);
+    opt_pins_set(NULL);
+    pin_lock_no_guards();
+    t->next_free = s_free_opt_pins;
+    s_free_opt_pins = t;
+    pin_unlock();
 }
 
 /* Is an optional this thread has pinned null now, or an element it has
  * pinned no longer in its vector? Asked after a write that may have
  * cleared the flag or lowered the length. */
 bool iron_opt_pinned_null(void) {
+    IronOptPinsOf *t = opt_pins_own();
+    if (!t) return false;
+    bool hit = false;
     /* The newest first: a call pins what its operand lies in from the
      * operand outwards, so of an element and the optional its vector is
      * in, both gone with one write, the optional is the one named. */
-    for (uint32_t i = iron_opt_pin_count; i > 0; i--) {
-        const IronOptPin *p = opt_pin_slot(i - 1);
+    iron_spin_lock(&t->lock);
+    for (uint32_t i = iron_opt_pin_count; i > 0 && !hit; i--) {
+        const IronOptPin *p = opt_pin_slot(t, i - 1);
         if (!opt_pin_gone(p)) continue;
         s_opt_hit_element = p->need != 0;
         s_opt_hit_moved = false;
-        return true;
+        hit = true;
     }
-    return false;
+    iron_spin_unlock(&t->lock);
+    return hit;
 }
 
 /* Whether what the last check of this thread found gone was an element of
@@ -1068,6 +1229,65 @@ void iron_list_handout_slow(const void *buf, const void *place, size_t size, con
 /* A for loop over a list pins its buffer while it runs (#734). */
 void iron_list_iter_pin(const void *buf) { if (buf) addr_pin(buf, 0); }
 void iron_list_iter_unpin(const void *buf) { if (buf) addr_unpin(buf, 0); }
+
+/* The address a `*unchecked` pointer gave an operation (iron_runtime.h,
+ * #4363), kept apart from the pins of list buffers (kind 6): an address in
+ * a list is no reason to stop the list from growing within its capacity. */
+#define PIN_CELL_USE 6
+void iron_cell_use_pin(const void *addr) { if (addr) addr_pin(addr, PIN_CELL_USE); }
+void iron_cell_use_unpin(const void *addr) { if (addr) addr_unpin(addr, PIN_CELL_USE); }
+bool iron_cell_in_use(const void *cell, size_t size) {
+    bool used = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !used; i++)
+        used = s_pins[i].kind == PIN_CELL_USE &&
+               ((uintptr_t)s_pins[i].buf - (uintptr_t)cell < size || s_pins[i].buf == cell);
+    pin_unlock();
+    return used;
+}
+
+/* The notes of functions whose receiver or `var` parameter may lie in a `Box`
+ * that is freed while they run (iron_runtime.h, #4368). Rows of 64 bytes of
+ * addresses share a list; a cell asks the lists of the rows it covers. */
+#define CELL_WATCH_ROWS 1024u
+_Atomic uint64_t iron_cell_watch_count;
+static iron_spin_t s_watch_lock = IRON_SPIN_INIT;
+static IronCellWatch *s_watched[CELL_WATCH_ROWS];
+static size_t cell_watch_row(uintptr_t row) { return (size_t)((row ^ (row >> 10)) % CELL_WATCH_ROWS); }
+void iron_cell_watch(IronCellWatch *w, const void *addr) {
+    if (!addr || w->on) return;
+    size_t at = cell_watch_row((uintptr_t)addr >> 6);
+    iron_spin_lock(&s_watch_lock);
+    w->addr = addr;
+    w->prev = NULL;
+    w->next = s_watched[at];
+    if (w->next) w->next->prev = w;
+    s_watched[at] = w;
+    w->on = true;
+    atomic_fetch_add_explicit(&iron_cell_watch_count, 1, memory_order_relaxed);
+    iron_spin_unlock(&s_watch_lock);
+}
+void iron_cell_unwatch(IronCellWatch *w) {
+    if (!w->on) return;
+    iron_spin_lock(&s_watch_lock);
+    if (w->prev) w->prev->next = w->next;
+    else s_watched[cell_watch_row((uintptr_t)w->addr >> 6)] = w->next;
+    if (w->next) w->next->prev = w->prev;
+    w->on = false;
+    atomic_fetch_sub_explicit(&iron_cell_watch_count, 1, memory_order_relaxed);
+    iron_spin_unlock(&s_watch_lock);
+}
+void iron_cell_gone(const void *cell, size_t size) {
+    opt_pins_gone(cell, size);
+    if (!atomic_load_explicit(&iron_cell_watch_count, memory_order_relaxed)) return;
+    uintptr_t from = (uintptr_t)cell, rows = ((from + (size ? size - 1 : 0)) >> 6) - (from >> 6) + 1;
+    iron_spin_lock(&s_watch_lock);
+    for (uintptr_t r = 0; r < rows && r < CELL_WATCH_ROWS; r++)
+        for (IronCellWatch *w = s_watched[rows < CELL_WATCH_ROWS ? cell_watch_row((from >> 6) + r) : r]; w; w = w->next)
+            if ((uintptr_t)w->addr - from < size || w->addr == cell)
+                atomic_store_explicit(&w->gone, true, memory_order_relaxed);
+    iron_spin_unlock(&s_watch_lock);
+}
 /* The loops that walk a map by entry (iron_runtime.h, #4081). They are few,
  * and only a table that grows or loses entries asks for its own. */
 _Atomic uint64_t iron_table_walk_count;

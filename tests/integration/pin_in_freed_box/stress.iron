@@ -1,0 +1,108 @@
+object Plain {
+    var k: Int
+    init(k: Int) { self.k = k }
+}
+object Slot {
+    var o: Int?
+    init() { self.o = null }
+}
+object Node {
+    var s: String
+    var o: Int?
+    var b: [Plain; <=4]
+    init(k: Int) {
+        self.s = "{k} node"
+        self.o = k
+        self.b = [Plain(k), Plain(k + 1)]
+    }
+    func go(to: Channel[Int], other: shared Slot) -> Int {
+        if self.o != null { return f(self.o, to, other) }
+        return 0
+    }
+    func elem(to: Channel[Int], other: shared Slot) -> Int { return fe(self.b[1], to, other) }
+    func deep(n: Int, to: Channel[Int], other: shared Slot) -> Int {
+        if self.o != null { return fd(self.o, n, 1, to, other) }
+        return 0
+    }
+    func own() -> Int {
+        if self.o != null { return fo(self.o) }
+        return 0
+    }
+}
+func fo(var n: Int) -> Int {
+    n += 1
+    return n
+}
+func clear(other: shared Slot, times: Int) {
+    for i in range(times) {
+        other.o = i
+        other.o = null
+    }
+}
+func f(var n: Int, to: Channel[Int], other: shared Slot) -> Int {
+    n += 1
+    val r = n
+    to.send(1)
+    clear(other, 20000)
+    return r
+}
+func fe(var p: Plain, to: Channel[Int], other: shared Slot) -> Int {
+    p.k += 1
+    val r = p.k
+    to.send(1)
+    clear(other, 20000)
+    return r
+}
+func fd(var n: Int, depth: Int, x: Int, to: Channel[Int], other: shared Slot) -> Int {
+    n += x
+    if depth == 0 { return f(n, to, other) }
+    return fd(n, depth - 1, 0, to, other)
+}
+object Pair {
+    var box: Box[Node]
+    init() { self.box = Box[Node](Node(3)) }
+}
+var g1 = Box[Node](Node(3))
+var g2 = Box[Node](Node(3))
+func one(w: Int, rounds: Int) -> Int {
+    val to = Channel[Int](1)
+    val back = Channel[Int](1)
+    val other = shared Slot()
+    val h = spawn("free") {
+        for i in range(rounds) {
+            to.recv()
+            if w == 1 { g1 = Box[Node](Node(i)) } else { g2 = Box[Node](Node(i)) }
+            back.send(1)
+        }
+    }
+    var t = 0
+    for i in range(rounds) {
+        if w == 1 {
+            if i % 3 == 0 { t += g1.unwrap().go(to, other) }
+            if i % 3 == 1 { t += g1.unwrap().elem(to, other) }
+            if i % 3 == 2 { t += g1.unwrap().deep(50, to, other) }
+        } else {
+            if i % 3 == 0 { t += g2.unwrap().go(to, other) }
+            if i % 3 == 1 { t += g2.unwrap().elem(to, other) }
+            if i % 3 == 2 { t += g2.unwrap().deep(50, to, other) }
+        }
+        back.recv()
+    }
+    await h
+    return t
+}
+func busy(rounds: Int) -> Int {
+    var t = 0
+    for i in range(rounds) {
+        var b = Box[Node](Node(i % 7))
+        t += b.unwrap().own()
+        b.free()
+    }
+    return t
+}
+func main() {
+    val a = spawn("a") { return one(1, 1500) }
+    val b = spawn("b") { return one(2, 1500) }
+    val c = spawn("c") { return busy(40000) }
+    println("{await a} {await b} {await c}")
+}
