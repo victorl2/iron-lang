@@ -54,8 +54,7 @@
  *
  * A place of that line may be followed by `~`: what is replaced there
  * frees nothing and runs a `drop` block, which the variable of a `for` loop
- * and a value that is lent mind (#2392, #2581). After the place of `lends`
- * and `held`: the value there is held for such a part alone. A compiler that does not know the mark cannot read
+ * alone minds (#2392). A compiler that does not know the mark cannot read
  * the line, and the function may change anything.
  *
  * Format 10 adds what a function holds of a list it is given a view of

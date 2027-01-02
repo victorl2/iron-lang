@@ -3074,29 +3074,53 @@ static bool global_matters(const Iron_Node *d, const char *name, bool is_var) {
                       t->kind == IRON_TYPE_ENUM);
 }
 
-/* (Nor without the owner of a tensor: which operations write one is a fact
- * of this kind, whatever holds it, #4184.) */
-bool iron_borrow_handles_matter(const Iron_Program *program) {
-    bool has_main = false;
-    int total = program ? program->decl_count + program->prelude_decl_count : 0;
-    for (int i = 0; i < total; i++) {
-        const Iron_Node *d = program->decls[i];
-        if (!d) continue;
-        if (d->kind == IRON_NODE_OBJECT_DECL && iron_thread_native_decl((const Iron_ObjectDecl *)d)) return true;
-        if (d->kind == IRON_NODE_FUNC_DECL) {
-            const char *name = ((const Iron_FuncDecl *)d)->name;
-            has_main = has_main || (name && strcmp(name, "main") == 0);
-        } else if (d->kind == IRON_NODE_METHOD_DECL) {
-            /* A turn of a parallel `for` runs it on a value that the others have
-             * too (#4129). One of a library is not followed. */
-            if ((((const Iron_MethodDecl *)d)->is_copy || ((const Iron_MethodDecl *)d)->is_drop) && !iron_borrow_decl_is_foreign(d) && iron_stdlib_origin_classify(d->span.filename) != 1) return true;
-        } else if (d->kind == IRON_NODE_VAR_DECL) {
-            if (global_matters(d, ((const Iron_VarDecl *)d)->name, true)) return true;
-        } else if (d->kind == IRON_NODE_VAL_DECL) {
-            const Iron_ValDecl *v = (const Iron_ValDecl *)d;
-            for (int k = 0; k < (v->binding_count ? v->binding_count : 1); k++)
-                if (global_matters(d, v->binding_count ? v->binding_names[k] : v->name, false)) return true;
-        }
+unsigned iron_borrow_handles_of(const Iron_Node *d) {
+    if (!d) return 0;
+    if (d->kind == IRON_NODE_FUNC_DECL) {
+        const char *name = ((const Iron_FuncDecl *)d)->name;
+        return name && strcmp(name, "main") == 0 ? IRON_HANDLES_MAIN : 0;
     }
-    return !has_main;
+    bool matters = false;
+    if (d->kind == IRON_NODE_OBJECT_DECL) {
+        /* The owner of a tensor: which operations write one is a fact of this
+         * kind, whatever holds it (#4184). */
+        matters = iron_thread_native_decl((const Iron_ObjectDecl *)d);
+    } else if (d->kind == IRON_NODE_METHOD_DECL) {
+        /* A turn of a parallel `for` runs it on a value that the others have
+         * too (#4129). One of a library is not followed. */
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+        matters = (md->is_copy || md->is_drop) && !iron_borrow_decl_is_foreign(d) &&
+                  iron_stdlib_origin_classify(d->span.filename) != 1;
+    } else if (d->kind == IRON_NODE_VAR_DECL) {
+        matters = global_matters(d, ((const Iron_VarDecl *)d)->name, true);
+    } else if (d->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *v = (const Iron_ValDecl *)d;
+        for (int k = 0; !matters && k < (v->binding_count ? v->binding_count : 1); k++)
+            matters = global_matters(d, v->binding_count ? v->binding_names[k] : v->name, false);
+    }
+    return matters ? IRON_HANDLES_MATTER : 0;
+}
+
+bool iron_borrow_handles_joined(unsigned bits) {
+    return (bits & IRON_HANDLES_MATTER) || !(bits & IRON_HANDLES_MAIN);
+}
+
+static _Thread_local struct { bool known, answer; } g_said;
+
+void iron_borrow_handles_say(bool known, bool answer) {
+    g_said.known = known;
+    g_said.answer = answer;
+}
+
+bool iron_borrow_handles_matter(const Iron_Program *program) {
+    if (g_said.known) return g_said.answer;
+    unsigned bits = 0;
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total && !(bits & IRON_HANDLES_MATTER); i++)
+        bits |= iron_borrow_handles_of(program->decls[i]);
+    /* A file that makes the first value of a generic type says nothing of the
+     * type's block: the template does, made or not (#4272). */
+    for (int i = 0; program && i < program->generic_template_count && !(bits & IRON_HANDLES_MATTER); i++)
+        bits |= iron_borrow_handles_of(program->generic_templates[i]) & IRON_HANDLES_MATTER;
+    return iron_borrow_handles_joined(bits);
 }

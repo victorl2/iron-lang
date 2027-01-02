@@ -1,0 +1,8 @@
+making 0
+has 1 50
+making 1
+has 2 100
+making 2
+iron: integer division by zero
+  site: in_the_middle.iron:13
+exit 134

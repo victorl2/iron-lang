@@ -176,24 +176,6 @@ func bool_setting(file: Map[String, String], key: String, current: Bool, var err
     return current
 }
 
--- Why the config file could not be read, starting with its path.
-func read_failure(e: IOError) -> String {
-    return match e {
-        IOError.NotFound(path) -> "{path}: no such file"
-        IOError.PermissionDenied(path) -> "{path}: permission denied"
-        IOError.IsDirectory(path) -> "{path}: is a directory"
-        IOError.NotDirectory(path) -> "{path}: a part of the path is not a directory"
-        IOError.AlreadyExists(path) -> "{path}: already exists"
-        IOError.InvalidPath(path) -> "'{path}': not a usable path"
-        IOError.TooLarge(path, limit) -> "{path}: larger than {limit} bytes"
-        IOError.DiskFull(path, written) -> "{path}: no space left after {written} bytes"
-        IOError.Closed(path) -> "{path}: the file was closed"
-        IOError.Changed(path) -> "{path}: the file changed while it was mapped"
-        IOError.Unsupported(path) -> "{path}: the file cannot be mapped"
-        IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
-    }
-}
-
 -- Load the configuration. `path` is the config file ("" for none).
 pub func load_config(path: String) -> ConfigResult {
     var errors: [String] = []
@@ -205,7 +187,7 @@ pub func load_config(path: String) -> ConfigResult {
                 file = parse_config_text(text, errors)
                 c.source = path
             }
-            Result.Err(why) -> { errors.push("config file {read_failure(why)}") }
+            Result.Err(why) -> { errors.push("config file {IO.describe(why)}") }
         }
     }
     c.host = str_setting(file, "host", c.host)

@@ -62,6 +62,17 @@ program handles every library the same way.
 8. A function that receives an error it cannot handle returns it, wrapped
    in a variant of its own enum when its error type is another:
    `Result.Err(e) -> return Result.Err(LoadError.Unreadable(e))`.
+9. The module turns its error into text with one function,
+   `static func describe(error: E) -> String`: `IO.describe(e)`,
+   `Http.describe(e)`. The text is one line for a log or a message to a
+   person, without a line ending; it holds what the variant carries, leaves
+   out a number that only repeats it, and is not read by programs, which
+   `match` the error. `"{e}"` is the name of the variant alone. A second
+   error of the module has a function named after it
+   (`Json.describe_decode`, `IO.describe_replace`). `ParseError` and
+   `RangeError` belong to no module and have none.
+   `tests/integration/describe_errors` fails for an error enum of
+   `src/stdlib` without one.
 
 `string.iron` (`to_int`, `ParseError`), `int.iron` (`to_int32`,
 `RangeError`), `io.iron` and `filehandle.iron` (`IOError`) are the model, and `examples/config_loader` is a program that
