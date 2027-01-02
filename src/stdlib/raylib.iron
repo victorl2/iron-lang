@@ -659,6 +659,41 @@ enum RaylibError {
     NoFreeSlot,
 }
 
+//iron:caps none
+object Raylib {}
+
+patch object Raylib {
+    -- `error` as one line of text, for a log or a message to a person.
+    //iron:caps none
+    static func describe(error: RaylibError) -> String {
+        return match error {
+            RaylibError.File(cause) -> __io_error_text(cause)
+            RaylibError.Unsupported(path, kind) -> Raylib._of(path) + "no reader or writer for '{kind}'"
+            RaylibError.Decode(path, what) -> Raylib._of(path) + what
+            RaylibError.Empty -> "there is nothing to work on"
+            RaylibError.Gpu(message) -> message
+            RaylibError.ShaderCompile(stage, log) -> "the {stage} shader does not compile: {log}"
+            RaylibError.ShaderLink(log) -> "the shader does not link: {log}"
+            RaylibError.Platform(number, message, step) -> {
+                if message == "" { return step }
+                "{step}: {message} (error {number})"
+            }
+            RaylibError.Rejected(what) -> what
+            RaylibError.AudioDeviceNotReady -> "the sound device is not open"
+            RaylibError.AudioDeviceInit(step, number) -> "{step} failed (miniaudio error {number})"
+            RaylibError.AudioBuffer(message) -> message
+            RaylibError.NoFreeSlot -> "16 sounds and music are playing"
+        }
+    }
+
+    -- The path before what is wrong with it; bytes from memory have none.
+    //iron:caps none
+    static func _of(path: String) -> String {
+        if path == "" { return "" }
+        return path + ": "
+    }
+}
+
 -- The reason of the last failure on this thread (iron_raylib.c).
 //iron:caps none
 object RaylibFailure {}

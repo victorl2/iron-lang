@@ -71,6 +71,10 @@ ANSWER = {
     "MlGradScalerOwner": (WRITTEN, "MlGradScaler", "ml"),
     "MlOutputArchiveOwner": (WRITTEN, "MlOutputArchive", "ml"),
     "MlInputArchiveOwner": (WRITTEN, "MlInputArchive", "ml"),
+    # Registering and removing a hook takes a lock in the bridge; the rest reads.
+    "MlNodeOwner": (SAFE, "MlNode", "ml"),
+    "MlIValueOwner": (WRITTEN, "MlIValue", "ml"),
+    "MlScriptModuleOwner": (WRITTEN, "MlScriptModule", "ml"),
     # Written by some methods only (#4184); tasks that compute stay accepted.
     "MlTensorOwner": (BY_METHOD, "Tensor", "ml"),
     "MlModuleOwner": (BY_METHOD, "MlModule", "ml"),
