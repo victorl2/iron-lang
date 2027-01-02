@@ -46,6 +46,7 @@ func stale() {
     val q: *P = v[1]
     println("after pop {same(p, v[1])} {p == q} {same(q, v[1])}")
     val a = heap P(1)
+    defer free a
     val pa: *P = a
     println("heap {same(pa, a)}")
 }
