@@ -1,0 +1,16 @@
+-- B1 (#2788): a function value kept in a field is given an element of a list,
+-- and its result, which may be that element, is used after the call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+object X { val f: func(*Holder) -> *Holder }
+func same(p: *Holder) -> *Holder { return p }
+func show(p: *Holder) { println(p.note.upper()) }
+//iron:borrow
+func main() {
+    val x = X(same)
+    show(x.f(xs[0]))
+}

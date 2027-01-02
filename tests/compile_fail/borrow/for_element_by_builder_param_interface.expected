@@ -1,1 +1,1 @@
-error[E0377]: `rows` is lent to this call, which changes it while the parameter still refers to it
+error[E0377]: cannot call `walk` here: it changes a StringBuilder inside an element of list `rows` while its own `for` loop over it is running

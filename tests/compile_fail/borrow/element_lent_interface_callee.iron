@@ -1,0 +1,22 @@
+-- B3 (#2788): a method called through an interface is given an element of a
+-- list, and an implementation changes the list before it reads the element.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+func chg() { for i in range(40) { xs.push(Holder(i)) } }
+interface Job { func take(p: *Holder) -> Void }
+object Worker impl Job {
+    val k: Int
+    func take(p: *Holder) -> Void {
+        chg()
+        println(p.note.upper())
+    }
+}
+var job: Job = Worker(1)
+//iron:borrow
+func main() {
+    job.take(xs[0])
+}
