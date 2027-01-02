@@ -1221,10 +1221,11 @@ bool   iron_lent_copy_holds_of(const void *place, size_t size, const char *type)
  * that is copied for the operation), and a method that changes its
  * receiver, of an implementor of an interface or of an object one holds
  * by value that is or holds such a part, asks before each statement that
- * may write inside one (emit_fn_change_sites in emit_c.c), or at its head
- * where that statement cannot be told. A method that only replaces parts
- * of its receiver is not asked: what it releases is kept for the
- * operation, which goes on reading the whole value as it was (#2088). */
+ * hands one to code the build does not write (a function of C, one of a
+ * library: emit_fn_change_sites in emit_c.c), or at its head where that
+ * statement cannot be told. A statement of Iron that writes there asks by
+ * the address it writes to (IRON_LENT_WRITE_CHECK, #2876) and by nothing
+ * else (#2878). */
 IRON_NORETURN void iron_lent_list_changed_panic(void);
 #define IRON_LENT_LIST_CHANGE_CHECK(place, size)                                    \
     do {                                                                            \
@@ -1233,7 +1234,7 @@ IRON_NORETURN void iron_lent_list_changed_panic(void);
             iron_lent_list_changed_panic();                                         \
     } while (0)
 /* The same question asked once, at the head of a method, for the
- * statements of the method that may write inside such a part (#2384):
+ * statements of the method that may hand such a part on (#2384):
  * each of them tests the answer. Whatever is lent while a statement of
  * the method runs was lent when the method was entered, since a call that
  * was lent the value after that has returned before the method goes on;

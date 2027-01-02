@@ -81,6 +81,10 @@ IronLIR_SharedChangeEntry *iron_lir_shared_write_compute(IronLIR_Module *module)
 bool iron_lir_instr_writes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                                   IronLIR_SharedChangeEntry *map, bool own_locals);
 
+/* A function of the program's `extern` declarations: its code is C the
+ * program links, not Iron's and not the runtime's. */
+bool iron_lir_func_is_foreign(const IronLIR_Func *cf);
+
 /* The same for a write that may land in memory a lent value shares with
  * the place it was read from, the elements of a list or the cell of a
  * `Box` (#2876): every write of the table above but a store to a variable

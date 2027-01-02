@@ -12,10 +12,11 @@ object Tcp impl Link {
         self.open = true
         self.log = [0]
     }
-    readonly func state() -> String { return "open {self.open} {self.log.len()}" }
+    readonly func state() -> String { return "open {self.open} {self.log[0]}" }
     func shut() {
         self.open = false
         self.log.push(1)
+        self.log[0] = 1
     }
     func look() {}
 }

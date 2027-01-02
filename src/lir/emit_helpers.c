@@ -7501,6 +7501,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     shfree(ctx->emitted_mono_list_types);
     hmfree(ctx->lent_change_sites);
     hmfree(ctx->lent_param_scans);
+    ctx->lent_outside = ctx->lent_values_outside = 0;
     shfree(ctx->lent_range_types);
     hmfree(ctx->capture_alias_map);
     hmfree(ctx->assert_texts);
