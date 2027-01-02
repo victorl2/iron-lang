@@ -531,7 +531,9 @@ void     iron_narrow_unpin(const void *addr);
  * stop there; the task that pinned looks again when an `await` or a
  * `parallel` loop returns (the first point at which it can see what
  * another task wrote without a race). The thread rule rejects such a
- * write without a lock where it runs (E0380). A `Box` that another task
+ * write without a lock where it runs (E0380). An operation that takes an
+ * element of a bounded vector out of its slot asks for the pins of every
+ * thread, since it compares addresses and reads no flag (below). A `Box` that another task
  * frees takes the places in its cell with it: that task marks the pins that
  * lie there before it gives the memory back, and the check reads a marked
  * one no more (#4373, iron_opt_pin_all). */
@@ -560,20 +562,38 @@ bool     iron_opt_pinned_null(void);
  * place and are written here, without a call: a call that pins is often
  * a short one. A deeper nest of calls goes out of line.
  *
- * Another thread reads the addresses and the count, and marks an address,
- * when it frees a `Box`; the rest is the thread's own. A thread has no
- * entries (`limit` is 0) until it pins for the first time. */
+ * Another thread reads the entries and the count when it takes elements out
+ * of their slots (#4377) or frees a `Box`, and marks an address then. A
+ * thread has no entries (`limit` is 0) until it pins for the first time. */
 typedef struct IronOptPin {
     _Atomic uintptr_t flag;
-    uint32_t need;
-    uint32_t id;    /* of a shared one (iron_elem_pins_share): its entry in the table */
+    _Atomic uint64_t need;      /* iron_opt_need: with the address it belongs to */
 } IronOptPin;
+/* The owner may let a pin go and make another in the same entry while another
+ * thread reads it. So `need` carries bits of its address in its upper half,
+ * and who reads the index of one pin with the address of another sees it. */
+static inline uint64_t iron_opt_need(const void *flag, uint32_t need) {
+    return (uint64_t)(uint32_t)(uintptr_t)flag << 32 | need;
+}
 #define IRON_OPT_PINS_INLINE 32
+/* `seen` says which addresses a thread may have pinned: a bit for the 64 bytes
+ * an address lies in. A bit is set before the pin is counted and stays when
+ * the pin ends, so a thread that pins the same places again writes nothing
+ * here. Another thread that looks for pins reads the bits first, and reads the
+ * count and the entries, which are written at every pin, only where one is
+ * set: a loop that changes vectors of its own does not wait for the memory
+ * of the threads that run its other turns. */
+#define IRON_OPT_SEEN_WORDS 8
 typedef struct IronOptPins {
     _Atomic uint32_t count;
     uint32_t limit;             /* IRON_OPT_PINS_INLINE, or 0 */
     IronOptPin first[IRON_OPT_PINS_INLINE];
+    _Alignas(64) _Atomic uint64_t seen[IRON_OPT_SEEN_WORDS];
 } IronOptPins;
+/* The bit of the 64 bytes `block` (an address divided by 64). */
+static inline uint32_t iron_opt_seen_bit(uint64_t block) {
+    return (uint32_t)((block * UINT64_C(0x9E3779B97F4A7C15)) >> 55);
+}
 extern IronOptPins iron_opt_pins_none;
 #ifdef IRON_TASKS_VIRTUAL
 static inline IronOptPins *iron_opt_pins_mine(void) {
@@ -588,7 +608,22 @@ extern _Thread_local IronOptPins *iron_opt_pins;
 /* The entries of every thread that has pinned something, in a list that only
  * grows. NULL: nobody has. */
 extern _Atomic(struct IronOptPinsOf *) iron_opt_pin_all;
+extern _Atomic uint32_t iron_opt_pin_lists;     /* how many they are */
+/* Whether a pin of any thread may be there. A program that pins in one thread
+ * only is told by the count of that thread. */
+static inline bool iron_opt_pins_any(void) {
+    uint32_t lists = atomic_load_explicit(&iron_opt_pin_lists, memory_order_relaxed);
+    if (lists == 0) return false;
+    const IronOptPins *t = iron_opt_pins;
+    return lists > 1 || t->limit == 0 || atomic_load_explicit(&t->count, memory_order_relaxed) != 0;
+}
 void     iron_opt_pin_slow(const void *flag, uint32_t need);
+void     iron_opt_seen_add(IronOptPins *t, uint32_t bit);
+static inline void iron_opt_seen(IronOptPins *t, const void *flag) {
+    uint32_t bit = iron_opt_seen_bit((uint64_t)(uintptr_t)flag >> 6);
+    if (!((atomic_load_explicit(&t->seen[bit / 64], memory_order_relaxed) >> (bit % 64)) & 1))
+        iron_opt_seen_add(t, bit);
+}
 void     iron_opt_unpin_slow(const void *flag);
 bool     iron_opt_pinned_was_element(void);
 bool     iron_opt_pinned_was_moved(void);
@@ -597,10 +632,11 @@ static inline void iron_bvec_pin(const void *len, int64_t index) {
     IronOptPins *t = iron_opt_pins;
     uint32_t n = atomic_load_explicit(&t->count, memory_order_relaxed);
     if (n < t->limit) {
-        /* (release: who reads it without the lock then sees where what was in
-         * this entry before went, opt_pins_gone) */
+        iron_opt_seen(t, len);
+        /* (release: who reads the address without the lock then sees where
+         * what was in this entry before went, opt_pins_gone) */
+        atomic_store_explicit(&t->first[n].need, iron_opt_need(len, (uint32_t)index + 1), memory_order_relaxed);
         atomic_store_explicit(&t->first[n].flag, (uintptr_t)len, memory_order_release);
-        t->first[n].need = (uint32_t)index + 1;
         atomic_store_explicit(&t->count, n + 1, memory_order_release);
     } else {
         iron_opt_pin_slow(len, (uint32_t)index + 1);
@@ -618,25 +654,16 @@ static inline void iron_opt_unpin(const void *flag) {
     else
         iron_opt_unpin_slow(flag);
 }
-/* The pins above are those of one thread, and a task that a call starts
- * and waits for may change the vector the call was given an element of.
- * A thread that starts work on another one while it has elements pinned
- * enters them in a table every thread reads (iron_elem_pins_share), until
- * the call lets them go. */
-extern _Atomic uint32_t iron_shared_elem_count;
-void     iron_elem_pins_share_slow(void);
-static inline void iron_elem_pins_share(void) {
-    if (iron_opt_pin_count) iron_elem_pins_share_slow();
-}
 /* The elements of a bounded vector from `index` on are about to leave
  * their slots: `gone` of them leave the vector, the others move. Whether
- * a call is using one of them, or a place inside one, where it is. */
+ * a call of any thread is using one of them, or a place inside one, where
+ * it is: a task that was running before the call was given the element may
+ * make the change as well (#4377). */
 bool     iron_bvec_shift_hits(const void *len, const void *data, size_t elem_size,
                               int64_t index, int64_t gone);
 #define IRON_BVEC_SHIFT_CHECK(bv, index, gone)                                      \
     do {                                                                            \
-        if ((iron_opt_pin_count ||                                                  \
-             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+        if (iron_opt_pins_any() &&                                                  \
             iron_bvec_shift_hits(&(bv)->len, (bv)->data, sizeof((bv)->data[0]),     \
                                  (int64_t)(index), (int64_t)(gone)))                \
             iron_opt_pinned_panic();                                                \
@@ -650,16 +677,14 @@ bool     iron_elems_reordered_hit(const void *len, const void *data, size_t elem
 void     iron_elem_moved_panic(void);
 #define IRON_ARRAY_REORDER_CHECK(bv, reversed)                                      \
     do {                                                                            \
-        if ((iron_opt_pin_count ||                                                  \
-             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+        if (iron_opt_pins_any() &&                                                  \
             iron_elems_reordered_hit(&(bv)->len, (bv)->data,                        \
                                      sizeof((bv)->data[0]), (reversed)))            \
             iron_elem_moved_panic();                                                \
     } while (0)
 #define IRON_BVEC_REORDER_CHECK(bv, reversed)                                       \
     do {                                                                            \
-        if ((iron_opt_pin_count ||                                                  \
-             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+        if (iron_opt_pins_any() &&                                                  \
             iron_elems_reordered_hit(&(bv)->len, (bv)->data,                        \
                                      sizeof((bv)->data[0]), (reversed)))            \
             iron_opt_pinned_panic();                                                \

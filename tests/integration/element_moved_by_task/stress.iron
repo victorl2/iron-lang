@@ -1,0 +1,60 @@
+-- Tasks that lend elements of vectors of their own to calls and change those
+-- vectors, and that take turns at one vector under a lock. No element is moved
+-- while a call uses it, so nothing may stop (#4377).
+object Own {
+    var v: [Int; <=8]
+    var w: [Int; <=4]
+    init() {
+        self.v = [1, 2, 3]
+        self.w = [4, 5, 6]
+    }
+    func lend(other: shared Own) -> Int { return add(self.v[1], other) + add(self.w[2], other) }
+}
+func add(var n: Int, other: shared Own) -> Int {
+    n += 1
+    if n < 0 { other.v.clear() }
+    n -= 1
+    return n
+}
+func deep(var n: Int, depth: Int, own: shared Own) -> Int {
+    if depth == 0 { return add(n, own) }
+    return deep(own.w[1], depth - 1, own)
+}
+val turns = Mutex(0)
+var common: [Int; <=4] = [10, 20, 30]
+func in_turn(other: shared Own, rounds: Int) -> Int {
+    var t = 0
+    for i in range(rounds) {
+        val held = turns.lock()
+        t += add(common[1], other)
+        common.insert(0, 20)
+        val first = common.remove(0)
+        t += first + add(common[0], other)
+        common.reverse()
+        common.reverse()
+        held.set(held.get() + 1)
+    }
+    return t
+}
+func one(rounds: Int) -> Int {
+    val own = shared Own()
+    val other = shared Own()
+    var t = 0
+    for i in range(rounds) {
+        t += own.lend(other)
+        own.v.push(i)
+        val last = own.v.pop()
+        t += last - i
+        own.v.insert(0, 7)
+        val first = own.v.remove(0)
+        t += first
+        if i % 16 == 0 { t += deep(own.w[1], 40, own) }
+    }
+    return t + in_turn(other, rounds / 4)
+}
+func main() {
+    val a = spawn("a") { return one(8000) }
+    val b = spawn("b") { return one(8000) }
+    val c = spawn("c") { return one(8000) }
+    println("{await a} {await b} {await c}")
+}

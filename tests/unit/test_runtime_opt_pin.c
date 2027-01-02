@@ -9,8 +9,8 @@
  * address first, also when it is not the last one; a nest of calls deeper
  * than the entries kept in place moves on to the heap and comes back. An
  * operation that takes elements out of a vector or shifts them finds the
- * pins of exactly the elements that leave their slot, also from another
- * thread once the pins were shared (#3000). Who frees a `Box` marks the
+ * pins of exactly the elements that leave their slot (#3000), of every thread
+ * and whenever they were taken (#4377). Who frees a `Box` marks the
  * pins in its cell, of every thread and whenever they were taken, and nothing
  * is read at a marked one (#4373). */
 #include "unity.h"
@@ -200,43 +200,98 @@ void test_a_shift_finds_what_lies_in_an_element(void) {
     iron_opt_unpin(&out.data[2].v.len);
 }
 
-static bool s_hit;
-static void shift_elsewhere(void *arg) { s_hit = shift(arg, 0, 1); }
-
-static bool seen_by_another_thread(Vec *v) {
-    uint32_t before = atomic_load(&iron_shared_elem_count);
-    Iron_Handle *h = Iron_handle_create(shift_elsewhere, v, "shift");
-    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(before, atomic_load(&iron_shared_elem_count));
-    Iron_handle_wait(h);
-    Iron_handle_destroy(h);
-    return s_hit;
+/* A thread that was running before anything was pinned asks. */
+typedef struct { Vec *v; int64_t index, gone; bool hit, moved; _Atomic int go, done; } Ask;
+static void ask_elsewhere(void *arg) {
+    Ask *a = arg;
+    for (int turn = 1;; turn++) {
+        unsigned round = 0;
+        while (atomic_load(&a->go) != turn) iron_spin_wait(&round);
+        if (!a->v) break;
+        a->hit = shift(a->v, a->index, a->gone);
+        a->moved = iron_opt_pinned_was_moved();
+        atomic_store(&a->done, turn);
+    }
+}
+static bool ask(Ask *a, Vec *v, int64_t index, int64_t gone) {
+    unsigned round = 0;
+    a->v = v, a->index = index, a->gone = gone;
+    int turn = atomic_fetch_add(&a->go, 1) + 1;
+    while (v && atomic_load(&a->done) != turn) iron_spin_wait(&round);
+    return a->hit;
 }
 
-void test_shared_pins_are_seen_by_other_threads_until_they_end(void) {
+void test_pins_are_seen_by_a_thread_that_was_running_until_they_end(void) {
     enum { MANY = 40 };
-    static Vec vs[MANY];
+    static Vec vs[MANY], far[600];
+    Ask a = { 0 };
+    Iron_Handle *h = Iron_handle_create(ask_elsewhere, &a, "ask");
+    TEST_ASSERT_FALSE(ask(&a, &vs[0], 0, 1));
     for (int i = 0; i < MANY; i++) {
         vs[i].len = 3;
         iron_bvec_pin(&vs[i].len, 1);
+        TEST_ASSERT_TRUE(ask(&a, &vs[i], 0, 1));         /* the entries in place, then those on the heap */
+        TEST_ASSERT_TRUE(a.moved);
     }
-    TEST_ASSERT_EQUAL_UINT32(0, atomic_load(&iron_shared_elem_count));
-    TEST_ASSERT_TRUE(seen_by_another_thread(&vs[0]));   /* starting the task shares them */
-    TEST_ASSERT_EQUAL_UINT32(MANY, atomic_load(&iron_shared_elem_count));
-    iron_elem_pins_share();                      /* shared already: no second entry */
-    TEST_ASSERT_EQUAL_UINT32(MANY, atomic_load(&iron_shared_elem_count));
-    TEST_ASSERT_TRUE(seen_by_another_thread(&vs[0]));
-    TEST_ASSERT_TRUE(seen_by_another_thread(&vs[MANY - 1]));
-    TEST_ASSERT_TRUE(shift(&vs[5], 0, 1));       /* and by this one */
-    vs[7].len = 1;                               /* the check by the length reads it too */
+    TEST_ASSERT_TRUE(ask(&a, &vs[0], 0, 1));
+    TEST_ASSERT_TRUE(ask(&a, &vs[0], 1, 1));
+    TEST_ASSERT_FALSE(a.moved);
+    TEST_ASSERT_FALSE(ask(&a, &vs[0], 2, 1));
+    TEST_ASSERT_TRUE(shift(&vs[5], 0, 1));               /* and by this one */
+    vs[7].len = 1;                                       /* the check by the length reads it too */
     TEST_ASSERT_TRUE(iron_opt_pinned_null());
     vs[7].len = 3;
     TEST_ASSERT_FALSE(iron_opt_pinned_null());
+    /* One in the middle ends: those after it move. */
+    iron_opt_unpin(&vs[3].len);
+    TEST_ASSERT_FALSE(ask(&a, &vs[3], 0, 1));
     for (int i = MANY - 1; i >= 0; i--) {
+        if (i == 3) continue;
+        TEST_ASSERT_TRUE(ask(&a, &vs[i], 0, 1));
         iron_opt_unpin(&vs[i].len);
-        TEST_ASSERT_EQUAL_UINT32((uint32_t)i, iron_opt_pin_count);
-        TEST_ASSERT_EQUAL_UINT32((uint32_t)i, atomic_load(&iron_shared_elem_count));
+        TEST_ASSERT_FALSE(ask(&a, &vs[i], 0, 1));
     }
-    TEST_ASSERT_FALSE(seen_by_another_thread(&vs[0]));
+    /* More places than the bits of a thread tell apart: they start again. */
+    for (int i = 0; i < 600; i++) {
+        far[i].len = 3;
+        iron_bvec_pin(&far[i].len, 1);
+        TEST_ASSERT_TRUE(ask(&a, &far[i], 0, 1));
+        iron_opt_unpin(&far[i].len);
+        TEST_ASSERT_FALSE(ask(&a, &far[i], 0, 1));
+    }
+    TEST_ASSERT_EQUAL_UINT32(0, iron_opt_pin_count);
+    (void)ask(&a, NULL, 0, 0);
+    Iron_handle_wait(h);
+    Iron_handle_destroy(h);
+}
+
+/* A thread that pins the middle one of three, which a reverse leaves where it
+ * is, and a far index of another vector in turn: the index of one pin is never
+ * read with the address of the other. */
+static Vec s_three = { 3, { 1, 2, 3, 0 } };
+static Vec s_four = { 4, { 1, 2, 3, 4 } };
+static _Atomic int s_stop;
+static void pin_in_turn(void *arg) {
+    (void)arg;
+    while (!atomic_load_explicit(&s_stop, memory_order_relaxed)) {
+        iron_bvec_pin(&s_three.len, 1);
+        iron_opt_unpin(&s_three.len);
+        iron_bvec_pin(&s_four.len, 3);
+        iron_opt_unpin(&s_four.len);
+    }
+}
+void test_an_index_is_read_with_its_own_address(void) {
+    Iron_Handle *hs[2];
+    int wrong = 0;
+    for (int i = 0; i < 2; i++) hs[i] = Iron_handle_create(pin_in_turn, NULL, "turns");
+    for (int i = 0; i < 200000; i++)
+        wrong += iron_elems_reordered_hit(&s_three.len, s_three.data, sizeof(s_three.data[0]), true);
+    atomic_store(&s_stop, 1);
+    for (int i = 0; i < 2; i++) {
+        Iron_handle_wait(hs[i]);
+        Iron_handle_destroy(hs[i]);
+    }
+    TEST_ASSERT_EQUAL_INT(0, wrong);
 }
 
 /* A `Box` is freed by another thread: the cell is filled with what would stop
@@ -297,31 +352,27 @@ void test_a_freed_box_takes_the_pins_taken_after_the_task_started(void) {
     Iron_handle_destroy(h);
 }
 
-void test_a_freed_box_takes_the_pins_of_a_deep_nest_and_shared_ones(void) {
+void test_a_freed_box_takes_the_pins_of_a_deep_nest(void) {
     enum { DEPTH = 2 * IRON_OPT_PINS_INLINE + 3 };
     static Vec vs[DEPTH];
     for (int i = 0; i < DEPTH; i++) vs[i].len = 2;
-    for (int told = 0; told < 2; told++) {
-        Free f = { &vs[1], sizeof(Vec) * (DEPTH - 2), 0, 0 };
-        Iron_Handle *h = Iron_handle_create(free_elsewhere, &f, "free");
-        for (int i = 0; i < DEPTH; i++) iron_bvec_pin(&vs[i].len, 1);
-        if (told) iron_elem_pins_share();
-        let_go(&f);
-        TEST_ASSERT_FALSE(iron_opt_pinned_null());
-        for (int i = 1; i < DEPTH - 1; i++) vs[i].len = 2;
-        TEST_ASSERT_FALSE(shift(&vs[1], 0, 1));
-        TEST_ASSERT_FALSE(shift(&vs[DEPTH - 2], 0, 1));
-        TEST_ASSERT_TRUE(shift(&vs[0], 0, 1));
-        TEST_ASSERT_TRUE(shift(&vs[DEPTH - 1], 0, 1));
-        vs[DEPTH - 1].len = 1;
-        TEST_ASSERT_TRUE(iron_opt_pinned_null());
-        vs[DEPTH - 1].len = 2;
-        for (int i = DEPTH - 1; i >= 0; i--) iron_opt_unpin(&vs[i].len);
-        TEST_ASSERT_EQUAL_UINT32(0, iron_opt_pin_count);
-        TEST_ASSERT_EQUAL_UINT32(0, atomic_load(&iron_shared_elem_count));
-        Iron_handle_wait(h);
-        Iron_handle_destroy(h);
-    }
+    Free f = { &vs[1], sizeof(Vec) * (DEPTH - 2), 0, 0 };
+    Iron_Handle *h = Iron_handle_create(free_elsewhere, &f, "free");
+    for (int i = 0; i < DEPTH; i++) iron_bvec_pin(&vs[i].len, 1);
+    let_go(&f);
+    TEST_ASSERT_FALSE(iron_opt_pinned_null());
+    for (int i = 1; i < DEPTH - 1; i++) vs[i].len = 2;
+    TEST_ASSERT_FALSE(shift(&vs[1], 0, 1));
+    TEST_ASSERT_FALSE(shift(&vs[DEPTH - 2], 0, 1));
+    TEST_ASSERT_TRUE(shift(&vs[0], 0, 1));
+    TEST_ASSERT_TRUE(shift(&vs[DEPTH - 1], 0, 1));
+    vs[DEPTH - 1].len = 1;
+    TEST_ASSERT_TRUE(iron_opt_pinned_null());
+    vs[DEPTH - 1].len = 2;
+    for (int i = DEPTH - 1; i >= 0; i--) iron_opt_unpin(&vs[i].len);
+    TEST_ASSERT_EQUAL_UINT32(0, iron_opt_pin_count);
+    Iron_handle_wait(h);
+    Iron_handle_destroy(h);
 }
 
 /* Threads that pin and let go without a pause, while others free cells, among
@@ -339,7 +390,6 @@ static void pin_and_free(void *arg) {
         iron_bvec_pin(&v[i % 3].len, 2);
         iron_opt_pin(&cell->has_value);
         iron_opt_pin(&o.has_value);
-        if (i % 64 == 0) iron_elem_pins_share();
         iron_cell_gone(cell, sizeof *cell);
         free(cell);
         if (iron_opt_pinned_null()) atomic_fetch_add(&s_wrong, 1);
@@ -364,7 +414,6 @@ void test_threads_that_pin_while_others_free(void) {
         Iron_handle_destroy(hs[i]);
     }
     TEST_ASSERT_EQUAL_INT(0, atomic_load(&s_wrong));
-    TEST_ASSERT_EQUAL_UINT32(0, atomic_load(&iron_shared_elem_count));
 }
 
 int main(void) {
@@ -372,14 +421,15 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_shift_finds_the_elements_that_leave_their_slot);
     RUN_TEST(test_a_shift_finds_what_lies_in_an_element);
-    RUN_TEST(test_shared_pins_are_seen_by_other_threads_until_they_end);
+    RUN_TEST(test_pins_are_seen_by_a_thread_that_was_running_until_they_end);
+    RUN_TEST(test_an_index_is_read_with_its_own_address);
     RUN_TEST(test_element_is_gone_when_the_length_reaches_its_index);
     RUN_TEST(test_first_element_and_last_element);
     RUN_TEST(test_the_newest_entry_that_is_gone_is_named);
     RUN_TEST(test_two_elements_of_one_vector_and_an_entry_that_is_not_the_last);
     RUN_TEST(test_a_deep_nest_moves_to_the_heap_and_back);
     RUN_TEST(test_a_freed_box_takes_the_pins_taken_after_the_task_started);
-    RUN_TEST(test_a_freed_box_takes_the_pins_of_a_deep_nest_and_shared_ones);
+    RUN_TEST(test_a_freed_box_takes_the_pins_of_a_deep_nest);
     RUN_TEST(test_threads_that_pin_while_others_free);
     int failed = UNITY_END();
     iron_runtime_shutdown();

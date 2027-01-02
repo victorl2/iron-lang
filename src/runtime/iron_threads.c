@@ -792,7 +792,6 @@ static uint64_t pool_submit_item(Iron_Pool *pool, Iron_WorkItem item) {
 }
 
 uint64_t Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
-    iron_elem_pins_share();
     if (!pool || !fn) return 0;
     /* (a task with a handle carries its own) */
     void *lent = NULL;
@@ -807,14 +806,12 @@ uint64_t Iron_pool_submit_wait(Iron_Pool *pool,
                                void (*fn)(void *),
                                void *arg,
                                Iron_PoolWait *wait) {
-    iron_elem_pins_share();
     if (!pool || !fn) return 0;
     return pool_submit_item(pool, (Iron_WorkItem){.fn = fn, .arg = arg, .wait = wait});
 }
 
 void Iron_pool_submit_group(Iron_Pool *pool, void (*fn)(void *), void *arg,
                             Iron_PoolGroup *group) {
-    iron_elem_pins_share();
     if (!pool || !fn) return;
     if (!pool->is_elastic) {
         IRON_MUTEX_LOCK(pool->lock);
@@ -1751,7 +1748,6 @@ static void run_pool_handle(void *work) {
 static Iron_Handle *handle_start(Iron_Pool *pool, void (*fn)(void *),
                                  void (*result_fn)(void *, Iron_Handle *),
                                  void *arg, bool pass_handle, const char *name) {
-    iron_elem_pins_share();
     IronTaskGroup *group = iron_task_group_next;
     iron_task_group_next = NULL;
     Iron_Handle *h = calloc(1, sizeof(*h));

@@ -562,15 +562,10 @@ void test_array_reorder_finds_pinned_element(void) {
     TEST_ASSERT_FALSE(iron_elems_reordered_hit(&a.len, a.data, size, true));
     TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, false));
     iron_opt_unpin(&a.data[1]);
-    /* other threads are told of the pins, and it is found by them and by
-     * the thread that made it, until its call lets it go */
+    /* it is found until its call lets it go (by other threads:
+     * test_runtime_opt_pin.c) */
     iron_bvec_pin(&a.len, 0);
-    iron_elem_pins_share();
     TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, true));
-    uint32_t mine = iron_opt_pin_count;
-    atomic_store(&iron_opt_pins->count, 0);     /* what another thread sees */
-    TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, true));
-    atomic_store(&iron_opt_pins->count, mine);
     iron_opt_unpin(&a.len);
     TEST_ASSERT_FALSE(iron_elems_reordered_hit(&a.len, a.data, size, false));
     TEST_ASSERT_EQUAL_UINT32(0, iron_opt_pin_count);

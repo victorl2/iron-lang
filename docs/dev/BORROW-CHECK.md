@@ -7124,15 +7124,28 @@ which that walk already goes through, is held to the same.
   retained and the buffer pinned, and the call goes on with the object it
   was given wherever the element goes (`bounded_pin/kept_reverse`).
 - **A task.** The pins are those of a thread, and what a task did to the
-  vector was looked at after an `await`, by the length. A thread that
-  starts work on another one while it has elements pinned enters them in
-  a table all threads read (`iron_elem_pins_share`: every way a task or a
-  turn of a parallel loop is started), and the entry goes when the call
-  lets go. The entry of the thread is marked in the low bit of its
-  address, so the inline `iron_opt_unpin` takes the slow way for it
-  and pays nothing otherwise. A task started before the call was given the
-  element is not told of it (#4377), except where it frees the `Box` the
-  vector lies in, which asks the pins of every thread (#4373).
+  vector was looked at after an `await`, by the length. The operations
+  above ask for the pins of every thread (`elem_pinned`,
+  iron_heap_track.c), whenever the task that makes the change was started:
+  the entries of all threads are in one list, as for the free of a `Box`
+  (#4373, below), and a pin that has to be found was taken before in the
+  order of the program, whatever gives that order. They compare addresses
+  and read no flag or length of another pinned place, which its own thread
+  may be writing. Until #4377 a thread entered its pins in a table where it
+  started work on another one, and a task that was running already went by
+  it.
+  - An entry is read while its owner may be making another pin in it. So
+    `need`, the index, carries bits of its address, and an index read with
+    the address of another pin is passed over. Without them a `reverse()`
+    that leaves a pinned middle element where it is stopped a correct
+    program now and then.
+  - Cost. A program that pins in one thread reads the count of that thread.
+    In one that pins in several, the count of another thread is written at
+    each of its pins, and a loop that lends an element and calls `pop()`
+    ran ten times as long in four tasks when every `pop()` read them. So each
+    thread keeps bits of the addresses it ever pinned (`seen`), which are
+    written for a new address only, and the count and the entries are read
+    only where the bit of the vector, or of an element that moves, is set.
 
 The element assigned and a vector at least as long assigned go on as
 before: the slot holds the same element with another value, the callee
@@ -11335,9 +11348,7 @@ the `drop` block ran twice, before an arm of a match had read the object.
   `Box` started (#4373).
   Test: `tests/integration/box_freed_in_call/matrix.py`.
 - **Pins of another thread in a `Box` that is freed (#4373).** The pins of an
-  optional place are entries of the thread that took them, and a thread tells
-  others of its pins only where it starts work on them
-  (`iron_elem_pins_share`, elements only). A task that was running already may
+  optional place are entries of the thread that took them. A task that was running already may
   free the `Box` too, in an order that a channel, a lock, an atomic, a handle
   that ends or a file gives. Telling others at each of those would miss the
   ones that are not the library's. So the entries of every thread that ever
