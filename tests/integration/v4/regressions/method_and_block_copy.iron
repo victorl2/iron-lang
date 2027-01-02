@@ -1,0 +1,81 @@
+-- An object may have a `copy` block and a method `copy`. A call by name is
+-- the method whichever stands first: with the block first every rule that
+-- looked the method up found the block, which has no result (#3323).
+object BlockFirst {
+    var id: Int
+    var name: String
+    init(id: Int) {
+        self.id = id
+        self.name = "b{id}"
+    }
+    copy { self.id += 1000 }
+    readonly func copy() -> BlockFirst { return BlockFirst(self.id + 7) }
+    readonly func twice() -> Int { return self.copy().copy().id }
+}
+object MethodFirst {
+    var id: Int
+    init(id: Int) { self.id = id }
+    readonly func copy() -> MethodFirst { return MethodFirst(self.id + 7) }
+    copy { self.id += 1000 }
+}
+-- The parameters and the result of the method, not those of the block.
+object Scaled {
+    var id: Int
+    init(id: Int) { self.id = id }
+    copy { self.id += 1000 }
+    readonly func copy(by: Int) -> Int { return self.id * by }
+}
+-- The method may change its object; the block does not make it so.
+object Counted {
+    var id: Int
+    init(id: Int) { self.id = id }
+    copy { self.id += 1000 }
+    func copy() -> Int {
+        self.id += 1
+        return self.id
+    }
+}
+object Cell[T] {
+    var v: T
+    var n: Int
+    init(v: T, n: Int) {
+        self.v = v
+        self.n = n
+    }
+    copy { self.n += 1000 }
+    readonly func copy() -> Cell[T] { return Cell(self.v, self.n + 7) }
+}
+-- A method that a patch adds beside the block.
+object Patched {
+    var id: Int
+    init(id: Int) { self.id = id }
+    copy { self.id += 1000 }
+}
+patch object Patched {
+    readonly func copy() -> Int { return self.id + 5 }
+}
+-- A `drop` block alone.
+object Ended {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("end {self.id}") }
+    readonly func shown() -> Int { return self.id }
+}
+
+func of_view(b: BlockFirst) -> Int { return b.copy().id }
+
+func main() {
+    val b = BlockFirst(1)
+    println("{b.copy().id} {b.copy().name} {b.twice()} {of_view(b)}")
+    println("{MethodFirst(1).copy().id}")
+    println("{Scaled(3).copy(5)}")
+    var c = Counted(1)
+    println("{c.copy()} {c.copy()} {c.id}")
+    println("{Cell("x", 1).copy().n}")
+    val list = [BlockFirst(2)]
+    val again = list.copy()
+    println("{list[0].copy().id} {again[0].id}")
+    println("{Patched(1).copy()}")
+    val e = Ended(4)
+    println("{e.shown()}")
+}

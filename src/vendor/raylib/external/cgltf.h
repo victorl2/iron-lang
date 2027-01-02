@@ -1327,6 +1327,12 @@ cgltf_result cgltf_load_buffer_base64(const cgltf_options* options, cgltf_size s
 	void* (*memory_alloc)(void*, cgltf_size) = options->memory.alloc_func ? options->memory.alloc_func : &cgltf_default_alloc;
 	void (*memory_free)(void*, void*) = options->memory.free_func ? options->memory.free_func : &cgltf_default_free;
 
+	/* Iron: size is what the file says the buffer has, and four characters make three bytes of it */
+	if (size / 3 > strlen(base64) / 4)
+	{
+		return cgltf_result_data_too_short;
+	}
+
 	unsigned char* data = (unsigned char*)memory_alloc(options->memory.user_data, size);
 	if (!data)
 	{

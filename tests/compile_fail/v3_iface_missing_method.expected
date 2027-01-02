@@ -1,1 +1,1 @@
-object 'Int' implements 'Cmp' but is missing method 'cmp'
+object 'Num' implements 'Cmp' but is missing method 'cmp'

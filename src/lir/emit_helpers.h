@@ -148,6 +148,7 @@ typedef struct {
     struct { char *key; bool value; } *lent_range_types;
     bool          lent_ranges_all;
     bool          parts_hold_view;      /* emit_parts_holds writes the holds of a round over a view (#2759) */
+    bool          parts_hold_stage;     /* ... or those of a list stage over an array (#2670) */
     char        **emitted_rc_lists;     /* Iron_List_rc_<T> types already emitted */
     /* Phase 26 POL-06 (Plan 26-03): per-type rc-drop trampoline synthesis dedup.
      * Parallel to emitted_drops; same arrput/arrlen/strcmp shape. The trampoline
@@ -268,6 +269,11 @@ typedef struct {
     /* The slot of the variable of a round that may read its element in
      * place -> the read of that element (#2473; emit_note_round_keys). */
     struct { IronLIR_ValueId key; IronLIR_Instr *value; } *round_var_elements;
+    /* The slots the keys of the holds of a round lie in
+     * (IronLIR_Instr.call.round_slot, #2517; emit_note_round_keys): true
+     * where the round holds the parts of its element one by one, false
+     * where it holds the element as a whole. */
+    struct { IronLIR_ValueId key; bool value; } *round_slots;
     bool round_var_raw;      /* the address being written is the slot itself, for the hold (#2327) */
     /* the keys of the holds on an element of a list of interface values
      * (`$match_hold`, #2033), each with the read of its element
@@ -581,6 +587,14 @@ bool emit_impl_lent_code(EmitCtx *ctx, const Iron_IfaceImpl *im);
  * where it is kept (#2391). emit_impl_lent_single: the same for one
  * implementor of an interface. */
 bool emit_type_lent_single(EmitCtx *ctx, const Iron_Type *t);
+/* Whether the bytes of a value of type `t` can be recorded for a call that
+ * was lent a copy of them (iron_lent_copy_guard, #2391, #2384). */
+bool emit_type_value_recorded(EmitCtx *ctx, const Iron_Type *t);
+/* The function that says whether a value of type `t`, for which
+ * emit_type_lent_single is true, holds an object declared `nocopy` in its own
+ * bytes as it is now (an optional may be null, and the implementor of an
+ * interface value another one, or in a cell). NULL where it always does. */
+const char *emit_ensure_holds_single(EmitCtx *ctx, const Iron_Type *t);
 /* The statements that record, under the guard `key` (a C expression), the
  * implementor each interface value in the place `lv` keeps inline when it
  * can be or hold an object declared `nocopy`: the bytes an operation that
@@ -592,6 +606,12 @@ void emit_copy_guard_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, co
  * bytes of a value of type `t`, for the note of where the elements of a loop
  * over an array are (iron_lent_track_span, #3104). Written on first use. */
 const char *emit_lent_objects_fn(EmitCtx *ctx, const Iron_Type *t);
+/* The walk `iron_lent_copy_guard_in` is given for a record in a value of type
+ * `t`, or in the implementor `im` where a list or a reference has it: every
+ * object in it whose methods ask before they change it (#4254). Written to
+ * lifted_funcs; "NULL" for a type that can hold none. */
+const char *emit_lent_parts_fn(EmitCtx *ctx, const Iron_Type *t);
+const char *emit_lent_impl_parts_fn(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* `<T>_lent_ends`, the walk over the objects declared `nocopy` that end with
  * a value of type `t`: in its bytes, and in everything it owns (#3234).
  * Written on first use; NULL when no such object can. The declaration goes
@@ -965,6 +985,11 @@ const char *iron_int_check_suffix(const Iron_Type *t, const char **name);
 #endif /* IRON_EMIT_HELPERS_H */
 
 bool emit_list_has_columns(EmitCtx *ctx, const Iron_Type *t);
+/* The number of its columns (`Iron_List_<T>_col0` and on, emit_structs.c). */
+int  emit_soa_column_count(EmitCtx *ctx, Iron_ObjectDecl *od);
+/* The type of the values in one of them, NULL for the tag or the parent of
+ * an object. */
+const Iron_Type *emit_soa_column_type(EmitCtx *ctx, Iron_ObjectDecl *od, int at);
 
 /* Looks for a pinned view of bytes that lie in the `count` rows at `base`
  * themselves (IRON_VIEW_ROWS_CHECK, #3081); defined in emit_c.c. */

@@ -1,0 +1,88 @@
+-- The place a value goes to is read or written by the function that makes
+-- the value (#3666): through a global, a closure, a parameter, and through
+-- the list itself. The function sees the place as it was before, and a
+-- list that grew while the element was made gets it in its new storage.
+object Row {
+    val id: Int
+    val a: Int
+    val b: Int
+    val c: Int
+    val cells: [Int]
+}
+
+object Flat {
+    val id: Int
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val name: String
+}
+
+var g_rows: [Row] = []
+var g_row: Row = Row(1, 1, 1, 1, [1])
+
+func row(i: Int) -> Row { return Row(i, i + 1, i + 2, i + 3, [i]) }
+
+func row_and_push(i: Int) -> Row {
+    for k in range(4) { g_rows.push(row(i * 100 + k)) }
+    return row(i)
+}
+
+func next_of_global() -> Row {
+    val before = g_row.id
+    g_row = row(before + 50)
+    return Row(before + 1, g_row.id, g_row.a, before, [before, g_row.cells[0]])
+}
+
+func flat(i: Int) -> Flat { return Flat(i, i + 1, i + 2, i + 3, i + 4, "flat {i}") }
+
+func through_parameter(var r: Row) -> Row {
+    val before = r.id
+    r = row(before + 7)
+    return Row(before * 2, r.id, r.a, before, [r.cells[0], before])
+}
+
+func grow(var xs: [Row], i: Int) -> Row {
+    for k in range(3) { xs.push(row(i * 10 + k)) }
+    return Row(xs.len(), i, i, i, [xs[0].id])
+}
+
+func ids(xs: [Row]) -> String {
+    var s = ""
+    for x in xs { s = s + "{x.id}/{x.a}/{x.cells[0]} " }
+    return s
+}
+
+func main() {
+    for i in range(3) { g_rows.push(row_and_push(i)) }
+    println("global {ids(g_rows)}")
+
+    for i in range(3) { g_row = next_of_global() }
+    println("global row {g_row.id} {g_row.a} {g_row.b} {g_row.c} {g_row.cells.len()}")
+
+    var r = row(3)
+    for i in range(3) { r = through_parameter(r) }
+    println("parameter {r.id} {r.a} {r.b} {r.c} {r.cells[0]} {r.cells[1]}")
+
+    var seen = flat(4)
+    val make = func() -> Flat {
+        val before = seen.id
+        seen = flat(before + 9)
+        return Flat(before, seen.id, seen.a, before, seen.d, "{seen.name} after {before}")
+    }
+    for i in range(3) { seen = make() }
+    println("closure {seen.id} {seen.a} {seen.b} {seen.c} {seen.d} {seen.name}")
+
+    var xs: [Row] = [row(5), row(6), row(7)]
+    for i in range(6) { xs.push(xs[i].copy()) }
+    for i in range(3) { xs.push(xs[xs.len() - 1].copy()) }
+    println("same list {ids(xs)}")
+
+    var ys: [Row] = []
+    for i in range(3) {
+        val y = grow(ys, i + 1)
+        ys.push(y.copy())
+    }
+    println("grown {ids(ys)}")
+}

@@ -35,7 +35,7 @@ the invalid internal state being reported.
 | E0177 | `IRON_ERR_FUNC_TYPE_RETURN` | A function type must state its return type. | Use `f: func()` where `f: func() -> Void` is required. | emitted |
 | E0200 | `IRON_ERR_UNDEFINED_VAR` | Identifier has no declaration in scope. | `println(missing)` | emitted |
 | E0201 | `IRON_ERR_DUPLICATE_DECL` | Name is declared more than once in the package namespace. | Two files both declare `func run() {}`. | emitted |
-| E0202 | `IRON_ERR_TYPE_MISMATCH` | Expression does not have the required type. | `val n: Int = "x"` | emitted |
+| E0202 | `IRON_ERR_TYPE_MISMATCH` | Expression does not have the required type; also a name that is no interface in an `impl` list or as the bound of a type parameter (#1536). | `val n: Int = "x"` | emitted |
 | E0203 | `IRON_ERR_VAL_REASSIGN` | Immutable binding is reassigned. | `val n = 1` followed by `n = 2`. | emitted |
 | E0204 | `IRON_ERR_NULLABLE_ACCESS` | Nullable value is used without narrowing. | Read `p.x` where `p: Point?`. | emitted |
 | E0205 | `IRON_ERR_MISSING_IFACE_METHOD` | Interface implementation omits a required method. | `object P impl Printable` without `to_string`. | emitted |
@@ -147,6 +147,7 @@ the invalid internal state being reported.
 | E0301 | `IRON_ERR_RC_IN_ARENA` | Reference-counted allocation appears in an arena block. | Use `shared P()` inside `in arena`. | emitted |
 | E0302 | `IRON_ERR_SHARED_OF_OPTIONAL` | `shared` is applied to an optional value: the result would be a handle to the optional, not the optional handle `shared P?`. The help gives the rewrite with the binding's name, `if x != null { shared x }`, or says to bind the value first. | `shared x` where `x: P?`. | emitted |
 | E0303 | `IRON_ERR_INIT_ON_VALUE` | An `init`, anonymous or named, is called on a value that exists. An init writes every field without releasing what it held and is not counted as a change of the object; a value is replaced by assignment. | `p.init(2)`, `self.init(0)` in a method, `xs[0].named(1)`, `P.init(p, 2)`. | emitted |
+| E0304 | `IRON_ERR_PATCH_BUILTIN_IMPL` | A patch of a built-in type (`Int`, `Int32`, `Float`, `Bool`, `String`) declares `impl`. An interface value holds an object, so a value of the type would never convert to the interface (#1512). | `patch object String impl Shouty { }` | emitted |
 | E0309 | `IRON_ERR_DUPLICATE_MATCH_ARM` | Match repeats an already listed arm. | Two `Color.Red` arms. | emitted |
 | E0310 | `IRON_ERR_INVALID_CAST` | Requested conversion is not supported. | Convert an object with `Int(p)`. | emitted |
 | E0311 | `IRON_ERR_CAST_OVERFLOW` | Constant conversion is out of range. | `Int8(300)`. | emitted |

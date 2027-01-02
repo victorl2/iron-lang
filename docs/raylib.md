@@ -624,20 +624,11 @@ enum are in the [Shader reference](https://ironlang.dev/raylib/reference/shader.
 What raylib, the file system, the graphics driver or the sound device can
 refuse returns a `Result` whose error is a `RaylibError`: opening the window
 and the sound device, every loader, every writer, `play()` of a sound or a
-music. A value in `Result.Ok` is good to use.
+music. A value in `Result.Ok` is good to use, and `Raylib.describe(e)` is the
+error as one line of text.
 
 ```iron
 import raylib
-
-func why(e: RaylibError) -> String {
-    return match e {
-        RaylibError.File(cause) -> "the file: {cause}"
-        RaylibError.Unsupported(path, kind) -> "{path}: no reader for {kind}"
-        RaylibError.Decode(path, what) -> "{path} is damaged: {what}"
-        RaylibError.ShaderCompile(stage, log) -> "the {stage} shader: {log}"
-        else -> "{e}"
-    }
-}
 
 func main() {
     match Image.load("hero.png") {
@@ -645,7 +636,7 @@ func main() {
             println("{hero.width} x {hero.height}")
             hero.unload()
         }
-        Result.Err(e) -> { println(why(e)) }
+        Result.Err(e) -> { println(Raylib.describe(e)) }
     }
 }
 ```
@@ -732,6 +723,9 @@ read, whatever its header says.
 - A font with an offset that leaves the file, a glyph made of itself, no
   height, or none of the characters asked for is not loaded. A font size is
   1 to 32767.
+- A sound has at least 1000 frames a second. One that states fewer is
+  converted to the rate of the device for the whole of its time, which for a
+  damaged number is gigabytes from a small file.
 - A `.dds` file holds every mipmap level its header counts, in one of the
   formats raylib reads: 16, 24 and 32 bits a pixel, DXT1, DXT3 and DXT5.
 - A wave has the frames that could be decoded, when a file that was cut
@@ -853,7 +847,8 @@ call answers is what the function answers when there is nothing there:
   slices. A larger count draws the shape with that many.
 - **A wave of any length.** `Wave.copy`, `crop` and `load_samples` take a wave
   as long as memory holds. `Sound.from_wave` and `Wave.to_sound` are an error
-  for a sound of 4 GiB or more once it is in the device's format, and
+  for a sound of 4 GiB or more once it is in the device's format and for a
+  wave of fewer than 1000 frames a second, and
   `Wave.export` for a file of 2 GiB or more.
 - **A range of random values.** `Random.get_value` and `load_sequence` take
   any two `Int32`, in either order.

@@ -1,0 +1,45 @@
+-- `self` of a readonly method of an object that holds a lock, given to a task
+-- (#4148): the method has the address of the object, and lends that.
+object D { val n: Int }
+
+object Slot {
+    val m: Mutex[D]
+    init(n: Int) { self.m = Mutex(D(n)) }
+    readonly func get() -> Int { return self.m.lock().get().n }
+    readonly func in_task() -> Int {
+        val t = spawn("task") { return self.get() }
+        return await t
+    }
+    readonly func in_task_by_field() -> Int {
+        val t = spawn("field") { return self.m.lock().get().n }
+        return await t
+    }
+    readonly func on_both_sides() -> Int {
+        val t = spawn("both") { return self.get() }
+        val here = self.get()
+        return here + await t
+    }
+    readonly func given_on() -> Int { return read(self) }
+    func change(n: Int) { self.m.lock().set(D(n)) }
+}
+
+func read(s: Slot) -> Int { return s.get() }
+
+object Holder {
+    val slot: Slot
+    readonly func in_task() -> Int {
+        val t = spawn("holder") { return self.slot.get() }
+        return await t
+    }
+}
+
+func main() {
+    val s = shared Slot(3)
+    println("{s.in_task()} {s.in_task_by_field()} {s.on_both_sides()} {s.given_on()}")
+    s.change(5)
+    println("{s.in_task()} {s.in_task_by_field()} {s.on_both_sides()} {s.given_on()}")
+    val own = Slot(7)
+    println("{own.in_task()} {own.on_both_sides()}")
+    val h = Holder(Slot(9))
+    println("{h.in_task()}")
+}

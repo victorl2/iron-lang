@@ -3,23 +3,6 @@
 -- IOError saying what failed and on which path.
 import io
 
-func reason(e: IOError) -> String {
-    return match e {
-        IOError.NotFound(path) -> "{path}: no such file"
-        IOError.PermissionDenied(path) -> "{path}: permission denied"
-        IOError.IsDirectory(path) -> "{path}: is a directory"
-        IOError.NotDirectory(path) -> "{path}: a part of the path is not a directory"
-        IOError.AlreadyExists(path) -> "{path}: already exists"
-        IOError.InvalidPath(path) -> "'{path}': not a usable path"
-        IOError.TooLarge(path, limit) -> "{path}: larger than {limit} bytes"
-        IOError.DiskFull(path, written) -> "{path}: no space left after {written} bytes"
-        IOError.Closed(path) -> "{path}: the file was closed"
-        IOError.Changed(path) -> "{path}: the file changed while it was mapped"
-        IOError.Unsupported(path) -> "{path}: the file cannot be mapped"
-        IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
-    }
-}
-
 func main() {
     val path = "/tmp/iron-file-example.bin"
     val copy_path = "/tmp/iron-file-example-copy.bin"
@@ -29,34 +12,34 @@ func main() {
     match IO.write_file(path, payload) {
         Result.Ok(_) -> {}
         Result.Err(e) -> {
-            println("write failed: {reason(e)}")
+            println("write failed: {IO.describe(e)}")
             return
         }
     }
     match IO.read_file_max(path, 1024) {
         Result.Ok(data) -> { println("read {data.byte_len()} exact bytes, the same as written: {data == payload}") }
         Result.Err(e) -> {
-            println("read failed: {reason(e)}")
+            println("read failed: {IO.describe(e)}")
             return
         }
     }
     match IO.file_info(path) {
         Result.Ok(info) -> { println("a file of {info.size} bytes: {info.exists and info.is_file}") }
-        Result.Err(e) -> { println("file_info failed: {reason(e)}") }
+        Result.Err(e) -> { println("file_info failed: {IO.describe(e)}") }
     }
 
     match IO.copy_file(path, copy_path, true) {
         Result.Ok(bytes) -> { println("copied {bytes} bytes") }
-        Result.Err(e) -> { println("copy failed: {reason(e)}") }
+        Result.Err(e) -> { println("copy failed: {IO.describe(e)}") }
     }
     match IO.move_file(copy_path, moved, true) {
         Result.Ok(_) -> { println("moved: {IO.file_exists(moved) and not IO.file_exists(copy_path)}") }
-        Result.Err(e) -> { println("move failed: {reason(e)}") }
+        Result.Err(e) -> { println("move failed: {IO.describe(e)}") }
     }
     -- A file that is not there is an error with a name, not empty contents.
     match IO.read_file(copy_path) {
         Result.Ok(data) -> { println("read {data.byte_len()} bytes of a moved file") }
-        Result.Err(e) -> { println("read failed: {reason(e)}") }
+        Result.Err(e) -> { println("read failed: {IO.describe(e)}") }
     }
 
     -- Cleaning up: a file an earlier step failed to create is not there to

@@ -592,6 +592,31 @@ void test_hold_follows_a_reversed_element(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
 }
 
+/* A sort_by tells the holds the order it makes: from[i] is where the value
+ * at i comes from. A rotation is no order of a reverse, and not its own
+ * inverse (#4113). */
+void test_hold_follows_a_rotated_element(void) {
+    Elem elems[4] = { { 1, { 1, 10 } }, { 2, { 1, 20 } }, { 3, { 1, 30 } }, { 4, { 1, 40 } } };
+    const Elem old[4] = { elems[0], elems[1], elems[2], elems[3] };
+    const size_t from[4] = { 1, 2, 0, 3 };
+    Val first = elems[0].v, last = elems[3].v;
+    released = 0;
+    iron_match_hold(&elems[0].v, &first);
+    iron_match_hold(&elems[3].v, &last);
+    iron_list_permuting(elems, 4, sizeof(Elem), from);
+    for (size_t i = 0; i < 4; i++) elems[i] = old[from[i]];
+    val_free(&elems[0].v);
+    val_free(&elems[1].v);
+    TEST_ASSERT_EQUAL_INT(2, released);     /* neither is held */
+    val_free(&elems[2].v);                  /* the matched value, where it went */
+    val_free(&elems[3].v);                  /* this one stayed */
+    TEST_ASSERT_EQUAL_INT(2, released);
+    end_arm(&first, 10);
+    end_arm(&last, 40);
+    TEST_ASSERT_EQUAL_INT(4, released);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
 void test_reverse_twice_brings_the_hold_back(void) {
     Elem elems[2] = { { 1, { 1, 10 } }, { 2, { 1, 20 } } };
     Val copy = elems[0].v;
@@ -988,6 +1013,34 @@ void test_round_guard_follows_its_element(void) {
     IRON_LENT_UNGUARD(&outer);
     TEST_ASSERT_FALSE(iron_lent_guarded_in(&out, sizeof(Val)));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* The hold of a list stage over an array (iron_match_hold_stage, #2670)
+ * parks what is released at its place, and stops no move: a value that is
+ * handed out takes the hold off the place, and what comes to lie there is
+ * released at once. */
+void test_stage_hold_parks_and_lets_a_value_be_handed_out(void) {
+    Val buf[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } };
+    Val slot[3] = { buf[0], buf[1], buf[2] };
+    for (int i = 0; i < 3; i++) iron_match_hold_stage(&buf[i], &slot[i], sizeof(Val));
+    /* the first is replaced: parked once, the next value there is not */
+    TEST_ASSERT_TRUE(iron_match_park(&buf[0], sizeof(Val), _Alignof(Val)));
+    TEST_ASSERT_FALSE(iron_match_park(&buf[0], sizeof(Val), _Alignof(Val)));
+    /* the last is handed out */
+    TEST_ASSERT_FALSE(iron_match_held_in(&buf[2], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_match_park(&buf[2], sizeof(Val), _Alignof(Val)));
+    /* another hold on the same place stops the move all the same */
+    Val arm = buf[1];
+    iron_match_hold(&buf[1], &arm);
+    TEST_ASSERT_TRUE(iron_match_held_in(&buf[1], sizeof(Val)));
+    TEST_ASSERT_NULL(iron_match_unhold(&arm));
+    void *p = iron_match_unhold(&slot[0]);
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_INT64(1, ((Val *)p)->payload);
+    iron_match_parked_free(p, _Alignof(Val));
+    TEST_ASSERT_NULL(iron_match_unhold(&slot[1]));
+    TEST_ASSERT_NULL(iron_match_unhold(&slot[2]));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
 }
 
 /* A round that holds the place of an enum or an interface value in its
@@ -1397,6 +1450,90 @@ void test_track_finds_a_replaced_object_that_was_handed_out(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 }
 
+/* A call was lent an interface value and reads a copy of its bytes. The
+ * object in them is handed out: it is known by its type and its value
+ * wherever it is stored, and the record does not stay where it lay (#4254). */
+typedef struct { int64_t tag; Val data; } Face;
+static void parts_face(const void *v, IronLentPart part, void *to) {
+    if (((const Face *)v)->tag == 1) part(to, offsetof(Face, data), sizeof(Val), _Alignof(Val), s_same, "Any");
+}
+static void lend_face(const void *key, const Face *f) {
+    iron_lent_copy_guard_in(key, &f->data, sizeof f->data, f, parts_face);
+}
+
+void test_record_of_a_value_that_is_handed_out(void) {
+    s_same = same_loose;
+    Face list[2] = { { 1, { 0, 1 } }, { 1, { 0, 2 } } };
+    int call = 0;
+    lend_face(&call, &list[1]);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds_of(&list[1].data, sizeof(Val), "Any"));
+    TEST_ASSERT_FALSE(iron_lent_guarded_out(&list[1], sizeof(Face), true));     /* pop() */
+    Face there = list[1];
+    list[1].data.payload = 7;                                                   /* another one is pushed */
+    TEST_ASSERT_TRUE(iron_lent_copy_holds_of(&there.data, sizeof(Val), "Any"));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&there.data, sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds_of(&there.data, sizeof(Val), "Other"));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds_of(&list[0].data, sizeof(Val), "Any"));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds_of(&list[1].data, sizeof(Val), "Any"));
+    /* replacing it stops nothing */
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&there.data, ends_any, false));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds_of(&there.data, sizeof(Val), "Any"));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds_of(&there.data, sizeof(Val), "Any"));
+    /* a value with no such object: nothing is left of its record */
+    Face none = { 2, { 0, 1 } };
+    lend_face(&call, &none);
+    iron_lent_value_out(&none, sizeof none);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&none.data, sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* What is handed out by a statement that throws it away ends with it, unless
+ * something was handed out while it was released. */
+void test_record_of_a_value_that_is_thrown_away(void) {
+    s_same = same_loose;
+    Face f = { 1, { 0, 1 } }, other = { 1, { 0, 5 } };
+    int call = 0;
+    for (int hands_on = 0; hands_on < 2; hands_on++) {
+        lend_face(&call, &f);
+        iron_lent_value_out(&f, sizeof f);
+        iron_lent_out_waits();
+        TEST_ASSERT_TRUE(iron_lent_copy_holds(&f.data, sizeof(Val)));       /* its `drop` block */
+        if (hands_on) iron_lent_value_out(&other, sizeof other);
+        iron_lent_out_ends();
+        TEST_ASSERT_EQUAL(hands_on, iron_lent_copy_holds(&f.data, sizeof(Val)));
+        IRON_LENT_UNGUARD(&call);
+    }
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* The value an assignment replaces waits somewhere else until it is released:
+ * its record goes with it, and out of there too. */
+void test_record_of_a_replaced_value_goes_with_it(void) {
+    s_same = same_loose;
+    Face place = { 1, { 0, 1 } }, old = { 0 };
+    int call = 0, slot = 0;
+    lend_face(&call, &place);
+    IRON_REPLACED(&place, &old, &slot);
+    place.data.payload = 8;
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&place.data, sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&old.data, sizeof(Val)));
+    iron_lent_value_out(&old, sizeof old);          /* the `drop` block hands it on */
+    Face kept = old;
+    IRON_REPLACED_END(&slot);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&kept.data, sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    /* and with nothing handed on the record ends */
+    lend_face(&call, &place);
+    IRON_REPLACED(&place, &old, &slot);
+    IRON_REPLACED_END(&slot);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&place.data, sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&old.data, sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
 /* A list, a handle and a chain of handles: what a replaced value owns ends
  * with it, a counted block only with its last share (#3234). */
 typedef struct { Val *items; int64_t count; } Vals;
@@ -1514,18 +1651,18 @@ void test_track_follows_the_columns_of_a_list(void) {
     iron_lent_track_next(&span, 0, &round);
     TEST_ASSERT_FALSE(iron_list_is_held(a));
     TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
-    IRON_LENT_TRACK_MOVED(a, b, 3 * sizeof(Val));
-    IRON_LENT_TRACK_HOME(a, b);
+    IRON_LIST_COLUMN_GROWN(a, b, 3 * sizeof(Val));
+    IRON_LIST_COLUMNS_GROWN(a, b);
     IRON_LENT_HOME_GONE(a);
     free(a);
-    IRON_LENT_TRACK_MOVED(&b[0], NULL, sizeof(Val));            /* remove(0) */
-    IRON_LENT_TRACK_MOVED(&b[1], &b[0], 2 * sizeof(Val));
+    IRON_LENT_TRACK_LEFT(&b[0], sizeof(Val));            /* remove(0) */
+    IRON_MATCH_SHIFTED(&b[1], &b[0], 2 * sizeof(Val));
     iron_lent_guard_object(&call, &var, sizeof var);
     iron_lent_guard_to_round(&call, &var, sizeof var, &round);
     TEST_ASSERT_TRUE(lent_at(&b[0]));
     TEST_ASSERT_TRUE(iron_list_is_held(b));
     IRON_LENT_UNGUARD(&call);
-    IRON_LENT_TRACK_MOVED(&b[0], NULL, sizeof(Val));
+    IRON_LENT_TRACK_LEFT(&b[0], sizeof(Val));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
     IRON_LENT_UNGUARD(&round);
@@ -2065,6 +2202,110 @@ void test_many_threads_guard_and_ask(void) {
     nothing_counted();
 }
 
+/* ── An operation given what a round has parked (#2517) ─────────────────── */
+
+/* The round parked its element before the operation began: the hold of the
+ * operation shares the parked value, and its guards do not count. */
+void test_hold_of_an_operation_after_its_round_parked(void) {
+    Val buf[1] = { { 1, 1 } };
+    Val round = buf[0], call = { 0, 0 };
+    iron_match_hold(&buf[0], &round);
+    TEST_ASSERT_FALSE(iron_lent_left_round(&buf[0], &round, sizeof round));
+    TEST_ASSERT_TRUE(iron_match_park(&buf[0], sizeof(Val), _Alignof(Val)));
+    buf[0] = (Val){ 2, 2 };
+    TEST_ASSERT_TRUE(iron_lent_left_round(&buf[0], &round, sizeof round));
+    TEST_ASSERT_FALSE(iron_lent_left_round(&buf[0], &call, sizeof call));
+    iron_match_hold(&buf[0], &call);
+    iron_lent_guard_object(&call, &buf[0], sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    iron_lent_of_round(&call, &round, sizeof round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    /* the value in the element now waits for nobody */
+    TEST_ASSERT_FALSE(iron_match_park(&buf[0], sizeof(Val), _Alignof(Val)));
+    TEST_ASSERT_NULL(iron_match_unhold(&round));            /* the operation reads it */
+    Val *p = iron_match_unhold(&call);
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_INT64(1, p->payload);
+    iron_match_parked_free(p, _Alignof(Val));
+    TEST_ASSERT_FALSE(iron_lent_left_round(&buf[0], &round, sizeof round));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+/* Another round has parked its element: nothing of this one is taken back. */
+void test_hold_of_an_operation_whose_round_parked_nothing(void) {
+    Val buf[1] = { { 1, 1 } };
+    Val outer = buf[0], inner, call = { 0, 0 };
+    iron_match_hold(&buf[0], &outer);
+    TEST_ASSERT_TRUE(iron_match_park(&buf[0], sizeof(Val), _Alignof(Val)));
+    buf[0] = (Val){ 2, 2 };
+    inner = buf[0];
+    iron_match_hold(&buf[0], &inner);
+    iron_match_hold(&buf[0], &call);
+    iron_lent_guard_object(&call, &buf[0], sizeof(Val));
+    iron_lent_of_round(&call, &inner, sizeof inner);
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_NULL(iron_match_unhold(&call));
+    TEST_ASSERT_NULL(iron_match_unhold(&inner));
+    iron_match_parked_free(iron_match_unhold(&outer), _Alignof(Val));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+/* An operation without a hold of its own guards the whole element, of which
+ * the round has parked one part: the guards stay on the rest. */
+void test_guards_stay_on_what_the_round_did_not_park(void) {
+    typedef struct { int64_t a; int64_t part; int64_t b; } Row;
+    Row buf[1] = { { 1, 2, 3 } }, slot = buf[0];
+    int call = 0;
+    iron_match_hold_round(&buf[0].part, &slot.part, sizeof(int64_t));
+    TEST_ASSERT_TRUE(iron_match_park(&buf[0].part, sizeof(int64_t), _Alignof(int64_t)));
+    buf[0].part = 20;
+    iron_lent_guard_object(&call, &buf[0], sizeof(Row));
+    iron_lent_copy_guard(&call, &buf[0].part, sizeof(int64_t));
+    iron_lent_of_round(&call, &slot, sizeof slot);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0].part, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&buf[0].part, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].a, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].b, sizeof(int64_t)));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Row)));
+    iron_match_parked_free(iron_match_unhold(&slot.part), _Alignof(int64_t));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+/* The value that took the place of a parked one is no concern of the round
+ * wherever the list moves it, and a value the round reads that comes to lie
+ * where it was is one (#4266). */
+void test_what_took_a_parked_place_is_followed(void) {
+    Val buf[4] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 } };
+    Val copy[3] = { buf[0], buf[1], buf[2] };
+    int span = 0;
+    for (int i = 0; i < 3; i++) iron_match_hold_round(&buf[i], &copy[i], sizeof(Val));
+    iron_lent_guard_span_held(&span, &buf[0], sizeof(Val), 3, &copy[0], sizeof(copy));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_match_park(&buf[2], sizeof(Val), _Alignof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    /* reversed: the first lies there now, and the new one where it was */
+    IRON_MATCH_REVERSED(&buf[0], 3, sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0].payload, sizeof(int64_t)));
+    /* one is put in front: each is one place on */
+    IRON_MATCH_SHIFTED(&buf[0], &buf[1], 3 * sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[3].payload, sizeof(int64_t)));
+    /* the new one is removed: the second lies where it was */
+    IRON_MATCH_SHIFTED(&buf[2], &buf[1], 2 * sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].payload, sizeof(int64_t)));
+    IRON_LENT_UNGUARD(&span);
+    for (int i = 0; i < 3; i++) iron_match_parked_free(iron_match_unhold(&copy[i]), _Alignof(Val));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unheld_place_is_released_at_once);
@@ -2085,6 +2326,7 @@ int main(void) {
     RUN_TEST(test_value_given_for_a_place_is_what_is_parked);
     RUN_TEST(test_over_aligned_value_is_parked_aligned);
     RUN_TEST(test_hold_follows_a_reversed_element);
+    RUN_TEST(test_hold_follows_a_rotated_element);
     RUN_TEST(test_reverse_twice_brings_the_hold_back);
     RUN_TEST(test_parked_hold_is_not_moved_by_a_reverse);
     RUN_TEST(test_view_in_a_reversed_element_moves_with_it);
@@ -2100,6 +2342,7 @@ int main(void) {
     RUN_TEST(test_copy_guard_answers_for_what_lies_inside);
     RUN_TEST(test_copy_guard_of_a_parked_value_is_not_in_force);
     RUN_TEST(test_copy_guard_without_a_hold_ends_when_it_is_taken_back);
+    RUN_TEST(test_stage_hold_parks_and_lets_a_value_be_handed_out);
     RUN_TEST(test_round_guard_counts_only_where_a_drop_block_runs);
     RUN_TEST(test_round_guard_follows_its_element);
     RUN_TEST(test_cell_guard_takes_the_kind_of_its_place);
@@ -2120,6 +2363,9 @@ int main(void) {
     RUN_TEST(test_track_hands_what_left_to_its_round);
     RUN_TEST(test_track_tells_a_changed_object_from_its_neighbour);
     RUN_TEST(test_track_finds_a_replaced_object_that_was_handed_out);
+    RUN_TEST(test_record_of_a_value_that_is_handed_out);
+    RUN_TEST(test_record_of_a_value_that_is_thrown_away);
+    RUN_TEST(test_record_of_a_replaced_value_goes_with_it);
     RUN_TEST(test_track_finds_an_object_behind_a_replaced_owner);
     RUN_TEST(test_track_ends_a_replaced_owner);
     RUN_TEST(test_track_of_a_row_in_columns);
@@ -2141,5 +2387,9 @@ int main(void) {
     RUN_TEST(test_guard_on_a_shelf_follows_a_move);
     RUN_TEST(test_guard_of_a_thread_that_ended_still_answers);
     RUN_TEST(test_many_threads_guard_and_ask);
+    RUN_TEST(test_hold_of_an_operation_after_its_round_parked);
+    RUN_TEST(test_hold_of_an_operation_whose_round_parked_nothing);
+    RUN_TEST(test_guards_stay_on_what_the_round_did_not_park);
+    RUN_TEST(test_what_took_a_parked_place_is_followed);
     return UNITY_END();
 }

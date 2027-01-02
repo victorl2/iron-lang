@@ -294,13 +294,15 @@ HOME=/tmp/h3 sh install.sh && HOME=/tmp/h3 /tmp/h3/.iron/bin/iron --version
 
 ### 8. Verify notarization on a macOS machine
 
-Download one of the macOS ironls tarballs to a Mac and run:
+Use the language server archive from step 7 for the Mac's architecture.
+Set `tag` to the release tag, including its leading `v`.
 
-```
-tar -xzf ironls-v1.2.0-alpha.7-macos-arm64.tar.gz
+```sh
+case "$(uname -m)" in arm64) arch=aarch64 ;; x86_64) arch=x86_64 ;; esac
+tar -xzf "ironls-${tag}-macos-${arch}.tar.gz"
 codesign --verify --verbose=2 ./ironls     # must report "valid on disk"
 spctl --assess --type execute --verbose ./ironls   # must report "accepted"
-stapler validate ./ironls                  # must report "stapled and validated"
+xcrun stapler validate ./ironls                  # must report "stapled and validated"
 ```
 
 If any of these fail, the notarization pipeline has a bug — do not

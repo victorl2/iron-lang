@@ -136,6 +136,11 @@ typedef struct {
      * is the iterable's, this is the element's (#2227). */
     struct { IronHIR_VarId key; Iron_Type *value; } *loop_elems;
 
+    /* The expressions of the place of the compound assignment being lowered
+     * that were evaluated ahead of it, and the temporary each is in
+     * (ca_evaluate): stb_ds array, empty everywhere else. */
+    struct { Iron_Node *node; IronHIR_Expr *once; } *ca_operands;
+
     /* ── Module-level globals (2026-07 remediation: true module storage) ──
      * Replaces the old per-function materialization scheme (immutable
      * pure-init globals re-LET per referencing function; everything else
@@ -1271,21 +1276,21 @@ static const char *for_temp_name(IronHIR_Module *mod, const char *prefix, int n)
  * or a `drop` block of the program: the type has one, or a part of it by
  * value or in a list, a map or a set it owns does. An interface value
  * counts when one of its implementors does. Behind a `shared` handle the
- * object is not copied. */
+ * object is not copied. `drops`: a `drop` block counts. */
 static bool type_copy_runs_block_in(const Iron_Program *p, const Iron_Type *t,
-                                    Iron_TypeSeen *seen) {
+                                    bool drops, Iron_TypeSeen *seen) {
     if (!t || !p) return false;
-    IRON_TYPE_WALK_START(bool, seen, type_copy_runs_block_in(p, t, &start));
+    IRON_TYPE_WALK_START(bool, seen, type_copy_runs_block_in(p, t, drops, &start));
     if (!iron_type_enter(seen, t)) return false;
     int n = p->decl_count;
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
-            return type_copy_runs_block_in(p, t->nullable.inner, seen);
+            return type_copy_runs_block_in(p, t->nullable.inner, drops, seen);
         case IRON_TYPE_ARRAY:
-            return type_copy_runs_block_in(p, t->array.elem, seen);
+            return type_copy_runs_block_in(p, t->array.elem, drops, seen);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (type_copy_runs_block_in(p, t->tuple.elem_types[i], seen)) return true;
+                if (type_copy_runs_block_in(p, t->tuple.elem_types[i], drops, seen)) return true;
             return false;
         case IRON_TYPE_ENUM:
             if (!t->enu.decl || !t->enu.variant_payload_types) return false;
@@ -1293,7 +1298,7 @@ static bool type_copy_runs_block_in(const Iron_Program *p, const Iron_Type *t,
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
                 for (int k = 0; k < ev->payload_count; k++)
-                    if (type_copy_runs_block_in(p, t->enu.variant_payload_types[v][k], seen))
+                    if (type_copy_runs_block_in(p, t->enu.variant_payload_types[v][k], drops, seen))
                         return true;
             }
             return false;
@@ -1304,16 +1309,16 @@ static bool type_copy_runs_block_in(const Iron_Program *p, const Iron_Type *t,
                 const Iron_Node *d = p->decls[i];
                 if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
                 const Iron_MethodDecl *m = (const Iron_MethodDecl *)d;
-                if ((m->is_drop || m->is_copy) && m->type_name && strcmp(m->type_name, od->name) == 0)
+                if (((drops && m->is_drop) || m->is_copy) && m->type_name && strcmp(m->type_name, od->name) == 0)
                     return true;
             }
             for (int i = 0; i < od->field_count; i++) {
                 const Iron_Field *f = (const Iron_Field *)od->fields[i];
                 const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-                if (type_copy_runs_block_in(p, ft, seen)) return true;
+                if (type_copy_runs_block_in(p, ft, drops, seen)) return true;
             }
-            return type_copy_runs_block_in(p, t->object.elem, seen) ||
-                   type_copy_runs_block_in(p, t->object.elem2, seen);
+            return type_copy_runs_block_in(p, t->object.elem, drops, seen) ||
+                   type_copy_runs_block_in(p, t->object.elem2, drops, seen);
         }
         case IRON_TYPE_INTERFACE: {
             const char *in = t->interface.decl ? t->interface.decl->name : NULL;
@@ -1339,7 +1344,7 @@ static bool type_copy_runs_block_in(const Iron_Program *p, const Iron_Type *t,
                 memset(&impl, 0, sizeof(impl));
                 impl.kind = IRON_TYPE_OBJECT;
                 impl.object.decl = (Iron_ObjectDecl *)od;
-                if (type_copy_runs_block_in(p, &impl, seen)) return true;
+                if (type_copy_runs_block_in(p, &impl, drops, seen)) return true;
             }
             return false;
         }
@@ -1349,7 +1354,13 @@ static bool type_copy_runs_block_in(const Iron_Program *p, const Iron_Type *t,
 }
 
 static bool type_copy_runs_block(const IronHIR_LowerCtx *ctx, const Iron_Type *t) {
-    return type_copy_runs_block_in(ctx->program, t, NULL);
+    return type_copy_runs_block_in(ctx->program, t, true, NULL);
+}
+
+/* The same of a `copy` block alone: a copy may then differ from what it was
+ * made of. */
+static bool type_copy_runs_copy_block(const IronHIR_LowerCtx *ctx, const Iron_Type *t) {
+    return type_copy_runs_block_in(ctx->program, t, false, NULL);
 }
 
 /* The expression a place starts at: where `*place` holds it. */
@@ -1546,6 +1557,22 @@ static bool list_get_reads_handle(const Iron_MethodCallExpr *mc, const IronHIR_E
     return t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC);
 }
 
+/* Is `mc` a `get_unchecked` of an array of fixed size or a bounded vector
+ * that is a temporary (`fx().get_unchecked(1)`), or a part of one? It is
+ * lowered as the subscript as well, which keeps the temporary until its
+ * statement ends and reads the element where it lies: as a call it handed
+ * out a copy of the element that nothing owned, a method that changed it
+ * changed the copy, and neither the array nor what the copy had grown was
+ * released (#2914). */
+static bool unchecked_get_of_temporary(const Iron_MethodCallExpr *mc, const IronHIR_Expr *list,
+                                       int arg_count) {
+    return mc->method && !mc->intrinsic && arg_count == 1 && list &&
+           strcmp(mc->method, "get_unchecked") == 0 && list->type &&
+           list->type->kind == IRON_TYPE_ARRAY &&
+           (list->type->array.size >= 0 || list->type->array.is_bounded) &&
+           !iron_hir_expr_is_place(list);
+}
+
 /* Lower `node` once, bind the result to a synthetic immutable temp (LET is
  * emitted into ctx->current_block), and return an IDENT reference to it.
  * A second, independent IDENT reference is written to *second_out so the
@@ -1573,50 +1600,116 @@ static IronHIR_Expr *hoist_expr_to_temp_hir(IronHIR_LowerCtx *ctx,
     return iron_hir_expr_ident(mod, vid, name, ty, span);
 }
 
-/* Lower a subexpression of a compound-assign target so it is EVALUATED ONCE
- * even though it appears in both the write tree and the read tree.
- *   - pure exprs: lowered twice (no observable difference, zero churn);
- *   - impure field/index chains: rebuilt structurally with their own
- *     subexpressions deduplicated recursively;
- *   - any other impure expr (calls, …): hoisted to a synthetic temp.
- * Returns the expr for the write tree; *second_out receives the read tree. */
-static IronHIR_Expr *lower_ca_operand_dual(IronHIR_LowerCtx *ctx,
-                                           Iron_Node *node,
-                                           IronHIR_Expr **second_out) {
-    if (!node) {
-        if (second_out) *second_out = NULL;
-        return NULL;
+/* Whether evaluating the pure expression `n` again, after code of the
+ * program ran, may give something else: it reads a `var`, a field or an
+ * element. (A `val` holds one value for as long as it is there.) */
+static bool ca_may_change(const Iron_Node *n) {
+    if (!n) return false;
+    switch ((int)n->kind) {
+    case IRON_NODE_INT_LIT:
+    case IRON_NODE_FLOAT_LIT:
+    case IRON_NODE_STRING_LIT:
+    case IRON_NODE_BOOL_LIT:
+    case IRON_NODE_NULL_LIT:
+        return false;
+    case IRON_NODE_IDENT: {
+        const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+        return !sym || sym->is_mutable;
     }
-    if (ast_expr_is_pure(node)) {
-        if (second_out) *second_out = lower_expr_hir(ctx, node);
-        return lower_expr_hir(ctx, node);
+    case IRON_NODE_UNARY:
+        return ca_may_change(((const Iron_UnaryExpr *)n)->operand);
+    case IRON_NODE_BINARY:
+        return ca_may_change(((const Iron_BinaryExpr *)n)->left) ||
+               ca_may_change(((const Iron_BinaryExpr *)n)->right);
+    default:
+        return true;
     }
+}
+
+/* Whether evaluating `n` may run code of the program, which may change what
+ * the place of a compound assignment was found by. A conversion between
+ * numbers and the length of a list or a String read in place run none. */
+static bool ca_runs_code(Iron_Node *n) {
+    if (!n || ast_expr_is_pure(n)) return false;
+    switch ((int)n->kind) {
+    case IRON_NODE_UNARY:
+        if ((int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY) return true;
+        return ca_runs_code(((Iron_UnaryExpr *)n)->operand);
+    case IRON_NODE_BINARY:
+        return ca_runs_code(((Iron_BinaryExpr *)n)->left) ||
+               ca_runs_code(((Iron_BinaryExpr *)n)->right);
+    case IRON_NODE_FIELD_ACCESS:
+        return ca_runs_code(((Iron_FieldAccess *)n)->object);
+    case IRON_NODE_INDEX:
+        return ca_runs_code(((Iron_IndexExpr *)n)->object) ||
+               ca_runs_code(((Iron_IndexExpr *)n)->index);
+    case IRON_NODE_CALL: {
+        Iron_CallExpr *ce = (Iron_CallExpr *)n;
+        return !ce->is_primitive_cast || ce->arg_count != 1 || ca_runs_code(ce->args[0]);
+    }
+    case IRON_NODE_METHOD_CALL: {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+        const Iron_Type *ot = expr_type(mc->object);
+        return mc->arg_count != 0 || !mc->method || strcmp(mc->method, "len") != 0 || !ot ||
+               (ot->kind != IRON_TYPE_ARRAY && ot->kind != IRON_TYPE_STRING) ||
+               ca_runs_code(mc->object);
+    }
+    default:
+        return true;
+    }
+}
+
+/* Whether a value of type `t` says where a place is: a place reached
+ * through it is the one it refers to now, whatever the variable, the field
+ * or the element that holds it is given later. */
+static bool ca_refers(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC ||
+                 t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_VIEW);
+}
+
+/* Evaluate `node` here, once: every lowering of it until the end of the
+ * compound assignment gives the value it has now. */
+static void ca_evaluate(IronHIR_LowerCtx *ctx, Iron_Node *node) {
+    IronHIR_Expr *once = hoist_expr_to_temp_hir(ctx, node, NULL, node->span);
+    __typeof__(ctx->ca_operands[0]) entry = { node, once };
+    arrput(ctx->ca_operands, entry);
+}
+
+/* The expressions of the place `node` that a compound assignment evaluates
+ * first, once, in the order they are written (manual, section 7.5.1): what
+ * runs code, and what the code that runs after it (`later`: an index
+ * further on, the value) may change. Those are the indexes, and the
+ * handles, pointers and views the place is reached through: read again
+ * for the store, they named another element or another object than the one
+ * that was read (#4035). The rest of the place, a variable and the fields
+ * and elements in it, is where it is and is not copied. */
+static void ca_evaluate_place(IronHIR_LowerCtx *ctx, Iron_Node *node, bool later);
+
+static void ca_evaluate_index(IronHIR_LowerCtx *ctx, Iron_Node *node, bool later) {
+    if (!node) return;
+    if (!ast_expr_is_pure(node) || (later && ca_may_change(node))) ca_evaluate(ctx, node);
+}
+
+static void ca_evaluate_object(IronHIR_LowerCtx *ctx, Iron_Node *node, bool later) {
+    if (!node) return;
+    if (later && ca_refers(expr_type(node)) && ast_expr_is_pure(node) && ca_may_change(node)) {
+        ca_evaluate(ctx, node);
+        return;
+    }
+    ca_evaluate_place(ctx, node, later);
+}
+
+static void ca_evaluate_place(IronHIR_LowerCtx *ctx, Iron_Node *node, bool later) {
     if (node->kind == IRON_NODE_FIELD_ACCESS) {
-        Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
-        IronHIR_Expr *obj_r = NULL;
-        IronHIR_Expr *obj_w = lower_ca_operand_dual(ctx, fa->object, &obj_r);
-        if (second_out) {
-            *second_out = iron_hir_expr_field_access(ctx->module, obj_r,
-                                                     fa->field,
-                                                     fa->resolved_type,
-                                                     node->span);
-        }
-        return iron_hir_expr_field_access(ctx->module, obj_w, fa->field,
-                                          fa->resolved_type, node->span);
-    }
-    if (node->kind == IRON_NODE_INDEX) {
+        ca_evaluate_object(ctx, ((Iron_FieldAccess *)node)->object, later);
+    } else if (node->kind == IRON_NODE_INDEX) {
         Iron_IndexExpr *ix = (Iron_IndexExpr *)node;
-        IronHIR_Expr *arr_r = NULL, *idx_r = NULL;
-        IronHIR_Expr *arr_w = lower_ca_operand_dual(ctx, ix->object, &arr_r);
-        IronHIR_Expr *idx_w = lower_ca_operand_dual(ctx, ix->index, &idx_r);
-        if (second_out) {
-            *second_out = iron_hir_expr_index(ctx->module, arr_r, idx_r,
-                                              ix->resolved_type, node->span);
-        }
-        return iron_hir_expr_index(ctx->module, arr_w, idx_w,
-                                   ix->resolved_type, node->span);
+        ca_evaluate_object(ctx, ix->object, later || ca_runs_code(ix->index));
+        ca_evaluate_index(ctx, ix->index, later);
+    } else if (!ast_expr_is_pure(node)) {
+        ca_evaluate(ctx, node);
     }
-    return hoist_expr_to_temp_hir(ctx, node, second_out, node->span);
 }
 
 /* The statements lowering a compound assignment put ahead of it (the
@@ -1643,14 +1736,18 @@ static IronHIR_Expr *assign_target_place(IronHIR_Expr *target) {
 }
 
 /* Build the write-target and read (RHS) HIR trees for a compound assignment
- * `target op= value`. Field/index targets share their (once-evaluated)
- * receiver and index subexpressions between both trees; every other target
- * shape falls back to the historical two-fresh-trees lowering. */
+ * `target op= value`. The expressions of a field or an element that are
+ * evaluated once (ca_evaluate_place) are the same temporaries in both. */
 static IronHIR_Expr *lower_ca_target_dual(IronHIR_LowerCtx *ctx,
-                                          Iron_Node *node,
+                                          Iron_Node *node, Iron_Node *value,
                                           IronHIR_Expr **read_out) {
     if (node && (node->kind == IRON_NODE_INDEX || node->kind == IRON_NODE_FIELD_ACCESS)) {
-        return assign_target_place(lower_ca_operand_dual(ctx, node, read_out));
+        ptrdiff_t mark = arrlen(ctx->ca_operands);
+        ca_evaluate_place(ctx, node, ca_runs_code(value));
+        *read_out = lower_expr_hir(ctx, node);
+        IronHIR_Expr *place = assign_target_place(lower_expr_hir(ctx, node));
+        while (arrlen(ctx->ca_operands) > mark) (void)arrpop(ctx->ca_operands);
+        return place;
     }
     /* IDENT and anything else: two fresh trees (previous behavior — an
      * identifier read has no side effects to deduplicate). */
@@ -2037,9 +2134,13 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
              * `get_obj().count += 1` evaluated get_obj() twice. */
             Iron_OpKind   base = compound_assign_base_op(as->op);
             IronHIR_BinOp hop  = ast_op_to_hir_binop(base);
-            int ca_mark = blk->stmt_count;
+            /* In a block of its own where it owns something: a handle
+             * evaluated for the place is given back when the assignment is
+             * done, not at the end of the block around it. */
+            IronHIR_Block *ca_blk = iron_hir_block_create(mod);
+            ctx->current_block = ca_blk;
             IronHIR_Expr *target_read = NULL;
-            IronHIR_Expr *target = lower_ca_target_dual(ctx, as->target,
+            IronHIR_Expr *target = lower_ca_target_dual(ctx, as->target, as->value,
                                                         &target_read);
             IronHIR_Expr *value  = lower_expr_hir(ctx, as->value);
             Iron_Type    *ty     = expr_type(as->target);
@@ -2057,9 +2158,23 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             } else {
                 binop = iron_hir_expr_binop(mod, hop, target_read, value, ty, span);
             }
-            hold_temps_to_next(blk, ca_mark);
+            ctx->current_block = blk;
             IronHIR_Stmt *s = iron_hir_stmt_assign(mod, target, binop, span);
-            iron_hir_block_add_stmt(blk, s);
+            bool owns = false;
+            for (int i = 0; i < ca_blk->stmt_count; i++) {
+                const IronHIR_Stmt *l = ca_blk->stmts[i];
+                if (l->kind != IRON_HIR_STMT_LET || !l->let.type ||
+                    !(iron_type_is_numeric(l->let.type) || l->let.type->kind == IRON_TYPE_BOOL))
+                    owns = true;
+            }
+            hold_temps_to_next(ca_blk, 0);
+            iron_hir_block_add_stmt(ca_blk, s);
+            if (owns) {
+                iron_hir_block_add_stmt(blk, iron_hir_stmt_block(mod, ca_blk, span));
+            } else {
+                for (int i = 0; i < ca_blk->stmt_count; i++)
+                    iron_hir_block_add_stmt(blk, ca_blk->stmts[i]);
+            }
         } else {
             bool saved_at = ctx->lowering_assign_target;
             ctx->lowering_assign_target = as->target &&
@@ -2353,6 +2468,11 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                           strcmp(it_t->object.decl->name, "Set") == 0;
             IronHIR_Expr *map_again = NULL;   /* the map, for the per-key lookup */
             IronHIR_Block *loop_blk = blk;    /* where the loop goes */
+            /* A `copy` block may make the copied key equal to another key or
+             * to none: such a loop finds each value by the entry its key was
+             * copied from, which a walk of the table keeps track of (#4081). */
+            IronHIR_VarId walk = IRON_HIR_VAR_INVALID;
+            Iron_Type *walk_t = NULL;
             if (it_map || it_set) {
                 Iron_Type *key_t = it_t->object.elem;
                 Iron_Type *list_t = iron_type_make_array(mod->arena, key_t, -1, false);
@@ -2414,6 +2534,15 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                             map_again = iron_hir_expr_ident(mod, mv, nm, bind_t, span);
                         }
                     }
+                }
+                if (map_again && fs->var_name2 && type_copy_runs_copy_block(ctx, key_t)) {
+                    IronHIR_Expr *walked = field_path_again(mod, map_again);
+                    if (!walked) walked = lower_expr_hir(ctx, fs->iterable);
+                    walk_t = iron_type_make_ptr(mod->arena, iron_type_make_primitive(IRON_TYPE_UINT8), true);
+                    walk = iron_hir_alloc_var(mod, "__for_walk", walk_t, false);
+                    if (loop_blk == blk) loop_blk = iron_hir_block_create(mod);
+                    iron_hir_block_add_stmt(loop_blk, iron_hir_stmt_let(mod, walk, walk_t,
+                        iron_hir_expr_method_call(mod, walked, "walk", NULL, 0, walk_t, span), false, span));
                 }
                 iterable = iron_hir_expr_method_call(mod, iterable, it_map ? "keys" : "values",
                                                      NULL, 0, list_t, span);
@@ -2496,8 +2625,11 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 IronHIR_Expr **gargs = (IronHIR_Expr **)iron_arena_alloc(
                     mod->arena, sizeof(IronHIR_Expr *), _Alignof(IronHIR_Expr *));
                 if (!gargs) iron_oom_abort("hir_lower.c:for map get");
-                gargs[0] = iron_hir_expr_ident(mod, loop_var, fs->var_name, it_t->object.elem, span);
+                bool by_walk = walk != IRON_HIR_VAR_INVALID;
+                gargs[0] = by_walk ? iron_hir_expr_ident(mod, walk, "__for_walk", walk_t, span)
+                                   : iron_hir_expr_ident(mod, loop_var, fs->var_name, it_t->object.elem, span);
                 IronHIR_Expr *get = iron_hir_expr_method_call(mod, map_again, "get", gargs, 1, val_t, span);
+                get->method_call.by_walk = by_walk;
                 IronHIR_Stmt *let = iron_hir_stmt_let(mod, vv, val_t, get, false, span);
                 /* A value holding an interface or nocopy part is lent to the body, as a
                  * list element is: the table keeps owning it (#1313). */
@@ -2700,8 +2832,9 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             match_blk = iron_hir_block_create(mod);
             IronHIR_VarId sv = iron_hir_alloc_var(mod, "__match_subj", scrut_ty, false);
             subj_var = sv;
-            iron_hir_block_add_stmt(match_blk,
-                iron_hir_stmt_let(mod, sv, scrut_ty, scrut, false, span));
+            IronHIR_Stmt *let = iron_hir_stmt_let(mod, sv, scrut_ty, scrut, false, span);
+            let->let.match_subject = true;
+            iron_hir_block_add_stmt(match_blk, let);
             scrut = iron_hir_expr_ident(mod, sv, "__match_subj", scrut_ty, span);
         }
 
@@ -3087,6 +3220,12 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     if (!node) return NULL;
     IronHIR_Module *mod  = ctx->module;
     Iron_Span       span = node->span;
+
+    for (ptrdiff_t i = 0; i < arrlen(ctx->ca_operands); i++) {
+        const IronHIR_Expr *once = ctx->ca_operands[i].once;
+        if (ctx->ca_operands[i].node == node)
+            return iron_hir_expr_ident(mod, once->ident.var_id, once->ident.name, once->type, span);
+    }
 
     switch ((int)(node->kind)) {
 
@@ -3662,7 +3801,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         }
         /* `hs.get(i)` of a list of handles reads the element `hs[i]` is
          * (#2549). */
-        if (list_get_reads_handle(mc, obj, arg_count)) {
+        if (list_get_reads_handle(mc, obj, arg_count) ||
+            unchecked_get_of_temporary(mc, obj, arg_count)) {
             IronHIR_Expr *elem = iron_hir_expr_index(mod, obj, args[0], mc->resolved_type, span);
             elem->index.unchecked = strcmp(mc->method, "get_unchecked") == 0;
             arrfree(args);
@@ -5351,6 +5491,8 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
         globals[gi].is_pub     = decl->kind == IRON_NODE_VAR_DECL
                                      ? ((Iron_VarDecl *)decl)->is_pub
                                      : vd->is_pub;
+        /* (Not a name the library's stub declares: each side has its own.) */
+        if (iron_stdlib_origin_classify(vd->span.filename) == 1) globals[gi].is_pub = false;
         if (g_stub_globals && shgeti(g_stub_globals, nm) >= 0)
             globals[gi].is_pub = true;
         {
@@ -5537,6 +5679,7 @@ IronHIR_Module *iron_hir_lower(Iron_Program *program, Iron_Scope *global_scope,
     hmfree(ctx.loop_elems);
     hmfree(ctx.payload_owners);
     arrfree(ctx.boxed_results);
+    arrfree(ctx.ca_operands);
     if (arrlen(ctx.library_inits) > 0) {
         size_t n = (size_t)arrlen(ctx.library_inits);
         module->library_inits = (const char **)iron_arena_alloc(

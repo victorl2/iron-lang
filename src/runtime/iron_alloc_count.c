@@ -218,7 +218,7 @@ __attribute__((no_builtin)) int posix_memalign(void **out, size_t a, size_t n) {
 static const char *op_words(const char *op) {
     static const struct { const char *end, *words; } ends[] = {
         { "_clone", "copy" }, { "_copied", "copy" }, { "_copy", "copy" }, { "_to_list", "copy" },
-        { "_push", "push" }, { "_push_from", "push" }, { "_insert", "insert" }, { "_insert_from", "insert" },
+        { "_push", "push" }, { "_push_grow", "push" }, { "_push_from", "push" }, { "_insert", "insert" }, { "_insert_from", "insert" },
         { "_rehash", "map or set grows" }, { "_with_capacity", "new list" }, { "_slice", "copy of a part" },
     };
     static const struct { const char *start, *words; } from[] = {

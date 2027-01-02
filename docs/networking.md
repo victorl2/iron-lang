@@ -252,6 +252,16 @@ connection without sending a request the error is
 `HttpError.Truncated(0, 0)`; a larger count is a head or a body that was
 cut short.
 
+<!-- unreleased -->
+A `read_request` that ends with `HttpError.TimedOut` or `HttpError.Cancelled`
+leaves the connection usable: nothing that had arrived is lost, and another
+`read_request` on it gives the same request once its rest has come. A
+connection given to `poller.park` in that state is ready again when more bytes
+arrive. What was read is kept for the connection, up to the limits of the call,
+until it is closed. After any other failure where the request ends is not known:
+answer if you want to, and close the connection.
+<!-- /unreleased -->
+
 `HttpRequest` exposes the parsed request:
 
 | Field | Meaning |
@@ -748,6 +758,16 @@ than ignored. Requests accept only origin-form targets beginning with `/`.
 `max_connections` bounds concurrent sockets and `idle_timeout` retires old idle entries. A stale
 reused connection is retried once only for bodyless GET or HEAD. POST and other
 potentially non-idempotent requests are never replayed automatically.
+<!-- unreleased -->
+
+Before a connection is used again the client looks whether the server has closed
+it since its last answer, and if so opens a new one, so a POST after a pause does
+not fail for that reason. The close can still arrive while the request is on its
+way: that request ends with `HttpError.Truncated(0, 0)`, `Receive` or `Send`, and
+the server may have acted on it or never have seen it. For an operation that must
+not happen twice, set `idle_timeout` below the server's own, and ask the server
+about the operation before sending it again.
+<!-- /unreleased -->
 
 Servers opt into persistence per response. Use `request.keep_alive` (which
 implements HTTP/1.1 and HTTP/1.0 Connection-token rules), an idle timeout on
@@ -840,11 +860,25 @@ answered with, but gives no response. An error number is the system's
 Linux, macOS and Windows; `message` is the system's text for it. A host
 that does not resolve is `Resolve`, and never a `Connect`.
 
+<!-- unreleased -->
+`"{e}"` prints only the name of the variant. `Http.describe(e)` is the whole
+of it as one line for a log:
+
+```iron
+func main() {
+    match Http.get("http://127.0.0.1:8080/api/status", 5000) {
+        Result.Ok(response) -> println("{response.status}")
+        Result.Err(e) -> println(Http.describe(e))
+    }
+}
+```
+<!-- /unreleased -->
+<!-- released:
 `"{e}"` prints only the name of the variant. A function that turns an
 `HttpError` into a line for a log matches the variants it wants to tell
 apart:
 
-```iron
+```released iron
 func describe(e: HttpError) -> String {
     match e {
         HttpError.InvalidArgument(name) -> return "the argument {name} cannot be used"
@@ -867,6 +901,7 @@ func main() {
     }
 }
 ```
+-->
 
 ## TLS errors
 
@@ -891,11 +926,39 @@ error number. Nothing reports failure as a socket that is not one, an empty
 string or a zero count, so the data cannot be read without the error having
 been looked at.
 
-`Net.tcp_dial` connects with a deadline; `TcpSocket.read` returns up to the
+`Net.tcp_dial` connects with a deadline<!-- unreleased -->, which covers looking
+up the name as well as the connection<!-- /unreleased -->; `TcpSocket.read` returns up to the
 caller's limit as a binary-safe `String` (embedded zero bytes are
 preserved), and `null` once the peer has closed the stream:
 
+<!-- unreleased -->
 ```iron
+import net
+
+func main() {
+    match Net.tcp_dial("127.0.0.1", 9000, 2000) {
+        Result.Ok(socket) -> {
+            if TcpSocket.write(socket, "ping", 1000).is_ok() {
+                match TcpSocket.read(socket, 65536, 1000) {
+                    Result.Ok(payload) -> {
+                        if payload != null {
+                            println(payload)
+                        } else {
+                            println("the peer closed the connection")
+                        }
+                    }
+                    Result.Err(e) -> println(Net.describe(e))
+                }
+            }
+            TcpSocket.close(socket)
+        }
+        Result.Err(e) -> println(Net.describe(e))
+    }
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import net
 
 func describe(e: NetError) -> String {
@@ -929,6 +992,7 @@ func main() {
     }
 }
 ```
+-->
 
 TCP is a byte stream: one write does not guarantee one read. Loop until the
 protocol's delimiter or expected length is complete; a read of `null` is the
@@ -1014,8 +1078,14 @@ A `TcpSocket.write` that ended this way says how much went out. A
 `WebSocket` whose `Cancelled` holds `true` can be used again, by a task that was
 not asked; with `false` a frame was cut and the connection has failed.
 `close` and `abort` always work: `WebSocket.close` in such a task sends its close
-frame and does not wait for the peer's. A name that the system is looking up for
-`Net.tcp_dial` or for a client is waited for; `Net.lookup_host` is not.
+frame and does not wait for the peer's.
+<!-- /unreleased -->
+
+<!-- unreleased -->
+Pass port 0 to `Net.tcp_listen` or `Net.udp_bind` to let the system choose
+a free port. Read the assigned port with `TcpListener.port(listener)` or
+`UdpSocket.port(socket)` while the socket is still bound. Both return
+`Result[Int, NetError]`. A closed socket gives `NetError.Closed`.
 <!-- /unreleased -->
 
 ## UDP

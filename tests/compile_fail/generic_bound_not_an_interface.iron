@@ -1,0 +1,8 @@
+// A bound that is no interface would constrain nothing (#1536).
+enum Side { Buy, Sell }
+
+func g[T: Side](x: T) -> Int { return 1 }
+
+func main() {
+    println("{g(1)}")
+}
