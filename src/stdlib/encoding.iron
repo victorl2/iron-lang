@@ -29,6 +29,15 @@ enum DecodeError {
 object Hex {}
 
 patch object Hex {
+    -- `error` as one line of text, for a log or a message to a person.
+    static func describe(error: DecodeError) -> String {
+        return match error {
+            DecodeError.InvalidCharacter(at) -> "a character outside the alphabet at byte {at}"
+            DecodeError.Truncated(at) -> "the text stops in the middle of a byte, at byte {at}"
+            DecodeError.InvalidPadding(at) -> "wrong padding at byte {at}"
+        }
+    }
+
     -- Lowercase hex, two characters per byte.
     static func encode(data: String) -> String {}
     -- Upper or lower case; the length must be even. A byte that is not a
@@ -61,6 +70,11 @@ patch object Hex {
 object Base64 {}
 
 patch object Base64 {
+    -- `error` as one line of text, for a log or a message to a person.
+    static func describe(error: DecodeError) -> String {
+        return Hex.describe(error)
+    }
+
     -- Standard alphabet (+ /) with = padding.
     static func encode(data: String) -> String {}
     -- Standard alphabet; the padding is required.

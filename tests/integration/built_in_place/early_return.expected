@@ -1,0 +1,25 @@
+ok 3
+has 3
+drop loud 12
+err loud 13
+has 4 last two 10
+drop loud 12
+err loud 13
+drop loud 100
+drop loud 101
+big 102
+drop loud 100
+drop loud 101
+drop loud 102
+drop loud 103
+drop loud 104
+none true
+drop loud 102
+drop loud 1
+drop loud 0
+drop loud 3
+drop loud 2
+drop loud 5
+drop loud 4
+drop loud 11
+drop loud 10
