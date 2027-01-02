@@ -1,0 +1,31 @@
+-- B1 (#2768): the pointer is in the value `mk` returns.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func me() -> *P {
+        return self
+    }
+}
+
+object Keep {
+    val p: *P
+}
+
+func mk(p: *P) -> Keep {
+    return Keep(p)
+}
+
+func show(p: *P) {
+    println("{p.x}")
+}
+
+//iron:borrow
+func main() {
+    var o: P? = P(1)
+    if o != null {
+        show(mk(o).p)
+    }
+    o = null
+}

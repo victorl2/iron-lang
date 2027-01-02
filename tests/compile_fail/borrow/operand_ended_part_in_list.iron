@@ -1,0 +1,24 @@
+-- B3 (#2581): an element with a `drop` block in a list the lent value owns.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Rack {
+    var rs: [Res]
+    var k: Int
+    init() {
+        self.rs = [Res(1)]
+        self.k = 1
+    }
+}
+func read(r: Rack, f: func() -> Void) -> Int {
+    f()
+    return r.rs[0].n + r.k
+}
+
+//iron:borrow
+func main() {
+    var rack = Rack()
+    println("callee read {read(rack, func() { rack.rs[0] = Res(2) })}")
+}

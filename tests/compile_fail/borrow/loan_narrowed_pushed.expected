@@ -1,0 +1,1 @@
+error[E0376]: `l` is used after the call that lent it a pointer into the value of `o` returned

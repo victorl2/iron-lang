@@ -1,0 +1,45 @@
+-- B1 (#2768): the value of an interface variable an `is` test narrowed.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func me() -> *P {
+        return self
+    }
+}
+
+interface Shape {
+    func area() -> Int
+}
+
+object Dot impl Shape {
+    val at: P
+    func area() -> Int {
+        return 0
+    }
+}
+
+object Line impl Shape {
+    func area() -> Int {
+        return 1
+    }
+}
+
+func first(p: *P) -> *P {
+    return p
+}
+
+func show(p: *P) {
+    println("{p.x}")
+}
+
+//iron:borrow
+func main() {
+    var s: Shape = Dot(P(1))
+    if s is Dot {
+        show(first(s.at))
+    }
+    s = Line()
+    println("{s.area()}")
+}

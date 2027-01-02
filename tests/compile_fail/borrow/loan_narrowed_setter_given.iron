@@ -1,0 +1,39 @@
+-- B1 (#2768): the pointer a setter left in `h` is given to a call.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func me() -> *P {
+        return self
+    }
+}
+
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+func keep(var h: Hub, p: *P) {
+    h.p = p
+}
+
+func show(p: *P) {
+    println("{p.x}")
+}
+
+//iron:borrow
+func main() {
+    var h = Hub()
+    var o: P? = P(1)
+    if o != null {
+        keep(h, o)
+        val q = h.p
+        if q != null {
+            show(q)
+        }
+    }
+    o = null
+}

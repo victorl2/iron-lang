@@ -1,0 +1,17 @@
+-- The loop is over an element of a list behind the handle, and the function
+-- empties the list around it (#4171).
+object H {
+    var rows: [[Int]]
+    init() { self.rows = [[1, 2], [3]] }
+    func each(f: func() -> Void) {
+        for x in self.rows[0] {
+            f()
+            println("{x}")
+        }
+    }
+}
+//iron:borrow
+func main() {
+    val h = shared H()
+    h.each(func() { h.rows.clear() })
+}

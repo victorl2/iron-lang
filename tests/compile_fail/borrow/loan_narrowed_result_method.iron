@@ -1,0 +1,27 @@
+-- B1 (#2768): a method called on a part of the value returns its address.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func me() -> *P {
+        return self
+    }
+}
+
+object Two {
+    val a: P
+}
+
+func show(p: *P) {
+    println("{p.x}")
+}
+
+//iron:borrow
+func main() {
+    var o: Two? = Two(P(1))
+    if o != null {
+        show(o.a.me())
+    }
+    o = null
+}

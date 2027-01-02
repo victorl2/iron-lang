@@ -1,0 +1,25 @@
+-- B1 (#2768): `push` is a call too, and the list keeps the pointer.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func me() -> *P {
+        return self
+    }
+}
+
+object Two {
+    val a: P
+}
+
+//iron:borrow
+func main() {
+    var l: [*P] = []
+    var o: Two? = Two(P(1))
+    if o != null {
+        l.push(o.a)
+        println("{l[0].x}")
+    }
+    o = null
+}

@@ -1,0 +1,30 @@
+-- #4169: a `val` field of an interface type holds an object that may have
+-- `var` fields, and a method of the interface writes them.
+interface Step {
+    func step() -> Int
+}
+
+object Counter impl Step {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func step() -> Int {
+        self.n = self.n + 1
+        return self.n
+    }
+}
+
+object Engine {
+    val step: Step
+}
+
+//iron:borrow
+func main() {
+    val engine = shared Engine(Counter())
+    val t = spawn("worker") {
+        return engine.step.step()
+    }
+    println("{engine.step.step()}")
+    await t
+}

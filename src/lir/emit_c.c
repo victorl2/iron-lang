@@ -3496,6 +3496,7 @@ static bool emit_place_in_changeable_narrowed(IronLIR_Func *fn, EmitCtx *ctx,
     if (!a || a->kind != IRON_LIR_ALLOCA) return true;
     /* (The whole value is only ever written by a store to the slot: no
      * pointer assigns through to its pointee.) */
+    if (a->alloca.global_val) return false;
     if (a->alloca.global_name || a->alloca.is_boxed) return true;
     if (ctx->capture_alias_map && hmgeti(ctx->capture_alias_map, slot) >= 0) return true;
     int stores = 0;

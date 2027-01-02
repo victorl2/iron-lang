@@ -61,9 +61,9 @@ def split_top(s, sep=","):
 def parse_iron(path):
     text = strip_comments(path.read_text())
     fields = {}     # object name -> number of fields
-    nocopy = set(re.findall(r"^nocopy\s+object\s+(\w+)", text, re.M))
+    nocopy = set(re.findall(r"^(?:threadsafe\s+)?nocopy\s+object\s+(\w+)", text, re.M))
     enums = set(re.findall(r"^\s*enum\s+(\w+)", text, re.M))
-    for m in re.finditer(r"^(?:nocopy\s+)?object\s+(\w+)\s*\{(.*?)\}", text, re.M | re.S):
+    for m in re.finditer(r"^(?:(?:threadsafe|nocopy)\s+)*object\s+(\w+)\s*\{(.*?)\}", text, re.M | re.S):
         fields[m.group(1)] = len(re.findall(r"\b(?:val|var)\s+\w+\s*:", m.group(2)))
     methods = []
     for m in re.finditer(r"^patch\s+object\s+(\w+)\s*\{(.*?)^\}", text, re.M | re.S):

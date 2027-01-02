@@ -92,6 +92,37 @@ static bool owns_list(const Iron_Type *t) {
 
 bool iron_type_owns_list(const Iron_Type *t) { return owns_list(t); }
 
+static bool lends_lists(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, lends_lists(t, &start));
+    if (!t) return false;
+    if (owns_list(t)) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE:
+            return lends_lists(t->nullable.inner, seen);
+        case IRON_TYPE_ARRAY:
+            return lends_lists(t->array.elem, seen);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (lends_lists(t->tuple.elem_types[i], seen)) return true;
+            return false;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || t->object.elem || !iron_type_enter(seen, t)) return false;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
+                                        : NULL;
+                if (lends_lists(ft, seen)) return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+bool iron_type_lends_lists(const Iron_Type *t) { return lends_lists(t, NULL); }
+
 /* A tuple with a component that owns a list (also through an optional). */
 static bool tuple_owns_list(const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_TUPLE) return false;
@@ -1334,10 +1365,11 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                     require_fresh(c, mc->args[mc->arg_count - 1], op);
             }
             /* A lock keeps what `set` gives it and a channel what `send`
-             * gives it, as a map keeps what `put` gives it (#431). */
-            if (rt && rt->kind == IRON_TYPE_OBJECT && rt->object.decl &&
-                rt->object.decl->name && mc->method && mc->arg_count > 0) {
-                const char *on = rt->object.decl->name;
+             * gives it, as a map keeps what `put` gives it (#431); behind a
+             * `shared` handle too (#4185). */
+            if (ht && ht->kind == IRON_TYPE_OBJECT && ht->object.decl &&
+                ht->object.decl->name && mc->method && mc->arg_count > 0) {
+                const char *on = ht->object.decl->name;
                 if (((strcmp(on, "MutexGuard") == 0 || strcmp(on, "RWWriteGuard") == 0) &&
                      strcmp(mc->method, "set") == 0) ||
                     (strcmp(on, "Channel") == 0 && iron_channel_sends(mc->method)))

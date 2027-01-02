@@ -1,0 +1,13 @@
+-- B3 (#2582): the function that loops over the list is itself a value, run with
+-- the function that empties the list.
+var items: [Int] = [1, 2]
+func wipe() { items = [] }
+func each(f: func() -> Void) {
+    for it in items {
+        println("{it}")
+        f()
+    }
+}
+func apply(walk: func(func() -> Void) -> Void, f: func() -> Void) { walk(f) }
+//iron:borrow
+func main() { apply(each, wipe) }

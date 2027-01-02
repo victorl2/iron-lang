@@ -307,6 +307,9 @@ struct IronLIR_Instr {
              * function that names it, and `_vN` is a macro for it, so the
              * emitter reads and writes it as it does a local. */
             bool        frame_static;
+            /* With global_name: a module-level `val`. Nothing is assigned
+             * to it after its initializer. */
+            bool        global_val;
             IronLIR_ValueId reference_param; /* slot aliases this incoming var parameter, or zero */
             /* The slot is the caller's place of the parameter
              * reference_param names (IronLIR_Func.param_lends_source): it
