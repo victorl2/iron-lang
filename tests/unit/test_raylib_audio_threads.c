@@ -233,6 +233,50 @@ static void many_callbacks(void) {
     assert(atomic_load(&live_envs) == 0);
 }
 
+/* One music, one sound and one stream that every thread uses: each call
+ * moves the decoder or the samples that another call reads (#4177). */
+static Worker common;
+
+static void *use_common(void *arg) {
+    float samples[128] = {0};
+    Iron_List_float data = {.items = samples, .count = 128, .capacity = 128};
+    int turn = (int)(intptr_t)arg;
+    pthread_barrier_wait(&barrier);
+    for (int i = 0; i < 300; i++) {
+        switch ((i + turn) % 4) {
+            case 0: (void)Iron_music__play(common.music); break;
+            case 1: Iron_music_seek(common.music, 0.01f * (float)(i % 5)); break;
+            case 2: assert(Iron_music_get_time_played(common.music) >= 0.0f); break;
+            default: if (i % 16 == 3) Iron_music_stop(common.music); break;
+        }
+        Iron_music_update(common.music);
+        Iron_sound_update(common.sound, data, 32);
+        (void)Iron_sound__play(common.sound);
+        Iron_sound_set_volume(common.sound, 0.5f);
+        Iron_audiostream_update(common.stream, data, 16);
+        Iron_audiostream_set_pan(common.stream, 0.5f);
+        (void)Iron_audiostream_is_processed(common.stream);
+    }
+    return NULL;
+}
+
+static void threads_share_one(struct Iron_Wave *wave, Iron_String music_path) {
+    pthread_t threads[workers];
+    common.sound = Iron_sound__from_wave(wave);
+    common.music = Iron_music__load(music_path);
+    common.stream = Iron_audiostream__load(44100, 32, 2);
+    Iron_audiostream_play(common.stream);
+    pthread_barrier_init(&barrier, NULL, workers);
+    for (int i = 0; i < workers; i++)
+        assert(pthread_create(&threads[i], NULL, use_common, (void *)(intptr_t)i) == 0);
+    for (int i = 0; i < workers; i++) pthread_join(threads[i], NULL);
+    pthread_barrier_destroy(&barrier);
+    Iron_audiostream_unload(common.stream);
+    Iron_music_unload(common.music);
+    Iron_sound_unload(common.sound);
+    assert(Iron_audio_active_slot_count() == 0);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     Iron_String music_path = iron_string_from_cstr(argv[1], strlen(argv[1]));
@@ -249,6 +293,7 @@ int main(int argc, char **argv) {
     unload_leaves_registry(&wave, music_path);
     ended_plays_leave_room(&wave, &lasting);
     many_callbacks();
+    threads_share_one(&wave, music_path);
     pthread_barrier_init(&barrier, NULL, workers);
     for (int i = 0; i < workers; i++) {
         w[i].sound = Iron_sound__from_wave(&lasting);

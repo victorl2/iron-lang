@@ -1,0 +1,2 @@
+error[E0377]: cannot call `Table.show` here: it replaces a part of an element of list `table.rows` while its own `for` loop over it is running
+error[E0377]: this value may be copied, replaced or ended here, which runs the `drop` block of `Ends`: it replaces a part of an element of list `table.rows`, while a `for` loop over it is running

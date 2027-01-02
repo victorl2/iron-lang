@@ -1,0 +1,140 @@
+-- B3 (#1826): the twins of `structural_global_copy_*` that are right to run.
+-- The change comes after the global was given another object, so it is of
+-- that object and not of the one the loop is over.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var h: shared G = shared G()
+
+func hw() {
+    h.list = []
+}
+
+func run(f: func() -> Void) {
+    f()
+}
+
+func move_and_wipe() {
+    h = shared G()
+    h.list = []
+}
+
+func each(f: func(Int) -> Void) {
+    val k = h
+    for x in k.list {
+        f(x)
+    }
+}
+
+func walk(g: shared G) {
+    h = shared G()
+    for x in h.list {
+        g.list = []
+        println("walk {x}")
+    }
+}
+
+//iron:borrow
+func assigned_between() {
+    h = shared G()
+    val k = h
+    h = shared G()
+    for x in k.list {
+        hw()
+        println("between {x}")
+    }
+    h = shared G()
+}
+
+//iron:borrow
+func assigned_in_callee() {
+    h = shared G()
+    val k = h
+    for x in k.list {
+        move_and_wipe()
+        println("callee {x}")
+    }
+}
+
+//iron:borrow
+func assigned_by_given_function() {
+    h = shared G()
+    each(func(x: Int) {
+        h = shared G()
+        h.list = []
+        println("given {x}")
+    })
+}
+
+//iron:borrow
+func bound_lambda_after() {
+    h = shared G()
+    val k = h
+    val wipe = func() {
+        h.list = []
+    }
+    h = shared G()
+    for x in k.list {
+        wipe()
+        println("bound {x}")
+    }
+    h = shared G()
+}
+
+//iron:borrow
+func lambda_names_copy_after() {
+    h = shared G()
+    val k = h
+    h = shared G()
+    for x in h.list {
+        run(func() {
+            k.list = []
+        })
+        println("lambda {x}")
+    }
+}
+
+//iron:borrow
+func from_the_second_turn() {
+    h = shared G()
+    val k = h
+    for i in range(3) {
+        if i > 0 {
+            for x in k.list {
+                hw()
+                println("turn {i} {x}")
+            }
+        }
+        h = shared G()
+    }
+}
+
+//iron:borrow
+func other_object_given_back() {
+    h = shared G()
+    val old = h
+    h = shared G()
+    val made = h
+    h = old
+    for x in made.list {
+        h.list = []
+        println("back {x}")
+    }
+}
+
+//iron:borrow
+func main() {
+    assigned_between()
+    assigned_in_callee()
+    assigned_by_given_function()
+    bound_lambda_after()
+    lambda_names_copy_after()
+    from_the_second_turn()
+    other_object_given_back()
+    h = shared G()
+    val k = h
+    walk(k)
+}
