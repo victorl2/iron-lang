@@ -1,0 +1,32 @@
+-- B3 (#2856): a function loops over a list of what it is given by value and
+-- calls a method through an interface, which adds to the builder of an
+-- element of that list. The call that lends the object it changes is the
+-- error.
+object Row {
+    var v: StringBuilder
+    init() {
+        self.v = StringBuilder.with_capacity(8)
+        self.v.push_str("ab")
+    }
+}
+interface Act { readonly func act() }
+object Deep {
+    var items: [Row]
+    init() { self.items = [Row()] }
+}
+var g: [Deep] = [Deep()]
+object Grow impl Act {
+    val k: Int
+    readonly func act() { for i in range(200) { g[0].items[0].v.push_str("more text for it") } }
+}
+func each_in(d: Deep, a: Act) {
+    for r in d.items {
+        a.act()
+        println("{r.v.len()}")
+    }
+}
+//iron:borrow
+func main() {
+    val a: Act = Grow(1)
+    for d in g { each_in(d, a) }
+}
