@@ -718,22 +718,22 @@ static void callee_sets(const Fields *x, const Iron_Node *call, const At *was, A
 
 /* An expression, or a statement that is read as one. Returns the fields
  * whose value it may give on. */
-static uint32_t leaf(Fields *x, Iron_Node *n, At *at);
+static uint32_t leaf_reads(Fields *x, Iron_Node *n, At *at);
 
 /* The place assigned, inside a field of the object: the steps to it look
  * at no pointer, but an index is read, and so is what the `drop` block of
  * the value that goes looks at. */
 static void part_assigned(Fields *x, Iron_Node *target, At *at) {
     if (may_drop(x, type_of(target), 0)) {
-        leaf(x, target, at);
+        leaf_reads(x, target, at);
         return;
     }
     for (Iron_Node *e = target; e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX;
          e = e->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)e)->object : ((Iron_IndexExpr *)e)->object)
-        if (e->kind == IRON_NODE_INDEX) leaf(x, ((Iron_IndexExpr *)e)->index, at);
+        if (e->kind == IRON_NODE_INDEX) leaf_reads(x, ((Iron_IndexExpr *)e)->index, at);
 }
 
-static uint32_t leaf(Fields *x, Iron_Node *n, At *at) {
+static uint32_t leaf_reads(Fields *x, Iron_Node *n, At *at) {
     if (!n) return 0;
     At was = *at;
     bool change = changes(x, n);
@@ -957,7 +957,7 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
         case IRON_NODE_RETURN:
             {
                 Iron_Node *value = ((Iron_ReturnStmt *)n)->value;
-                uint32_t from = leaf(x, value, at);
+                uint32_t from = leaf_reads(x, value, at);
                 if (value && may_point(type_of(value), 0))
                     x->returns |= from | (names_carrier(x, value) || value->kind == IRON_NODE_LAMBDA
                                               ? at->out | at->out_new : 0);
@@ -970,7 +970,7 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
             if (!bit && a->op == IRON_TOK_ASSIGN) bit = only_pointer(x, a->target);
             if (!bit && a->op == IRON_TOK_ASSIGN && is_bare_field(x, a->target))
                 bit = field_bit(x, ((const Iron_Ident *)a->target)->name);
-            uint32_t from = leaf(x, a->value, at), open = ~at->set, stored = at->stored;
+            uint32_t from = leaf_reads(x, a->value, at), open = ~at->set, stored = at->stored;
             bool local = !is_null(a->value) && names_carrier(x, a->value);
             /* (`self.p2 = self.p`: what `p` held counts as copied, and a later
              * read of `p2` is a read of it.) */
@@ -989,12 +989,12 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
             if (bit) {
                 replaced(x, bit, holds_none(a->value), at);
             } else if (a->op == IRON_TOK_ASSIGN && is_root(x, a->target)) {
-                if (has_drop_block(x, x->od)) leaf(x, a->target, at);
+                if (has_drop_block(x, x->od)) leaf_reads(x, a->target, at);
                 /* (`b = Book(3)`: a new one, given no pointer.) */
                 replaced(x, UINT32_MAX, makes_object(a->value) && !from && !local, at);
             } else if (part_of_it(x, a->target) && !own_field(x, a->target)) {
                 if (a->op == IRON_TOK_ASSIGN) part_assigned(x, a->target, at);
-                else leaf(x, a->target, at);
+                else leaf_reads(x, a->target, at);
                 /* (An element of a list of pointers: one more it holds.) */
                 if (may_point(type_of(a->target), 0) && !is_null(a->value)) {
                     at->fresh |= chain_field(x, a->target);
@@ -1002,7 +1002,7 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
                     if (stale) add_stale(at, chain_field(x, a->target), UINT32_MAX);
                 }
             } else {
-                leaf(x, a->target, at);
+                leaf_reads(x, a->target, at);
                 const Iron_Type *t = type_of(a->target);
                 if ((!t || iron_type_holds_interface(t)) && !own_storage(x, a->target)) at->outside |= at->stored;
             }
@@ -1019,11 +1019,11 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
         }
         case IRON_NODE_IF: {
             Iron_IfStmt *f = (Iron_IfStmt *)n;
-            leaf(x, f->condition, at);
+            leaf_reads(x, f->condition, at);
             At out = *at;
             statement(x, f->body, &out);
             for (int i = 0; i < f->elif_count; i++) {
-                leaf(x, f->elif_conds[i], at);
+                leaf_reads(x, f->elif_conds[i], at);
                 At arm = *at;
                 statement(x, f->elif_bodies[i], &arm);
                 out = join(out, arm);
@@ -1034,7 +1034,7 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
         }
         case IRON_NODE_MATCH: {
             Iron_MatchStmt *m = (Iron_MatchStmt *)n;
-            leaf(x, m->subject, at);
+            leaf_reads(x, m->subject, at);
             At out = NOWHERE;
             for (int i = 0; i < m->case_count; i++) {
                 At arm = *at;
@@ -1051,7 +1051,7 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
         }
         case IRON_NODE_WHILE: case IRON_NODE_FOR: {
             bool loop = n->kind == IRON_NODE_WHILE;
-            if (!loop) leaf(x, ((Iron_ForStmt *)n)->iterable, at);
+            if (!loop) leaf_reads(x, ((Iron_ForStmt *)n)->iterable, at);
             Iron_Node *body = loop ? ((Iron_WhileStmt *)n)->body : ((Iron_ForStmt *)n)->body;
             At outer = x->jumps;
             int defers = x->loop_defers;
@@ -1064,7 +1064,7 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
                     break;
                 }
                 At start = *at;
-                if (loop) leaf(x, ((Iron_WhileStmt *)n)->condition, at);
+                if (loop) leaf_reads(x, ((Iron_WhileStmt *)n)->condition, at);
                 At in = *at;
                 x->jumps = NOWHERE;
                 statement(x, body, &in);
@@ -1082,7 +1082,7 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
             at->left = true;
             return;
         case IRON_NODE_IN_ARENA:
-            leaf(x, ((Iron_InArenaBlock *)n)->arena_expr, at);
+            leaf_reads(x, ((Iron_InArenaBlock *)n)->arena_expr, at);
             statement(x, ((Iron_InArenaBlock *)n)->body, at);
             return;
         case IRON_NODE_DEFER: {
@@ -1091,7 +1091,7 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
             return;
         }
         default: {
-            leaf(x, n, at);
+            leaf_reads(x, n, at);
             /* `self.ps.clear()`: it holds none. */
             if (list_call(x, n, "clear"))
                 replaced(x, own_field(x, ((Iron_MethodCallExpr *)n)->object), true, at);
