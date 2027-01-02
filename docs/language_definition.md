@@ -10861,6 +10861,14 @@ their `lends` items). Above each public function and method stands
 it is not the default. ` full` follows `verified` or `vouched` when the
 function can reach no function that is not verified.
 
+<!-- unreleased -->
+The line `-- iron-stub-abi: 1` below it is the version of the C interface
+the library was compiled with: how arguments and results are passed and how
+values are laid out. A program refuses a library whose stub states another
+version than the compiler has, or none (`E0404`, in every mode of the
+checker): build the library again.
+<!-- /unreleased -->
+
 ```text
 //iron:stamp verified full
 //iron:summary &self>result
@@ -18366,6 +18374,7 @@ codes cited in this manual:
 | E0357 to E0361 | reflection outside expansion; non-object reflection target; non-constant `comptime if`; unmatched `comptime match`; field builder cannot initialize a type |
 | E0331, E0332, E0333, E0334 | list extension with a body; refutable nested pattern; `Channel.new(4)` and the other `.new` constructor spellings; interpolating a value with no text form |
 | E0345 | initialization cycle between globals |
+| <!-- unreleased -->E0404<!-- /unreleased --> | <!-- unreleased -->a library's stub states another version of the C interface than the compiler has, or none: build the library again (6.9.11)<!-- /unreleased --> |
 | E0501 | `await` on the web target |
 | E0700 to E0703 | web main loop rules |
 | W0601, W0604, W0605, W0606 | narrowing cast; spawn data race; arena skips `drop`; heap value never freed |

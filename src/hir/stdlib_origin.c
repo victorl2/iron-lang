@@ -17,8 +17,9 @@ static _Thread_local int    g_marker_count, g_marker_cap;
 /* The same names, to tell a new one: a package has thousands of files. */
 typedef struct { char *key; int value; } MarkerSeen;
 static _Thread_local MarkerSeen *g_marker_seen;   /* stb_ds; keys are g_markers' */
-/* The borrow format version each library stub stated. */
-typedef struct { char *file; int version; } StubVersion;
+/* The versions each library stub stated: of the borrow format and of the C
+ * interface of its archive. */
+typedef struct { char *file; int version, abi; bool generated; } StubVersion;
 static _Thread_local StubVersion *g_stubs;
 static _Thread_local int          g_stub_count, g_stub_cap;
 
@@ -49,22 +50,46 @@ void iron_stdlib_origin_reset(void) {
     g_stub_count = g_stub_cap = 0;
 }
 
-void iron_stub_borrow_version_set(const char *filename, int version) {
-    if (!filename) return;
+/* The entry of `filename`, made when there is none. NULL without memory. */
+static StubVersion *stub_entry(const char *filename) {
+    if (!filename) return NULL;
     for (int i = 0; i < g_stub_count; i++)
-        if (strcmp(g_stubs[i].file, filename) == 0) { g_stubs[i].version = version; return; }
+        if (strcmp(g_stubs[i].file, filename) == 0) return &g_stubs[i];
     if (g_stub_count == g_stub_cap) {
         int cap = g_stub_cap ? g_stub_cap * 2 : 4;
         StubVersion *grown = (StubVersion *)realloc(g_stubs, sizeof(StubVersion) * (size_t)cap);
-        if (!grown) return;
+        if (!grown) return NULL;
         g_stubs = grown;
         g_stub_cap = cap;
     }
     char *copy = strdup(filename);
-    if (!copy) return;
-    g_stubs[g_stub_count].file = copy;
-    g_stubs[g_stub_count].version = version;
-    g_stub_count++;
+    if (!copy) return NULL;
+    g_stubs[g_stub_count] = (StubVersion){ .file = copy };
+    return &g_stubs[g_stub_count++];
+}
+
+void iron_stub_borrow_version_set(const char *filename, int version) {
+    StubVersion *stub = stub_entry(filename);
+    if (stub) stub->version = version;
+}
+
+void iron_stub_generated_set(const char *filename) {
+    StubVersion *stub = stub_entry(filename);
+    if (stub) stub->generated = true;
+}
+
+void iron_stub_interface_version_set(const char *filename, int version) {
+    StubVersion *stub = stub_entry(filename);
+    if (stub) stub->abi = version;
+}
+
+const char *iron_stub_generated_get(int i, int *version) {
+    for (int k = 0; k < g_stub_count; k++) {
+        if (!g_stubs[k].generated || i-- > 0) continue;
+        *version = g_stubs[k].abi;
+        return g_stubs[k].file;
+    }
+    return NULL;
 }
 
 int iron_stub_borrow_version(const char *filename) {

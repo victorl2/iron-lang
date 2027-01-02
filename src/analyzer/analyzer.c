@@ -13,6 +13,7 @@
 #include "analyzer/take_check.h"
 #include "analyzer/must_end.h"
 #include "analyzer/global_order.h"
+#include "analyzer/library.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/view_check.h"
 #include "analyzer/borrow.h"
@@ -370,6 +371,7 @@ static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
     iron_match_value_flush(&match_diags, diags, arena);
     iron_diaglist_free(&match_diags);
     iron_diaglist_free(&reflect_diags);
+    iron_check_library_interface(arena, diags);
     /* Later passes and lowering see only instances. The LSP keeps the
      * templates for navigation and hover, but runs the later passes on the
      * instances alone too: on a template body they report what ironc check

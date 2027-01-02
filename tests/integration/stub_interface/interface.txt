@@ -1,0 +1,366 @@
+version 1
+
+Iron_Cased__Int Iron_cased__Int_init(Iron_Cased__Int *_v1, int64_t _v2);
+Iron_Closure Iron__iron_lib_func_made(int64_t _v1);
+Iron_Event Iron__iron_lib_event_made(void);
+Iron_List_double Iron_order_fills(Iron_Order _v1);
+Iron_List_int64_t Iron__iron_lib_list_made(int64_t _v1);
+Iron_Optional_Iron_Order Iron__iron_lib_order_maybe(int64_t _v1);
+Iron_Optional_Iron_String Iron_order_note(Iron_Order _v1);
+Iron_Order Iron__iron_lib_first(void);
+Iron_Order Iron_order_init(Iron_Order *_v1, int64_t _v2, double _v3, Iron_Side _v4);
+Iron_Order Iron_order_made(void);
+Iron_Priced Iron__iron_lib_priced_made(void);
+Iron_Side Iron_order_side(Iron_Order _v1);
+Iron_String Iron_order_named(Iron_Order _v1, Iron_String _v2);
+Iron_Tree Iron__iron_lib_tree_made(void);
+Iron_Tuple_Int_String Iron__iron_lib_pair(int64_t _v1);
+Iron_View_uint8_t Iron__iron_lib_text_view(Iron_String const *_iron_src_1);
+bool Iron__iron_lib_order_given(Iron_Optional_Iron_Order _v1);
+bool Iron_order_on(Iron_Order _v1);
+double Iron__iron_lib_order(Iron_Order _v1);
+double Iron__iron_lib_priced(Iron_Priced _v1);
+double Iron_order_at(Iron_Order _v1);
+double Iron_order_price(Iron_Order _v1, double _v2);
+int32_t Iron_order_small(Iron_Order _v1);
+int64_t Iron__iron_lib_boxed(Iron_Cased__Int _v1);
+int64_t Iron__iron_lib_called(Iron_Closure _v1);
+int64_t Iron__iron_lib_counts(Iron_Map_Iron_String_int64_t _v1);
+int64_t Iron__iron_lib_event(Iron_Event _v1);
+int64_t Iron__iron_lib_fixed(Iron_BVec_int64_t_4 _v1);
+int64_t Iron__iron_lib_list(Iron_List_int64_t _v1);
+int64_t Iron__iron_lib_maybe(Iron_Optional_int64_t _v1);
+int64_t Iron__iron_lib_order_shared(Iron_Order* _v1);
+int64_t Iron__iron_lib_scalars(int64_t _v1, double _v2, bool _v3, int32_t _v4, uint8_t _v5);
+int64_t Iron__iron_lib_text(Iron_String _v1);
+int64_t Iron_cased__Int_get(Iron_Cased__Int _v1);
+int64_t Iron_cased__Int_held(Iron_Cased__Int _v1);
+int64_t Iron_order_id(Iron_Order _v1);
+void Iron__iron_lib_list_changed(Iron_List_int64_t *_v1);
+void Iron__iron_lib_order_changed(Iron_Order *_v1);
+void Iron_cased__Int_set_held(Iron_Cased__Int *_v1, int64_t _v2);
+void Iron_order_move(Iron_Order *_v1, double _v2);
+void Iron_order_set_at(Iron_Order *_v1, double _v2);
+void Iron_order_set_fills(Iron_Order *_v1, Iron_List_double _v2);
+void Iron_order_set_note(Iron_Order *_v1, Iron_Optional_Iron_String _v2);
+
+         0 | struct Of_Iron_BVec_int64_t_4
+         0 |   Iron_BVec_int64_t_4 v
+         0 |     uint32_t len
+         8 |     int64_t[4] data
+           | [sizeof=40, align=8]
+
+         0 | struct Iron_Cased__Int
+         0 |   int64_t held
+           | [sizeof=8, align=8]
+
+         0 | struct Of_Iron_Closure
+         0 |   Iron_Closure v
+         0 |     void * env
+         8 |     void (*)(void *) fn
+           | [sizeof=16, align=8]
+
+         0 | struct Iron_Event
+         0 |   Iron_Event_Tag tag
+         8 |   Iron_Event_data_t data
+         8 |     char _dummy
+         8 |     Iron_Event_Quote_data Quote
+         8 |       double _0
+        16 |       double _1
+         8 |     Iron_Event_Note_data Note
+         8 |       Iron_String _0
+         8 |         union Iron_String::(anonymous)
+         8 |           struct iron_string_heap_storage heap
+         8 |             char * data
+        16 |             uint32_t byte_length
+        20 |             uint32_t codepoint_count
+        24 |             uint8_t[7] _padding
+        31 |             uint8_t flags
+         8 |           struct iron_string_sso_storage sso
+         8 |             char[24] data
+        32 |             uint8_t len
+         8 |     Iron_Event_Batch_data Batch
+         8 |       struct Iron_List_int64_t _0
+         8 |         int64_t * items
+        16 |         int64_t count
+        24 |         int64_t capacity
+        32 |         uint16_t storage_align
+           | [sizeof=40, align=8]
+
+         0 | struct Of_Iron_Event_Batch_data
+         0 |   Iron_Event_Batch_data v
+         0 |     struct Iron_List_int64_t _0
+         0 |       int64_t * items
+         8 |       int64_t count
+        16 |       int64_t capacity
+        24 |       uint16_t storage_align
+           | [sizeof=32, align=8]
+
+         0 | struct Of_Iron_Event_Note_data
+         0 |   Iron_Event_Note_data v
+         0 |     Iron_String _0
+         0 |       union Iron_String::(anonymous)
+         0 |         struct iron_string_heap_storage heap
+         0 |           char * data
+         8 |           uint32_t byte_length
+        12 |           uint32_t codepoint_count
+        16 |           uint8_t[7] _padding
+        23 |           uint8_t flags
+         0 |         struct iron_string_sso_storage sso
+         0 |           char[24] data
+        24 |           uint8_t len
+           | [sizeof=32, align=8]
+
+         0 | struct Of_Iron_Event_Quote_data
+         0 |   Iron_Event_Quote_data v
+         0 |     double _0
+         8 |     double _1
+           | [sizeof=16, align=8]
+
+enum Iron_Event_Tag { Iron_Event_TAG_Quote = 0, Iron_Event_TAG_Note = 1, Iron_Event_TAG_Batch = 2, Iron_Event_TAG_Tick = 3, } Iron_Event_Tag
+
+         0 | struct Of_Iron_Event_data_t
+         0 |   Iron_Event_data_t v
+         0 |     char _dummy
+         0 |     Iron_Event_Quote_data Quote
+         0 |       double _0
+         8 |       double _1
+         0 |     Iron_Event_Note_data Note
+         0 |       Iron_String _0
+         0 |         union Iron_String::(anonymous)
+         0 |           struct iron_string_heap_storage heap
+         0 |             char * data
+         8 |             uint32_t byte_length
+        12 |             uint32_t codepoint_count
+        16 |             uint8_t[7] _padding
+        23 |             uint8_t flags
+         0 |           struct iron_string_sso_storage sso
+         0 |             char[24] data
+        24 |             uint8_t len
+         0 |     Iron_Event_Batch_data Batch
+         0 |       struct Iron_List_int64_t _0
+         0 |         int64_t * items
+         8 |         int64_t count
+        16 |         int64_t capacity
+        24 |         uint16_t storage_align
+           | [sizeof=32, align=8]
+
+         0 | struct Iron_List_double
+         0 |   double * items
+         8 |   int64_t count
+        16 |   int64_t capacity
+        24 |   uint16_t storage_align
+           | [sizeof=32, align=8]
+
+         0 | struct Iron_List_int64_t
+         0 |   int64_t * items
+         8 |   int64_t count
+        16 |   int64_t capacity
+        24 |   uint16_t storage_align
+           | [sizeof=32, align=8]
+
+         0 | struct Iron_Map_Iron_String_int64_t
+         0 |   Iron_String * keys
+         8 |   int64_t * vals
+        16 |   uint8_t * st
+        24 |   int64_t count
+        32 |   int64_t used
+        40 |   int64_t cap
+           | [sizeof=48, align=8]
+
+         0 | struct Of_Iron_Optional_Iron_Order
+         0 |   Iron_Optional_Iron_Order v
+         0 |     struct Iron_Order value
+         0 |       int64_t id
+         8 |       double at
+        16 |       Iron_Side side
+        24 |       Iron_Optional_Iron_String note
+        24 |         Iron_String value
+        24 |           union Iron_String::(anonymous)
+        24 |             struct iron_string_heap_storage heap
+        24 |               char * data
+        32 |               uint32_t byte_length
+        36 |               uint32_t codepoint_count
+        40 |               uint8_t[7] _padding
+        47 |               uint8_t flags
+        24 |             struct iron_string_sso_storage sso
+        24 |               char[24] data
+        48 |               uint8_t len
+        56 |         _Bool has_value
+        64 |       struct Iron_List_double fills
+        64 |         double * items
+        72 |         int64_t count
+        80 |         int64_t capacity
+        88 |         uint16_t storage_align
+        96 |       int32_t Iron__id_736d616c6c
+       100 |       _Bool on
+       104 |     _Bool has_value
+           | [sizeof=112, align=8]
+
+         0 | struct Of_Iron_Optional_Iron_String
+         0 |   Iron_Optional_Iron_String v
+         0 |     Iron_String value
+         0 |       union Iron_String::(anonymous)
+         0 |         struct iron_string_heap_storage heap
+         0 |           char * data
+         8 |           uint32_t byte_length
+        12 |           uint32_t codepoint_count
+        16 |           uint8_t[7] _padding
+        23 |           uint8_t flags
+         0 |         struct iron_string_sso_storage sso
+         0 |           char[24] data
+        24 |           uint8_t len
+        32 |     _Bool has_value
+           | [sizeof=40, align=8]
+
+         0 | struct Of_Iron_Optional_int64_t
+         0 |   Iron_Optional_int64_t v
+         0 |     int64_t value
+         8 |     _Bool has_value
+           | [sizeof=16, align=8]
+
+         0 | struct Iron_Order
+         0 |   int64_t id
+         8 |   double at
+        16 |   Iron_Side side
+        24 |   Iron_Optional_Iron_String note
+        24 |     Iron_String value
+        24 |       union Iron_String::(anonymous)
+        24 |         struct iron_string_heap_storage heap
+        24 |           char * data
+        32 |           uint32_t byte_length
+        36 |           uint32_t codepoint_count
+        40 |           uint8_t[7] _padding
+        47 |           uint8_t flags
+        24 |         struct iron_string_sso_storage sso
+        24 |           char[24] data
+        48 |           uint8_t len
+        56 |     _Bool has_value
+        64 |   struct Iron_List_double fills
+        64 |     double * items
+        72 |     int64_t count
+        80 |     int64_t capacity
+        88 |     uint16_t storage_align
+        96 |   int32_t Iron__id_736d616c6c
+       100 |   _Bool on
+           | [sizeof=104, align=8]
+
+         0 | struct Iron_Priced
+         0 |   Iron_Priced_Tag tag
+         8 |   Iron_Priced_data_t data
+         8 |     char _dummy
+         8 |     void * _iron_source
+         8 |     struct Iron_Order Order
+         8 |       int64_t id
+        16 |       double at
+        24 |       Iron_Side side
+        32 |       Iron_Optional_Iron_String note
+        32 |         Iron_String value
+        32 |           union Iron_String::(anonymous)
+        32 |             struct iron_string_heap_storage heap
+        32 |               char * data
+        40 |               uint32_t byte_length
+        44 |               uint32_t codepoint_count
+        48 |               uint8_t[7] _padding
+        55 |               uint8_t flags
+        32 |             struct iron_string_sso_storage sso
+        32 |               char[24] data
+        56 |               uint8_t len
+        64 |         _Bool has_value
+        72 |       struct Iron_List_double fills
+        72 |         double * items
+        80 |         int64_t count
+        88 |         int64_t capacity
+        96 |         uint16_t storage_align
+       104 |       int32_t Iron__id_736d616c6c
+       108 |       _Bool on
+           | [sizeof=112, align=8]
+
+enum Iron_Priced_Tag { Iron_Priced_TAG_Order = 0, } Iron_Priced_Tag
+
+         0 | struct Of_Iron_Priced_data_t
+         0 |   Iron_Priced_data_t v
+         0 |     char _dummy
+         0 |     void * _iron_source
+         0 |     struct Iron_Order Order
+         0 |       int64_t id
+         8 |       double at
+        16 |       Iron_Side side
+        24 |       Iron_Optional_Iron_String note
+        24 |         Iron_String value
+        24 |           union Iron_String::(anonymous)
+        24 |             struct iron_string_heap_storage heap
+        24 |               char * data
+        32 |               uint32_t byte_length
+        36 |               uint32_t codepoint_count
+        40 |               uint8_t[7] _padding
+        47 |               uint8_t flags
+        24 |             struct iron_string_sso_storage sso
+        24 |               char[24] data
+        48 |               uint8_t len
+        56 |         _Bool has_value
+        64 |       struct Iron_List_double fills
+        64 |         double * items
+        72 |         int64_t count
+        80 |         int64_t capacity
+        88 |         uint16_t storage_align
+        96 |       int32_t Iron__id_736d616c6c
+       100 |       _Bool on
+           | [sizeof=104, align=8]
+
+enum Iron_Side { Iron_Side_Buy, Iron_Side_Sell } Iron_Side
+
+         0 | struct Of_Iron_String
+         0 |   Iron_String v
+         0 |     union Iron_String::(anonymous)
+         0 |       struct iron_string_heap_storage heap
+         0 |         char * data
+         8 |         uint32_t byte_length
+        12 |         uint32_t codepoint_count
+        16 |         uint8_t[7] _padding
+        23 |         uint8_t flags
+         0 |       struct iron_string_sso_storage sso
+         0 |         char[24] data
+        24 |         uint8_t len
+           | [sizeof=32, align=8]
+
+         0 | struct Iron_Tree
+         0 |   Iron_Tree_data_t data
+         0 |     Iron_Tree_Node_data Node
+         0 |       Iron_Tree * _0
+         8 |       Iron_Tree * _1
+           | [sizeof=16, align=8]
+
+         0 | struct Of_Iron_Tree_Node_data
+         0 |   Iron_Tree_Node_data v
+         0 |     Iron_Tree * _0
+         8 |     Iron_Tree * _1
+           | [sizeof=16, align=8]
+
+         0 | struct Of_Iron_Tree_data_t
+         0 |   Iron_Tree_data_t v
+         0 |     Iron_Tree_Node_data Node
+         0 |       Iron_Tree * _0
+         8 |       Iron_Tree * _1
+           | [sizeof=16, align=8]
+
+         0 | struct Of_Iron_Tuple_Int_String
+         0 |   Iron_Tuple_Int_String v
+         0 |     int64_t v0
+         8 |     Iron_String v1
+         8 |       union Iron_String::(anonymous)
+         8 |         struct iron_string_heap_storage heap
+         8 |           char * data
+        16 |           uint32_t byte_length
+        20 |           uint32_t codepoint_count
+        24 |           uint8_t[7] _padding
+        31 |           uint8_t flags
+         8 |         struct iron_string_sso_storage sso
+         8 |           char[24] data
+        32 |           uint8_t len
+           | [sizeof=40, align=8]
+
+         0 | struct Iron_View_uint8_t
+         0 |   uint8_t * ptr
+         8 |   int64_t len
+           | [sizeof=16, align=8]

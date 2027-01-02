@@ -1,0 +1,41 @@
+import ml
+
+func main() {
+    seed(7)
+    val x = row([1.0, 2.0, 3.0, 4.0])
+    if x == null { return }
+    println("total {total(x)}")
+    // The program's own operators beside the library's.
+    match x.mul_tensor(x) {
+        MlResult.Ok(sq) -> println("squares {total(sq)}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    match MlLinear.new(1, 3) {
+        MlResult.Ok(a) -> {
+            match MlLinear.new(3, 1) {
+                MlResult.Ok(b) -> {
+                    val m = Model(a, b)
+                    match m.forward(x) {
+                        MlResult.Ok(y) -> println("rows {y.numel()}")
+                        MlResult.Err(e) -> println(e.to_string())
+                    }
+                }
+                MlResult.Err(e) -> println(e.to_string())
+            }
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    // Implementors of MlLayer that only the program names.
+    match MlReLU.new() {
+        MlResult.Ok(r) -> println("relu {run_layer(r.copy(), x.copy())}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    val l = linear_layer(1, 2)
+    if l != null {
+        match l.forward(x) {
+            MlResult.Ok(y) -> println("layer {y.numel()} {run_layer(l.copy(), x.copy()) == total(y)}")
+            MlResult.Err(e) -> println(e.to_string())
+        }
+    }
+    println("batches {loaded(x.copy(), 4)}")
+}

@@ -19918,8 +19918,12 @@ static void emit_signature_named(Iron_StrBuf *sb, IronLIR_Func *fn,
     /* Each archive and its consumer synthesize independent closure/worker
      * entries, calls of their dispatchers (#2986) and Pool lifecycle bodies.
      * Keep those copies TU-local. */
-    if (!fn->is_extern && !fn->public_api && (is_lifted_func(fn->name) || fn->dispatch_of ||
-        strcmp(c_name, "Iron_pool_init") == 0 || strcmp(c_name, "Iron_pool_drop") == 0))
+    bool local = !fn->is_extern && !fn->public_api && (is_lifted_func(fn->name) || fn->dispatch_of ||
+        strcmp(c_name, "Iron_pool_init") == 0 || strcmp(c_name, "Iron_pool_drop") == 0);
+    /* The program that links a library compiles the standard library's
+     * functions it calls itself: those of the archive are its own (#2540). */
+    if (!fn->is_extern && fn->from_stdlib && fn->block_count > 0 && iron_lir_archive_abi()) local = true;
+    if (local)
         iron_strbuf_appendf(sb, "IRON_ARCHIVE_LOCAL ");
     /* (A function of a library stub is declared as its library defined it.) */
     if ((!fn->is_extern || fn->is_library_decl) && !fn->public_api && !is_lifted_func(fn->name)) {
@@ -20092,10 +20096,6 @@ void emit_defined_func_prototypes(EmitCtx *ctx) {
     for (int i = 0; i < ctx->module->func_count; i++) {
         IronLIR_Func *fn = ctx->module->funcs[i];
         if (!fn || fn->is_extern) continue;
-        /* The program that links a library compiles the standard library's
-         * functions it calls itself: those of the archive are its own (#2540). */
-        if (fn->from_stdlib && fn->block_count > 0 && iron_lir_archive_abi())
-            iron_strbuf_appendf(&ctx->prototypes, "static ");
         emit_func_signature(&ctx->prototypes, fn, ctx, true);
     }
 }

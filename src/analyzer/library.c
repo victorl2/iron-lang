@@ -278,3 +278,25 @@ void iron_check_library_globals(Iron_Program *prog, Iron_Arena *arena, Iron_Diag
         }
     }
 }
+
+void iron_check_library_interface(Iron_Arena *arena, Iron_DiagList *diags) {
+    int version = 0;
+    const char *file;
+    for (int i = 0; (file = iron_stub_generated_get(i, &version)) != NULL; i++) {
+        if (version == IRON_LIBRARY_INTERFACE_VERSION) continue;
+        char states[64], msg[512];
+        if (version) snprintf(states, sizeof(states), "states version %d of", version);
+        else snprintf(states, sizeof(states), "does not state the version of");
+        snprintf(msg, sizeof(msg),
+                 "`%s` %s the C interface of its library, and this compiler has version %d: "
+                 "calls into the library would pass and read values differently on the two sides",
+                 file, states, IRON_LIBRARY_INTERFACE_VERSION);
+        iron_diag_emit(diags, arena, IRON_DIAG_ERROR, IRON_ERR_LIBRARY_VERSION,
+                       iron_span_make(iron_arena_strdup(arena, file, strlen(file)), 1, 1, 1, 1),
+                       iron_arena_strdup(arena, msg, strlen(msg)),
+                       version > IRON_LIBRARY_INTERFACE_VERSION
+                           ? "build the program with the compiler that built the library, or build the "
+                             "library again with this one"
+                           : "build the library again with this compiler");
+    }
+}

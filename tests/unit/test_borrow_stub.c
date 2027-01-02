@@ -83,7 +83,7 @@ static char *report(const Iron_BorrowResult *res, bool json) {
 static const char *STUB =
     "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
     "-- iron-stub-borrow: 1\n"
-    "\n"
+    "-- iron-stub-abi: 1\n"
     "pub object Slot {\n"
     "    val n: Int\n"
     "    //iron:stamp verified\n"
@@ -153,6 +153,7 @@ void test_a_newer_format_is_not_read(void) {
         "-- iron-stub: auto-generated from src/lib.iron of later v2.0.0. Do not edit.\n"
         "-- iron-stub-borrow: 28\n"
         "\n"
+        "-- iron-stub-abi: 1\n"
         "//iron:stamp verified deeply\n"
         "//iron:summary a=>result\n"
         "pub func pick(a: *Int) -> *Int {\n"
@@ -249,6 +250,7 @@ void test_an_object_states_the_stamps_of_its_blocks(void) {
     Iron_AnalyzeResult r = analyze_all(
         "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
         "-- iron-stub-borrow: 2\n"
+        "-- iron-stub-abi: 1\n"
         "//iron:stamp drop verified full\n"
         "//iron:stamp hash unverified\n"
         "pub object T {\n    val n: Int\n}\n"
@@ -283,6 +285,7 @@ void test_a_stub_of_format_one_does_not_state_the_blocks(void) {
     Iron_AnalyzeResult r = analyze_all(
         "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
         "-- iron-stub-borrow: 1\n"
+        "-- iron-stub-abi: 1\n"
         "pub object T {\n    val n: Int\n}\n",
         "lib/shapes.iron-stub");
     Iron_BorrowStubBlock blocks[IRON_BORROW_STUB_BLOCKS];
@@ -296,6 +299,7 @@ void test_a_stub_of_format_one_does_not_state_the_blocks(void) {
 void test_a_block_stamp_is_checked(void) {
     analyze("-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
             "-- iron-stub-borrow: 2\n"
+            "-- iron-stub-abi: 1\n"
             "//iron:stamp verified\n"
             "pub object A {\n    val n: Int\n}\n"
             "//iron:stamp drop verified\n"

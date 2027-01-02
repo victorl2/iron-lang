@@ -13,6 +13,10 @@ void iron_check_library_signatures(Iron_Program *prog, Iron_Arena *arena, Iron_D
 void iron_check_library_tokens(const Iron_Token *tokens, int count, Iron_Arena *arena,
                                Iron_DiagList *diags);
 
+/* Refuse a library whose stub states another version of the generated C
+ * interface than this compiler has, or none: E0404 (#2824). */
+void iron_check_library_interface(Iron_Arena *arena, Iron_DiagList *diags);
+
 /* Inferred types become part of the signature when the stub is written. */
 void iron_check_library_globals(Iron_Program *prog, Iron_Arena *arena, Iron_DiagList *diags);
 

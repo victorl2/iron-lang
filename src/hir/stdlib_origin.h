@@ -101,4 +101,21 @@ const char *iron_source_marker_get(int i);   /* NULL past the last */
 void iron_stub_borrow_version_set(const char *filename, int version);
 int iron_stub_borrow_version(const char *filename);
 
+/* The version of the C interface between a library archive and the program
+ * that links it: how an argument and a result are passed, how the functions
+ * are named, and how a value of a type is laid out. Raise it by one whenever
+ * one of these changes: tests/integration/stub_interface.sh fails then, and
+ * says how to write its record again (#2824).
+ *
+ * A library's build writes it into the stub as `-- iron-stub-abi: <n>`, and
+ * a program refuses a stub that states another one or none (E0404). */
+#define IRON_LIBRARY_INTERFACE_VERSION 1
+
+/* `filename` starts as the build of a library writes a stub. */
+void iron_stub_generated_set(const char *filename);
+void iron_stub_interface_version_set(const char *filename, int version);
+/* The i-th stub that a library's build wrote, and the version it states (0:
+ * none), or NULL past the last. */
+const char *iron_stub_generated_get(int i, int *version);
+
 #endif

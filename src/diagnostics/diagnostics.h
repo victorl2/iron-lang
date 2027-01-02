@@ -833,6 +833,10 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_LOWER_INVALID_ASSIGN      402
 #define IRON_ERR_LOWER_INVALID_MATCH       403
 
+/* E0404: the stub of a library states another version of the generated C
+ * interface than this compiler has, or none (#2824). */
+#define IRON_ERR_LIBRARY_VERSION           404
+
 /* Web-target semantic checks.  Keep these in the central registry so code
  * allocation and documentation checks see the same namespace as every other
  * compiler diagnostic. */

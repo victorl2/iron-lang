@@ -736,6 +736,8 @@ void emit_part_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const cha
 void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et,
                               const char *lv, bool drop);
 
+const char *emit_list_linkage(const char *list_c);
+
 /* Ensure the list type for `[rc T]` / `[weak rc T]` elements; returns its
  * C name. */
 const char *emit_ensure_nested_list(EmitCtx *ctx, const Iron_Type *elem);

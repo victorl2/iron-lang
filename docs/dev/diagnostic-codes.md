@@ -234,6 +234,7 @@ the invalid internal state being reported.
 | E0401 | `IRON_ERR_LOWER_UNRESOLVED_IDENT` | Reserved lowering check for unresolved identifiers. | No current trigger. | reserved |
 | E0402 | `IRON_ERR_LOWER_INVALID_ASSIGN` | Lowering received an assignment whose target is not a place (a compiler bug: the type checker rejects these with E0389). | None while E0389 holds. | emitted |
 | E0403 | `IRON_ERR_LOWER_INVALID_MATCH` | Reserved lowering check for invalid match forms. | No current trigger. | reserved |
+| E0404 | `IRON_ERR_LIBRARY_VERSION` | The stub of a library states another version of the generated C interface (`-- iron-stub-abi`) than this compiler has, or none: its archive passes arguments or lays out values differently, so a call into it would read the wrong bytes (#2824). Build the library again. | A program built with the archive and the stub that an older compiler made. | emitted |
 | E0501 | `IRON_ERR_WEB_AWAIT` | Web target reaches an `await`. | Build a program that awaits a task with `--target=web`. | emitted |
 | E0502 | `IRON_ERR_WEB_TOP_LEVEL_LOADER` | Web target loads a raylib asset during global initialization. | Initialize a global with `LoadTexture` for the web target. | emitted |
 | W0600 | `IRON_WARN_SPAWN_NO_HANDLE` | Old warning for detached spawn. | No current trigger; detached spawn is intentional. | retired |

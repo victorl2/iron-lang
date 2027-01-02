@@ -1,0 +1,94 @@
+-- The library whose C interface stub_interface.sh keeps on record: every way
+-- an argument and a result are passed, and the layout of every kind of type.
+
+pub enum Side { Buy, Sell }
+
+pub enum Tree {
+    Empty,
+    Node(Tree, Tree)
+}
+
+pub enum Event {
+    Quote(Float, Float),
+    Note(String),
+    Batch([Int]),
+    Tick
+}
+
+pub interface Priced {
+    readonly func price(scale: Float) -> Float
+    func move(by: Float)
+}
+
+pub object Order impl Priced {
+    pub val id: Int
+    pub var at: Float
+    pub val side: Side
+    pub var note: String?
+    pub var fills: [Float]
+    pub val small: Int32
+    pub val on: Bool
+    pub init(id: Int, at: Float, side: Side) {
+        self.id = id
+        self.at = at
+        self.side = side
+        self.note = null
+        self.fills = []
+        self.small = Int32(1)
+        self.on = true
+    }
+    pub readonly func price(scale: Float) -> Float { return self.at * scale }
+    pub func move(by: Float) { self.at = self.at + by }
+    pub readonly func named(prefix: String) -> String { return "{prefix}{self.id}" }
+    pub static func made() -> Order { return Order(1, 2.0, Side.Buy) }
+}
+
+pub object Cased[T] {
+    pub var held: T
+    pub init(held: T) { self.held = held }
+    pub readonly func get() -> T { return self.held }
+}
+
+pub val LIMIT = 100
+pub val names: [String] = ["a", "b"]
+
+pub func scalars(a: Int, b: Float, c: Bool, d: Int32, e: UInt8) -> Int {
+    if c { return a + Int(b) }
+    return Int(d) + Int(e)
+}
+pub func text(s: String) -> Int { return s.len() }
+pub func text_view(s: String) -> Bytes { return s.bytes().slice(1, s.len()) }
+pub func list(xs: [Int]) -> Int { return xs.len() }
+pub func list_changed(var xs: [Int]) { xs.push(1) }
+pub func list_made(n: Int) -> [Int] { return [n] }
+pub func first() -> Order { return Order.made() }
+pub func order(o: Order) -> Float { return o.at }
+pub func order_changed(var o: Order) { o.at = 3.0 }
+pub func order_maybe(id: Int) -> Order? {
+    if id > 0 { return Order(id, 1.0, Side.Sell) }
+    return null
+}
+pub func order_given(o: Order?) -> Bool { return o != null }
+pub func order_shared(o: shared Order) -> Int { return o.id }
+pub func priced(p: Priced) -> Float { return p.price(2.0) }
+pub func priced_made() -> Priced { return Order(4, 5.0, Side.Buy) }
+pub func event(e: Event) -> Int {
+    return match e {
+        Event.Quote(a, b) -> 1
+        Event.Note(s) -> s.len()
+        Event.Batch(xs) -> xs.len()
+        Event.Tick -> 0
+    }
+}
+pub func event_made() -> Event { return Event.Note("made") }
+pub func tree_made() -> Tree { return Tree.Node(Tree.Empty, Tree.Empty) }
+pub func called(f: func(Int) -> Int) -> Int { return f(1) }
+pub func func_made(n: Int) -> func(Int) -> Int { return func(x: Int) -> Int { return x + n } }
+pub func pair(a: Int) -> (Int, String) { return (a, "b") }
+pub func fixed(xs: [Int; 4]) -> Int { return xs[0] }
+pub func maybe(a: Int?) -> Int {
+    if a == null { return 0 }
+    return 1
+}
+pub func counts(m: Map[String, Int]) -> Int { return m.len() }
+pub func boxed(b: Cased[Int]) -> Int { return b.get() }

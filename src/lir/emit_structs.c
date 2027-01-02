@@ -2404,10 +2404,11 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                          * one lifecycle function the glue calls. */
                         const char *lc = emit_type_to_c(pt, ctx);
                         if (drop) {
-                            iron_strbuf_appendf(&protos, "void %s_free(%s *self);\n", lc, lc);
+                            iron_strbuf_appendf(&protos, "%svoid %s_free(%s *self);\n",
+                                                emit_list_linkage(lc), lc, lc);
                         } else {
-                            iron_strbuf_appendf(&protos, "%s %s_clone(const %s *src);\n",
-                                                lc, lc, lc);
+                            iron_strbuf_appendf(&protos, "%s%s %s_clone(const %s *src);\n",
+                                                emit_list_linkage(lc), lc, lc, lc);
                         }
                     }
                 }
