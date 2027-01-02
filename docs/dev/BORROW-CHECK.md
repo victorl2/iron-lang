@@ -6753,9 +6753,9 @@ call of mine holds the place `base` + steps, by value or by address".
   around the one that is iterated (`each` in
   `borrow_accept/structural_element_path_near_misses`), which a call that
   is lent the inner list does not. An entry would need the loop's own
-  comparison; none is written, the loop stays with B3 ("callback
-  invocation through an unknown function value") and the pin stops the
-  program.
+  comparison; none is written. The loop is B3's: a fact of the callee that
+  B3 compares itself (`callee_loop_holds`), through a handle too since
+  #2130.
 - *Not the views of a `match`.* The `val` rule below is the operand
   rule's. The view rule reports a change it is sure of and leaves the rest
   to the pin; it reads the same lists and is kept out (`g_view_walk`).
@@ -14475,10 +14475,9 @@ not call `f`, whatever `K` does with it.
 each function parameter of a callee: it replaces the mask, the flag for the
 receiver and the hash of the global loops. The rules version is raised.
 
-**Not followed**, as before, each accepted in strict mode: a receiver or an
-argument that is a handle (`h.walk(f)` with `h` a `shared H`: the handle
-may be pointed elsewhere under the call, #1731), a `shared` list kept in a
-field, a value that reaches the callee through a `var`, a field, a list or the
+**Not followed**, as before, each accepted in strict mode: a `shared` list
+kept in a field, a receiver that is a handle read out of a field or an
+element (a handle that is a binding is followed since #2130, below), a value that reaches the callee through a `var`, a field, a list or the
 result of a call (#1522), and a callee whose target the call does not show
 (a function value that is called with the value: `k(f)`). The routes of
 the function value itself (a lambda bound to a `var` or called where it is
@@ -14507,6 +14506,63 @@ valgrind in both builds; `prog_fuzz_borrow_values` draws who loops and who
 calls (`route`) for a callee that loops: handed to a method or an `init`,
 the loop in an `init`, a static method, the receiver, a field of the
 receiver, a lambda, a `var` parameter.
+
+### The loop of a callee and a handle (#2130)
+
+A callee that runs the function it is given in a `for` loop was compared
+with that function only when the caller could name the list by a value of
+its own and the function changed it by a name. Two facts were missing.
+
+**The list lies behind a handle the caller gives.** `under_place` named no
+place under a handle, because the handle may be pointed elsewhere during
+the call, and `under_of_place` made no path of a loop under a handle
+parameter. Both do now, for a handle that is a binding. The callee stays on
+the object the handle was to when the call was made, so the name says the
+right list only while nothing assigns the handle: `handle_may_move` asks
+that. A `val`, and a parameter that is not `var`, cannot be assigned. Any
+other handle is when something the call runs may assign it: the callee, a
+function or lambda the call gives it, a `var` parameter it is given for, a
+`drop` block, or a function value nobody names
+(`iron_borrow_stretch_call_assigns`, the query of #1826). A local needs a
+lambda of the function that assigns it as well, since nothing else does
+while the call runs; a `var` parameter does not, because it is a variable
+of the caller. The hold is not made then, so
+`h.each(func() { h = shared Bag()  h.items.clear() })` and the same with
+`reset(h)` stay accepted. A loop that a relay reaches through a global handle says so
+(`GlobalLoop.given`); one the callee writes over the global by its name
+does not, and is held as before.
+
+**The function changes its own parameter.** The callee calls `f(xs)` or
+`q(o)` in its loop. That is a clash that waits for a function
+(`Clash.runs`) with a loop for its hold (`kind` `HOLD_FOR`) and the
+arguments of the call (`run_with`), the record #2666 made for views:
+`loops_run` puts one for each loop that is running where the parameter is
+called, by the function itself or by a callee it hands the parameter to.
+The pairs are kept, so `for x in xs { f(ys) }` and then `f(xs)` accuses
+nobody. Such a clash says nothing of globals, which the loops of the callee
+say (`callee_loop_holds`), and nothing of a function value nobody names,
+which the pin answers for. A loop over a list of an object of the callee's
+own that it gives (`val n = shared Bag()`, `for x in n.items { q(n) }`) is
+a `Clash.held`. A lambda is read once for each set of arguments the callee
+gives it (`PendingRun`), under the loops that are running with those
+(`PendingRun.loops`): the loop over what lies behind the caller's handle is
+held against what the lambda changes by a name, and against what it changes
+under its parameter only in the reading that has both.
+
+The same comparison is made for a loop of the caller around a call that
+gives a function by name (`for x in xs { ap(clear_it, xs) }`):
+`value_change_met` asked the views alone.
+
+**Not followed**: a change that comes before the handle is pointed
+elsewhere (`h.items.clear()  h = shared Bag()`), a global handle in a
+program with a `drop` block that assigns it (a function value may hold any
+value, so ending one counts as running every block), a handle read out of a
+field or an element, a `shared` list in a field, the routes of the function
+value of #2582. The pin of the loop stops each.
+
+**Tests.** `tests/integration/callee_loop_given_matrix.py`: what the loop
+is over, where the handle is, who runs the function and what it changes; a
+program is E0377 exactly when it stops at the pin with the checker off.
 
 ### The variable of a `for` loop views its element (#2135)
 
@@ -17746,8 +17802,8 @@ it rejects nothing besides its fixtures.
   x.both(y) }, b)`, and by name `val l = func(x, y) { ... }; l(b, b)`):
   a lambda has no clashes between its own parameters (#2677).
 - *A `for` loop that is running while the parameter is called* (`for s
-  in self.items { q(o) }`): no clash waits for a function there, since
-  the pin of the list stops the run (#2688).
+  in self.items { q(o) }`): closed by #2130, see "The loop of a callee and
+  a handle" below.
 - *A function that holds a view behind its handle while it runs the
   function it is given* (`func hcy(x, q) { x.hc(q, x) }`) had no clash
   between its handle parameters, so it could be kept, and `[hcy][0](b,

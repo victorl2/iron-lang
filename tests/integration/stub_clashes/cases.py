@@ -46,6 +46,12 @@ pub object Book {
         f()
         println(v[0])
     }
+    pub func turns(f: func() -> Void) {
+        for p in self.pages {
+            f()
+            println(p)
+        }
+    }
 }
 pub interface Walker { func walk(var o: Book) }
 pub object W1 impl Walker {
@@ -183,6 +189,33 @@ pub func beside_field(r: func(shared Book, func(shared Book) -> Void) -> Void, d
 pub func beside_made(r: func(shared Book, func(shared Book) -> Void) -> Void) {
     r(shared Book(), func(k: shared Book) { reset_h() })
 }
+-- A loop over a list behind a handle, and one that gives the function what it
+-- is over (#2130).
+pub func each_of(o: shared Book, f: func() -> Void) {
+    for p in o.pages {
+        f()
+        println(p)
+    }
+}
+pub var vbook: shared Book = shared Book()
+pub func each_vbook(f: func() -> Void) { vbook.turns(f) }
+pub func renew() {
+    vbook = shared Book()
+    vbook.pages.clear()
+}
+pub func each_with(o: shared Book, q: func(shared Book) -> Void) {
+    for p in o.pages {
+        ap1(q, o)
+        println(p)
+    }
+}
+pub func each_own(q: func(shared Book) -> Void) {
+    val n = shared Book()
+    for p in n.pages {
+        q(n)
+        println(p)
+    }
+}
 pub interface Turn { readonly func turn() }
 pub object Renew impl Turn {
     pub var n: Int
@@ -247,6 +280,20 @@ CASES = {
     'loop_calls_own': ('func f() { book.pages = ["x"] }\n', 'each(f)', OK, NO),
     'loop_calls_grows': ('', 'each(grow)', OK, NO),
     'loop_of_method': ('', 'rows[0].own(func() { rerow() })', OK, NO),
+    # The list is behind a handle, or the function changes its parameter (#2130).
+    'loop_behind_handle': ('', 'val h = shared Book()\n    each_of(h, func() { h.pages.clear() })', OK, NO),
+    'loop_behind_handle_other': ('', 'val h = shared Book()\n    val o = shared Book()\n'
+                                 '    each_of(h, func() { o.pages.clear() })', OK, OK),
+    'loop_behind_handle_given': ('func f() { vbook.pages.clear() }\n', 'each_vbook(f)', OK, NO),
+    'loop_behind_handle_given_moved': ('', 'val keep = vbook\n    each_vbook(renew)\n    println("{keep.pages.len()}")', OK, OK),
+    'loop_behind_handle_given_lambda': ('', 'each_vbook(func() { vbook.pages.clear() })', OK, NO),
+    'loop_behind_handle_given_lambda_moved': ('', 'val keep = vbook\n    each_vbook(func() {\n        vbook = shared Book()\n'
+                                              '        vbook.pages.clear()\n    })\n    println("{keep.pages.len()}")', OK, OK),
+    'loop_fills_parameter': ('', 'each_with(shared Book(), turn)', OK, NO),
+    'loop_fills_parameter_lambda': ('', 'val h = shared Book()\n    each_with(h, func(o: shared Book) { o.pages.clear() })', OK, NO),
+    'loop_fills_parameter_near': ('func f(o: shared Book) { o.other.clear() }\n', 'val h = shared Book()\n    each_with(h, f)', OK, OK),
+    'loop_own_object': ('', 'each_own(turn)', OK, NO),
+    'loop_own_object_near': ('func f(o: shared Book) { o.other.clear() }\n', 'each_own(f)', OK, OK),
     # An element changed through an interface under another name (#2856).
     'loop_element_interface': ('', 'walk_rows(rows)', OK, NO),
     'near_loop_element_interface': ('', 'var l: [El] = [El(3)]\n    walk_rows(l)', OK, OK),
@@ -524,7 +571,7 @@ def main():
                 bad.append(f'malformed ({what}): {got}, expected E0382')
         # A stub of the format before has no such line: the answer is the old one.
         old = re.sub(r'(?m)^ *//iron:clashes .*\n', '', stub)
-        old = old.replace('-- iron-stub-borrow: 46\n', '-- iron-stub-borrow: 10\n')
+        old = old.replace('-- iron-stub-borrow: 47\n', '-- iron-stub-borrow: 10\n')
         got = check(OFF, '--packed-source', pack('older', old, text))
         if got != OK:
             bad.append(f'format 10: {got}, expected {OK}')

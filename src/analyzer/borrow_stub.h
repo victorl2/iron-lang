@@ -112,7 +112,13 @@
  * Format 46 marks with `round,` a clash of a loop that is held for its
  * element alone, against a change made through an interface, and with
  * `,unread` a loop that is done with its variable when it runs the function
- * it is given (#2856). */
+ * it is given (#2856).
+ *
+ * Format 47 says which `for` loops of a function are running while it calls
+ * the function it is given with places it names: a clash `for(..)` with
+ * `runs(N) run_with[..]`, or with `calls[..] held[..]` for a list of its own
+ * (`table,` when that is a map or a set), and `loop(N,given)` for a loop over
+ * what lies behind a global handle that a callee was given (#2130). */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -125,7 +131,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 46
+#define IRON_STUB_BORROW_VERSION 47
 /* The first format that states what a `drop` or `copy` block touches. */
 #define IRON_STUB_BLOCKS_FORMAT 27
 

@@ -156,6 +156,12 @@ void iron_borrow_operand_write_visit(const Iron_BorrowSummaries *table, const Ir
 bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Iron_Node *n,
                                            const Iron_Node *global, const Iron_Node *but_params);
 
+/* Does the node `n` assign the local `local` as a whole, by its name or by
+ * giving it to a `var` parameter? What a lambda or a function value does is
+ * not in the answer. */
+bool iron_borrow_operand_assigns_local(const Iron_BorrowSummaries *table, Iron_Node *n,
+                                       const Iron_Node *local);
+
 /* The same of a list of changes: that of a function its caller runs.
  * `but_params`: leave out what a function it was given does. */
 bool iron_borrow_operand_writes_assign_global(const Iron_OperandWrite *writes,

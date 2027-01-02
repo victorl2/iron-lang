@@ -38,7 +38,6 @@ KNOWN = {
     # Accepted against the stub, rejected with the source: a second global
     # that is a copy of a handle (`pub val k = h`), which a stub shows with no
     # initializer.
-    'structural_global_copy_lambda': 'on',
     'structural_global_val_copy': 'on',
     # The same for a copy made in a function of a global of the library.
     'structural_global_copy_assigned_first': 'on',

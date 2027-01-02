@@ -1,0 +1,1 @@
+error[E0377]: cannot give `clear_it` here: `each_h` calls it so that it changes list `xs` while its own `for` loop over it is running

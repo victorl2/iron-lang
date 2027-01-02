@@ -3415,8 +3415,10 @@ static void assign_sink(void *ctx, const Change *ch) {
         }
         if (s->but_params && ch->fn_decl && function_shown(s->but_params, ch->fn_decl)) return;
         s->found = true;
-    } else {
-        /* Some global, anything, or code of another program. */
+    } else if (ch->kind != IRON_OPW_CALLS && ch->kind != IRON_OPW_BLOCKS) {
+        /* Some global, or anything. (That a library runs methods and blocks
+         * it does not name says nothing by itself: what those of this
+         * program do is in the list, stub_far_changes.) */
         s->found = true;
     }
 }
@@ -3438,6 +3440,21 @@ bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Ir
     return s.found;
 }
 
+static void assign_local_sink(void *ctx, const Change *ch) {
+    AssignSink *s = ctx;
+    if (ch->kind == IRON_OPW_PARAM && ch->path.decl == s->global && ch->path.depth == 0 &&
+        !ch->path.self)
+        s->found = true;
+}
+
+bool iron_borrow_operand_assigns_local(const Iron_BorrowSummaries *table, Iron_Node *n,
+                                       const Iron_Node *local) {
+    if (!n || !local || (n->kind != IRON_NODE_ASSIGN && !is_expression(n))) return false;
+    AssignSink s = { local, NULL, false };
+    node_changes(NULL, table, n, assign_local_sink, &s);
+    return s.found;
+}
+
 bool iron_borrow_operand_writes_assign_global(const Iron_OperandWrite *writes,
                                               const Iron_Node *global, bool but_params) {
     for (int i = 0; i < (int)arrlen(writes); i++) {
@@ -3453,9 +3470,11 @@ bool iron_borrow_operand_writes_assign_global(const Iron_OperandWrite *writes,
             case IRON_OPW_UNKNOWN:
                 if (!but_params || w->index < 0) return true;
                 break;
-            /* Some global, anything, or code of another program. */
-            case IRON_OPW_GLOBALS: case IRON_OPW_CALLS:
-            case IRON_OPW_BLOCKS: case IRON_OPW_ALL:
+            /* (As in assign_sink.) */
+            case IRON_OPW_CALLS: case IRON_OPW_BLOCKS:
+                break;
+            /* Some global, or anything. */
+            case IRON_OPW_GLOBALS: case IRON_OPW_ALL:
                 return true;
         }
     }

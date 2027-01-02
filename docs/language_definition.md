@@ -6969,7 +6969,15 @@ and `drop` blocks of a value that is copied, replaced or ends there (section
 function is neither copied nor ended. A function that runs the function it is
 given inside its own `for` loop over a global list holds that list while the
 given function runs, as it holds a list it is given or a field of its
-receiver.
+receiver.<!-- unreleased --> That is so when the receiver or the argument
+is a `shared` handle too: the call names the list as the caller does
+(`h.each(func() { h.items.clear() })` is `E0377`), unless the handle may be
+pointed to another object before the call returns, by the callee or by a
+function the call gives it. A function that is given the list, or a handle
+that leads to it, by the callee inside such a loop is held to what it does
+to its own parameter: `each(xs, clear_it)` is `E0377` when `each` calls
+`f(xs)` in a loop over `xs` and `clear_it` empties the list it is given,
+and is accepted when `each` gives it another list there.<!-- /unreleased -->
 
 A function value that the code can see is the function it holds. A `val`
 of the function bound to a named function, to a lambda, to a parameter or
