@@ -251,9 +251,9 @@ static void test_references_native_method_visibility_unchanged(void) {
         "    val seed: Int\n"
         "    readonly func compute(x: Int) -> Int { return self.seed + x }\n"
         "}\n"
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    val c: Calculator = Calculator(1)\n"
-        "    return c.compute(10)\n"
+        "    val _ = c.compute(10)\n"
         "}\n";
 
     IronLsp_Server server = {0};

@@ -631,6 +631,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_PATCH_ADDS_FIELD           253   /* PATCH-05 */
 #define IRON_ERR_PATCH_TARGET_NOT_FOUND     254   /* PATCH-04 */
 #define IRON_ERR_PATCH_CONFLICT             255   /* PATCH-03 */
+#define IRON_ERR_PATCH_BUILTIN_IMPL         304   /* `impl` in a patch of a built-in type (#1512) */
 
 /* Phase 87 IFACE + SELF range (256-259).
  * E0256: interfaces cannot declare init (IFACE-04 upgrade from the Phase 85
@@ -779,6 +780,8 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_MUST_END_OPEN            315   /* its life can end without the call */
 #define IRON_ERR_MUST_END_RESULT          316   /* what the call returns is not used */
 #define IRON_ERR_MUST_END_AFTER           317   /* it is used after the call, or ended by code that does not own it */
+/* `func main() -> T`: the entry point has no result type (#1986). */
+#define IRON_ERR_MAIN_RESULT               318
 #define IRON_ERR_BORROW_CONTRACT          390   /* a public function's body does more with its arguments, or has a lower stamp, than its contract in `iron.borrow` states */
 #define IRON_ERR_BORROW_CONTRACT_FILE     391   /* `iron.borrow` is malformed, unreadable, or (under `check`) out of date */
 /* Checked capabilities (analyzer/caps.h, manual 5.11). */
@@ -877,6 +880,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_WARN_FUSIBLE_HINT_UNMET 618  /* `//iron:fusible` on a function that cannot run inside a fused loop */
 #define IRON_WARN_BORROW_EMPTY_LIST  619  /* element read after take() or clear() on every path */
 #define IRON_WARN_RESULT_DISCARDED  620  /* a Result, or a task that returns one, that nothing reads: its Err is dropped (#2078, #3274) */
+#define IRON_WARN_NO_EFFECT         621  /* a statement that is an expression and does nothing: `x == y` (#1858) */
 #define IRON_WARN_BORROW_CONTRACT_STALE 625  /* `iron.borrow` is out of date (an error under `check`, E0391) */
 #define IRON_WARN_SIMD_EMULATED         630   /* lookup has only a scalar implementation for this target */
 #define IRON_WARN_INLINE_NOT_HONORED   631   /* `//iron:inline` on a function that calls itself: clang cannot inline it everywhere */

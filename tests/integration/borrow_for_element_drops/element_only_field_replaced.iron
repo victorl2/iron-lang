@@ -1,0 +1,41 @@
+-- #2659: the element has a `drop` block and one field, a null optional. The
+-- field is set first, which releases nothing; the guard of the round left
+-- with the old value of the field, whose bytes are all of the element, and
+-- the element replaced after that ran its `drop` block under the round.
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = "res {i} long enough for the heap" }
+    drop { println("drop {self.label}") }
+}
+object Slot {
+    var tok: Res?
+    init() { self.tok = null }
+    drop { println("drop of a slot") }
+}
+object Store {
+    var rows: [Slot]
+    var hook: func(Int) -> Void
+    init() {
+        self.rows = [Slot(), Slot()]
+        self.hook = func(i: Int) {}
+    }
+    func scan() {
+        var i = 0
+        for x in self.rows {
+            self.hook(i)
+            if x.tok != null { println("full") } else { println("null") }
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) {
+    store.rows[i].tok = Res(i)
+    store.rows[i] = Slot()
+}
+func main() {
+    store.scan()
+    println("before")
+    store.hook = change
+    store.scan()
+}

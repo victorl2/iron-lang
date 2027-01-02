@@ -1,0 +1,8 @@
+// An impl list names interfaces: an object is none (#1536).
+object Other { val n: Int }
+
+object O impl Other { }
+
+func main() {
+    println("{O() is O}")
+}
