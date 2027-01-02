@@ -1,9 +1,8 @@
 // @expect-panic: stale pointer dereference
-// #2278 (left over from #2124): the place is a field of a `shared` object
-// and the only handle is assigned. The last handle of an object whose
-// type holds an interface value is not followed (an interface value hides
-// what it reaches), so nothing ends the object. The borrow checker
-// accepts the program; the run-time check stops it.
+// #2278: the place is a field of a `shared` object and the only handle is
+// assigned. No type that implements `Shape` holds a handle, so nothing else
+// can keep the object, and it ends there: E0376 with the borrow checker.
+// Without it the run-time check stops the program.
 interface Shape {
     func cell() -> *Cell
 }

@@ -1,0 +1,1 @@
+error[E0377]: cannot give `shift` here: `add` calls it so that it reorders `sizes[..]` while a view of `sizes` is in use

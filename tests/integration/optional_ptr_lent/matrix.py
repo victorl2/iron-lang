@@ -43,6 +43,8 @@ each once with `?*T` and once with `*T` (the reference), and requires
     output;
   - of the reference rows over a list: `grow` is stopped by the pin,
     `keep` and `store` as a stale pointer, `quiet` runs to its end;
+  - `grow` over a list is E0377 with the checker on and strict, for every
+    callee, the method behind an interface too (#2788);
   - `ironc check`, `--borrow-check=on` and `--borrow-check=strict` give
     the `?*T` program the errors of its twin.
 
@@ -312,6 +314,9 @@ def one(args):
         want = {'grow': 'pin', 'quiet': 'clean'}.get(action, 'stale')
         if ref[1] != want:
             problems.append('reference ends %s, expected %s' % (ref[1], want))
+        # A callee that changes the list is reported however it is reached (#2788).
+        if action == 'grow' and ref[0][1:] != ['E0377', 'E0377']:
+            problems.append('reference grows the list, and is %s' % '/'.join(ref[0]))
     if opt[1].startswith('no-build') or opt[1].startswith('rc='):
         problems.append('?*: %s' % opt[1])
     elif opt[1] != ref[1] or opt[2] != ref[2]:

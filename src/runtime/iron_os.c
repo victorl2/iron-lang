@@ -235,6 +235,7 @@ size_t *iron_sort_by_order(int64_t count, const void *tracked,
 void iron_sort_by_move(size_t *from, void *rows, int64_t count, size_t stride) {
     size_t n = (size_t)count, *left = from + n;
     if (!stride) return;
+    IRON_VIEW_REORDER_CHECK(rows, count, stride, false);
     iron_list_permuting(rows, n, stride, from);
     unsigned char few[256], *base = rows;
     unsigned char *tmp = stride <= sizeof few ? few : iron_mem_alloc(stride);

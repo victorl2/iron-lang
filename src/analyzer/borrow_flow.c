@@ -180,6 +180,16 @@ static bool st_join(Iron_Flow *f, St *dst, const St *src) {
     return f->client->join(f, dst->data, src->data);
 }
 
+bool iron_flow_callee_last(const Iron_CallExpr *call) {
+    if (!call || call->desugared || call->is_primitive_cast) return false;
+    const Iron_Node *callee = call->callee;
+    /* `o.f.copy()` of a function value is lowered as `o.f`. */
+    while (callee && callee->kind == IRON_NODE_METHOD_CALL &&
+           ((const Iron_MethodCallExpr *)callee)->is_value_copy)
+        callee = ((const Iron_MethodCallExpr *)callee)->object;
+    return callee && callee->kind != IRON_NODE_IDENT && callee->kind != IRON_NODE_FIELD_ACCESS;
+}
+
 static void flow_node(Iron_Flow *f, Iron_Node *n, St *s);
 static void flow_expr(Iron_Flow *f, Iron_Node *n, St *s);
 static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s);
@@ -563,8 +573,10 @@ static void flow_expr(Iron_Flow *f, Iron_Node *n, St *s) {
         case IRON_NODE_CALL: {
             Iron_CallExpr *c = (Iron_CallExpr *)n;
             if (c->desugared) { flow_expr(f, c->desugared, s); return; }
-            flow_expr(f, c->callee, s);
+            bool last = iron_flow_callee_last(c);
+            if (!last) flow_expr(f, c->callee, s);
             flow_exprs(f, c->args, c->arg_count, s);
+            if (last) flow_expr(f, c->callee, s);
             break;
         }
         case IRON_NODE_METHOD_CALL: {
