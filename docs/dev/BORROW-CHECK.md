@@ -11246,6 +11246,28 @@ the `drop` block ran twice, before an arm of a match had read the object.
 - A null test, `is` and an expression statement look at the part in the
   slot of the temporary, or through the handle in its slot
   (`tested_place_begin`), whatever its type, and own nothing.
+- **An operand before a `try`, reached through a pointer (#4359).** What is
+  evaluated ahead of a statement for a `try` (`try_walk`) waits in a slot,
+  and for `b.unwrap().plus(try f())` that was the pointer: the value was read
+  through it when the call was made, with nothing held, after `f` could have
+  replaced the box. Such an operation (`try_operand_held`: a receiver or an
+  indexed list reached through a pointer or a view, an argument that is a
+  pointer or a place that runs code on the way) is left to be lowered as it
+  is without the `try` (`try_in_place`), so its operand gets the keep it
+  always gets, and the `try` is evaluated just before the operand it is in
+  (`try_before_operand`). The early return of a `try` releases what the
+  operations around it hold (`in_flight`, noted by every arm of `lower_expr`
+  that keeps an operand while a later one runs). An arm that does not ask
+  `try_before_operand` meets the `try` in ordinary lowering, which is
+  `E0347`, never a wrong order. A place read by an operation that keeps
+  nothing is copied ahead by `try_take_place` where the copy is a count.
+  A store (`b.unwrap().xs.set(i, try f())`) asks for its place last, so only
+  the indexes on the way to it are evaluated ahead (`try_walk_store_place`).
+  An operation that is itself evaluated ahead, for a `try` further to the
+  right, evaluates what follows its own last `try` in its turn (`now` in
+  `try_walk_one`), not before it.
+  `tests/integration/try_operand_order/matrix.py` compares each operation
+  with its twin without the `try`.
 - `try_walk_operand` lets the temporary wait for a later `try`, not the
   part, where the part is a receiver, an indexed list or the object of a
   field read, or cannot be copied. The temporary has no other name, so the

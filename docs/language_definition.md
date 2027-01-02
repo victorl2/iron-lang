@@ -13494,7 +13494,17 @@ local `var` that no closure or pointer shares and that the rest of the
 statement does not name, or a value built from these. A field or an
 element is not one of them, because the tried call could reach it through
 a handle or a pointer; the receiver of a method call and the list of an
-index are places, read when the call or the read runs. The help says what
+index are places, read when the call or the read runs.<!-- unreleased -->
+A receiver, or the list of an index or a slice, that is reached through a
+pointer or a view (`b.unwrap().name()`, `p.items[i]`, `v[0].name()`) is read
+where it is written, before the `try`, and is kept for the operation as it is
+when no later operand has a `try`: what the pointer leads to may be gone
+afterwards. So is an argument that is a pointer, or that runs code on the way
+to the place it names (`f(b.unwrap().s, try g())`, `f(xs[next()], try g())`).
+Where such a place is not an argument of a call, its value is taken before
+the `try` if it is a number, a string, a handle or anything else that can be
+copied without running code of the program, and the statement is refused
+otherwise.<!-- /unreleased --> The help says what
 to do: bind the operand, or the value of the `try`, to a `val` first.
 
 ```iron
