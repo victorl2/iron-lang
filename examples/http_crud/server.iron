@@ -121,25 +121,7 @@ func store_save() {
     }
     match IO.write_file(g_db_path, "".join(parts)) {
         Result.Ok(_) -> {}
-        Result.Err(e) -> { println("store: write failed: {io_reason(e)}") }
-    }
-}
-
-// Why a file operation on the store failed.
-func io_reason(e: IOError) -> String {
-    return match e {
-        IOError.NotFound(path) -> "{path}: no such file"
-        IOError.PermissionDenied(path) -> "{path}: permission denied"
-        IOError.IsDirectory(path) -> "{path}: is a directory"
-        IOError.NotDirectory(path) -> "{path}: a part of the path is not a directory"
-        IOError.AlreadyExists(path) -> "{path}: already exists"
-        IOError.InvalidPath(path) -> "'{path}': not a usable path"
-        IOError.TooLarge(path, limit) -> "{path}: larger than {limit} bytes"
-        IOError.DiskFull(path, written) -> "{path}: no space left after {written} bytes"
-        IOError.Closed(path) -> "{path}: the file was closed"
-        IOError.Changed(path) -> "{path}: the file changed while it was mapped"
-        IOError.Unsupported(path) -> "{path}: the file cannot be mapped"
-        IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
+        Result.Err(e) -> { println("store: write failed: {IO.describe(e)}") }
     }
 }
 
@@ -150,7 +132,7 @@ func store_load() {
     val data = match IO.read_file_max(g_db_path, g_max_store_bytes) {
         Result.Ok(bytes) -> bytes
         Result.Err(e) -> {
-            println("store: read failed ({io_reason(e)}), starting empty")
+            println("store: read failed ({IO.describe(e)}), starting empty")
             return
         }
     }
