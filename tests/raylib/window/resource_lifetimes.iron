@@ -17,7 +17,7 @@ func resident_kb() -> Int {
     return fields[1].to_int_or(0) * 4
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.ERROR)
     Window.init(Int32(320), Int32(240), "resource_lifetimes").expect("Window.init")
     val loops = 400
@@ -67,5 +67,4 @@ func main() -> Int32 {
         println("memory flat false: {before} kB after {warm_up} loops, {after} kB after {loops}")
     }
     Window.close()
-    return Int32(0)
 }

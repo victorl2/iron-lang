@@ -139,7 +139,7 @@ func feed_stream() {
     stream.unload()
 }
 
-func main() -> Int32 {
+func main() {
     Audio.init().expect("Audio.init")
     println("ready {Audio.is_ready()}")
     play_sound()
@@ -149,5 +149,4 @@ func main() -> Int32 {
     feed_stream()
     Audio.close()
     println("closed: ready {Audio.is_ready()}")
-    return Int32(0)
 }

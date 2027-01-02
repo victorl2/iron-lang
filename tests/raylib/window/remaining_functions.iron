@@ -16,7 +16,7 @@ func row(image: Image, y: Int32) -> String {
     return out
 }
 
-func main() -> Int32 {
+func main() {
     println("before a window: '{Keyboard.get_name(KeyboardKey.A)}'")
     Window.set_trace_log_level(TraceLogLevel.ERROR)
     -- Before a window the default font is empty.
@@ -68,5 +68,4 @@ func main() -> Int32 {
     println("closing")
     Window.close()
     println("closed: '{Keyboard.get_name(KeyboardKey.A)}'")
-    return Int32(0)
 }
