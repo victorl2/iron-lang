@@ -2317,6 +2317,66 @@ fact still reports at the call when the argument cannot cross threads.
 No rule changed; the manual and the comments in borrow_threads.c that
 called this a gap were wrong.
 
+### What a handle to an object of `val` fields shares (#1839, #4169)
+
+`frozen` (thread_safety.c) says whether something behind a handle can be
+written. It is asked with types alone:
+
+- A list, a map and a set are written only where their elements are: in a
+  `val` they are neither grown nor assigned, under any name (E0235, E0267,
+  E0266 for `self`; a `var` copy of one is E0328). It answered "can be
+  written" for all three.
+- A handle inside the object to a list, a map or a set of its own can be
+  written through. A `shared [T]` is not a list to this code: it shares a
+  `__RcList[T]`, whose one field is a `val` list that the handle does
+  change (`is_shared_list`).
+- An interface value is one of the types that implement the interface, and
+  a function value one of the closures of its type (`writers_make`, a table
+  made once for the program when it is first asked, to a fixed point). It
+  answered from the table of hidden state, which has nothing of a `var`
+  field, so two threads could call `m.f.step()` on one counter. An
+  interface all of whose methods are `readonly` or `pure` writes nothing
+  its value stores; what the value reaches through a handle has other
+  names, and still counts. The names in the table are part of
+  `iron_thread_hidden_hash`, which the result cache keys on.
+  A closure cannot write its copy of a `val`, so only what it reaches
+  through a handle counts.
+- When such a value is all that can be written
+  (`iron_thread_written_by_value`), a function that only reads other fields
+  of the object (`m.names[0]`), in its tasks too, is let through
+  (`plainly_read`): the local, the parameter or the loop variable that
+  holds the handle is only used to read a place that hides nothing, or is
+  given to a function that does the same with it (three calls deep, the
+  body in view). A task started by such a callee is let through too, since
+  what it reads is never written (`task_reads_plainly`). The verdict then
+  depends on the body of the callee, so the result cache keys on the fact.
+  A copy of the handle, a `var`, a method called on the object and a use
+  of the field itself are not let through. A method called through an
+  interface may run another body than the default one in view, so it is not
+  followed (`iron_borrow_runs_that_body`); the older question of the same
+  place, `param_only_read`, did follow it, and a parallel `for` whose
+  default method reads was accepted with an implementation that writes.
+- Some types of the standard library keep their state in C behind a number,
+  so no field shows it (`native_state`). `Hasher` and `JsonBuffer`
+  (`JsonWriter`) count as written. The rest do so only inside a list, a map
+  or a set, as before this change; alone they are #4177.
+
+`holds_handle` (borrow_loans.c) says whether the result of a call can carry
+off a handle the call was given. An enum with a payload, a map and a set
+answered yes whatever they hold; now they are walked like an object. That
+is what made `return Out.Done(data[k])` count as keeping `data`.
+
+A call given another argument with a lock in it was taken to be able to
+leave the handle there, whatever the lock holds. Now the question is asked
+with the type of the object (`has_place_for`): a `Mutex[Map[String, Int]]`
+or a `Channel[Int]` has no place for a `shared [Series]`, a `Mutex[K]` with
+a `shared [Series]` in `K` has one. An interface, a function value, a view,
+a pointer or a type of another library class still answers yes, and so does
+every handle when the object holds handles itself.
+
+`tests/integration/val_field_matrix.py` has the cells: what a field holds,
+by reads and writes, and what a callee returns.
+
 ### Handles to synchronization objects (#1405)
 
 `handle_is_frozen` (thread_safety.c) asked whether the object behind a

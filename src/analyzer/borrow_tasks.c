@@ -276,6 +276,23 @@ static void match_task_type(TaskWalk *w, const Iron_Node *formal, const Iron_Nod
         match_task_type(w, f->generic_args[i], a->generic_args[i], fact);
 }
 
+/* The object is written only through an interface or a function value it
+ * holds, and the function and the tasks it starts read its other fields only:
+ * those are never written, whatever the caller does (#4169). `slot` is the
+ * parameter's place in the summary, where a receiver comes first. */
+static bool task_reads_plainly(const Iron_BorrowSummaries *table, const Iron_BorrowSummary *s,
+                               const Iron_Node *callee, const Iron_Node *arg, int slot) {
+    if (!iron_thread_written_by_value(((const Iron_ExprNode *)arg)->resolved_type)) return false;
+    bool func = callee->kind == IRON_NODE_FUNC_DECL;
+    if (!func && callee->kind != IRON_NODE_METHOD_DECL) return false;
+    int count = func ? ((const Iron_FuncDecl *)callee)->param_count : ((const Iron_MethodDecl *)callee)->param_count;
+    Iron_Node **params = func ? ((const Iron_FuncDecl *)callee)->params : ((const Iron_MethodDecl *)callee)->params;
+    for (int k = 0; k < count; k++)
+        if (iron_borrow_summary_slot(s, callee, k) == slot)
+            return iron_borrow_param_plainly_read(table, callee, params[k]);
+    return false;
+}
+
 static void task_call(TaskWalk *w, Iron_Node *node, Iron_Node *recv, Iron_Node **args, int count) {
     const Iron_Node *callee = iron_borrow_call_target(w->table, node);
     const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(w->table, callee) : NULL;
@@ -290,7 +307,7 @@ static void task_call(TaskWalk *w, Iron_Node *node, Iron_Node *recv, Iron_Node *
         if (w->own) given_value(w, arg, p->task, 0);
         else {
             char why[400];
-            if (unsafe_argument(w, arg, why, sizeof(why), 0)) {
+            if (unsafe_argument(w, arg, why, sizeof(why), 0) && !task_reads_plainly(w->table, s, callee, arg, i)) {
                 report_arg(w, arg, p->name, callee, p->task, why);
                 reported_arg = true;
             }
@@ -375,7 +392,8 @@ bool iron_borrow_task_arg_refused(const Iron_BorrowSummaries *table, const Iron_
         int j = i - (s->has_self ? 1 : 0);
         const Iron_Node *arg = j < 0 ? recv : j < count ? args[j] : NULL;
         Iron_ThreadPart part;
-        if (arg && iron_thread_unsafe_type(((const Iron_ExprNode *)arg)->resolved_type, false, false, &part))
+        if (arg && iron_thread_unsafe_type(((const Iron_ExprNode *)arg)->resolved_type, false, false, &part) &&
+            !task_reads_plainly(table, s, callee, arg, i))
             return true;
     }
     return false;

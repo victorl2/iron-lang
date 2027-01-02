@@ -1173,7 +1173,7 @@ static int place_root(const Loans *c, const Iron_Node *place, bool *through, boo
     return binding_of(c, e);
 }
 
-static bool holds_handle(const Iron_Type *t, int depth);
+static bool holds_handle(const Iron_Type *t);
 
 /* The object this handle definitely reaches, or -1 if it may have escaped. */
 
@@ -1185,7 +1185,7 @@ static int rc_handle_col(const Loans *c, void *state, const Iron_Node *handle) {
         iron_rc_holder(c->rc_locals, iron_place_at(c->agg_places, ev.slot)->store)) {
         const Iron_Type *t = strip(expr_type(handle));
         if (!t || t->kind != IRON_TYPE_RC || !t->rc.inner ||
-            t->rc.inner->kind != IRON_TYPE_OBJECT || holds_handle(t->rc.inner, 0)) return -1;
+            t->rc.inner->kind != IRON_TYPE_OBJECT || holds_handle(t->rc.inner)) return -1;
         int site = iron_rc_identity(c->rc_locals, rc_sets(c, state),
                                     iron_place_at(c->agg_places, ev.slot)->store);
         return site >= 0 ? c->rc_first + site : -1;
@@ -1193,7 +1193,7 @@ static int rc_handle_col(const Loans *c, void *state, const Iron_Node *handle) {
     if (handle->kind == IRON_NODE_IDENT) {
         const Iron_Type *t = strip(expr_type(handle));
         if (!t || t->kind != IRON_TYPE_RC || !t->rc.inner ||
-            t->rc.inner->kind != IRON_TYPE_OBJECT || holds_handle(t->rc.inner, 0)) return -1;
+            t->rc.inner->kind != IRON_TYPE_OBJECT || holds_handle(t->rc.inner)) return -1;
         int site = iron_rc_identity(c->rc_locals, rc_sets(c, state),
                                     iron_flow_ident_binding(handle).decl);
         return site >= 0 ? c->rc_first + site : -1;
@@ -5191,39 +5191,97 @@ static void find_dying_cells(Loans *c) {
     }
 }
 
+/* A list, or the object a `shared [T]` keeps its list in. */
+static bool is_list(const Iron_Type *t) {
+    return t->kind == IRON_TYPE_ARRAY || (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+                                          strncmp(t->object.decl->name, "__RcList", 8) == 0);
+}
+
 /* Can a value of this type hold a handle to anything: a pointer, a view,
- * a closure, an `rc` or `weak` handle, an interface value? Unknown types
- * can. */
-static bool holds_handle(const Iron_Type *t, int depth) {
-    if (!t || depth >= 6) return true;
+ * a closure, an `rc` or `weak` handle, an interface value, a lock or a
+ * channel? Unknown types can. An enum holds what its payloads hold, a map
+ * and a set what their keys and values hold (#1839). A type the walk has
+ * been in adds nothing.
+ * With `only`, a handle to an object of that type: what the other handles
+ * and the locks reach is walked. */
+static bool holds_handle_in(const Iron_Type *t, const Iron_Type *only, Iron_TypeSeen *seen) {
+    if (!t) return true;
     switch ((int)t->kind) {
         case IRON_TYPE_PTR: case IRON_TYPE_VIEW: case IRON_TYPE_FUNC:
         case IRON_TYPE_INTERFACE: case IRON_TYPE_GENERIC_PARAM:
-        case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC:
             return true;
-        case IRON_TYPE_NULLABLE: return holds_handle(t->nullable.inner, depth);
-        case IRON_TYPE_ARRAY:    return holds_handle(t->array.elem, depth);
-        case IRON_TYPE_ENUM:     return !t->enu.decl || t->enu.decl->has_payloads;
+        case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC: {
+            const Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner;
+            return !only || !in || (is_list(in) && is_list(only)) || iron_type_equals(in, only) ||
+                   holds_handle_in(in, only, seen);
+        }
+        case IRON_TYPE_NULLABLE: return holds_handle_in(t->nullable.inner, only, seen);
+        case IRON_TYPE_ARRAY:    return holds_handle_in(t->array.elem, only, seen);
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            if (!ed) return true;
+            if (!ed->has_payloads) return false;
+            if (!t->enu.variant_payload_types) return true;
+            if (!iron_type_enter(seen, t)) return false;
+            for (int v = 0; v < ed->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[v];
+                if (!ev || ev->payload_count == 0) continue;
+                if (!t->enu.variant_payload_types[v]) return true;
+                for (int k = 0; k < ev->payload_count; k++)
+                    if (holds_handle_in(t->enu.variant_payload_types[v][k], only, seen)) return true;
+            }
+            return false;
+        }
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (holds_handle(t->tuple.elem_types[i], depth)) return true;
+                if (holds_handle_in(t->tuple.elem_types[i], only, seen)) return true;
             return false;
         case IRON_TYPE_OBJECT: {
-            if (t->object.elem || t->object.elem2) return true;
             const Iron_ObjectDecl *od = t->object.decl;
             if (!od) return true;
+            if (iron_sync_type(t)) {
+                if (!only || !od->name) return true;
+                if (strncmp(od->name, "Atomic", 6) == 0 && !t->object.elem) return false;
+                if (strcmp(od->name, "Mutex") != 0 && strcmp(od->name, "RWLock") != 0 &&
+                    strcmp(od->name, "Channel") != 0) return true;
+                return holds_handle_in(t->object.elem, only, seen);
+            }
+            if (t->object.elem || t->object.elem2) {
+                if (!od->name || (strcmp(od->name, "Map") != 0 && strcmp(od->name, "Set") != 0)) return true;
+                return (t->object.elem && holds_handle_in(t->object.elem, only, seen)) ||
+                       (t->object.elem2 && holds_handle_in(t->object.elem2, only, seen));
+            }
+            if (!iron_type_enter(seen, t)) return false;
             for (int i = 0; i < od->field_count; i++) {
                 const Iron_Node *fn = od->fields[i];
                 if (!fn || fn->kind != IRON_NODE_FIELD) return true;
                 const Iron_Field *fd = (const Iron_Field *)fn;
                 const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
-                if (holds_handle(ft, depth + 1)) return true;
+                if (holds_handle_in(ft, only, seen)) return true;
             }
             return false;
         }
         default:
             return false;
     }
+}
+
+static bool holds_handle(const Iron_Type *t) {
+    Iron_TypeSeen seen = {0};
+    bool any = holds_handle_in(t, NULL, &seen);
+    iron_seen_free(&seen);
+    return any;
+}
+
+/* Is there a place in what `t` reaches, through handles and locks too, for a
+ * handle to an object of the type `to`? A `Mutex[Int]` has none. Asked for an
+ * object that holds no handle itself, so that no other handle leads into it. */
+static bool has_place_for(const Iron_Type *t, const Iron_Type *to) {
+    if (!to || holds_handle(to)) return holds_handle(t);
+    Iron_TypeSeen seen = {0};
+    bool any = holds_handle_in(t, to, &seen);
+    iron_seen_free(&seen);
+    return any;
 }
 
 /* Does the local `idx` hold, from its declaration on, the only handle to
@@ -5257,9 +5315,9 @@ static bool rc_candidate(Loans *c, int idx, const char **field) {
         const Iron_Field *fd = (const Iron_Field *)fn;
         const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
         if (ft && ft->kind == IRON_TYPE_RC) {
-            if (*field || !fd->name || holds_handle(ft->rc.inner, 0)) return false;
+            if (*field || !fd->name || holds_handle(ft->rc.inner)) return false;
             *field = fd->name;
-        } else if (holds_handle(ft, 0)) {
+        } else if (holds_handle(ft)) {
             return false;
         }
     }
@@ -5284,7 +5342,7 @@ static bool rc_candidate(Loans *c, int idx, const char **field) {
         if (a->kind == IRON_NODE_INT_LIT || a->kind == IRON_NODE_FLOAT_LIT ||
             a->kind == IRON_NODE_STRING_LIT || a->kind == IRON_NODE_BOOL_LIT)
             continue;
-        if (holds_handle(expr_type(a), 0)) return false;
+        if (holds_handle(expr_type(a))) return false;
     }
     if (fresh != 1) return false;
     if (is_positional_construction(c, init)) return true;
@@ -5302,7 +5360,7 @@ static bool rc_call_keeps_sole(Callee k, const Iron_Node *call, const Iron_Node 
     const Iron_Node *ret = k.decl->kind == IRON_NODE_FUNC_DECL
                                ? ((const Iron_FuncDecl *)k.decl)->return_type
                                : ((const Iron_MethodDecl *)k.decl)->return_type;
-    if (ret && holds_handle(expr_type(call), 0)) return false;
+    if (ret && holds_handle(expr_type(call))) return false;
     Iron_Node **args;
     int argc;
     const Iron_Node *recv = NULL;
@@ -5316,6 +5374,7 @@ static bool rc_call_keeps_sole(Callee k, const Iron_Node *call, const Iron_Node 
         argc = ((const Iron_MethodCallExpr *)call)->arg_count;
     }
     bool seen = false;
+    const Iron_Type *to = strip(expr_type(given));
     for (int i = IRON_LOAN_RECEIVER; i < argc; i++) {
         const Iron_Node *x = i < 0 ? recv : args[i];
         if (!x) { if (i < 0) continue; return false; }
@@ -5334,7 +5393,9 @@ static bool rc_call_keeps_sole(Callee k, const Iron_Node *call, const Iron_Node 
         } else if (t->kind == IRON_TYPE_PTR) {
             t = t->ptr.pointee;
         }
-        if (holds_handle(t, 0)) return false;
+        if (given->kind == IRON_NODE_IDENT && to && to->kind == IRON_TYPE_RC ? has_place_for(t, to->rc.inner)
+                                                                             : holds_handle(t))
+            return false;
     }
     return seen;
 }
@@ -5354,7 +5415,7 @@ bool iron_loan_rc_factory(const Iron_BorrowSummaries *table, const Iron_Node *va
         if (!arg) return false;
         if (arg->kind == IRON_NODE_INT_LIT || arg->kind == IRON_NODE_FLOAT_LIT ||
             arg->kind == IRON_NODE_STRING_LIT || arg->kind == IRON_NODE_BOOL_LIT) continue;
-        if (holds_handle(expr_type(arg), 0)) return false;
+        if (holds_handle(expr_type(arg))) return false;
     }
     return true;
 }

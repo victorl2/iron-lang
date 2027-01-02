@@ -345,6 +345,13 @@ bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program
  * through it (borrow_threads.c)? */
 bool iron_borrow_param_only_read(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
                                  const Iron_Node *param);
+/* Is `d`, the target of the call, the body it runs, whatever runs it? A
+ * method called through an interface may be that of any implementation. */
+bool iron_borrow_runs_that_body(const Iron_Node *call, const Iron_Node *d);
+/* The same for an object that is written through an interface or a function
+ * value it holds: does the function read only its other fields (#4169)? */
+bool iron_borrow_param_plainly_read(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                    const Iron_Node *param);
 /* B3. A hash of the loops `decl` is running while it calls the function
  * given for params[index], itself or through what it hands it to: over its
  * parameters, under its receiver and over globals (borrow_structural.c).

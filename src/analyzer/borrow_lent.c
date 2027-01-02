@@ -1165,7 +1165,7 @@ static const Iron_Param *param_of_argument(const Iron_Node *d, int i) {
 /* Is `d` the body the call runs, whatever runs it? A method called through
  * an interface may be that of any implementation, with a body in the
  * interface or without. */
-static bool runs_that_body(const Iron_Node *call, const Iron_Node *d) {
+bool iron_borrow_runs_that_body(const Iron_Node *call, const Iron_Node *d) {
     if (!d || call->kind != IRON_NODE_METHOD_CALL) return d != NULL;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
     const Iron_Type *t = behind(type_of(mc->object));
@@ -1207,7 +1207,7 @@ static bool view_use_reads(const ViewReads *r) {
                 return true;
             if (strcmp(mc->method, "slice") != 0) return false;
         } else {
-            if (!runs_that_body(p, d) ||
+            if (!iron_borrow_runs_that_body(p, d) ||
                 (mc && type_receiver(mc->object) && !((const Iron_MethodDecl *)d)->is_static))
                 return false;
             Iron_Node **args = mc ? mc->args : ((const Iron_CallExpr *)p)->args;
@@ -1272,7 +1272,7 @@ static bool view_lent(Lent *c, const Iron_Node *call, const Iron_Node *arg, int 
     const Iron_Type *to = NULL;
     if (pm && pm->kind == IRON_NODE_PARAM) {
         to = bare(pm->resolved_type);
-        if (runs_that_body(call, target) && view_param_only_read(c, target, (const Iron_Node *)pm, 0)) return false;
+        if (iron_borrow_runs_that_body(call, target) && view_param_only_read(c, target, (const Iron_Node *)pm, 0)) return false;
     } else if (value && call->kind == IRON_NODE_CALL) {
         const Iron_Type *f = bare(type_of(((const Iron_CallExpr *)call)->callee));
         if (f && f->kind == IRON_TYPE_FUNC && i < f->func.param_count) to = bare(f->func.param_types[i]);

@@ -1061,8 +1061,10 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
             if (!pn || pn->kind != IRON_NODE_PARAM) continue;
             const Iron_Type *pt = ((const Iron_Param *)pn)->resolved_type;
             /* B7 reads whether it only reads through a `shared` parameter. */
-            if (pt && pt->kind == IRON_TYPE_RC)
+            if (pt && pt->kind == IRON_TYPE_RC) {
                 h = mix(h, 0x726400u + (iron_borrow_param_only_read(k->summaries, d, pn) ? 1u : 0u));
+                h = mix(h, 0x726500u + (iron_borrow_param_plainly_read(k->summaries, d, pn) ? 1u : 0u));
+            }
         }
         /* B3 reads the bodies of a callee that takes a function, and of
          * what it hands the function to, for the loops that are running
