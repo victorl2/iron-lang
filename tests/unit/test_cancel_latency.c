@@ -47,7 +47,7 @@ void tearDown(void) {
  * observes: empty / partial result + exactly one NOTE-level
  * IRON_ERR_CANCELLED diagnostic. */
 void test_pre_signaled_cancel_returns_immediately(void) {
-    const char *src = "func main() -> Int { return 0 }\n";
+    const char *src = "func main() { }\n";
     _Atomic bool cancel = true;
 
     Iron_AnalyzeResult r = iron_analyze_buffer(
@@ -77,7 +77,7 @@ void test_pre_signaled_cancel_returns_immediately(void) {
 /* HARD-05: NULL cancel_flag means "never cancel"; the pipeline runs to
  * completion and no IRON_ERR_CANCELLED is emitted. */
 void test_null_cancel_flag_never_fires(void) {
-    const char *src = "func main() -> Int { return 0 }\n";
+    const char *src = "func main() { }\n";
 
     Iron_AnalyzeResult r = iron_analyze_buffer(
         src, strlen(src), "test.iron",
@@ -126,7 +126,7 @@ void test_concurrent_cancel_returns(void) {
 
     size_t pos = 0;
     int written = snprintf(src + pos, cap - pos,
-                            "func main() -> Int {\n");
+                            "func main() {\n");
     TEST_ASSERT_TRUE(written > 0);
     pos += (size_t)written;
 
@@ -136,7 +136,7 @@ void test_concurrent_cancel_returns(void) {
         if (written <= 0) break;
         pos += (size_t)written;
     }
-    written = snprintf(src + pos, cap - pos, "  return 0\n}\n");
+    written = snprintf(src + pos, cap - pos, "}\n");
     TEST_ASSERT_TRUE(written > 0);
     pos += (size_t)written;
 

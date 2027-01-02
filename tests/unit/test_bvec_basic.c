@@ -75,9 +75,8 @@ static const char *compile_to_c(const char *src, IronLIR_OptimizeInfo *opt_out) 
 
 void test_bvec_typedef_and_zero_init(void) {
     static const char *src =
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    var bv: [Int; <=4]\n"
-        "    return 0\n"
         "}\n";
 
     IronLIR_OptimizeInfo opt;
@@ -99,11 +98,10 @@ void test_bvec_typedef_and_zero_init(void) {
 
 void test_bvec_push_emits_bounds_check(void) {
     static const char *src =
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    var bv: [Int; <=4]\n"
         "    bv.push(10)\n"
         "    bv.push(20)\n"
-        "    return 0\n"
         "}\n";
 
     IronLIR_OptimizeInfo opt;
@@ -128,10 +126,10 @@ void test_bvec_push_emits_bounds_check(void) {
 
 void test_bvec_index_emits_bounds_check_against_len(void) {
     static const char *src =
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    var bv: [Int; <=4]\n"
         "    bv.push(99)\n"
-        "    return bv[0]\n"
+        "    val _ = bv[0]\n"
         "}\n";
 
     IronLIR_OptimizeInfo opt;
@@ -153,10 +151,9 @@ void test_bvec_index_emits_bounds_check_against_len(void) {
 
 void test_bvec_struct_has_len_and_data_fields(void) {
     static const char *src =
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    var bv: [Int; <=4]\n"
         "    bv.push(1)\n"
-        "    return 0\n"
         "}\n";
 
     IronLIR_OptimizeInfo opt;

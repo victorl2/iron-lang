@@ -139,7 +139,7 @@ void test_match_all_arms_assign(void) {
 
 /* Test 10: if branch returns early, else assigns => NO error */
 void test_if_early_return_else_assigns(void) {
-    run_init_check("func main() -> Int {\n  var x: Int\n  if true {\n    return 0\n  } else {\n    x = 2\n  }\n  return x\n}");
+    run_init_check("func main() {\n  var x: Int\n  if true {\n    return\n  } else {\n    x = 2\n  }\n  val _ = x\n}");
     TEST_ASSERT_FALSE(has_error(IRON_ERR_POSSIBLY_UNINITIALIZED));
 }
 
@@ -297,12 +297,12 @@ void test_match_some_arms_missing_assignment(void) {
 /* Test 19: If with return in both branches => no uninitialized error */
 void test_if_return_in_both_branches(void) {
     run_init_check(
-        "func main() -> Int {\n"
+        "func main() {\n"
         "  var x: Int\n"
         "  if true {\n"
-        "    return 1\n"
+        "    return\n"
         "  } else {\n"
-        "    return 2\n"
+        "    return\n"
         "  }\n"
         "}");
     TEST_ASSERT_FALSE(has_error(IRON_ERR_POSSIBLY_UNINITIALIZED));

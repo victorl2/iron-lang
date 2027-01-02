@@ -9,7 +9,7 @@ func state(what: String) {
     println("{what}: resizable {Window.is_state(ConfigFlags.WINDOW_RESIZABLE)} topmost {Window.is_state(ConfigFlags.WINDOW_TOPMOST)} always run {Window.is_state(ConfigFlags.WINDOW_ALWAYS_RUN)}")
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.WARNING)
     Window.set_config_flags([])
     Window.set_config_flags([ConfigFlags.WINDOW_RESIZABLE, ConfigFlags.WINDOW_ALWAYS_RUN])
@@ -52,5 +52,4 @@ func main() -> Int32 {
     shot.unload()
     texture.unload()
     Window.close()
-    return Int32(0)
 }

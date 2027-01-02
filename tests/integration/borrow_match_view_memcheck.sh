@@ -171,7 +171,7 @@ private="${TESTS}/integration/match_held_private.iron"
     { cat "${work}/private.log"; fail "does not build: ${private}"; }
 grep -q 'iron_match_hold(' "${work}/.iron-build/private.c" &&
     fail "a subject private to its function is held: ${private}"
-grep -q 'iron_match_park(' "${work}/.iron-build/private.c" ||
+grep -q 'iron_match_park_as(' "${work}/.iron-build/private.c" ||
     fail "the release of an enum does not look for a hold: ${private}"
 
 quiet="${TESTS}/integration/match_held_quiet.iron"
