@@ -493,5 +493,9 @@ const char *iron_payload_watch_text(const Iron_PayloadWatch *w, int place);
  * the body of a task) may give another value. */
 void iron_payload_watch_node(Iron_PayloadWatch *w, Iron_Node *n, Iron_PayloadLambdaFn followed,
                              Iron_PayloadEndFn hit, void *ctx);
+/* Every watched place that the `drop` blocks of the local `decl` may give
+ * another value where its block ends. */
+void iron_payload_watch_dropped(Iron_PayloadWatch *w, const Iron_Node *decl, Iron_PayloadEndFn hit,
+                                void *ctx);
 
 #endif

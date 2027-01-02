@@ -18634,8 +18634,7 @@ rejects a loop over a list behind a global handle against such a
 lambda, so it is not taken away without a rule for that loop (#2582).
 
 **Not done here.** The pointer rules (B1, B2: `borrow_loans.c`,
-`borrow_consume.c`) still return for an initializer (#2340, item 3).
-A view captured by a lambda that a lambda
+`borrow_consume.c`) read an initializer since #2340. A view captured by a lambda that a lambda
 in the initializer returns is not E0369 there, because the capture
 analysis does not walk an initializer (#2685; its C does not compile
 today). A loop over a global list, or an element lent, against a global
@@ -18647,9 +18646,8 @@ programs of that issue and its comments, each with a twin that has the
 global moved to the start of `main`, and holds every mode to "accepted
 exactly when the twin is": 95 are rejected (93 `E0377` with the checker
 on and strict, 2 `E0370` in every mode; 16 of them by the rule of #2570,
-which reads an initializer now that it is a root), 3 are the loans of
-#2340 (listed: `E0376` in `main`, accepted in the initializer, stopped
-at run time).
+which reads an initializer now that it is a root), 3 are `E0376` by the
+pointer rules, which read one since #2340.
 
 **Tests.** `tests/integration/view_global/shapes.iron` (E0369 and E0370
 on each marked line, in the three modes) and `held.iron` (E0377 on each
@@ -18884,13 +18882,11 @@ has more than eight fields that can hold a pointer (#4195: only a local has
 a row for each of its fields), when it is a global, or when it is given to a
 function that takes it as an interface value; a pointer a closure held by a
 local stores when it runs (#4195); the result of a lambda
-called where it is written (#4122). Three more routes of this rule
-(#2340): an element assigned through a view that is not bound
-(`arr.view_mut()[0] = v`: the target is a part of a call's result, which
-gives no change; `_view_unbound`), a `defer` of the callee that assigns
-its `var` parameter after the result was made (`_callee_defer`), and the
-initializer of a global, on which the loan rules do not run
-(`_global_initializer`). One that is not of this rule
+called where it is written (#4122). An element assigned through a view that
+is not bound (`_view_unbound`) is an assignment of that element since #2427,
+and a `defer` of the callee that assigns its `var` parameter after the result
+was made (`_callee_defer`) and the initializer of a global
+(`_global_initializer`) are read since #2340 (the next two sections). One that is not of this rule
 is open for every pointer: a task that reads the pointer after the
 function freed what it points into (#2339; a place assigned beside the
 task is `E0379` since #3494, `_task_reads`). A closure made before the
@@ -18921,6 +18917,79 @@ a construction, through a call, or beside a lambda written as an earlier
 operand), eleven changes and four near misses, flat, in a block, in a
 loop and under a condition, the read in place or in a closure made after, each program built and run so that an
 accepted stop and a rejected clean run both fail.
+
+### What runs between a `return` and the caller (#2340)
+
+A `return` computes its value, the `defer` blocks of every block it leaves
+run, the locals are dropped, and then the caller reads the result. Nothing in
+the function reads the result after those blocks, so a pointer they ended was
+reported nowhere, and the caller takes the result to point into what the place
+holds after the call:
+
+```text
+func f(var s: Shape) -> *Cell {
+    defer { s = mk(3) }
+    return s.cell()          -- E0376
+}
+```
+
+The returned value has a row in the flow of `borrow_loans.c` already (the row
+after the bindings), so what a `defer` ends marks it. `ls_scope_exit` asks that
+row where the body is left by a `return`, when the last block has run
+(`report_deferred_return`), for each reason a loan can end.
+
+**Lambdas.** A lambda has a returned value of its own, and there is one row.
+One read in place writes the row, is asked where its body is left, and the row
+is emptied for the function around it. One read at its call
+(`inside_known_lambda`), or run by a `defer` while the function returns
+(`outer_returns`), leaves the row alone, since it holds the function's value: if
+it has a `defer` it is read once more in a run of its own.
+
+**Drop blocks.** The end of a local runs its `drop` block, which may assign the
+place too. `iron_payload_watch_dropped` ends the watched places a `drop` block
+of the local's type may replace, where its block ends: for the returned value
+and for a pointer kept in an outer local. It goes by the type and says "may". A
+`val` that is surely empty there drops nothing (`surely_empty`): one declared
+with `null` or an empty list, or one that a statement of the same block freed,
+leaked, or moved into a place or a list before the statement that leaves the
+block (that place is read by its own type). One given to a callee, or emptied on
+some paths only, still counts.
+
+**Conditions.** `defer { if not keep { h.a = mk(3) } }` changes nothing for
+`if keep { return h.a.cell() }`. On the branch of the `defer` both `keep` and its
+opposite are known, so no run comes that way, and an end there is no end
+(`cond_impossible`, asked by every end of a loan). A `var` that a `defer` reads
+is not a followed condition.
+
+`deferred_return_matrix.py` runs 256 programs: 17 ways to return the pointer by
+what runs in between, and 24 bodies for the two paragraphs above, each built with
+the checker off to see whether it is stale.
+
+### The initializer of a global is read by the pointer rules (#2340)
+
+`iron_borrow_rule_loans` and `iron_borrow_rule_consume` take the declaration of
+a global as a root, as the structural rule does (#2639): no parameter, no
+receiver, and the flow runs the declaration as one statement. The global is a
+binding of that flow whose storage never ends (`kind_of`). What its initializer
+leaves in it is a store into a global (`report_long` from `ls_declare`): a
+pointer to an element of a list, lent to one call, is E0376 there.
+
+A lambda in an initializer is read as a lambda that is kept is in a function,
+with what that refuses: `free h` in such a lambda, after the last call of a local
+closure that captured `h`, is E0375, since the liveness of the whole function
+counts everything a lambda mentions as used. (Asking the body of the lambda
+instead accepts a closure that has a second name, or is one of two: #4244,
+#3132.)
+
+**Not followed.** What a lambda or a task inside a lambda of an initializer
+captures: the capture analysis does not walk an initializer (#2685), and most
+such programs do not build. The last handle of a `shared` object in a list of a
+lambda, in an initializer or not.
+
+`global_initializer_pointers.py` moves the body of `main` of every E0375, E0376
+and E0378 program of `compile_fail/borrow` into a lambda, once in an initializer
+and once in a function, and compares; 20 programs more have an expression as the
+initializer.
 
 ### A StringBuilder is changed under a copy of its bytes or a view of its buffer (#2344)
 
@@ -22550,7 +22619,7 @@ library of `borrow_stub.sh`, `caps/pointer_to_block` and
 | B1, a captured variable kept by a function variable in an outer block | The cell ends no later than the block of its last confined holder. Reading before that block ends remains valid. `cell_outer_holder_ends`, `cell_outer_holder_live`. |
 | B1, a borrowed guard passed to a helper that directly replaces the guarded pointer | The helper inherits the store and replacement facts. The caller knows which lock its guard represents and may repair that lock before reading it. `guard_parameter_store` (trap and accepted sibling). |
 | B2, division and integer function calls in a handle index | The same direct function called with equal stable operands has the same result when its body returns a single arithmetic expression over integer value parameters and literals. A write to an operand invalidates the slot. `consume_element_integer_call`, `integer_call_indices`. |
-| B1, a pointer into the value of an interface place, read after the place takes another value (#2124) | The place handed to the method gets a column of its own for the value it holds, which the result and whatever the callee stores carry; the changes B3 computes for operands end it (an assignment of the place or of a place around it, a moving method of an inline array, a callee, a function value, another name of the object). See "A pointer into the value of an interface place". `payload_*` (49 rejected), `payload_near_misses`, `payload_operand_near_misses`, `prog_fuzz_borrow_ifacepay`. A pointer another function made is followed by `into(place>result)` in its summary (#2278, `iface_pointer_route_matrix.py`). Left: an object that keeps the pointer and is not a local (#4195); an unbound view, a `defer` of the callee, a global initializer (#2340). |
+| B1, a pointer into the value of an interface place, read after the place takes another value (#2124) | The place handed to the method gets a column of its own for the value it holds, which the result and whatever the callee stores carry; the changes B3 computes for operands end it (an assignment of the place or of a place around it, a moving method of an inline array, a callee, a function value, another name of the object). See "A pointer into the value of an interface place". `payload_*` (49 rejected), `payload_near_misses`, `payload_operand_near_misses`, `prog_fuzz_borrow_ifacepay`. A pointer another function made is followed by `into(place>result)` in its summary (#2278, `iface_pointer_route_matrix.py`). What a `defer` or a `drop` block ends after the `return`, and an initializer, are read since #2340 (`deferred_return_matrix.py`, `global_initializer_pointers.py`). Left: an object that keeps the pointer and is not a local (#4195). |
 
 Two decisions remain: unique `shared` handles and a `sendable` bound. The rest are extensions of
 what is there, and each can be judged the way the others were: write the
