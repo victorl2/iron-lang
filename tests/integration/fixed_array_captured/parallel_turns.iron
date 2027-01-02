@@ -1,0 +1,38 @@
+// The turns of a parallel `for` call a method on their own element of a
+// local bounded vector of interface values they capture (#2428).
+interface Handler { func run() -> Int }
+
+object Tick impl Handler {
+    var n: Int
+    init() { self.n = 0 }
+    func run() -> Int {
+        self.n += 1
+        return self.n
+    }
+}
+
+object Tock impl Handler {
+    var n: Int
+    var m: Int
+    init() {
+        self.n = 0
+        self.m = 0
+    }
+    func run() -> Int {
+        self.n += 2
+        return self.n
+    }
+}
+
+func handlers_in_turn() {
+    var bv: [Handler; <=4] = [Tick(), Tock()]
+    for i in range(2) parallel {
+        val k = bv[i].run()
+        if k < 0 { println("never") }
+    }
+    println("{bv[0].run()} {bv[1].run()}")
+}
+
+func main() {
+    handlers_in_turn()
+}
