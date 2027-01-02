@@ -135,8 +135,15 @@ shows here before it shows as a nightly run that does not finish.
 |---|---|---|
 | `test_leak_programs_quick` | every pull request (the quick subset) | the self-test and six programs, 3000 iterations, no valgrind |
 | `test_leak_rss_asked` | the full suite | the self-test and two programs with `IRON_LEAK_RSS=ask-only`, which makes the programs ask the runner for their resident memory on Linux too: the way macOS takes, tested where a pull request can fail on it |
-| `test_leak_programs` | the full suite | every fixed program at 2000 iterations and every module program at 200, each also under valgrind |
+| `test_leak_programs_1` through `test_leak_programs_20` | the full suite | every fixed program at 2000 iterations and every module program at 200, each also under valgrind |
 | `test_leak_programs_nightly` | `ctest -C Nightly` | every fixed program and forty random kinds at 200000 iterations, every module program at 20000, valgrind on a short run of each |
+
+The full suite distributes the programs round robin over twenty parts.
+Only the first runs the self-test. The parts share a lock so their
+network programs never compete for the same ports. The quick check
+`test_timeout_policy` checks the registered parts against the complete
+list and allows at most six programs per part. To run the whole set by
+hand, use `leak_run.py IRONC OUTDIR --self-test --suite -j 4`.
 
 A short run cannot show a small leak in resident memory (16 bytes an
 iteration over 2250 iterations is 36 kB); the drop counts and valgrind

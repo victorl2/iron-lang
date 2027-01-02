@@ -9,7 +9,8 @@ Reads the CTest metadata of a build directory and fails when
 - the central multiplier (IRON_TEST_TIMEOUT_SCALE) did not reach a limit
   that a test names itself;
 - a performance check (label `perf-manual`: it asserts on a time) is also
-  in the quick subset, or is registered although IRON_PERF_TESTS is off.
+  in the quick subset, or is registered although IRON_PERF_TESTS is off;
+- the stub or leak programs have outgrown their parts or lost coverage.
 
 Usage: test_timeout_policy.py BUILD_DIR SCALE FLOOR PERF_TESTS(ON|OFF)
 """
@@ -27,6 +28,42 @@ def properties(test: dict) -> dict:
     return {entry["name"]: entry["value"] for entry in test.get("properties", [])}
 
 
+def check_parts(cases, failures):
+    """Check the actual CTest commands, including the ends of seed ranges (#2513)."""
+    if not any(t["name"] == "test_leak_programs_quick" for t in cases):
+        return  # No library builds or leak programs on Windows.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "leaks"))
+    import leak_run
+
+    seeds = {}
+    programs = []
+    self_tests = 0
+    for test in cases:
+        name = test["name"]
+        cmd = test.get("command", [])
+        if name.startswith(("stub_thread_fuzz", "stub_changes_fuzz")):
+            driver = Path(cmd[1]).stem
+            first, last = map(int, cmd[4:6])
+            if not 1 <= last - first + 1 <= 25:
+                failures.append(f"{name}: expected 1 to 25 seeds")
+            seeds.setdefault((driver, *cmd[6:]), []).extend(range(first, last + 1))
+        if "--suite-part" in cmd:
+            part = leak_run.suite_part(cmd[cmd.index("--suite-part") + 1])
+            if len(part) > 6:
+                failures.append(f"{name}: over six programs, increase _leak_parts")
+            programs.extend(part)
+            self_tests += "--self-test" in cmd
+    for driver, flags in [("stub_thread_fuzz", ["", "--same-name"]),
+                          ("stub_changes_fuzz", ["", "--far", "--globals", "--loops"])]:
+        for flag in flags:
+            group = sorted(seeds.get((driver, *flag.split()), []))
+            minimum = 300 if flag == "--loops" else 400
+            if len(group) < minimum or group != list(range(1, len(group) + 1)):
+                failures.append(f"{driver} {flag}: expected consecutive seeds from 1 through at least {minimum}")
+    if sorted(programs) != sorted(leak_run.suite_names()) or self_tests != 1:
+        failures.append("expected every leak program and the self-test exactly once")
+
+
 def main() -> int:
     if len(sys.argv) != 5:
         print(__doc__, file=sys.stderr)
@@ -42,8 +79,10 @@ def main() -> int:
         capture_output=True,
         text=True,
     )
-    tests = {test["name"]: properties(test) for test in json.loads(listed.stdout)["tests"]}
+    cases = json.loads(listed.stdout)["tests"]
+    tests = {test["name"]: properties(test) for test in cases}
     failures = []
+    check_parts(cases, failures)
 
     for name, props in sorted(tests.items()):
         timeout = props.get("TIMEOUT")
