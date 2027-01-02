@@ -48,7 +48,7 @@ ORDERS = {
     "mutex": "3",
     "rwlock": "4",
     "file": "5",            # an order only the system gives (the thread sanitizer sees none)
-    "last_handle": "6",     # the drop block of a handle both had frees the box
+    "handle_ends": "6",     # a weak handle finds that the last one of the other task ended
     "task": "7",            # a task started now: the pins were told to it
     "no_answer": "8",       # the box goes at any moment from here on
 }
@@ -126,10 +126,13 @@ func release() {
     if how == 3 { release_deep(3) }
 }
 func release_deep(n: Int) { if n == 0 { g = Box[Node](Node(8)) } else { release_deep(n - 1) } }
-object Ender {
-    var on: Bool
-    init(on: Bool) { self.on = on }
-    drop { if self.on { release() } }
+object Token {
+    var k: Int
+    init(k: Int) { self.k = k }
+}
+func alive(w: weak Token) -> Bool {
+    val h = w.shared()
+    return h != null
 }
 
 val to = Channel[Int](4)
@@ -138,10 +141,17 @@ val turn = AtomicInt.new(0)
 val m = Mutex(0)
 val rw = RWLock(0)
 var path = ""
-var mine: shared Ender = shared Ender(false)
+var mine: shared Token = shared Token(1)
+var watched: weak Token = weak null
+val tokens = Channel[shared Token](1)
+func give_token() {
+    val t = shared Token(2)
+    watched = t.weak()
+    tokens.send(t)
+}
 
 -- The task, started before anything is pinned.
-func partner(w: Int, theirs: shared Ender) {
+func partner(w: Int, theirs: weak Token) {
     if w == 1 or w == 8 {
         to.recv()
         release()
@@ -167,6 +177,12 @@ func partner(w: Int, theirs: shared Ender) {
         release()
         val _ = IO.write_file(path + ".b", "b")
     }
+    if w == 6 {
+        val held = tokens.recv()
+        while alive(theirs) { Time.sleep(1) }
+        release()
+        if held.k != 2 { println("wrong token") }
+    }
 }
 -- Lets the task run, and looks at the pins: `other.o` is an optional that is
 -- left null, and none of what is pinned.
@@ -191,7 +207,10 @@ func meet(w: Int) {
         val _ = IO.write_file(path + ".a", "a")
         while not IO.file_exists(path + ".b") { Time.sleep(1) }
     }
-    if w == 6 { last_handle() }
+    if w == 6 {
+        mine = shared Token(3)
+        while alive(watched) { Time.sleep(1) }
+    }
     if w == 7 {
         val h = spawn("late") { release() }
         await h
@@ -206,17 +225,7 @@ func meet(w: Int) {
     other.q = again.q
     other.q = null
 }
-func last_handle() {
-    val e = AtomicInt.new(0)
-    val h = shared Ender(true)
-    val weakly = h
-    val t = spawn("last") {
-        Time.sleep(5)
-        hold(weakly)
-    }
-    await t
-}
-func hold(e: shared Ender) -> Bool { return e.on }
+func nothing(n: Int) -> Int { return n }
 
 func f_num(var n: Int, w: Int) -> Int {
     n += 1
@@ -274,7 +283,7 @@ ALONE = {
     "new_vector": ("func f5(var p: Plain) -> Int {\n    p.k += 1\n    val r = p.k\n    meet(1)\n    g = Box[Node](Node(5))\n"
                    "    g.unwrap().b.remove(0)\n    g.unwrap().b.clear()\n    g.unwrap().n.reverse()\n    return r\n}\n",
                    "return g.unwrap().shifted()", "5"),
-    "new_vector_told": ("func f6(var p: Plain) -> Int {\n    p.k += 1\n    val r = p.k\n    val t = spawn(\"x\") { Time.sleep(1) }\n    await t\n"
+    "new_vector_told": ("func f6(var p: Plain) -> Int {\n    p.k += 1\n    val r = p.k\n    val t = spawn(\"x\") { return nothing(1) }\n    await t\n"
                         "    meet(1)\n    g = Box[Node](Node(5))\n    g.unwrap().b.remove(0)\n    g.unwrap().b.clear()\n    return r\n}\n",
                         "return g.unwrap().shifted_told()", "5"),
     # An element of a vector that is still there moves.
@@ -355,7 +364,9 @@ func main() {
     how = number("HOW")
     path = OS.env_or("AT", "")
     g.unwrap().next = Box[Node](Node(3))
-    val h = spawn("partner") { partner(w, shared Ender(false)) }
+    give_token()
+    val theirs = mine.weak()
+    val h = spawn("partner") { partner(w, theirs) }
     var r = 0
 %s
     println("{r}")
