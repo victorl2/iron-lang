@@ -53,8 +53,8 @@ static const char *SRC =
     "    drop {\n"
     "    }\n"
     "}\n"
-    "func main() -> Int {\n"
-    "    return raw() + checked() + LIMIT\n"
+    "func main() {\n"
+    "    val _ = raw() + checked() + LIMIT\n"
     "}\n"
     "test \"adds\" {\n"
     "    assert(raw() == 1)\n"
@@ -188,8 +188,8 @@ static const char *RAW_SRC =
     "func pid() -> Int {\n"
     "    return Int(getpid())\n"
     "}\n"
-    "func main() -> Int {\n"
-    "    return peek() + pid()\n"
+    "func main() {\n"
+    "    val _ = peek() + pid()\n"
     "}\n";
 
 void test_raw_memory_unenforced_is_stamped_not_reported(void) {

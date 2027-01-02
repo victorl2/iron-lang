@@ -1,0 +1,127 @@
+start
+  weight: Float 0.5 1.5 2 3, grad Float 1 1 2 2
+  scale: Float 0.25, grad none
+  norm.weight: Float 1 1, grad none
+  norm.bias: Float 0 0, grad none
+  inner.index: Long 2 0
+  inner.wide: Long 9007199254740993
+  inner.mask: Bool 1 0
+  inner.small: Int 70000 -3
+  inner.table: Double 0.5 1.5 2.5
+  norm.running_mean: Float 1.75 3.5
+  norm.running_var: Float 1.875 7.125
+  norm.num_batches_tracked: Long 4099
+to Float16
+  weight: Half 0.5 1.5 2 3, grad Half 1 1 2 2
+  scale: Half 0.25, grad none
+  norm.weight: Half 1 1, grad none
+  norm.bias: Half 0 0, grad none
+  inner.index: Long 2 0
+  inner.wide: Long 9007199254740993
+  inner.mask: Bool 1 0
+  inner.small: Int 70000 -3
+  inner.table: Half 0.5 1.5 2.5
+  norm.running_mean: Half 1.75 3.5
+  norm.running_var: Half 1.875 7.125
+  norm.num_batches_tracked: Long 4099
+  picked: Half 2.5 0.5
+  same parameter: true
+to Float64
+  weight: Double 0.5 1.5 2 3, grad Double 1 1 2 2
+  scale: Double 0.25, grad none
+  norm.weight: Double 1 1, grad none
+  norm.bias: Double 0 0, grad none
+  inner.index: Long 2 0
+  inner.wide: Long 9007199254740993
+  inner.mask: Bool 1 0
+  inner.small: Int 70000 -3
+  inner.table: Double 0.5 1.5 2.5
+  norm.running_mean: Double 1.75 3.5
+  norm.running_var: Double 1.875 7.125
+  norm.num_batches_tracked: Long 4099
+  picked: Double 2.5 0.5
+  same parameter: true
+to BFloat16
+  weight: BFloat16 0.5 1.5 2 3, grad BFloat16 1 1 2 2
+  scale: BFloat16 0.25, grad none
+  norm.weight: BFloat16 1 1, grad none
+  norm.bias: BFloat16 0 0, grad none
+  inner.index: Long 2 0
+  inner.wide: Long 9007199254740993
+  inner.mask: Bool 1 0
+  inner.small: Int 70000 -3
+  inner.table: BFloat16 0.5 1.5 2.5
+  norm.running_mean: BFloat16 1.75 3.5
+  norm.running_var: BFloat16 1.875 7.125
+  norm.num_batches_tracked: Long 4099
+  picked: BFloat16 2.5 0.5
+  same parameter: true
+to Float32
+  weight: Float 0.5 1.5 2 3, grad Float 1 1 2 2
+  scale: Float 0.25, grad none
+  norm.weight: Float 1 1, grad none
+  norm.bias: Float 0 0, grad none
+  inner.index: Long 2 0
+  inner.wide: Long 9007199254740993
+  inner.mask: Bool 1 0
+  inner.small: Int 70000 -3
+  inner.table: Float 0.5 1.5 2.5
+  norm.running_mean: Float 1.75 3.5
+  norm.running_var: Float 1.875 7.125
+  norm.num_batches_tracked: Long 4099
+  picked: Float 2.5 0.5
+  same parameter: true
+step after to Float64
+  weight: Double -0.25 0.75 0.5 1.5, grad Double 1 1 2 2
+  scale: Double 0.25, grad none
+  norm.weight: Double 1 1, grad none
+  norm.bias: Double 0 0, grad none
+  inner.index: Long 2 0
+  inner.wide: Long 9007199254740993
+  inner.mask: Bool 1 0
+  inner.small: Int 70000 -3
+  inner.table: Double 0.5 1.5 2.5
+  norm.running_mean: Double 1.75 3.5
+  norm.running_var: Double 1.875 7.125
+  norm.num_batches_tracked: Long 4099
+trained as Float64
+  weight: Double -1.125 -0.125 -1.25 -0.25, grad Double 1 1 2 2
+  scale: Double 0.25, grad none
+  norm.weight: Double 1 1, grad none
+  norm.bias: Double 0 0, grad none
+  inner.index: Long 2 0
+  inner.wide: Long 9007199254740993
+  inner.mask: Bool 1 0
+  inner.small: Int 70000 -3
+  inner.table: Double 0.5 1.5 2.5
+  norm.running_mean: Double 1.75 3.5
+  norm.running_var: Double 1.875 7.125
+  norm.num_batches_tracked: Long 4099
+to Int64: refused
+to Int32: refused
+to Bool: refused
+after the refusals
+  weight: Double -1.125 -0.125 -1.25 -0.25, grad Double 1 1 2 2
+  scale: Double 0.25, grad none
+  norm.weight: Double 1 1, grad none
+  norm.bias: Double 0 0, grad none
+  inner.index: Long 2 0
+  inner.wide: Long 9007199254740993
+  inner.mask: Bool 1 0
+  inner.small: Int 70000 -3
+  inner.table: Double 0.5 1.5 2.5
+  norm.running_mean: Double 1.75 3.5
+  norm.running_var: Double 1.875 7.125
+  norm.num_batches_tracked: Long 4099
+complex
+  phase: ComplexFloat, grad none
+  spectrum: ComplexFloat
+  count: Long 7
+complex to Float32
+  phase: Float 1, grad none
+  spectrum: Float 3
+  count: Long 7
+to Complex64
+  phase: ComplexFloat, grad none
+  spectrum: ComplexFloat
+  count: Long 7

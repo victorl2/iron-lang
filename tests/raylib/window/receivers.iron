@@ -10,7 +10,7 @@ func red_at(x: Int, y: Int) -> UInt8 {
     return red
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.WARNING)
     Window.init(Int32(200), Int32(200), "receivers").expect("Window.init")
     val origin = Vector3.zero()
@@ -74,5 +74,4 @@ func main() -> Int32 {
     other.unload()
     again.unload()
     Window.close()
-    return Int32(0)
 }

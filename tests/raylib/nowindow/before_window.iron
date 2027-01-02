@@ -11,7 +11,7 @@
 import raylib
 import os
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.NONE)
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
     if c == "draw_begin" { Draw.begin() }
@@ -104,5 +104,4 @@ func main() -> Int32 {
         println("file {Files.is_file("tests/assets/bounce.wav")}")
     }
     println("returned")
-    return Int32(0)
 }

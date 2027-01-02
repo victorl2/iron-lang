@@ -6,7 +6,6 @@ object Point {
     val x: Int
     val y: Int
 }
-func main() -> Int {
+func main() {
     val p: shared shared Point = shared Point(1, 2)
-    return 0
 }

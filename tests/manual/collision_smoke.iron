@@ -14,7 +14,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     -- Rectangle receiver (4 functions)
     val a: Rectangle = Rectangle(Float32(0.0), Float32(0.0), Float32(100.0), Float32(100.0))
     val b: Rectangle = Rectangle(Float32(50.0), Float32(50.0), Float32(100.0), Float32(100.0))
@@ -79,6 +79,4 @@ func main() -> Int32 {
     val hit_ss: Bool = Collision.spheres(
         Vector3(Float32(0.0), Float32(0.0), Float32(0.0)), Float32(5.0),
         Vector3(Float32(3.0), Float32(0.0), Float32(0.0)), Float32(5.0))
-
-    return Int32(0)
 }

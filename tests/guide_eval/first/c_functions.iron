@@ -14,7 +14,7 @@ func read_long(text: String) -> Int {
 
 //iron:noborrow
 func byte_length(text: String) -> Int {
-    return Int(strlen(text))
+    return Int.from_bits(strlen(text))
 }
 
 func capitals(text: String) -> String {

@@ -6,7 +6,6 @@ object Point {
     val x: Int
     val y: Int
 }
-func main() -> Int {
+func main() {
     val maybe: ?shared Point = null
-    return 0
 }

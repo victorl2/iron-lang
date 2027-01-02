@@ -9,6 +9,10 @@
 // The module is fixtures/jit_cudnn_2_15.pt (write_jit_cudnn.cpp). What a
 // method computes is compared with the CPU, or with the same written in
 // LibTorch's plain operators. TF32 is off.
+//
+// optimized_with checks what an optimized module does with a summand its
+// convolution does not have the size of (#4174), on
+// fixtures/jit_cudnn_joined_2_15.pt.
 import ml
 import os
 
@@ -85,6 +89,37 @@ func gradients(m: MlScriptModule, name: String, x: Tensor) -> [Tensor] {
     return r
 }
 
+// relu(conv2d(x) + z) optimized for inference, on cuda:0, against the module
+// as it was saved, on the CPU. Broadcast summands before and after one of the
+// output's size, whose plan LibTorch would run them with; and a single image.
+func optimized_with(path: String) {
+    val c = must(MlScriptModule.load(path))
+    val g = must(MlScriptModule.load_to(path, MlDevice.cuda(0)))
+    expect_ok(c.eval())
+    expect_ok(g.eval())
+    val fast = must(g.optimize_for_inference())
+    val x = input()
+    val full = must(must(must(x.narrow(1, 0, 1)).repeat([1, 4, 1, 1])).mul_scalar(MlScalar.float(2.0)))
+    val channels = must(must(full.narrow(2, 0, 1)).narrow(3, 0, 1))
+    val image = must(full.narrow(0, 0, 1))
+    val double = must(full.to_dtype(MlDtype.Float64))
+    val x0 = must(must(x.narrow(0, 0, 1)).squeeze())
+    val names = ["z of one value a channel, first", "z of the output's size", "z of one value a channel", "z of one image", "z in Float64", "x and z without a batch"]
+    val xs = [x, x, x, x, x, x0]
+    val zs = [channels, full, channels, image, double, must(image.squeeze())]
+    for i in range(names.len()) {
+        val want = must(c.forward_tensors([xs[i], zs[i]]))
+        val on_device = [must(xs[i].to(MlDevice.cuda(0))), must(zs[i].to(MlDevice.cuda(0)))]
+        var same = true
+        for turn in range(3) {
+            if not close(must(fast.forward_tensors(on_device)), want) {
+                same = false
+            }
+        }
+        println("optimized, {names[i]}: as on the cpu: {same}")
+    }
+}
+
 func main(args: [String]) {
     if not Ml.cuda_is_available() {
         println("SKIP: no CUDA device")
@@ -128,6 +163,8 @@ func main(args: [String]) {
     for name in ["fused_relu", "fused_add_relu", "fused_add_relu_no_alpha"] {
         println("{name}: as the plain operators: {close(must(run(g, name, xg)), must(run(c, "{name}_plain", x)))}")
     }
+
+    optimized_with("{args[0]}/jit_cudnn_joined_2_15.pt")
 
     // Operators with no other kernel on this device.
     for name in ["cudnn_convolution", "cudnn_convolution_transpose", "cudnn_batch_norm", "cudnn_grid_sampler", "cudnn_affine_grid_generator", "quantized_max_pool2d"] {

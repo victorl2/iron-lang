@@ -4,9 +4,8 @@
 -- E0296 IRON_ERR_PTR_ADDRESS_OF_HANDLE — message extended to name both shared and weak (CONTEXT.md GA4)
 object Foo { val v: Int }
 
-func main() -> Int {
+func main() {
     val r = shared Foo(1)
     val w = r.weak()
     val p: *Foo = w   -- E0296: cannot take address of shared/weak
-    return 0
 }

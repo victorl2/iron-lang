@@ -48,7 +48,7 @@ func main() {
         if count >= 0 and count < 16 { e16 = -32768 >> count }
         if count >= 0 and count < 32 { e32 = UInt64(2147483648) >> count }
         if count >= 0 and count < 64 { e64 = (UInt64(0) - 3) << count }
-        assert(Int(s16[0]) == e16 and UInt64(u32[0]) == e32 and UInt64(s64[0]) == e64,
+        assert(Int(s16[0]) == e16 and UInt64(u32[0]) == e32 and s64[0].to_bits() == e64,
                "uniform shift count across lane widths")
     }
     println("{v.min(bytes).reduce_max()} {v.max(bytes).reduce_min()} {v.abs().reduce_or()} {v.reduce_xor()}")

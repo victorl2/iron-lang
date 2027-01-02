@@ -1,0 +1,9 @@
+before: no error
+big: no error
+after: no error
+saved: no error
+before: 3 elements, equal true
+after: 5 elements, equal true
+big: 1150000000 elements, equal true
+not loaded: the archive PATH is damaged: the record archive/data/1 has the checksum ffd458ae, and the archive says 1e911b55
+not loaded: the archive PATH is damaged: the record archive/data/2 has the checksum f590dfdf, and the archive says 4c6b0437

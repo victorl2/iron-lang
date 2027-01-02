@@ -25,7 +25,7 @@ void tearDown(void) {
 /* HARD-01: iron_analyze_buffer accepts the locked 7-param signature and
  * returns the same Iron_AnalyzeResult shape as iron_analyze. */
 void test_iron_analyze_buffer_well_formed_input(void) {
-    const char *src = "func main() -> Int { return 0 }\n";
+    const char *src = "func main() { }\n";
     Iron_AnalyzeResult r = iron_analyze_buffer(
         src, strlen(src), "basic.iron",
         IRON_ANALYSIS_MODE_CLI,
@@ -38,7 +38,7 @@ void test_iron_analyze_buffer_well_formed_input(void) {
 
 /* HARD-05 skeleton: passing a pre-signaled cancel flag causes early return. */
 void test_iron_analyze_buffer_pre_cancelled_returns_early(void) {
-    const char *src = "func main() -> Int { return 0 }\n";
+    const char *src = "func main() { }\n";
     _Atomic bool cancel = true;
     Iron_AnalyzeResult r = iron_analyze_buffer(
         src, strlen(src), "cancel.iron",
@@ -52,7 +52,7 @@ void test_iron_analyze_buffer_pre_cancelled_returns_early(void) {
 
 /* HARD-01: NULL cancel flag behaves as "never cancel". */
 void test_iron_analyze_buffer_null_cancel_flag(void) {
-    const char *src = "func main() -> Int { return 0 }\n";
+    const char *src = "func main() { }\n";
     Iron_AnalyzeResult r = iron_analyze_buffer(
         src, strlen(src), "nullcancel.iron",
         IRON_ANALYSIS_MODE_CLI,

@@ -1,0 +1,4 @@
+// Nothing receives what main returns: the status was 0 (#1986).
+func main() -> Int {
+    return 3
+}

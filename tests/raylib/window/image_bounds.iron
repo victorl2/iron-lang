@@ -15,7 +15,7 @@ func text(font: Font, size: Float32, spacing: Float32) {
     base.unload()
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.ERROR)
     Window.init(Int32(320), Int32(240), "image_bounds").expect("Window.init")
     val font = Font.default()
@@ -54,5 +54,4 @@ func main() -> Int32 {
     narrow.unload()
     dot.unload()
     Window.close()
-    return Int32(0)
 }
