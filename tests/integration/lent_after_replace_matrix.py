@@ -206,7 +206,7 @@ def run(job):
     ironc, work, valgrind, cell = job
     place, first, act, own, way = cell
     name = '_'.join(cell)
-    source, exe = os.path.join(work, name + '.iron'), os.path.join(work, name)
+    source, exe = os.path.join(work, name + '.iron'), os.path.join(work, name + ('.exe' if os.name == 'nt' else ''))
     with open(source, 'w') as f:
         f.write(program(*cell))
     built = subprocess.run([ironc, 'build', '--borrow-check=off', source, '-o', exe], cwd=work,

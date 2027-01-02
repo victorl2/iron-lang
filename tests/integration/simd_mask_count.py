@@ -6,6 +6,9 @@ import sys
 clang, root = sys.argv[1:]
 if "x86-64" not in subprocess.check_output([clang, "--print-targets"], text=True):
     sys.exit(77)
+macros = subprocess.check_output([clang, "-dM", "-E", "-x", "c", "-"], input="", text=True)
+if "__apple_build_version__" in macros or int(re.search(r"__clang_major__ (\d+)", macros)[1]) < 22:
+    sys.exit(77)    # (iron_simd_count walks the lanes there)
 
 source = """
 #include <stddef.h>
