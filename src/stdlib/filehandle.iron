@@ -57,6 +57,26 @@ func __io_error(path: String) -> IOError {
     return IOError.Other(path, FileHandle._error_errno(), FileHandle._error_message())
 }
 
+-- The text of IO.describe. It is here because other modules (sqlite,
+-- compress, raylib) have an IOError in theirs and do without `io`.
+//iron:caps none
+func __io_error_text(error: IOError) -> String {
+    return match error {
+        IOError.NotFound(path) -> "{path}: no such file"
+        IOError.PermissionDenied(path) -> "{path}: permission denied"
+        IOError.IsDirectory(path) -> "{path}: is a directory"
+        IOError.NotDirectory(path) -> "{path}: a part of the path is not a directory"
+        IOError.AlreadyExists(path) -> "{path}: already exists"
+        IOError.InvalidPath(path) -> "'{path}': not a usable path"
+        IOError.TooLarge(path, limit) -> "{path}: larger than {limit} bytes"
+        IOError.DiskFull(path, written) -> "{path}: no space left after {written} bytes"
+        IOError.Closed(path) -> "{path}: the file was closed"
+        IOError.Changed(path) -> "{path}: the file changed while it was mapped"
+        IOError.Unsupported(path) -> "{path}: the file cannot be mapped"
+        IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
+    }
+}
+
 -- How FileHandle.open opens a file.
 enum OpenMode {
     -- Read only. The file must exist.
