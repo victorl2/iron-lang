@@ -2132,7 +2132,8 @@ as the model states it:
    is to a handle it received from that same channel.
 6. *A callee that starts a task* with a handle it is given (`task(a)`) is
    rejected at the call when the object can be written: the task is not
-   in view.
+   in view. A callee that waits for its task before it returns is a call as
+   any other (`--joined`, #1840).
 7. *Captured `var`s* are one cell per declaration, a new one per turn,
    compared by 3. A write is an assignment to it or to a part of it, a
    `var` argument, and a call on it or on a part of it of a method that is
@@ -5657,6 +5658,54 @@ The tasks that a call leaves running are in the section `told` of the matrix and
 `tests/fuzz/left_lock_fuzz.py`: random objects, locks and calls, where the way a program
 is made says whether two uses race, and whether each object is in one lock.
 
+### A helper that waits for its task (#1840)
+
+`task(p)` refused every call that gave a helper a handle to an object that
+can be written, also when the helper awaits its task before it returns. The
+fact is now left out for such a task, and the call is what it is for a helper
+that starts none. `iron_borrow_joined_tasks` lists the starts of a function
+whose window is over at the exit (`Window.outstanding`, the same question
+`task-writes(T)` is inferred with; a parallel `for` is always over), and
+`given_binding` leaves the parameter alone for those.
+
+The caller loses nothing by it: a call given a handle is a write of what the
+handle reaches unless `param_only_read` shows that it reads, and
+`borrow_handles.c` reads the bodies of tasks into `writes-shared(p)`.
+`param_only_read` counts what a task reads as the function's own when
+`task(p)` is absent.
+
+What the fact also did was to refuse calls whose race is inside the helper,
+between the task and the code beside it. That is left to the check of the
+helper, which must then see it. The fact stays, so that nothing is newly
+accepted, where it does not:
+
+- the check of the helper finds an error (it is run on a function of its own,
+  and only counted). The helper may be one that is not enforced, or a library
+  that was built without the checker;
+- `unseen_code` beside the task: a function value or an interface value, whose
+  objects the helper is only compared with when the program has the closure
+  or the implementor in view, and a callee that uses a global which may hold
+  a shared object, which only `borrow_lent.c` compares;
+- a `drop` or `copy` block of any value in the helper (a function value may
+  have any block of the program, and `Mutex`, `Channel` and the atomics have
+  one of their own, so a helper that uses these is refused still);
+- another parameter that may be a place in the object
+  (`iron_borrow_joined_param`): `self`, a `var` parameter, a lent aggregate.
+  The holder rule compares handles, so `o.n += 1` in the task and
+  `self.n += 1` beside it are not a pair for it, and the caller's rule of
+  `borrow_lent.c` needs both names in one call.
+
+Refused though correct: a method that does this with `self` when it is called
+through a `shared` handle, a generic helper (the template's summary is joined
+into each instance), tasks kept in a list and all awaited, a task started in a
+lambda of the helper. One new `shared T()` for each turn of a loop that is also
+stored (`all.push(st)`) is refused still: it needs a model of when a handle is
+new (`tests/conventional/accept/tasks/per_worker_stats_handles.iron`).
+
+`tests/integration/joined_helper_matrix.py` checks each caller with the helper
+and with its twin that starts no task and wants one verdict;
+`thread_fuzz.py --joined` does the same with the trees of the model.
+
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 
 After #2216 a default build compared the turns for what they capture
@@ -6762,8 +6811,8 @@ has no `var` parameter).
 `operand_kept/stopped_address_pointer_callee_*` (the result of a call, of
 a method, an element of a list of functions whose index makes the change)
 and `stopped_address_lent_callee_call` (a `nocopy` element) stop at the
-pin after printing "before", and read freed memory before. The checker
-accepts the three pointer programs in every mode (#2807).
+pin after printing "before", and read freed memory before; with the
+checker on they are `E0377` ("The callee that is an expression", #2807).
 `kept_address_pointer_operands` goes on running: the handle on the way
 replaced by a later argument or by the callee expression (the callee
 reads the object named first), another element assigned, the list grown
@@ -6784,6 +6833,30 @@ the form (`pointer`: the element of a local or a global list given to a
 `*String` parameter, with the near misses of the call form; an element
 replaced where it lies is read through the pointer and is no break),
 from a copy of the stream.
+
+**The callee that is an expression (#2807).** The checker read it before
+the arguments, as the syntax tree has it. Three rules were wrong for it:
+the operands of a call held no argument while the callee ran; the flow
+engine, and so every rule built on it (loans, views, handles, takes), saw
+a change the callee makes before the borrow an argument takes, and
+`pick(xs)(xs.view(), 1)`, where `pick` grows the local list, read freed
+memory in every mode; and the type checker let the callee rely on a null
+check an argument had ended (`fs[show(n)](clear(n))` printed 0 for a null).
+The order is now said in one place, `iron_flow_callee_last`
+(`borrow_flow.h`), which must agree with the CALL arm of `hir_to_lir.c`: a
+callee that is no name and no field is evaluated after the arguments
+(`make().f.copy()` is lowered as the field). The
+flow engine and `operand_at` (`borrow_operands.c`) follow it. The type
+checker cannot: the type of the callee decides those of the arguments. It
+asks afterwards whether the callee reads what a test found and an argument
+ended (`check_callee_keeps_narrowing`, `E0377` on every build); a test the
+callee makes itself runs after the arguments too and holds. In
+exchange `fs[0](grow(fs))` is accepted: the element is read when the list
+has grown. `tests/integration/callee_expression_matrix.py` compares each
+program with the one that has the callee's work as an argument, written
+where it is evaluated. Not done: the turns of a `parallel` loop are still
+run with the callee first (#4336), and the lowering reads a function in an
+optional field that a null check found after the arguments (#4337).
 
 **The value of an optional place given by address (#2336).** A null
 check narrows a `var` parameter of type `T?` and a path of fields, and a

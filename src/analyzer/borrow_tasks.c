@@ -20,6 +20,8 @@ typedef struct {
     int tasks;
     bool symbolic;
     bool changed;
+    const Iron_Node **joined; /* stb_ds: starts whose tasks end in here */
+    bool inner;               /* the captures of one of those are looked at */
 } TaskWalk;
 
 static void named_fact(TaskWalk *w, Iron_TaskFactKind kind, const char *name, Iron_Span at) {
@@ -182,6 +184,9 @@ static void given_binding(TaskWalk *w, const Iron_Symbol *sym, const Iron_Node *
     }
     if (d->kind != IRON_NODE_PARAM) return;
     task_type(w, ((const Iron_Param *)d)->resolved_type, at);
+    /* The task is over when the call returns: for the caller the call is a
+     * use of the handle, no more (iron_borrow_joined_tasks, #1840). */
+    if (w->inner && iron_borrow_joined_param(w->decl, d)) return;
     const Iron_FuncDecl *fd = w->decl->kind == IRON_NODE_FUNC_DECL ? (const Iron_FuncDecl *)w->decl : NULL;
     const Iron_MethodDecl *md = fd ? NULL : (const Iron_MethodDecl *)w->decl;
     Iron_Node **params = fd ? fd->params : md->params;
@@ -206,7 +211,10 @@ static void given_value(TaskWalk *w, const Iron_Node *arg, Iron_Span at, unsigne
         field_fact(w, (const Iron_FieldAccess *)arg, at);
     else if (arg->kind == IRON_NODE_LAMBDA) {
         const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)arg;
+        bool inner = w->inner;
+        w->inner = false;
         for (int i = 0; i < le->capture_count; i++) given_binding(w, le->captures[i].sym, arg, at, depth + 1);
+        w->inner = inner;
     }
 }
 
@@ -409,10 +417,12 @@ static bool task_visit(Iron_Visitor *v, Iron_Node *n) {
     } else if (w->tasks && n->kind == IRON_NODE_FIELD_ACCESS) {
         field_fact(w, (const Iron_FieldAccess *)n, n->span);
     }
+    for (ptrdiff_t i = 0; count && i < arrlen(w->joined); i++) w->inner |= w->joined[i] == n;
     for (int i = 0; i < count; i++) {
         task_type(w, caps[i].type, n->span);
         given_binding(w, caps[i].sym, n, n->span, 0);
     }
+    w->inner = false;
     return true;
 }
 
@@ -422,11 +432,24 @@ static void task_post(Iron_Visitor *v, Iron_Node *n) {
         (n->kind == IRON_NODE_FOR && ((Iron_ForStmt *)n)->is_parallel))) w->tasks--;
 }
 
-bool iron_borrow_task_infer(const Iron_Node *decl, Iron_Node *body, Iron_BorrowSummaries *table,
-                            Iron_Arena *arena, bool symbolic) {
+static bool starts_task_visit(Iron_Visitor *v, Iron_Node *n) {
+    bool *found = v->ctx;
+    if (n->kind == IRON_NODE_SPAWN || (n->kind == IRON_NODE_FOR && ((Iron_ForStmt *)n)->is_parallel))
+        *found = true;
+    return !*found;
+}
+
+bool iron_borrow_task_infer(const Iron_Node *decl, Iron_Node *body, Iron_Program *program,
+                            Iron_BorrowSummaries *table, Iron_Arena *arena, bool symbolic,
+                            const _Atomic bool *cancel_flag) {
     TaskWalk w = { .symbolic = symbolic, .decl = decl, .table = table, .arena = arena, .own = iron_borrow_summary_mut(table, decl) };
+    bool starts = false;
+    Iron_Visitor look = { &starts, starts_task_visit, NULL };
+    if (!symbolic) iron_ast_walk(body, &look);
+    if (starts) w.joined = iron_borrow_joined_tasks(decl, program, table, arena, cancel_flag);
     Iron_Visitor visitor = { &w, task_visit, task_post };
     iron_ast_walk(body, &visitor);
+    arrfree(w.joined);
     return w.changed;
 }
 

@@ -1,0 +1,16 @@
+-- #2807: the index that picks the function is evaluated after the arguments,
+-- and one of them may have ended the null check it relies on.
+func show(n: Int) -> Int {
+    println("{n}")
+    return 0
+}
+func done(n: Int) { println("done {n}") }
+func clear(var n: Int?) -> Int {
+    n = null
+    return 1
+}
+func main() {
+    var n: Int? = 5
+    val fs = [done]
+    if n != null { fs[show(n)](clear(n)) }
+}
