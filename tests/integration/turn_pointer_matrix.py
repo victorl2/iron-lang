@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""The turns of a parallel `for` are followed through a checked pointer that has a name (#4354).
+"""The turns of a parallel `for` are followed through a checked pointer (#4354, #4364).
 
 A `*T` parameter, and a `val` that is given the address of a variable or of a field, is a name
-of the place it leads to: who reads through it finds what lies there then. Each cell is a loop
+of the place it leads to: who reads through it finds what lies there then. One that a function
+returns, or that lies in a field, a list, a map, an enum or a `var`, leads there too. Each cell is a loop
 of four turns that writes one page of a global list, and the number of the page is read through
 a pointer:
 
@@ -15,8 +16,7 @@ a pointer:
 The oracle is the program itself: all loops are built once without `parallel`, and each turn
 prints the pages it writes. Two turns that write one page are a race, which is refused with
 E0380 or E0379 with the checker off and on; the other loops are correct, and accepted with it
-off. A pointer that is returned or lies in a field or a list is not followed (UNFOLLOWED,
-#4364): such a race is accepted with the checker off.
+off. A turn that reads through a pointer to what is gone stops, and writes nothing (ENDED).
 
   turn_pointer_matrix.py IRONC [--only TEXT] [--part K/N] [--verdicts]
 """
@@ -79,6 +79,11 @@ object Keep {
     val p: *Cell
     init(p: *Cell) { self.p = p }
 }
+object Late {
+    var p: ?*Cell
+    init() { self.p = null }
+}
+enum Has { One(*Cell), None }
 object Named {
     val f: func(*Cell, Int) -> Int
     init(f: func(*Cell, Int) -> Int) { self.f = f }
@@ -116,6 +121,17 @@ func at_text(s: String) -> Int {
 func again(f: func(*Cell, Int) -> Int, p: *Cell) -> Int { return f(p, 0) }
 func b_look(p: *Cell, z: Int) -> Int { return p.n }
 func through(p: *Cell) -> *Cell { return p }
+func second(p: *Cell, q: *Cell, y: Bool) -> *Cell {
+    if y { return q }
+    return p
+}
+func if_any(p: *Cell, y: Bool) -> ?*Cell {
+    if y { return p }
+    return null
+}
+func wrapped(p: *Cell) -> Keep { return Keep(p) }
+func keep_n(k: Keep) -> Int { return k.p.n }
+func in_late(var l: Late, p: *Cell) { l.p = p }
 '''
 # How the page is read through `p`, a `*Cell`: what runs before, and the number.
 BODIES = {
@@ -138,8 +154,37 @@ BODIES = {
     'loop': ('var s = 0\n    for k in range(3) { s += p.n }', 's / 3'),
     'long_loop': ('var s = 0\n    for k in range(300) { s += p.n }', 's / 300'),
     'returned': ('', 'through(p).n'),
+    'returned_twice': ('val q = through(through(p))', 'q.leg.k'),
+    'returned_method': ('', 'through(p).num()'),
+    'returned_given': ('', 'look(through(p))'),
+    'returned_part': ('val q: *Leg = through(p).leg', 'q.k'),
+    'returned_same': ('if through(p) != p { return 0 }', 'p.n'),
+    'returned_null': ('if if_any(p, false) != null { return 0 }', 'p.n'),
+    'returned_any': ('val q = if_any(p, true)\n    if q == null { return 0 }', 'q.n'),
+    'returned_one': ('val o = Cell(9)', 'second(o, p, true).n'),
+    'returned_value': ('val fs = [through]', 'fs[0](p).n'),
     'stored': ('val w = Keep(p)', 'w.p.n'),
+    'stored_given': ('', 'keep_n(Keep(p))'),
+    'stored_returned': ('', 'wrapped(p).p.n'),
+    'stored_copied': ('val w = Keep(p)\n    val v = w.copy()', 'v.p.n'),
+    'stored_handle': ('val w = shared Keep(p)', 'w.p.n'),
+    'stored_in_list': ('val w = [Keep(p), Keep(p)]', 'w[1].p.n'),
+    'stored_late': ('var w = Late()\n    w.p = p\n    val q = w.p\n    if q == null { return 0 }', 'q.n'),
+    'stored_by_call': ('var w = Late()\n    in_late(w, p)\n    val q = w.p\n    if q == null { return 0 }', 'q.n'),
+    'stored_lambda': ('val w = Keep(p)\n    val g = func() -> Int { return w.p.n }', 'g()'),
+    'stored_task': ('val w = Keep(p)\n    val h = spawn("t") { return w.p.n }', 'await h'),
+    'stored_loop': ('val w = Keep(p)\n    var s = 0\n    for k in range(300) { s += w.p.n }', 's / 300'),
     'in_list': ('val ps: [*Cell] = [p]', 'ps[0].n'),
+    'in_list_set': ('val o = Cell(9)\n    var ps: [*Cell] = [o, o]\n    ps[1] = p', 'ps[1].n'),
+    'in_list_pushed': ('var ps: [*Cell] = []\n    ps.push(p)', 'ps[0].n'),
+    'in_list_loop': ('val ps: [*Cell] = [p, p]\n    var s = 0\n    for q in ps { s += q.n }', 's / 2'),
+    'in_list_get': ('val ps: [*Cell] = [p]\n    val q = ps.get(0)\n    if q == null { return 0 }', 'q.n'),
+    'in_array': ('val ps: [*Cell; 2] = [p, p]', 'ps[1].n'),
+    'in_map': ('var m = Map[Int, *Cell]()\n    m.put(1, p)\n    val q = m.get(1)\n    if q == null { return 0 }', 'q.n'),
+    'in_tuple': ('val (q, u) = (through(p), 1)', 'q.n'),
+    'in_enum': ('var s = 0\n    val e = Has.One(p)\n    match e {\n        Has.One(q) -> { s = q.n }\n        Has.None -> { }\n    }', 's'),
+    'in_var': ('val o = Cell(9)\n    var q: *Cell = o\n    q = p', 'q.n'),
+    'from_task': ('val h = spawn("t") { return through(p) }\n    val q = await h', 'q.n'),
 }
 for _b, (_first, _read) in BODIES.items():
     HEAD += 'func b_%s(p: *Cell, z: Int) -> Int {\n    %s\n    return hit(%s)\n}\n' % (_b, _first, _read)
@@ -150,6 +195,10 @@ LATE = {
     'late_part': ('val q: *Leg = p.leg\n    val a = z()', 'q.k'),
     'late_copy': ('val q = p.leg\n    val a = z()', 'q.k'),
     'late_read': ('val q = p.n\n    val a = z()', 'q'),
+    'late_returned': ('val q = through(p)\n    val a = z()', 'q.n'),
+    'late_stored': ('val w = Keep(p)\n    val a = z()', 'w.p.n'),
+    'late_listed': ('val ps: [*Cell] = [p]\n    val a = z()', 'ps[0].n'),
+    'late_returned_part': ('val w = Keep(p)\n    val q: *Leg = w.p.leg\n    val a = z()', 'q.k'),
 }
 for _b, (_first, _read) in LATE.items():
     HEAD += 'func w_%s(p: *Cell, z: func() -> Int) -> Int {\n    %s\n    return hit(%s)\n}\n' % (_b, _first, _read)
@@ -174,9 +223,6 @@ CALLS = {
     'field': ('val w = Named(b_%s)', 'w.f(%s, %s)'),
     'direct': ('', 'b_%s(%%s, %%s)'),
 }
-# The pointer is not followed where it is returned, or lies in a field or a list.
-UNFOLLOWED = ('returned', 'stored', 'in_list')
-
 
 def cells():
     for (body, place, call, change) in itertools.product(BODIES, PLACES, CALLS, CHANGES):
@@ -282,8 +328,15 @@ func b_shown(p: *Shown) -> Int { return hit(p.num()) }
 GAPS = {'equal-captured-one', 'equal-self-one', 'equal-nocopy-one'}
 
 
-def is_gap(name):   # (called by its name, its summary says that all turns write one page)
-    return name in GAPS or any('-%s-' % u in name for u in UNFOLLOWED) and not name.endswith('-direct-one-never') and not is_over(name)
+GROUP = 12   # loops in one program that is checked
+
+
+def kind(name):
+    return 2 if name.startswith('waits-') else int(is_over(name))
+
+
+def is_gap(name):
+    return name in GAPS
 
 
 def is_over(name):
@@ -327,21 +380,45 @@ def main():
             print('the loops without `parallel` stop: %d of %d\n%s\n%s' % (len(ran), len(todo), todo[len(ran) - 1], p.stderr[:2000]))
             return 1
 
-        def verdict(item):
-            n, (name, lines) = item
-            turns = [set(re.findall(r'hit (\d+)', t)) for t in ran[n].split('turn\n')[1:]]
-            race = any(x & y for x, y in itertools.combinations(turns, 2))
-            path = os.path.join(folder, 'c%d.iron' % n)
+        def check(mode, items):
+            """What is said of each of the loops, which are in one program: a set of codes for each."""
+            path = os.path.join(folder, 'c%d_%s.iron' % (items[0], mode))
+            text, at = head(''), []
+            for n in items:
+                at.append(text.count('\n') + 1)
+                text += 'func cell_%d() {\n%s}\n' % (n, body(todo[n][1], True))
+            at.append(text.count('\n') + 1)
             with open(path, 'w') as f:
-                f.write(head('') + 'func main() {\n%s    println("{pages[0].n}")\n}\n' % body(lines, True))
-            said = []
-            for mode in ('off', 'on') if race else ('off',):
-                p = subprocess.run([ironc, 'check', '--no-cache', '--borrow-check=' + mode, path], capture_output=True, text=True, timeout=120)
-                codes = set(re.findall(r'error\[(E\d+)\]', p.stdout + p.stderr))
-                said.append(codes if (p.returncode != 0) == bool(codes) else {'rc=%d' % p.returncode} | codes)
+                f.write(text + 'func main() {\n%s    println("{pages[0].n}")\n}\n' % ''.join('    cell_%d()\n' % n for n in items))
+            p = subprocess.run([ironc, 'check', '--no-cache', '--borrow-check=' + mode, path], capture_output=True, text=True, timeout=240)
+            found = re.findall(r'error\[(E\d+)\][^\n]*\n\s*--> [^:]*:(\d+)', p.stdout + p.stderr)
+            said = [{code for code, line in found if at[k] <= int(line) < at[k + 1]} for k in range(len(items))]
+            if (p.returncode != 0) != bool(found) or p.returncode not in (0, 1) or any(not at[0] <= int(line) < at[-1] for _, line in found):
+                said = [x | {'rc=%d' % p.returncode} for x in said]
+            return said
+
+        turns_of = [[set(re.findall(r'hit (\d+)', t)) for t in one.split('turn\n')[1:]] for one in ran]
+        races_of = [any(x & y for x, y in itertools.combinations(turns, 2)) for turns in turns_of]
+        # (a wait for an atomic is looked at in another way when other loops have one)
+        kinds = [[n for n in range(len(todo)) if kind(todo[n][0]) == k] for k in range(3)]
+        groups = []
+        for mode in ('off', 'on'):
+            for k, cells_of in enumerate(kinds):
+                some = [n for n in cells_of if mode == 'off' or races_of[n]]
+                size = 1 if k == 2 else GROUP
+                groups += [(mode, some[i:i + size]) for i in range(0, len(some), size)]
+        said_of = {'off': {}, 'on': {}}
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            for (mode, items), said in zip(groups, pool.map(lambda g: check(*g), groups)):
+                said_of[mode].update(zip(items, said))
+
+        def verdict(n):
+            name, lines = todo[n]
+            race = races_of[n]
+            said = [said_of[mode][n] for mode in (('off', 'on') if race else ('off',))]
             bad = []
-            if len(turns) != 4:
-                bad.append('%d turns ran' % len(turns))
+            if len(turns_of[n]) != 4:
+                bad.append('%d turns ran' % len(turns_of[n]))
             if race and not said[0]:
                 bad.append('a race is accepted')
             if not race and is_over(name):
@@ -358,8 +435,7 @@ def main():
                 bad = [] if gap else bad or ['listed as a gap, and right']
             return name, race, said, bad, gap, body(lines, True)
 
-        with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            rows = list(pool.map(verdict, enumerate(todo)))
+        rows = [verdict(n) for n in range(len(todo))]
     failed = 0
     for name, race, said, bad, gap, text in rows:
         if a.verdicts or bad:
