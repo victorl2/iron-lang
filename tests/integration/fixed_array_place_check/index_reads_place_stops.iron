@@ -1,0 +1,14 @@
+-- The index of the element reads the same place: the place is checked
+-- before that read, which leaves its check out.
+object Shelf {
+    var xs: [String; 3]
+    var k: Int
+    init() { self.xs = ["a", "b", "c"]  self.k = 1 }
+}
+func at(k: Int) -> Int { return k }
+func main() {
+    var shelves: [Shelf] = [Shelf(), Shelf()]
+    val i = at(7000)
+    shelves[i].xs[shelves[i].k] = "z"
+    println("{shelves[1].xs[1]}")
+}
