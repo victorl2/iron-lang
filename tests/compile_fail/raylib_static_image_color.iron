@@ -1,11 +1,10 @@
 -- A factory does not use a previous image (#1941).
 import raylib
 
-func main() -> Int32 {
+func main() {
     val a = Image.color(Int32(4), Int32(4), RED)
     val b = a.color(Int32(8), Int32(8), BLUE)
     println("{b.width}")
     a.unload()
     b.unload()
-    return Int32(0)
 }

@@ -73,9 +73,8 @@ static bool hint_contains(int target, const char *needle) {
  * VEC-04: fires exactly once with code 282. */
 void test_strict_array_literal_count_mismatch_emits_e0282(void) {
     analyze_src(
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    val v: [Int; 3] = [1, 2]\n"
-        "    return 0\n"
         "}\n");
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_VEC_STRICT_LENGTH_MISMATCH));
     TEST_ASSERT_TRUE(msg_contains(IRON_ERR_VEC_STRICT_LENGTH_MISMATCH, "exactly"));
@@ -86,9 +85,8 @@ void test_strict_array_literal_count_mismatch_emits_e0282(void) {
  * VEC-04 also fires for too-many elements. */
 void test_strict_array_literal_too_many_elements_emits_e0282(void) {
     analyze_src(
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    val v: [Int; 3] = [1, 2, 3, 4]\n"
-        "    return 0\n"
         "}\n");
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_VEC_STRICT_LENGTH_MISMATCH));
 }
@@ -96,9 +94,8 @@ void test_strict_array_literal_too_many_elements_emits_e0282(void) {
 /* Case 3: val v: [Int; 3] = [1, 2, 3] — correct count must NOT emit E0282. */
 void test_strict_array_literal_correct_count_no_error(void) {
     analyze_src(
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    val v: [Int; 3] = [1, 2, 3]\n"
-        "    return 0\n"
         "}\n");
     TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_VEC_STRICT_LENGTH_MISMATCH));
 }

@@ -206,6 +206,10 @@ typedef struct {
      * globals in every build, NULL outside that reading (#2325). */
     TurnPass  *turn;
     NodeSet   *turn_reported;  /* one such report per global */
+    /* `b.p.xs.len()` was taken for a read; and is taken for a write, as each method of a field
+     * is, where it is not told what the turns of the loop do in blocks (#4251). */
+    bool       looks, looks_write;
+    const struct HolderScan *turn_scan;   /* check_turns looks at what the turns of its loop hold; NULL outside that */
     /* What a block does that a turn of the parallel `for` runs was left alone,
      * and is asked about now (check_turns). */
     bool       blocks_left, blocks_write;
@@ -3198,6 +3202,7 @@ static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess
     }
 }
 
+static bool body_in_turn(const Ctx *c, const Iron_Node *value);
 /* What the functions a value of type `t` holds captured (hidden_row), and
  * nothing else the value reaches. */
 static void functions_reach(const Iron_Type *t, const void ***out, const void ***seen, int depth) {
@@ -3640,7 +3645,7 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
                                              sym->sym_kind == IRON_SYM_PARAM)));
             if (!value || !ft || ft->kind != IRON_TYPE_FUNC) return;
             /* What the closure captured is what running it reaches. */
-            value_accesses(c, callee, out);
+            if (!body_in_turn(c, callee)) value_accesses(c, callee, out);
         }
         args = ce->args;
         argc = ce->arg_count;
@@ -3662,6 +3667,7 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
     CallArgs ca = call_args(c->summaries, n);
     for (int i = 0; i < argc; i++) {
         ptrdiff_t first = arrlen(*out);
+        if (body_in_turn(c, args[i])) continue;
         value_accesses(c, args[i], out);
         /* A function that only reads through its `shared` parameter. */
         if (ca.decl && i < ca.count && arrlen(*out) > first &&
@@ -6722,7 +6728,7 @@ static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEn
     return use;
 }
 
-typedef struct {
+typedef struct HolderScan {
     Ctx *c;
     const Iron_Node *task;
     Holders *h;
@@ -6737,6 +6743,22 @@ typedef struct {
  * is each turn's own: the loop is the task, and declares it. */
 static bool holder_own(const HolderScan *hs, Iron_FlowBinding b) {
     return iron_flow_binding_index(hs->inside, b) >= 0 || (hs->turns && b.decl && b.decl == hs->task);
+}
+
+/* Is it a lambda that is written in the turn? What its body does is looked at where it is
+ * written (holder_scan_visit), so to run it writes nothing else (#4263). As in only_looks, that
+ * only counts where the turns are followed to their end. */
+static bool body_in_turn(const Ctx *c, const Iron_Node *value) {
+    const HolderScan *hs = c->turn_scan;
+    if (!hs || c->looks_write || !value) return false;
+    if (value->kind == IRON_NODE_IDENT) {
+        const Iron_FlowBinding b = iron_flow_ident_binding(value);
+        const Iron_ValDecl *d = b.decl && b.decl->kind == IRON_NODE_VAL_DECL && holder_own(hs, b) ? (const Iron_ValDecl *)b.decl : NULL;
+        value = d && !d->binding_count ? d->init : NULL;
+    }
+    if (!value || value->kind != IRON_NODE_LAMBDA) return false;
+    ((Ctx *)c)->looks = true;
+    return true;
 }
 
 /* How the task got a handle the checker has no identity for. */
@@ -6918,7 +6940,8 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
         if (u->type == type && !u->table == !table && !tables_differ(u->table, table) && !u->how == !how && !u->lock == !lock &&
             (!lock || same_place(u->lock, lock)) && !u->from == !from &&
             (!from || same_place(u->from, from)) &&
-            u->sym == sym && u->shut == shut && u->alone == alone && u->through == through)
+            u->sym == sym && u->shut == shut && u->alone == alone && u->through == through &&
+            (!hs->c->looks_write || !iron_borrow_run_block(u->at) == !iron_borrow_run_block(at)))   /* (check_turns leaves those of a block alone) */
             have = u;
     }
     if (!have) {
@@ -6929,6 +6952,32 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
         have->at = at;
         have->how = how;
     }
+}
+
+/* `b.p.xs.len()`, `b.p.m.has(1)`, `b.p.box.size()`: a method that changes nothing and gives a
+ * number, a flag or a string, or a new list of these (#4251, #4263). One that is given a function
+ * may change what that reaches, and what another one gives may be a place in the list. */
+static bool is_word(const Iron_Type *t) {
+    return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_STRING);
+}
+static bool only_looks(Ctx *c, const Iron_Node *call) {
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    const Iron_Type *gives = mc->resolved_type;
+    if (!t || !mc->method || is_handle(t)) return false;
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, call);
+    const Iron_MethodDecl *md = d && d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+    /* (what is copied is new, and its handles are looked at where they are used) */
+    const bool copy = mc->is_builtin_copy || (gives && strcmp(mc->method, "copy") == 0 && gives->kind == IRON_TYPE_ARRAY && is_word(gives->array.elem));
+    /* (it goes over numbers, flags or strings, and gives what the function gives) */
+    const bool each = t->kind == IRON_TYPE_ARRAY && is_word(t->array.elem) && (strcmp(mc->method, "map") == 0 || strcmp(mc->method, "filter") == 0 || strcmp(mc->method, "forEach") == 0);
+    const bool none = each && (!gives || gives->kind == IRON_TYPE_VOID || (gives->kind == IRON_TYPE_ARRAY && is_word(gives->array.elem)));
+    const bool reads = iron_builtin_receiver_use(t, mc->method) == IRON_RECEIVER_READ || (md && !md->is_static && (md->is_readonly || md->is_pure));
+    if (!(copy || none || (reads && is_word(gives)))) return false;
+    for (int i = 0; i < mc->arg_count; i++)
+        if (!mc->args[i] || (!is_word(((const Iron_ExprNode *)mc->args[i])->resolved_type) && !body_in_turn(c, mc->args[i]))) return false;
+    c->looks = true;
+    return !c->looks_write;
 }
 
 /* The blocks the task runs: those of its own code, and of what it holds. */
@@ -6964,7 +7013,7 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
                     continue;
                 }
                 if ((p->kind == IRON_NODE_ASSIGN && ((const Iron_AssignStmt *)p)->target == child) ||
-                    (p->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)p)->object == child))
+                    (p->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)p)->object == child && !only_looks(hs->c, p)))
                     write = true;
                 break;
             }
@@ -8565,7 +8614,9 @@ static bool check_turns(Ctx *c, Iron_Node *loop) {
     Holders h = { 0 };
     HolderScan hs = { c, loop, &h, iron_flow_bindings(loop, &scratch), NULL, true };
     Iron_Visitor v = { &hs, holder_scan_visit, holder_scan_post };
+    c->turn_scan = &hs;
     iron_ast_walk(f->body, &v);
+    c->turn_scan = NULL;
     arrfree(hs.parents);
     /* The first pair in conflict whose object a turn may hold without
      * having made it: an error on every build. When there is none, the
@@ -9648,9 +9699,9 @@ static bool loop_refused(const Ctx *c, const Iron_Node *loop) {
  * locks they hold (#3829): none orders what is found, so this is said of a
  * loop that is left to the checked modes as well. Was a turn followed to its
  * end? */
-static bool turn_clashes(Ctx *c, Iron_Node *loop, const Iron_Node ***quiet) {
+static bool turn_clashes(Ctx *c, Iron_Node *loop, const Iron_Node ***quiet, bool *all) {
     Iron_TurnClash *found = NULL;
-    const bool ended = iron_borrow_turn_run(c->summaries, c->program, (const Iron_ForStmt *)loop, c->arena, &found, quiet);
+    const bool ended = iron_borrow_turn_run(c->summaries, c->program, (const Iron_ForStmt *)loop, c->arena, &found, quiet, all);
     char who[160], name[200], act[240], what[240], msg[900];
     task_name(loop, who, sizeof(who));
     for (ptrdiff_t i = 0; i < arrlen(found); i++) {
@@ -9999,8 +10050,9 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
                  * build, and what a capture alone shows is one in the
                  * checked modes. One report per loop. */
                 int before = c->fn->violations, always = iron_borrow_violations_always(c->fn);
-                c->blocks_left = false;
-                bool compared = check_turns(c, node);
+                c->looks = c->blocks_left = false;
+                bool compared = check_turns(c, node), all = false;
+                const bool looks = c->looks;
                 /* (one that only the checked modes print tells the others nothing) */
                 bool told = iron_borrow_violations_always(c->fn) != always;
                 if (c->fn->violations == before)
@@ -10010,9 +10062,17 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
                  * capture. */
                 if (compared) turn_globals(c, node);
                 const Iron_Node **quiet = NULL;
-                bool ended = compared && !told && turn_clashes(c, node, &quiet);
+                bool ended = compared && !told && turn_clashes(c, node, &quiet, looks ? &all : NULL);
                 if (compared && !ended && iron_borrow_violations_always(c->fn) == always) turn_outer_copies(c, node, quiet);
                 arrfree(quiet);
+                /* (a task that a turn leaves behind does not wait for the lock of the turn, #4306) */
+                if (!compared && !told && iron_parallel_for_one_turn_at_a_time(node) && !turn_write_reported(c, node))
+                    (void)turn_clashes(c, node, NULL, NULL);
+                if (compared && looks && !all && iron_borrow_violations_always(c->fn) == always) {
+                    c->looks_write = true;
+                    (void)check_turns(c, node);
+                    c->looks_write = false;
+                }
                 if (compared && c->blocks_left && !ended && iron_borrow_violations_always(c->fn) == always) {
                     c->blocks_write = true;
                     turn_globals(c, node);

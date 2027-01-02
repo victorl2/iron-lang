@@ -1,0 +1,71 @@
+// W0621 at each line that ends in a marker, and nowhere else (#1858).
+object Order {
+    var quantity: Int
+    var tags: [String]
+    init(quantity: Int) { self.quantity = quantity  self.tags = [] }
+    func fill(n: Int) {
+        self.quantity == n            // W0621
+        self.quantity                 // W0621
+    }
+}
+
+enum Side { Buy, Sell }
+
+func count() -> Int { return 3 }
+
+func shown[T](x: T) -> T {
+    x                                 // W0621
+    return x
+}
+
+func pointed(p: *Order) {
+    p.quantity
+    p.quantity == 1                   // W0621
+}
+
+func main() {
+    var x = 1
+    var y = 2
+    var o = Order(5)
+    val xs = [1, 2, 3]
+    x == y                            // W0621
+    x != y                            // W0621
+    x < y and y < 3                   // W0621
+    xs[0] == 4                        // W0621
+    o.quantity == count()             // W0621
+    x == Int(1.5)                     // W0621
+    x + 1                             // W0621
+    if x > 0 { -x }                   // W0621
+    not true                          // W0621
+    "s"                               // W0621
+    "{x} of {y}"                      // W0621
+    count                             // W0621
+    if x > 0 { (x, y) }               // W0621
+    if x > 0 { [x, y] }               // W0621
+    Side.Buy                          // W0621
+    Int32(x)                          // W0621
+    count()
+    count() + 1
+    shown(1)
+    shown("a")
+    Order(3)
+    o.fill(2)
+    xs[1]
+    x / y
+    xs.len()                          // W0621
+    x > 0 and count() > 0
+    defer { x == 9 }                  // W0621
+    match x {
+        1 -> { y == 3 }               // W0621
+        else -> { count() }
+    }
+    val f = func(n: Int) -> Int {
+        n == 4                        // W0621
+        return n
+    }
+    val v = match x { 1 -> x == y else -> false }
+    x += 1
+    y += 1
+    pointed(o)
+    println("{x} {y} {f(1)} {v}")
+}
