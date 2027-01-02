@@ -24,7 +24,7 @@ func show(name: String, tex: Texture, x: Int32, y: Int32) {
     img.unload()
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.NONE)
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
     Window.init(Int32(160), Int32(120), "texture_update").expect("Window.init")
@@ -86,5 +86,4 @@ func main() -> Int32 {
     rgb.unload()
     gray.unload()
     Window.close()
-    return Int32(0)
 }

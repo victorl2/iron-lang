@@ -265,6 +265,48 @@ torch::nn::init::FanModeType fan_mode_of(int32_t code) {
     }
 }
 
+// PyTorch's Module.to(dtype): the floating point and complex parameters and
+// buffers, and their gradients, become dtype; an integer or Bool tensor (a
+// count, an index, a mask) stays as it is. upstream's C++ to(dtype) converts
+// every tensor and leaves the gradients (#4159).
+void module_to_dtype(torch::nn::Module &m, at::ScalarType dtype) {
+    if (!c10::isFloatingType(dtype) && !c10::isComplexType(dtype))
+        throw ArgumentError{std::string("to_dtype takes a floating point or complex element type, not ") +
+                            c10::toString(dtype)};
+    torch::NoGradGuard no_grad;
+    // set_data keeps the tensors themselves, as PyTorch does for a parameter
+    // and its gradient: an optimizer and a handle that hold one see the
+    // converted values.
+    auto convert = [&](at::Tensor t) {
+        if (!t.defined() || t.scalar_type() == dtype) return;
+        if (t.is_floating_point() || t.is_complex()) t.set_data(t.to(dtype));
+    };
+    for (const auto &p : m.parameters(/*recurse=*/true)) {
+        convert(p);
+        if (p.defined()) convert(p.grad());
+    }
+    for (const auto &b : m.buffers(/*recurse=*/true)) convert(b);
+    // What upstream's recurrent modules add to their own to(dtype): cuDNN
+    // reads the weights from one block of memory. The module may be one.
+    auto flatten = [](torch::nn::Module &part) {
+        if (auto *lstm = part.as<torch::nn::LSTMImpl>()) lstm->flatten_parameters();
+        if (auto *gru = part.as<torch::nn::GRUImpl>()) gru->flatten_parameters();
+        if (auto *rnn = part.as<torch::nn::RNNImpl>()) rnn->flatten_parameters();
+    };
+    m.apply(flatten);
+}
+
+// upstream's to(device) moves the parameters and buffers and leaves the
+// gradients where they were; PyTorch moves both.
+void module_to_device(torch::nn::Module &m, const c10::Device &device) {
+    m.to(device);
+    torch::NoGradGuard no_grad;
+    for (const auto &p : m.parameters(/*recurse=*/true)) {
+        at::Tensor grad = p.defined() ? p.grad() : at::Tensor();
+        if (grad.defined() && grad.device() != p.device()) grad.set_data(grad.to(p.device()));
+    }
+}
+
 }  // namespace
 
 IronMlModule *new_module(std::shared_ptr<torch::nn::Module> m) {
@@ -425,12 +467,8 @@ IronMlStatus iron_ml_module_to(IronMlModule *m, int32_t has_device, int32_t devi
                                char **message) {
     return checked(message, [&] {
         require_module(m);
-        if (has_device && has_dtype)
-            m->module->to(device_of(device_type, device_index), dtype_of(dtype));
-        else if (has_device)
-            m->module->to(device_of(device_type, device_index));
-        else if (has_dtype)
-            m->module->to(dtype_of(dtype));
+        if (has_dtype) module_to_dtype(*m->module, dtype_of(dtype));
+        if (has_device) module_to_device(*m->module, device_of(device_type, device_index));
     });
 }
 

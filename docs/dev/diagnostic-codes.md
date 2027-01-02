@@ -35,7 +35,7 @@ the invalid internal state being reported.
 | E0177 | `IRON_ERR_FUNC_TYPE_RETURN` | A function type must state its return type. | Use `f: func()` where `f: func() -> Void` is required. | emitted |
 | E0200 | `IRON_ERR_UNDEFINED_VAR` | Identifier has no declaration in scope. | `println(missing)` | emitted |
 | E0201 | `IRON_ERR_DUPLICATE_DECL` | Name is declared more than once in the package namespace. | Two files both declare `func run() {}`. | emitted |
-| E0202 | `IRON_ERR_TYPE_MISMATCH` | Expression does not have the required type. | `val n: Int = "x"` | emitted |
+| E0202 | `IRON_ERR_TYPE_MISMATCH` | Expression does not have the required type; also a name that is no interface in an `impl` list or as the bound of a type parameter (#1536). | `val n: Int = "x"` | emitted |
 | E0203 | `IRON_ERR_VAL_REASSIGN` | Immutable binding is reassigned. | `val n = 1` followed by `n = 2`. | emitted |
 | E0204 | `IRON_ERR_NULLABLE_ACCESS` | Nullable value is used without narrowing. | Read `p.x` where `p: Point?`. | emitted |
 | E0205 | `IRON_ERR_MISSING_IFACE_METHOD` | Interface implementation omits a required method. | `object P impl Printable` without `to_string`. | emitted |
@@ -147,6 +147,7 @@ the invalid internal state being reported.
 | E0301 | `IRON_ERR_RC_IN_ARENA` | Reference-counted allocation appears in an arena block. | Use `shared P()` inside `in arena`. | emitted |
 | E0302 | `IRON_ERR_SHARED_OF_OPTIONAL` | `shared` is applied to an optional value: the result would be a handle to the optional, not the optional handle `shared P?`. The help gives the rewrite with the binding's name, `if x != null { shared x }`, or says to bind the value first. | `shared x` where `x: P?`. | emitted |
 | E0303 | `IRON_ERR_INIT_ON_VALUE` | An `init`, anonymous or named, is called on a value that exists. An init writes every field without releasing what it held and is not counted as a change of the object; a value is replaced by assignment. | `p.init(2)`, `self.init(0)` in a method, `xs[0].named(1)`, `P.init(p, 2)`. | emitted |
+| E0304 | `IRON_ERR_PATCH_BUILTIN_IMPL` | A patch of a built-in type (`Int`, `Int32`, `Float`, `Bool`, `String`) declares `impl`. An interface value holds an object, so a value of the type would never convert to the interface (#1512). | `patch object String impl Shouty { }` | emitted |
 | E0309 | `IRON_ERR_DUPLICATE_MATCH_ARM` | Match repeats an already listed arm. | Two `Color.Red` arms. | emitted |
 | E0310 | `IRON_ERR_INVALID_CAST` | Requested conversion is not supported. | Convert an object with `Int(p)`. | emitted |
 | E0311 | `IRON_ERR_CAST_OVERFLOW` | Constant conversion is out of range. | `Int8(300)`. | emitted |
@@ -156,6 +157,7 @@ the invalid internal state being reported.
 | E0315 | `IRON_ERR_MUST_END_OPEN` | A value whose type the library wants ended by a call (a `JsonStream` by `finish()`) can end without it: on some way out of its block, by being given another value, where it is made and not bound, or in a `heap` or leaked value. | `var r = JsonReader.stream(text)`, then an early `return` before `r.finish()`. | emitted |
 | E0316 | `IRON_ERR_MUST_END_RESULT` | The result of that call is not used. Takes the place of W0620, since `val _ =` is not a way out here. | `r.finish()` as a statement. | emitted |
 | E0317 | `IRON_ERR_MUST_END_AFTER` | The value is used after that call, or the call is made on a parameter or a capture, which the function does not own. | `try r.finish()`, then `r.int_or(0)`. | emitted |
+| E0318 | `IRON_ERR_MAIN_RESULT` | `main` declares a result type. Nothing receives the value: the process ends with status 0 when `main` returns, and `OS.exit` gives another status (#1986). | `func main() -> Int { return 3 }` | emitted |
 | E0320 | `IRON_ERR_CROSS_MODULE_PRIVATE` | Another file uses a non-public declaration, or a program uses a name private to the standard library (`src/analyzer/stdlib_private.c`). | Call a private function from a sibling file; read `handle` of a `Pool`. | emitted |
 | E0321 | `IRON_ERR_STANDALONE_METHOD_FORM` | Removed `func Type.method` form is used, in a program or in the standard library. | `func Point.move() {}` | emitted |
 | E0322 | `IRON_ERR_UNSUPPORTED_TYPE_TEST` | `is` test uses an unsupported type pair. | Test a primitive against an unrelated type. | emitted |
@@ -235,7 +237,7 @@ the invalid internal state being reported.
 | E0501 | `IRON_ERR_WEB_AWAIT` | Web target reaches an `await`. | Build a program that awaits a task with `--target=web`. | emitted |
 | E0502 | `IRON_ERR_WEB_TOP_LEVEL_LOADER` | Web target loads a raylib asset during global initialization. | Initialize a global with `LoadTexture` for the web target. | emitted |
 | W0600 | `IRON_WARN_SPAWN_NO_HANDLE` | Old warning for detached spawn. | No current trigger; detached spawn is intentional. | retired |
-| W0601 | `IRON_WARN_NARROWING_CAST` | Conversion to a narrower integer type of a value not known to fit (manual 2.9). | Convert an `Int` parameter to `Int8` without comparing it with the bounds first. | emitted |
+| W0601 | `IRON_WARN_NARROWING_CAST` | Conversion to an integer type that lacks some values of the source type, of a value not known to fit: a narrower type, an unsigned type for a signed value, or a signed type of the same width for an unsigned value (manual 2.9, #2460). | Convert an `Int` parameter to `Int8`, or to `UInt64`, without comparing it with the bounds first. | emitted |
 | W0603 | `IRON_WARN_POSSIBLE_OVERFLOW` | Arithmetic may overflow the destination type. | Add run-time `Int8` values. | emitted |
 | W0604 | `IRON_WARN_SPAWN_DATA_RACE` | Spawn may share mutable data without synchronization. In a borrow-checked function E0379 replaces it. | Capture a mutable outer binding in a spawn. | emitted |
 | W0605 | `IRON_WARN_ARENA_NONTRIVIAL_DTOR` | Arena allocation skips a non-trivial destructor. | Arena-allocate an object owning a String. | emitted |
@@ -252,6 +254,7 @@ the invalid internal state being reported.
 | W0618 | `IRON_WARN_FUSIBLE_HINT_UNMET` | `//iron:fusible` is on a function that has an effect or can panic. | A `//iron:fusible` function that prints. | emitted |
 | W0619 | `IRON_WARN_BORROW_EMPTY_LIST` | Read from a list known to be empty after `take()` or `clear()`. | With borrow checking on, read `xs[0]` immediately after `xs.take()`. | emitted |
 | W0620 | `IRON_WARN_RESULT_DISCARDED` | A `Result` that nothing reads: the `Err` it may carry is dropped. It is used as a statement, returned by a task that nothing awaits, or held by a local name that is never read. | `IO.remove(path)` on a line of its own; `spawn("a") { return f() }` for an `f` that returns a `Result`; `val r = f()` and no use of `r`. | emitted |
+| W0621 | `IRON_WARN_NO_EFFECT` | A statement is an expression that does nothing: a comparison, whatever its operands are, or a value that nothing in it calls, constructs, allocates or waits for. An element, a slice, a read through a pointer and a division that stand alone are not reported, since each can stop the program. | `x == y` or `x + 1` on a line of its own. | emitted |
 | W0625 | `IRON_WARN_BORROW_CONTRACT_STALE` | `iron.borrow` is out of date (`E0391` under `iron check`); also a vendored package's contract file written for other borrow rules. | `iron build` after a body edit that narrows a contract. | emitted |
 | W0630 | `IRON_WARN_SIMD_EMULATED` | A byte-table lookup uses scalar emulation for the selected target. | Call `lookup` with `--simd=off` or in a baseline x86-64 kernel. | emitted |
 | W0631 | `IRON_WARN_INLINE_NOT_HONORED` | `//iron:inline` cannot be honored. | A recursive function marked `//iron:inline`. | emitted |

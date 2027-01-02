@@ -1,5 +1,5 @@
-// Each unknown name in an impl list or a bound is reported once, at the
-// name (#1536). A marker `// E0202:<col>` gives the column of the name on
+// Each name in an impl list or a bound that is unknown, or is no interface,
+// is reported once, at the name (#1536). A marker `// E0202:<col>` gives the column of the name on
 // that line; interface_name_positions.sh checks them.
 interface I {
     readonly func f() -> Int
@@ -25,6 +25,22 @@ object C {
 patch object C impl I, Rrr { }                       // E0202:24
 
 func k[T: I, U: Bzz](x: T, y: U) -> Int { return x.f() }    // E0202:17
+
+// A type that is no interface, in the same places.
+object S { val n: Int }
+enum Color { Red, Blue }
+
+object D impl Int { }                                // E0202:15
+object E impl I, S {                                 // E0202:18
+    readonly func f() -> Int { return 5 }
+}
+patch object C impl Color { }                        // E0202:21
+object Bx[T: S] { val v: T }                         // E0202:14
+enum Opt[T: Color] { Som(T), Non }                   // E0202:13
+func l[T: String](x: T) -> Int { return 1 }          // E0202:11
+object M {
+    func m[U: S](x: U) -> Int { return 2 }           // E0202:15
+}
 
 func main() {
     println("{k(A(), 1)} {B().g()}")

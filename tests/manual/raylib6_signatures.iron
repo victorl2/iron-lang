@@ -20,7 +20,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     if false {
         val center = Vector2.of(Float32(0.0), Float32(0.0))
         Draw.circle_gradient(center, Float32(20.0), WHITE, BLACK)
@@ -33,5 +33,4 @@ func main() -> Int32 {
         Model.update_animation_ex(model, anims[0], Float32(0.0),
                                   anims[0], Float32(0.0), Float32(0.5))
     }
-    return Int32(0)
 }

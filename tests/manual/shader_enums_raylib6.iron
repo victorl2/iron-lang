@@ -6,7 +6,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     val loc_bones = ShaderLocationIndex.MATRIX_BONETRANSFORMS
     val loc_inst  = ShaderLocationIndex.VERTEX_INSTANCETRANSFORM
 
@@ -21,6 +21,4 @@ func main() -> Int32 {
     val _d = u1
     val _e = u2
     val _f = u3
-
-    return Int32(0)
 }

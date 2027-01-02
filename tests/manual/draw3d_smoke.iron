@@ -18,7 +18,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     Window.init(Int32(800), Int32(600), "Phase 69 draw3d_smoke").expect("Window.init")
 
     -- Camera3D setup — shared across all four DRAW3D-NN sections.
@@ -144,5 +144,4 @@ func main() -> Int32 {
     val _k10 = view_m
 
     print("PHASE 69 SMOKE: ALL DRAW3D-01..04 CALL SITES EXERCISED")
-    return Int32(0)
 }
