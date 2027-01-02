@@ -484,6 +484,8 @@ struct ForElement { IronHIR_Expr *place; IronLIR_Func *func;
                     bool owned; /* that keep is of what the element owns, not its guard alone */ };
 /* The slot of the round that names where the element of a loop over an
  * array is, in the function that has the loop (round_track_of). */
+/* The map a binding was lent its value by (map_variable_of, #4346). */
+struct MapVariable { IronLIR_Func *func; const IronHIR_Expr *map; };
 struct ForTrack { IronLIR_ValueId key; IronLIR_Func *func;
                   bool views;   /* of a loop over a list, for the views made of an array in the
                                  * variable alone (note_view_of_round, #3105) */
@@ -665,6 +667,9 @@ typedef struct {
     long view_keep_reads;
     /* for-loop variable -> the element it copied, as a place (for_element_place) */
     struct { IronHIR_VarId key; struct ForElement value; } *for_elements;
+    /* binding that reads what `get` of a map lends, the value variable of a
+     * loop over a map among them -> that map (map_variable_of, #4346) */
+    struct { IronHIR_VarId key; struct MapVariable value; } *map_variables;
     /* for-loop variable of a loop over an array of fixed size or a bounded
      * vector -> the slot of the round that says where the element is
      * (loop_track_start, #3042) */
@@ -3121,6 +3126,43 @@ static HoldKind operand_hold_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     return type_needs_copy_fixup(t, ctx->program) ? HOLD_COPY : HOLD_NONE;
 }
 
+/* The map whose value the binding at the start of `e` was lent (`s` of
+ * `for (k, s) in m`, #4346), where `e` is that binding or a part of it, NULL
+ * for anything else. The binding is a copy of the bytes in the table: the
+ * pin of the table keeps them where they are, and says nothing of what is
+ * written inside a list the value owns. `*in_bytes` says that `e` lies in
+ * those bytes; a part in the buffer of a list of the value does not, and is
+ * at one address whoever names it. */
+static const IronHIR_Expr *map_variable_of(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e, bool *in_bytes) {
+    *in_bytes = true;
+    for (int guard = 0; e && guard < 256; guard++) {
+        const IronHIR_Expr *base = NULL;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            base = e->field_access.object;
+            if (!base || !base->type ||
+                (base->type->kind != IRON_TYPE_OBJECT && base->type->kind != IRON_TYPE_TUPLE))
+                return NULL;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            base = e->index.array;
+            if (!base || !base->type || base->type->kind != IRON_TYPE_ARRAY) return NULL;
+            if (base->type->array.size < 0 && !base->type->array.is_bounded) *in_bytes = false;
+        } else if (e->kind == IRON_HIR_EXPR_CAST) {
+            /* (the value of a narrowed optional, or an implementor) */
+            base = e->cast.value;
+            if (!base || !base->type ||
+                (base->type->kind != IRON_TYPE_NULLABLE && base->type->kind != IRON_TYPE_INTERFACE))
+                return NULL;
+        } else {
+            break;
+        }
+        e = base;
+    }
+    if (!e || e->kind != IRON_HIR_EXPR_IDENT || e->ident.var_id == IRON_HIR_VAR_INVALID) return NULL;
+    ptrdiff_t mi = hmgeti(ctx->map_variables, e->ident.var_id);
+    return mi >= 0 && ctx->map_variables[mi].value.func == ctx->current_func
+           ? ctx->map_variables[mi].value.map : NULL;
+}
+
 /* How an operand of an operation is kept: operand_hold_kind, and for what
  * `get` of a map lends and for an element of a list laid out in columns,
  * or a part of one, by what it owns where it had no keep (#2542). The
@@ -3135,10 +3177,18 @@ static HoldKind operand_hold_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
  * is held by its place as well (#2999): the address it has in the buffer
  * the view is of. A view names no list to pin, but the elements stay where
  * they are for the operation: what moves or frees them under it is E0377
- * on every build. */
+ * on every build. So is one behind a pointer or a handle that the operation
+ * evaluates once (`b.unwrap().s`, the value in a `Box[Shape]`, #4346). */
 static HoldKind operand_keep_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     HoldKind kind = operand_hold_kind(ctx, e);
     Iron_Type *t = e ? e->type : NULL;
+    /* The value variable of a loop over a map is what `get` lends, under a
+     * name (#4346): it has an address, which is not where the table has the
+     * value, so a hold of that place catches nothing. */
+    bool in_bytes = false;
+    if ((kind == HOLD_NONE || kind == HOLD_PLACE) && map_variable_of(ctx, e, &in_bytes) && in_bytes &&
+        t && type_needs_drop(t, ctx->program))
+        return HOLD_LENT;
     if (kind != HOLD_NONE || !t || !type_needs_drop(t, ctx->program)) return kind;
     /* An element of a list in columns that its parameter borrows, or such a
      * part of one, is lent where it lies: the callee reads the row in the
@@ -3146,7 +3196,7 @@ static HoldKind operand_keep_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
      * would show the callee no change of it. */
     if (operand_in_columns(e) && iron_type_lent_part(t)) return kind;
     if (operand_read_as_copy(e)) return HOLD_LENT;
-    if (hold_kind(ctx, t) == HOLD_PLACE && place_in_view(e)) return HOLD_PLACE;
+    if (hold_kind(ctx, t) == HOLD_PLACE && (place_in_view(e) || place_behind_value(e))) return HOLD_PLACE;
     return kind;
 }
 
@@ -3581,7 +3631,11 @@ static int operand_needs_hold_in(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n,
         by_copy = true;
     }
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
-    bool is_private = place_is_private(ctx, e, &root);
+    /* What a map lends is as private as the map, and reached as it is. */
+    bool in_bytes = false;
+    const IronHIR_Expr *table = map_variable_of(ctx, e, &in_bytes);
+    const IronHIR_Expr *at = table ? table : e;
+    bool is_private = place_is_private(ctx, at, &root);
     /* A place of this function's own, which a callee that is given the
      * address of it reaches all the same (below). Not a parameter the
      * caller keeps: that keep lasts for the call whatever this function
@@ -3634,7 +3688,7 @@ static int operand_needs_hold_in(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n,
     if (pins && callee_runs && by_addr && own_place) {
         for (int j = 0; j < n && !reached; j++)
             reached = j != i && ops[j] && by_addr[j] &&
-                      places_may_overlap(ctx, e, argument_lent_place(ctx, ops[j], false, 0));
+                      places_may_overlap(ctx, at, argument_lent_place(ctx, ops[j], false, 0));
         if (reached) {
             is_private = own_element = false;
             root = IRON_HIR_VAR_INVALID;
@@ -3682,11 +3736,11 @@ static int operand_needs_hold_in(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n,
         const IronHIR_Expr *given_addr = by_addr && by_addr[j]
                                          ? argument_lent_place(ctx, ops[j], false, 0) : NULL;
         if (given_addr && (!pins || lent_guarded) && type_needs_drop(ops[j]->type, ctx->program) &&
-            places_may_overlap(ctx, e, given_addr))
+            places_may_overlap(ctx, at, given_addr))
             return HOLD_YES;
         /* The callee may write a number through that address, and would
          * read it back through the pointer it has to the same place. */
-        if (given_addr && by_copy && places_may_overlap(ctx, e, given_addr))
+        if (given_addr && by_copy && places_may_overlap(ctx, at, given_addr))
             return HOLD_YES;
         if (j < i) continue;
         OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx, true, by_copy };
@@ -3707,7 +3761,7 @@ static int operand_needs_hold_in(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n,
     /* (The hold of the place a view was read out of parks what is released
      * there; it does not keep the callee from reading a number written
      * there.) */
-    if (!by_copy && !beside_view && !reached && !in_round && !match_subject_needs_hold(ctx, e, NULL) &&
+    if (!by_copy && !beside_view && !reached && !in_round && !table && !match_subject_needs_hold(ctx, e, NULL) &&
         !(kind != HOLD_NONE && operand_of_pinned_copy(ctx, e)))
         return HOLD_NO;
     if (kind == HOLD_PLACE || kind == HOLD_LENT || guarded) return HOLD_YES;
@@ -8156,7 +8210,13 @@ static IronLIR_ValueId read_handle_argument(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **
  * change it and does not borrow it through a pointer), when the receiver
  * is a `shared` handle or a pointer: NULL otherwise (#2864). */
 static Iron_Type *value_receiver_behind(const IronHIR_Func *callee, bool pointer_receiver_callee,
-                                        const IronHIR_Expr *recv) {
+                                        const IronHIR_Expr *recv, bool through_interface) {
+    /* A method reached through the interface is given the interface value
+     * the pointer leads to (`b.unwrap().area()` of a `Box[Shape]`, #4346). */
+    if (!callee && through_interface && !pointer_receiver_callee && recv && recv->type &&
+        recv->type->kind == IRON_TYPE_PTR && recv->type->ptr.pointee &&
+        recv->type->ptr.pointee->kind == IRON_TYPE_INTERFACE)
+        return recv->type->ptr.pointee;
     if (!callee || pointer_receiver_callee || callee->is_lent_receiver_method ||
         !func_runs_program_code(callee) || lent_parameter(callee, 0))
         return NULL;
@@ -11550,9 +11610,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * that are kept, as it is for a receiver that is a
                  * variable. */
                 bool value_behind = false;
+                bool read_behind = false;    /* (`self_val` is the value, not the pointer) */
                 if (!behind) {
                     behind = value_receiver_behind(callee_tf, pointer_receiver_callee,
-                                                   expr->method_call.object);
+                                                   expr->method_call.object, iface_sig != NULL);
                     value_behind = behind != NULL;
                 }
                 if (value_behind && self_val != IRON_LIR_VALUE_INVALID && ctx->current_block &&
@@ -11570,6 +11631,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                                                       ctx->current_block, self_val,
                                                                       IRON_LIR_GEN_STACK, behind, span);
                         IronLIR_ValueId read = whole_read->id;
+                        read_behind = true;
+                        /* The interface value is held where the pointer
+                         * leads to, not in a copy of its bytes. */
+                        whole_read->ptr_load.names_cell = behind->kind == IRON_TYPE_INTERFACE;
                         ptrdiff_t whole_temps = arrlen(temps);
                         self_val = hold_whole != HOLD_NO
                                    ? note_operand(ctx, &temps, whole, read, hold_whole, NULL, span)
@@ -11735,7 +11800,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 /* A String or number method called through a pointer takes
                  * the pointee: a checked load through the pointer (#575). */
                 Iron_Type *rt = expr->method_call.object->type;
-                if (rt && rt->kind == IRON_TYPE_PTR && rt->ptr.pointee &&
+                if (rt && rt->kind == IRON_TYPE_PTR && rt->ptr.pointee && !read_behind &&
                     rt->ptr.pointee->kind != IRON_TYPE_OBJECT &&
                     rt->ptr.pointee->kind != IRON_TYPE_PTR &&
                     /* a mutating interface method takes the union by
@@ -16250,6 +16315,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * binding views its subject (place_is_private). */
         if (!stmt->let.borrows) hmput(ctx->owned_vars, vid, 1);
         else {
+            if (iron_hir_map_get_lends(stmt->let.init)) {
+                struct MapVariable mv = { ctx->current_func, stmt->let.init->method_call.object };
+                hmput(ctx->map_variables, vid, mv);
+            }
             /* 2: a view of a private subject nothing holds; 1: a view of
              * a value that is kept for the arm (match_arm_kept); 4: a view
              * nothing is known to keep, among them a binding that is no
@@ -20509,6 +20578,7 @@ cleanup:
     hmfree(ctx.loop_vars);
     hmfree(ctx.for_round_slots);
     hmfree(ctx.for_elements);
+    hmfree(ctx.map_variables);
     hmfree(ctx.for_tracks);
     hmfree(ctx.for_lists);
     hmfree(ctx.for_var_elements);

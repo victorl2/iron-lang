@@ -6659,6 +6659,20 @@ mode, so a function marked `//iron:borrow` gets the same code.
 | an interface value, an optional one (#2023); an enum whose copy is not a retain (a recursive payload, a list payload), read from a place outside the elements of a list (#2050) | the place is held, not the value: `$match_hold(place, key)` where the operand is read and `$match_unhold(key)` with the temporaries of the operation, the hold of a match subject (#1994, "The subject of a match held in generated code"). `Iron_<Iface>_drop` (`<Enum>_free` for an enum) parks the value it is asked to release at a held address, and the end of the hold drops what was parked. No copy is made, so nothing of the value runs (`copy` block) and a recursive enum is not cloned. What an interface value owns is kept with the hold (#2032): counted parts are retained and buffers are pinned (`Iron_<Iface>_lent_pin` / `_lent_unpin`, see "What a lent interface value owns") | `HOLD_PLACE` |
 | any other value that owns memory and is not copied for a call (#2027): an object, tuple, optional, enum or fixed array that owns a list, a map or a set or holds an interface value; a set; an optional list, map or set; an enum of that kind read from an element of a list; and a value whose copy would run a `copy` block or whose drop a `drop` block (#2907; for the callee's sake only until then) | what the value owns is kept, not the value: the bytes the operation is given are stored in a slot (`__lent`) and `$lent_pin(slot)` retains every counted part and pins every buffer from them; `$lent_unpin(slot)` lets the same parts go with the temporaries of the operation. The walk is the one an interface value gets with its hold (`emit_lent_value`, see "What a value that is not copied owns") | `HOLD_LENT` |
 
+**Behind a pointer, and what a map lends to a loop (#4346).** A place the
+operation evaluates once has an address too. The value in a `Box[Shape]`
+(`b.unwrap().area()`, a method reached through the interface) and an
+interface value in a field behind a pointer (`b.unwrap().s`) are held as
+`HOLD_PLACE` at the address of the cell (`value_receiver_behind`,
+`operand_keep_kind`; the read is marked `names_cell`, so that the hold names
+the cell and not the copy that was read). The value variable of a loop over a
+map is the bytes `get` lends, under a name: a hold of the variable would
+catch nothing, so it, and a part in its bytes, is kept as `HOLD_LENT`, which
+is what the operand `m.get(k)` gets (`map_variable_of`). A part in a list of
+it (`s.items[0]`) lies in the buffer of that list and is held there. Whether
+the operation can reach the value at all is asked of the map. Test:
+`lent_list_changed/places.py`.
+
 The sites: the arguments of a call and of a method call, the receiver of a
 method that is given the value (a handle whatever the method), a callee
 that is a function value read from a place, the arguments of an intrinsic,

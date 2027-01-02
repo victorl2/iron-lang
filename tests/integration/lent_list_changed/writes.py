@@ -8,7 +8,8 @@ costs a run and not a build. The value owns a list, a map, a set, a `Box`,
 parts that own such, held by value, in lists, in an array of fixed size, in
 a bounded vector, in an optional, in an enum, and interface values; it is
 small or large, and kept in a global, an element of a list of interface
-values, a field and an element of an array of fixed size. `total()` reads
+values, a field, an element of an array of fixed size, a field behind
+`unwrap()` of a `Box` and a map that a loop goes over (#4346). `total()` reads
 all of it, so a callee that reads anything else than the direct read before
 the call is a mix whatever part it is in.
 
@@ -198,9 +199,13 @@ def program(large, place):
     func lists() {{ self.zs[0] = 70 }}
 }}
 """
-    T = {"global": "g", "element": "shapes[1]", "field": "h.s", "array": "arr[0]"}[place]
+    T = {"global": "g", "element": "shapes[1]", "field": "h.s", "array": "arr[0]",
+         "box": "bh.unwrap().s", "map_loop": "s"}[place]
     D = {"global": "var g: Shape = Circle(3)","element": "var shapes: [Shape] = [Dot(4), Circle(3)]",
-         "field": "var h = Holder()","array": "var arr: [Shape; 2] = [Circle(3), Dot(4)]"}[place]
+         "field": "var h = Holder()","array": "var arr: [Shape; 2] = [Circle(3), Dot(4)]",
+         "box": "var bh = Box[Holder](Holder())", "map_loop": "var m = Map[Int, Shape]()"}[place]
+    W = "m.get(1)" if place == "map_loop" else T      # where the value is changed
+    first, last = ("    m.put(1, Circle(3))\n    for (k, s) in m {\n", "    }\n") if place == "map_loop" else ("", "")
     return f"""import time
 interface Shape {{
     readonly func total() -> String
@@ -383,10 +388,10 @@ func through(s: Shape, f: func() -> Void) -> String {{
 {D}
 func main(args: [String]) {{
     val n = args[0].to_int().expect("n")
-    println("A {{{T}.total()}}")
-    println("B {{through({T}, func() {{ {T}.tally(n) }})}}")
-    println("C {{{T}.total()}}")
-}}
+{first}    println("A {{{T}.total()}}")
+    println("B {{through({T}, func() {{ {W}.tally(n) }})}}")
+    println("C {{{W}.total()}}")
+{last}}}
 """
 
 # A part of the value given to C: (the statements, what the program does).
@@ -679,7 +684,7 @@ def main():
     programs = []                       # (name, text, writes, flags)
     for large in (False, True):
         size = "large" if large else "small"
-        for place in ("global", "element", "field", "array"):
+        for place in ("global", "element", "field", "array", "box", "map_loop"):
             programs.append(("writes_%s_%s" % (size, place), program(large, place), WRITES, []))
         for place in ("global", "element"):
             programs.append(("unasked_%s_%s" % (size, place), unasked_program(large, place), UNASKED, []))

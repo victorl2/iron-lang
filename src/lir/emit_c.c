@@ -2957,7 +2957,8 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
          * value, is changed there and not in the value that was read. */
         iron_strbuf_appendf(sb, "((%s *)(", emit_type_to_c(in->type, ctx));
         emit_expr_to_buf(sb, in->ptr_load.fp, fn, ctx, use_block_id, 0);
-        iron_strbuf_appendf(sb, ").addr)");
+        /* (`b.unwrap()` is the address itself, #4346) */
+        iron_strbuf_appendf(sb, emit_val_is_unchecked_ptr_typed(fn, in->ptr_load.fp) ? "))" : ").addr)");
         return;
     }
     {

@@ -2,7 +2,7 @@ if(Python3_EXECUTABLE)
     # Every statement that writes, or only seems to write, inside what a
     # lent interface value owns (#2878), what a function of C is given of
     # it, and the element of a list of interface values written by no
-    # method of its own: 20 programs, one run for each statement.
+    # method of its own: 24 programs, one run for each statement.
     add_test(NAME test_lent_list_writes
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/writes.py
             $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_list_writes -j 4 --cc ${CMAKE_C_COMPILER})
