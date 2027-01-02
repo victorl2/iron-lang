@@ -15,7 +15,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     -- Prerequisite: Window.init (Pitfall 4 — default font bootstrap).
     Window.init(Int32(64), Int32(64), "texture_smoke").expect("Window.init")
 
@@ -238,5 +238,4 @@ func main() -> Int32 {
     Window.close()
 
     print("PHASE 66 SMOKE: ALL TEX-01..14 CALL SITES EXERCISED")
-    return Int32(0)
 }

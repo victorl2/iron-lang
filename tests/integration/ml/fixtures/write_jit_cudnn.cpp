@@ -6,18 +6,21 @@
 // forward is what optimize_for_inference turns into cudnn_convolution_relu
 // and cudnn_convolution_add_relu. gpu/jit_cudnn.iron reads it. Native
 // LibTorch C++, no bridge; written with the LibTorch 2.15.0 CPU package.
+// A second file, jit_cudnn_joined_2_15.pt, is a module of two arguments whose
+// forward is relu(conv2d(x) + z), which optimize_for_inference turns into
+// cudnn_convolution_add_relu whatever z is then given (#4174).
 // Every value is a small integer, so that sums and products are exact.
 //
 //   c++ -std=c++20 -I$L/include -I$L/include/torch/csrc/api/include \
 //       write_jit_cudnn.cpp -o write_jit_cudnn -L$L/lib -ltorch -ltorch_cpu -lc10 \
-//       -Wl,-rpath,$L/lib && ./write_jit_cudnn jit_cudnn_2_15.pt
+//       -Wl,-rpath,$L/lib && ./write_jit_cudnn jit_cudnn_2_15.pt jit_cudnn_joined_2_15.pt
 #include <torch/script.h>
 
 #include <cstdio>
 
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        std::fprintf(stderr, "usage: write_jit_cudnn FILE\n");
+    if (argc != 3) {
+        std::fprintf(stderr, "usage: write_jit_cudnn FILE JOINED_FILE\n");
         return 2;
     }
     // Integers in -3..3 from a fixed pattern.
@@ -85,5 +88,14 @@ def quantized_max_pool2d(self, x):
     return torch.dequantize(torch.quantized_max_pool2d(q, [2, 2], [2, 2], [0, 0], [1, 1], False))
 )JIT");
     m.save(argv[1]);
+    torch::jit::Module joined("__torch__.Joined");
+    joined.register_attribute("training", c10::BoolType::get(), true);
+    joined.register_parameter("w", small({4, 3, 3, 3}, 1), false);
+    joined.register_parameter("b", small({4}, 2), false);
+    joined.define(R"JIT(
+def forward(self, x, z):
+    return torch.relu(torch.conv2d(x, self.w, self.b, [1, 1], [1, 1], [1, 1], 1) + z)
+)JIT");
+    joined.save(argv[2]);
     return 0;
 }

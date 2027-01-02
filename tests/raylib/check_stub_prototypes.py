@@ -86,9 +86,9 @@ def probe_program(found):
             decl, call = [f"probe_self: {obj}"] + params, f"probe_self.{name}({args})"
         out.append(f"func probe_{n}({', '.join(decl)}) {{\n    {call}\n}}")
     # A function that is named is kept, and with it the stub it calls.
-    out.append("func main() -> Int32 {")
+    out.append("func main() {")
     out += [f"    val f{n} = probe_{n}" for n in range(len(public))]
-    out += ["    return Int32(0)", "}", ""]
+    out += ["}", ""]
     return "\n".join(out)
 
 

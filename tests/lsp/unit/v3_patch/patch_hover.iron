@@ -10,7 +10,7 @@ patch object String {
     readonly func reverse() -> String { return "reversed" }
 }
 
-func main() -> String {
+func main() {
     val s: String = "hello"
-    return s.reverse()
+    val _ = s.reverse()
 }

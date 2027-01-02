@@ -25,7 +25,7 @@ patch object Circle {
     readonly func area_doubled() -> Int { return self.r * self.r * 2 }
 }
 
-func main() -> Int {
+func main() {
     val c: Circle = Circle(3)
-    return c.area()
+    val _ = c.area()
 }
