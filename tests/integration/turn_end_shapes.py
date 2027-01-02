@@ -2227,8 +2227,8 @@ val a = mc9(c).copy()|c.add(a.k)
 val n = C9(c, 1).copy().k|c.add(n)
 val a = [CD(c, 1)][0].copy()|c.add(a.k)
 val a = HC(CD(c, 1), 2)|val b = a.copy()|c.add(a.b)
-''', r'''
 val a = HC(CD(c, 1), 2).a.copy()|c.add(a.k)
+''', r'''
 val n = NX(U(c, 1), D(c, 2)).d.copy().k + num(c, 3)|c.add(n)
 val a = NX(U(c, 1), D(c, 2)).d.copy()|c.add(7)
 val a = K(D(c, 1)).d.me().copy()|c.add(7)

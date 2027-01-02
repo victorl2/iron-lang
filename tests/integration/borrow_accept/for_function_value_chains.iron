@@ -1,0 +1,181 @@
+-- B3 (#2582): what a function value may be is read once for each name and each
+-- function, however many ways lead to it. Each of these chains doubled the
+-- work at every step. And a function that gives a lambda over its own local is
+-- called by itself: the lambda changes the list of the other call.
+object Shelf {
+    var xs: [String]
+    init() { self.xs = ["a", "b"] }
+}
+var g: [String] = ["a", "b"]
+var count: Int = 0
+func nop() {}
+func wipe() { g = ["q"] }
+val k0: [func() -> Void] = [nop]
+val k1: [func() -> Void] = [k0[0], k0[0]]
+val k2: [func() -> Void] = [k1[0], k1[0]]
+val k3: [func() -> Void] = [k2[0], k2[0]]
+val k4: [func() -> Void] = [k3[0], k3[0]]
+val k5: [func() -> Void] = [k4[0], k4[0]]
+val k6: [func() -> Void] = [k5[0], k5[0]]
+val k7: [func() -> Void] = [k6[0], k6[0]]
+val k8: [func() -> Void] = [k7[0], k7[0]]
+val k9: [func() -> Void] = [k8[0], k8[0]]
+val k10: [func() -> Void] = [k9[0], k9[0]]
+val k11: [func() -> Void] = [k10[0], k10[0]]
+val k12: [func() -> Void] = [k11[0], k11[0]]
+val k13: [func() -> Void] = [k12[0], k12[0]]
+val k14: [func() -> Void] = [k13[0], k13[0]]
+val k15: [func() -> Void] = [k14[0], k14[0]]
+val k16: [func() -> Void] = [k15[0], k15[0]]
+val k17: [func() -> Void] = [k16[0], k16[0]]
+val k18: [func() -> Void] = [k17[0], k17[0]]
+val k19: [func() -> Void] = [k18[0], k18[0]]
+val k20: [func() -> Void] = [k19[0], k19[0]]
+val k21: [func() -> Void] = [k20[0], k20[0]]
+val k22: [func() -> Void] = [k21[0], k21[0]]
+val k23: [func() -> Void] = [k22[0], k22[0]]
+val k24: [func() -> Void] = [k23[0], k23[0]]
+val k25: [func() -> Void] = [k24[0], k24[0]]
+val k26: [func() -> Void] = [k25[0], k25[0]]
+val k27: [func() -> Void] = [k26[0], k26[0]]
+val k28: [func() -> Void] = [k27[0], k27[0]]
+val k29: [func() -> Void] = [k28[0], k28[0]]
+val k30: [func() -> Void] = [k29[0], k29[0]]
+func use() { k30[0]() }
+func p0(f: func() -> Void) {
+    if count > 0 {
+        p0(func() { count = 0 })
+        p1(func() { count = 1 })
+        p2(func() { count = 2 })
+        p3(func() { count = 3 })
+        p4(func() { count = 4 })
+        p5(func() { count = 5 })
+        p6(func() { count = 6 })
+        p7(func() { count = 7 })
+        p8(func() { count = 8 })
+    }
+}
+func p1(f: func() -> Void) {
+    if count > 0 {
+        p0(func() { count = 0 })
+        p1(func() { count = 1 })
+        p2(func() { count = 2 })
+        p3(func() { count = 3 })
+        p4(func() { count = 4 })
+        p5(func() { count = 5 })
+        p6(func() { count = 6 })
+        p7(func() { count = 7 })
+        p8(func() { count = 8 })
+    }
+}
+func p2(f: func() -> Void) {
+    if count > 0 {
+        p0(func() { count = 0 })
+        p1(func() { count = 1 })
+        p2(func() { count = 2 })
+        p3(func() { count = 3 })
+        p4(func() { count = 4 })
+        p5(func() { count = 5 })
+        p6(func() { count = 6 })
+        p7(func() { count = 7 })
+        p8(func() { count = 8 })
+    }
+}
+func p3(f: func() -> Void) {
+    if count > 0 {
+        p0(func() { count = 0 })
+        p1(func() { count = 1 })
+        p2(func() { count = 2 })
+        p3(func() { count = 3 })
+        p4(func() { count = 4 })
+        p5(func() { count = 5 })
+        p6(func() { count = 6 })
+        p7(func() { count = 7 })
+        p8(func() { count = 8 })
+    }
+}
+func p4(f: func() -> Void) {
+    if count > 0 {
+        p0(func() { count = 0 })
+        p1(func() { count = 1 })
+        p2(func() { count = 2 })
+        p3(func() { count = 3 })
+        p4(func() { count = 4 })
+        p5(func() { count = 5 })
+        p6(func() { count = 6 })
+        p7(func() { count = 7 })
+        p8(func() { count = 8 })
+    }
+}
+func p5(f: func() -> Void) {
+    if count > 0 {
+        p0(func() { count = 0 })
+        p1(func() { count = 1 })
+        p2(func() { count = 2 })
+        p3(func() { count = 3 })
+        p4(func() { count = 4 })
+        p5(func() { count = 5 })
+        p6(func() { count = 6 })
+        p7(func() { count = 7 })
+        p8(func() { count = 8 })
+    }
+}
+func p6(f: func() -> Void) {
+    if count > 0 {
+        p0(func() { count = 0 })
+        p1(func() { count = 1 })
+        p2(func() { count = 2 })
+        p3(func() { count = 3 })
+        p4(func() { count = 4 })
+        p5(func() { count = 5 })
+        p6(func() { count = 6 })
+        p7(func() { count = 7 })
+        p8(func() { count = 8 })
+    }
+}
+func p7(f: func() -> Void) {
+    if count > 0 {
+        p0(func() { count = 0 })
+        p1(func() { count = 1 })
+        p2(func() { count = 2 })
+        p3(func() { count = 3 })
+        p4(func() { count = 4 })
+        p5(func() { count = 5 })
+        p6(func() { count = 6 })
+        p7(func() { count = 7 })
+        p8(func() { count = 8 })
+    }
+}
+func p8(f: func() -> Void) {
+    if count > 0 {
+        p0(func() { count = 0 })
+        p1(func() { count = 1 })
+        p2(func() { count = 2 })
+        p3(func() { count = 3 })
+        p4(func() { count = 4 })
+        p5(func() { count = 5 })
+        p6(func() { count = 6 })
+        p7(func() { count = 7 })
+        p8(func() { count = 8 })
+    }
+}
+func make(n: Int) -> func() -> Void {
+    val h = shared Shelf()
+    if n > 0 {
+        val k = make(n - 1)
+        for s in h.xs {
+            k()
+            println(s)
+        }
+    }
+    return func() { h.xs.push("x") }
+}
+//iron:borrow
+func main() {
+    for s in g {
+        println(s)
+        use()
+        p0(wipe)
+    }
+    make(1)()
+}

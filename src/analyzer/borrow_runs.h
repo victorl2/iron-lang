@@ -39,9 +39,6 @@ const Iron_Node *iron_borrow_run_site(const Iron_Node *call);
 bool iron_borrow_runs_then(const Iron_BlockRun *a, const Iron_BlockRun *b);
 /* `the drop block of D, which runs when x ends`, with the names quoted. */
 const char *iron_borrow_run_text(const Iron_Node *call, char *buf, size_t size);
-/* `make().part`: is the part surely copied out of the value just made, which
- * ends with all its parts, as it owns something (#4126)? Any doubt is a no. */
-bool iron_borrow_part_copied(const Iron_Node *n);
 /* The most a block does to an object its value reaches through a handle:
  * 0, or IRON_BORROW_BLOCK_READS or IRON_BORROW_BLOCK_WRITES. For a block of
  * this program, or of a library whose stub says so. */

@@ -147,6 +147,9 @@ PY
     else
         echo "Note: no checksum published for ${ARCHIVE}; skipping verification."
     fi
+    # The documentation is replaced whole: a page the new version does not
+    # have must not stay and describe the old one.
+    rm -rf "${IRON_HOME:?}/lib/docs"
     LC_ALL=C tar -xzf "${TMPDIR}/${ARCHIVE}" -C "$IRON_HOME"
     chmod +x "${IRON_HOME}/bin/iron" "${IRON_HOME}/bin/ironc"
 
@@ -262,6 +265,9 @@ ENVEOF
     echo "Then verify with:"
     echo "  iron --version"
     echo "  iron build --target=web --help    # web builds ready"
+    if [ -d "$IRON_HOME/lib/docs" ]; then
+        echo "  iron guide                        # the documentation, offline"
+    fi
 }
 
 main "$@"

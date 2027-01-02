@@ -1,0 +1,20 @@
+-- #2807: the index that picks the function is evaluated after the arguments,
+-- and one of them may have replaced the field whose null check it relies on.
+object Cell {
+    var n: Int?
+    init() { self.n = 5 }
+}
+func show(n: Int) -> Int {
+    println("{n}")
+    return 0
+}
+func done(n: Int) { println("done {n}") }
+func wipe(var b: Cell) -> Int {
+    b.n = null
+    return 1
+}
+func main() {
+    var b = Cell()
+    val fs = [done]
+    if b.n != null { fs[show(b.n)](wipe(b)) }
+}

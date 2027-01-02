@@ -50,6 +50,11 @@ and `iron init name` creates the directory `name` and the package in it.
 `iron init` works in a non-empty directory: it creates the files that do
 not exist and leaves the others alone.
 
+<!-- unreleased -->
+It also writes an `AGENTS.md`: one page about Iron for a coding agent that
+works in the package.
+<!-- /unreleased -->
+
 A grown project looks like this:
 
 ```text
@@ -105,6 +110,36 @@ no dependency table.
 
 ## Commands
 
+<!-- unreleased -->
+### iron guide and iron explain
+
+`iron guide` prints the documentation that was installed with the compiler, for
+exactly its version, without a network: alone the list of topics, with a topic
+one page (`iron guide ownership`), `iron guide std` the modules of the standard
+library and `iron guide std io` the declarations of one. `iron guide manual` lists
+the sections of the reference manual and `iron guide manual 6.7` prints one.
+`iron guide --path` prints the directory of the files, for a tool that wants to search them. The
+output is Markdown, the same in a terminal and in a pipe.
+
+`iron explain E0377` prints what a diagnostic means, a program that gets it and
+how to fix it. Every diagnostic ends with the command that explains it:
+
+```text
+error[E0203]: cannot assign to val 'n': a val cannot be reassigned
+  --> main.iron:3:5
+    2 |     val n = 1
+    3 |     n = 2
+      |     ^
+    4 | }
+      = help: declare 'n' with var instead of val
+      = more: iron explain E0203
+```
+
+`iron init` writes an `AGENTS.md` into a new package: what a coding agent needs
+to know about Iron in one page, with these commands. An `AGENTS.md` that is
+already there is left alone.
+
+<!-- /unreleased -->
 ### iron build
 
 ```sh

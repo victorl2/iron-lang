@@ -26,6 +26,12 @@ void iron_hir_to_lir_set_keep_move(bool on, FILE *report, bool explain);
  * marked overflow_checked. Off by default. */
 void iron_hir_to_lir_set_check_overflow(bool on);
 
+/* Has the end of a value of this type work to do (a String, a list, a
+ * handle, a `drop` block)? A part read out of such a value that has no name
+ * is copied, and its `copy` block runs; out of any other it is moved. The
+ * analyzer asks here, so that it sees the copies that are made (#4126). */
+bool iron_hir_to_lir_type_owns(const Iron_Type *t, const Iron_Program *program);
+
 IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
                                 Iron_Scope *global_scope,
                                 Iron_Arena *lir_arena, Iron_DiagList *diags);

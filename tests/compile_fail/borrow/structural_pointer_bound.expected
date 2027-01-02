@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Shape.grow`, which changes list `p.marks`, while a `for` loop over it is running

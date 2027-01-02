@@ -72,6 +72,7 @@
 #include "analyzer/scope.h"
 #include "analyzer/thread_safety.h"
 #include "analyzer/types.h"
+#include "hir/hir_to_lir.h"
 #include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
@@ -749,6 +750,13 @@ static const Iron_Type *type_of(const Iron_Node *e) {
 static const Iron_Type *bare(const Iron_Type *t) {
     while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     return t;
+}
+
+/* A list that grows. Its elements do not lie in it, as those of an array of
+ * fixed size do. */
+static bool is_list(const Iron_Type *t) {
+    t = bare(t);
+    return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0;
 }
 
 static const Iron_Type *behind(const Iron_Type *t) {
@@ -1934,6 +1942,8 @@ static Val given(Run *r, const Iron_Node *e);
 static void copy_made(Run *r, const Iron_Node *call, Val v, const Iron_Type *t);
 static void copy_kept(Run *r, const Iron_Node *e, Val v);
 static bool lent_in_list(const Iron_Node *e);
+static bool unnamed_part(const Iron_Node *e);
+static bool copied_out(const Run *r, const Iron_Node *e);
 static bool by_number(const Iron_Node *e);
 static void way_to(const Iron_Node *e, bool *handle, bool *element, int *deep);
 
@@ -5465,10 +5475,11 @@ static Val eval_method(Run *r, const Iron_Node *e) {
         int deep;
         way_to(of, &handle, &element, &deep);
         /* (an element of a list with no name was copied out of it already) */
-        const bool copies = (is_place(of) && !(element && !handle && of->kind == IRON_NODE_FIELD_ACCESS)) || handle || (of->kind == IRON_NODE_METHOD_CALL && (reads_element((const Iron_MethodCallExpr *)of) || reads_lent_value(r, (const Iron_MethodCallExpr *)of))) ||
-                            (of->kind == IRON_NODE_FIELD_ACCESS && iron_type_holds_interface(type_of(object)));
+        const bool unnamed = unnamed_part(of), out_already = element && !handle && of->kind == IRON_NODE_FIELD_ACCESS;
+        const bool copies = (!out_already && (unnamed ? copied_out(r, of) : is_place(of))) ||
+                            (of->kind == IRON_NODE_METHOD_CALL && (reads_element((const Iron_MethodCallExpr *)of) || reads_lent_value(r, (const Iron_MethodCallExpr *)of)));
         if (copies) copy_made(r, e, recv, type_of(object));
-        const bool moved = !copies && of->kind == IRON_NODE_FIELD_ACCESS && copies_out(r, type_of(object));   /* out of what has no name */
+        const bool moved = !copies && unnamed && copies_out(r, type_of(object));   /* out of what has no name */
         Val own = moved ? lent_copy(r, recv, true) : copied(r, recv, true);
         if (moved && own.kind == V_OBJ && changes_copy(r, type_of(object))) {   /* (it is copied when the whole owns something: #4126) */
             arrsetlen(r->objs[own.obj].slots, 0);
@@ -6666,7 +6677,7 @@ static void way_to(const Iron_Node *e, bool *handle, bool *element, int *deep) {
         const Iron_Type *t = bare(type_of(in));
         *handle |= t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC);
         in = without_address(in);
-        *element = in && e->kind == IRON_NODE_INDEX && in->kind != IRON_NODE_FIELD_ACCESS && in->kind != IRON_NODE_INDEX;
+        *element = in && e->kind == IRON_NODE_INDEX && t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && in->kind != IRON_NODE_FIELD_ACCESS && in->kind != IRON_NODE_INDEX;
         *deep += !*element;
         e = in;
     }
@@ -6688,12 +6699,39 @@ static bool lent_in_list(const Iron_Node *e) {
     return element && !handle && !is_string(type_of(e));
 }
 
+/* Is it a part of a value with no name? */
+static bool unnamed_part(const Iron_Node *e) {
+    const Iron_Node *whole = e = without_address(e);
+    while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX))
+        e = without_address(e->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)e)->object : ((const Iron_IndexExpr *)e)->object);
+    return e && e != whole && e->kind != IRON_NODE_IDENT;
+}
+
+/* Is it a part of a value with no name that is copied out of it, and not
+ * moved? So it is when that value owns something, whatever is on the way:
+ * `Named(Cp(3), "b").c` is copied, and `Pair(Cp(3), 1).c` is not. An element
+ * of a list with no name is copied out first, and is then the value that the
+ * part is read out of. A part behind a handle, and one of what a view shows,
+ * stay where they are. */
+static bool copied_out(const Run *r, const Iron_Node *e) {
+    if (!unnamed_part(e)) return false;
+    for (e = without_address(e); e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX;) {
+        const Iron_Node *in = without_address(e->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)e)->object : ((const Iron_IndexExpr *)e)->object);
+        const Iron_Type *t = bare(type_of(in));
+        if (!t || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || t->kind == IRON_TYPE_VIEW || t->kind == IRON_TYPE_PTR) return true;
+        const Iron_Node *list = in->kind == IRON_NODE_INDEX ? without_address(((const Iron_IndexExpr *)in)->object) : NULL;
+        e = in;
+        if (list && is_list(type_of(list)) && list->kind != IRON_NODE_FIELD_ACCESS && list->kind != IRON_NODE_INDEX) break;
+    }
+    return iron_hir_to_lir_type_owns(type_of(e), r->program);
+}
+
 /* `v` was read out of a value with no name: the temporaries from `from` on
  * (see "Where values end"). */
 static Val part_of_temporary(Run *r, const Iron_Node *e, Val v, ptrdiff_t from, Use use) {
     const Iron_Node *in = e->kind == IRON_NODE_INDEX ? without_address(((const Iron_IndexExpr *)e)->object) : NULL;
     int deep;
-    bool handle, element, direct = in && in->kind != IRON_NODE_FIELD_ACCESS && in->kind != IRON_NODE_INDEX;
+    bool handle, element, direct = in && is_list(type_of(in)) && in->kind != IRON_NODE_FIELD_ACCESS && in->kind != IRON_NODE_INDEX;
     way_to(e, &handle, &element, &deep);
     if (element && deep > 1) return stop(r);   /* the part it lies in is copied out too */
     if (in && in->kind == IRON_NODE_INDEX) return stop(r);
@@ -6706,7 +6744,9 @@ static Val part_of_temporary(Run *r, const Iron_Node *e, Val v, ptrdiff_t from, 
         if (use == USE_PART) return v;   /* the read around it says */
         bool late = true;
         for (ptrdiff_t i = from; i < arrlen(r->temps); i++) late &= r->temps[i].late;
-        if (late) return v;
+        /* (What holds a `nocopy` object lasts to the end of the whole
+         * expression, and a part is copied out of it all the same.) */
+        if (late && (use != USE_VALUE || !copies_out(r, type_of(e)) || iron_type_nocopy_part(type_of(e)))) return v;
         if (use == USE_UNSURE) return stop(r);
         if (use == USE_LENT && element && is_string(type_of(e))) return stop(r);
         if (use == USE_LENT && ((!handle && !element) || is_string(type_of(e)))) {
@@ -6722,13 +6762,9 @@ static Val part_of_temporary(Run *r, const Iron_Node *e, Val v, ptrdiff_t from, 
     ptrdiff_t to = arrlen(r->temps);
     Val own = v;
     if (v.kind == V_OBJ) {
-        /* A field is moved out of what has no name when that owns nothing, but
-         * not from behind a handle. An element is copied out of its list. */
-        const bool kept = has_copy_block(r, type_of(e)) && iron_borrow_part_copied(e);
-        const bool out = copies_out(r, type_of(e)), copies = in || handle || kept;
-        if (out && !copies && !element && by_number(e)) return stop(r);
-        if (out && copies) copy_made(r, e, v, type_of(e));
-        own = out && !copies ? lent_copy(r, v, false) : copied(r, v, false);
+        const bool copies = copied_out(r, e);
+        if (copies) copy_made(r, e, v, type_of(e));
+        own = copies ? copied(r, v, false) : lent_copy(r, v, false);
         if (own.obj == v.obj) return stop(r);
     }
     if (runs_blocks(r, type_of(e))) made_one(r, own, type_of(e));

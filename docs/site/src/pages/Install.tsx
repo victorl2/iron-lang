@@ -57,7 +57,19 @@ const STEPS: LedgerRow[] = [
   },
 ];
 
+const GUIDE_ROW: LedgerRow = {
+  title: 'The documentation is installed too',
+  body: (
+    <>
+      <Code size="inherit">iron guide</Code> prints it for the version you have, without a network:{' '}
+      <Code size="inherit">iron guide ownership</Code> for a topic, <Code size="inherit">iron guide std json</Code> for a
+      module of the standard library, <Code size="inherit">iron explain E0377</Code> for a diagnostic.
+    </>
+  ),
+};
+
 const AFTERWARDS: LedgerRow[] = [
+  ...(__IRON_HAS_GUIDE__ ? [GUIDE_ROW] : []),
   {
     title: 'The C toolchain comes with the first build',
     body: (
