@@ -288,7 +288,7 @@ def title(name, at, script):
 def build(job):
     ironc, work, holder, elem = job
     name = '%s_%s' % (holder, elem)
-    source, exe = os.path.join(work, name + '.iron'), os.path.join(work, name)
+    source, exe = os.path.join(work, name + '.iron'), os.path.join(work, name + ('.exe' if os.name == 'nt' else ''))
     with open(source, 'w') as f:
         f.write(program(holder, elem))
     ran = subprocess.run([ironc, 'build', '--borrow-check=off', source, '-o', exe], cwd=work,
