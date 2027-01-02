@@ -191,7 +191,7 @@ def one(job):
     ironc, work, cell, text = job
     name = '-'.join(cell)
     src = os.path.join(work, name + '.iron')
-    exe = os.path.join(work, name + '.bin')
+    exe = os.path.join(work, name + ('.exe' if os.name == 'nt' else '.bin'))
     with open(src, 'w') as f:
         f.write(text)
     verdicts = []
