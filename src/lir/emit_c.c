@@ -3591,6 +3591,12 @@ static int emit_pin_place_storage(Iron_StrBuf *sb, int ind, IronLIR_Func *fn, Em
 
 static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                            IronLIR_ValueId vid, int depth);
+/* A `var` argument in an element of a growable list the callee leaves as it
+ * is, and makes no pointer from: nothing for the call to hold (#3648). */
+static bool emit_var_list_stays(const IronLIR_Instr *instr, int i) {
+    return i < 64 && ((instr->call.var_list_stays_mask & instr->call.var_nogen_mask) >> i) & 1;
+}
+
 /* Whether a call hands generations to its callee's var parameters: some
  * var argument whose callee may read it (var_nogen_mask). A call that hands
  * none leaves iron_stk.var_gens NULL, which every callee prologue clears. */
@@ -5574,6 +5580,72 @@ static void emit_optional_flag(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, 
     iron_strbuf_appendf(sb, ").has_value");
 }
 
+/* The value of a captured binding, read out of the environment of the
+ * closure, task or turn: the right side of a load of its slot, which is
+ * not a variable of this function. `paren` is for a use inside an
+ * expression, where the value is looked into and not copied. */
+static void emit_capture_value(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, Iron_CaptureEntry *cap,
+                               IronLIR_Instr *instr, bool paren) {
+    if (cap->is_heap_handle && paren) {
+        /* (the place behind the handle, not a copy of the value) */
+        iron_strbuf_appendf(sb,
+            "(*(iron_check_ptr(%s_e->%s, \"<captured heap binding>\", %u), ",
+            cap->is_mutable ? "*" : "", cap_c_name(cap->name, ctx),
+            (unsigned)instr->span.line);
+        iron_strbuf_appendf(sb, "(%s *)(%s_e->%s).addr))",
+                            emit_type_to_c(instr->type ? instr->type : cap->type, ctx),
+                            cap->is_mutable ? "*" : "", cap_c_name(cap->name, ctx));
+    } else if (cap->is_heap_handle) {
+        /* heap binding: read the value through the handle */
+        const char *vt = emit_type_to_c(instr->type ? instr->type : cap->type, ctx);
+        iron_strbuf_appendf(sb,
+            "(iron_check_ptr(%s_e->%s, \"<captured heap binding>\", %u), ",
+            cap->is_mutable ? "*" : "", cap_c_name(cap->name, ctx),
+            (unsigned)instr->span.line);
+        iron_strbuf_appendf(sb, "*((%s *)(%s_e->%s).addr))", vt,
+                            cap->is_mutable ? "*" : "", cap_c_name(cap->name, ctx));
+    } else if (cap->is_borrowed && !cap->is_mutable && cap->type &&
+               cap->type->kind == IRON_TYPE_INTERFACE &&
+               emit_iface_borrowed_may_be_ref(ctx, emit_type_to_c(cap->type, ctx))) {
+        /* A borrowed interface value can be a descriptor of
+         * the place it lies in (the variable of a for loop
+         * captured by its row, or by its element while a
+         * method runs on it, #2473): its bytes are not the
+         * value, so a type test on a plain copy of them took
+         * the wrong arm. */
+        const char *ic = emit_type_to_c(cap->type, ctx);
+        iron_strbuf_appendf(sb, "%s_read_ref((%s *)_e->%s)", ic, ic,
+                            cap_c_name(cap->name, ctx));
+    } else if (cap->is_mutable && cap->type && cap->type->kind == IRON_TYPE_INTERFACE &&
+               cap->type->interface.decl) {
+        /* A captured `var` parameter of interface type may be
+         * a descriptor of its place (#2585): the value behind
+         * it is read, as the parameter's own function reads
+         * it, not the bytes of the descriptor. */
+        const char *ic = emit_type_to_c(cap->type, ctx);
+        iron_strbuf_appendf(sb, "%s_read_ref((%s *)_e->%s)", ic, ic,
+                            cap_c_name(cap->name, ctx));
+    } else if ((cap->is_mutable || cap->is_borrowed) && column_object(ctx, cap->type)) {
+        /* A captured `var` parameter or receiver of a type
+         * some list keeps in columns may be a row lent out of
+         * such a list: the bytes behind the address only name
+         * it, and the value is read in the columns, as the
+         * parameter's own function reads it (#2924). */
+        const char *row = column_object(ctx, cap->type);
+        iron_strbuf_appendf(sb, "Iron_List_%s_read_ref((%s *)_e->%s)", row, row,
+                            cap_c_name(cap->name, ctx));
+    } else if (emit_lent_optional(fn, ctx, instr->load.ptr)) {
+        iron_strbuf_appendf(sb, "IRON_LENT_READ(%s, _e->%s)",
+                            emit_type_to_c(cap->type, ctx), cap_c_name(cap->name, ctx));
+    } else if (cap->is_mutable || cap->is_borrowed) {
+        /* var capture or nocopy borrow: dereference pointer field */
+        iron_strbuf_appendf(sb, paren ? "(*_e->%s)" : "*_e->%s", cap_c_name(cap->name, ctx));
+    } else {
+        /* val capture: read field directly */
+        iron_strbuf_appendf(sb, "_e->%s", cap_c_name(cap->name, ctx));
+    }
+}
+
 static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid) {
     /* A by-value parameter that is lent names the caller's place, which
      * the C parameter points to. Taken for a value, a part of it was
@@ -7415,6 +7487,16 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
             instr->load.ptr == ctx->split_loop_var_alloca) {
             emit_val(sb, ctx->split_loop_item_vid);
             break;
+        }
+        /* A captured binding has no variable in this function: its value
+         * is read where the environment has it (#2428). */
+        if (ctx->capture_alias_map) {
+            ptrdiff_t ca_idx = hmgeti(ctx->capture_alias_map, instr->load.ptr);
+            if (ca_idx >= 0) {
+                emit_capture_value(sb, fn, ctx,
+                    &ctx->current_captures[ctx->capture_alias_map[ca_idx].value], instr, true);
+                break;
+            }
         }
         /* Check for param alias — inline as the param value */
         if (ctx->param_alias_ids) {
@@ -10651,55 +10733,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 emit_val(sb, instr->id);
                 iron_strbuf_appendf(sb, " = ");
-                if (cap->is_heap_handle) {
-                    /* heap binding: read the value through the handle */
-                    const char *vt = emit_type_to_c(instr->type ? instr->type : cap->type, ctx);
-                    iron_strbuf_appendf(sb,
-                        "(iron_check_ptr(%s_e->%s, \"<captured heap binding>\", %u), ",
-                        cap->is_mutable ? "*" : "", cap_c_name(cap->name, ctx),
-                        (unsigned)instr->span.line);
-                    iron_strbuf_appendf(sb, "*((%s *)(%s_e->%s).addr));\n", vt,
-                                        cap->is_mutable ? "*" : "", cap_c_name(cap->name, ctx));
-                } else if (cap->is_borrowed && !cap->is_mutable && cap->type &&
-                           cap->type->kind == IRON_TYPE_INTERFACE &&
-                           emit_iface_borrowed_may_be_ref(ctx, emit_type_to_c(cap->type, ctx))) {
-                    /* A borrowed interface value can be a descriptor of
-                     * the place it lies in (the variable of a for loop
-                     * captured by its row, or by its element while a
-                     * method runs on it, #2473): its bytes are not the
-                     * value, so a type test on a plain copy of them took
-                     * the wrong arm. */
-                    const char *ic = emit_type_to_c(cap->type, ctx);
-                    iron_strbuf_appendf(sb, "%s_read_ref((%s *)_e->%s);\n", ic, ic,
-                                        cap_c_name(cap->name, ctx));
-                } else if (cap->is_mutable && cap->type && cap->type->kind == IRON_TYPE_INTERFACE &&
-                           cap->type->interface.decl) {
-                    /* A captured `var` parameter of interface type may be
-                     * a descriptor of its place (#2585): the value behind
-                     * it is read, as the parameter's own function reads
-                     * it, not the bytes of the descriptor. */
-                    const char *ic = emit_type_to_c(cap->type, ctx);
-                    iron_strbuf_appendf(sb, "%s_read_ref((%s *)_e->%s);\n", ic, ic,
-                                        cap_c_name(cap->name, ctx));
-                } else if ((cap->is_mutable || cap->is_borrowed) && column_object(ctx, cap->type)) {
-                    /* A captured `var` parameter or receiver of a type
-                     * some list keeps in columns may be a row lent out of
-                     * such a list: the bytes behind the address only name
-                     * it, and the value is read in the columns, as the
-                     * parameter's own function reads it (#2924). */
-                    const char *row = column_object(ctx, cap->type);
-                    iron_strbuf_appendf(sb, "Iron_List_%s_read_ref((%s *)_e->%s);\n", row, row,
-                                        cap_c_name(cap->name, ctx));
-                } else if (emit_lent_optional(fn, ctx, instr->load.ptr)) {
-                    iron_strbuf_appendf(sb, "IRON_LENT_READ(%s, _e->%s);\n",
-                                        emit_type_to_c(cap->type, ctx), cap_c_name(cap->name, ctx));
-                } else if (cap->is_mutable || cap->is_borrowed) {
-                    /* var capture or nocopy borrow: dereference pointer field */
-                    iron_strbuf_appendf(sb, "*_e->%s;\n", cap_c_name(cap->name, ctx));
-                } else {
-                    /* val capture: read field directly */
-                    iron_strbuf_appendf(sb, "_e->%s;\n", cap_c_name(cap->name, ctx));
-                }
+                emit_capture_value(sb, fn, ctx, cap, instr, false);
+                iron_strbuf_appendf(sb, ";\n");
                 break;
             }
         }
@@ -15659,6 +15694,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0) ||
                                (may_keep && emit_elem_in_view(fn, av, 0));
             } else if (instr->call.var_scopes && instr->call.var_scopes[i] >= 0) {
+                if (emit_var_list_stays(instr, i) && !(iface_refs && iface_refs[i])) continue;
                 lv = emit_elem_list(ctx, fn, av, 0);
                 narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0);
                 if (lv == IRON_LIR_VALUE_INVALID && may_keep && emit_elem_in_view(fn, av, 0))
@@ -15757,7 +15793,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * is in keeps its generation pinned, and the rc object is retained
          * for the call, so the callee cannot move or end the storage it mutates. */
         for (int i = 0; instr->call.args_by_addr && i < instr->call.arg_count; i++) {
-            if (!instr->call.args_by_addr[i] || lpinned[i]) continue;
+            if (!instr->call.args_by_addr[i] || lpinned[i] || emit_var_list_stays(instr, i)) continue;
             IronLIR_ValueId av = instr->call.args[i];
             IronLIR_Instr *ad = emit_def_instr(fn, av);
             if (!ad || ad->kind == IRON_LIR_ALLOCA) continue;

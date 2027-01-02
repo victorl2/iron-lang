@@ -1,0 +1,15 @@
+// A closure only reads a field of an element of a captured array of fixed
+// size, and of a bounded vector (#1768).
+object El {
+    var n: Int
+    init(k: Int) { self.n = k }
+}
+
+func main() {
+    var v: [El; <=4] = [El(1), El(2), El(3)]
+    val use = func() -> Int { return v[1].n }
+    println("{use()}")
+    var w: [El; 3] = [El(4), El(5), El(6)]
+    val look = func() -> Int { return w[2].n + w[0].n }
+    println("{look()}")
+}
