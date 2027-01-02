@@ -270,7 +270,7 @@ def main():
     def run(item):
         n, (name, src, want, panic) = item
         path = os.path.join(work, name + '.iron')
-        binary = os.path.join(work, name + '.bin')
+        binary = os.path.join(work, name + ('.exe' if os.name == 'nt' else '.bin'))
         with open(path, 'w') as f:
             f.write(src)
         flags = ['--borrow-check=off', '--dev'] + (['--no-optimize'] if n % 3 == 2 else [])
