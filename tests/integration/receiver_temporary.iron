@@ -1,0 +1,41 @@
+-- A method called on a value made in the expression returns a pointer into it:
+-- the value lives until the statement ends (#2125). It was dropped after the
+-- call, and the rest of the statement read what the drop had released: line 2
+-- was an empty string.
+object Cell { var v: Int
+  var s: String
+  init(v: Int) { self.v = v  self.s = "long enough for the heap {v}" } }
+interface Shape { func cell() -> *Cell }
+object T impl Shape { var c: Cell
+  init(n: Int) { self.c = Cell(n) }
+  drop { println("drop {self.c.v}") }
+  func cell() -> *Cell { return self.c } }
+object O { var t: T
+  init(n: Int) { self.t = T(n) }
+  func cell() -> *Cell { return self.t.cell() }
+  func via() -> *Cell { return iget(self.t) } }
+func iget(var s: Shape) -> *Cell { return s.cell() }
+func mk(n: Int) -> T { return T(n) }
+func mo(n: Int) -> O { return O(n) }
+func ms(n: Int) -> Shape { return T(n) }
+func msh(n: Int) -> shared T { return shared T(n) }
+func show(p: *Cell) -> Bool { println("{p.v} {p.s}")  return p.v > 0 }
+func txt(n: Int) -> String { return mk(n).cell().s }
+func two(p: *Cell, q: *Cell) { println("{p.s} {q.s}") }
+func main() {
+    show(mk(2).cell())
+    println("{mk(3).cell().s}")
+    show(mo(4).cell())
+    show(mo(5).via())
+    show(ms(6).cell())
+    show(msh(7).cell())
+    println(txt(8))
+    two(mk(9).cell(), mo(10).via())
+    for i in range(3) { if i > 0 and show(msh(40 + i).cell()) { println("sh") } }
+    for i in range(2) { if i == 1 and show(mk(11).cell()) { println("in") } }
+    var k = 0
+    while show(mo(20 + k).cell()) and k < 1 { k += 1 }
+    val s = match k { 1 -> mk(30).cell().s
+        else -> "" }
+    println(s)
+}

@@ -1,0 +1,25 @@
+// A closure clears a list field of an element of a captured array of fixed
+// size (#1768). The element is reached where the captured array lies.
+object In {
+    var list: [Int]
+    init() {
+        self.list = [1, 2, 3]
+    }
+}
+
+func run(f: func() -> Void) {
+    f()
+}
+
+func main() {
+    var a: [In; 2] = [In(), In()]
+    run(func() {
+        a[0].list.clear()
+    })
+    println("{a[0].list.len()}")
+    var b: [In; <=4] = [In(), In()]
+    run(func() {
+        b[1].list.clear()
+    })
+    println("{b[0].list.len()} {b[1].list.len()}")
+}

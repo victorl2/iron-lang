@@ -1,0 +1,12 @@
+-- The same with a list index that a loop computed.
+object Shelf {
+    var xs: [String; 3]
+    init() { self.xs = ["a", "b", "c"] }
+}
+func main() {
+    var shelves: [Shelf] = [Shelf(), Shelf()]
+    var i = 0
+    while i < 7000 { i = i + 7 }
+    shelves[i].xs[1] = "z"
+    println("{shelves[1].xs[1]}")
+}

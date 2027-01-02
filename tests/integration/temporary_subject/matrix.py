@@ -349,10 +349,12 @@ def takes(kind, consumer):
     return cls == kcls
 
 
-# `get` of a list that is a temporary: the list is released as soon as
+# `get` of a list that is a temporary itself: the list is released as soon as
 # `get` returns, before the statement, the arm or the loop has used the
-# element (#2550, pull request #2908).
-GET_WAYS = ('literal_get', 'call_get', 'call_list_get', 'construct_list_get', 'shared_list_get')
+# element (#2550, pull request #2908). A list that is a part of a temporary
+# object lives as long as the object, which the loop or the match keeps
+# (#2125).
+GET_WAYS = ('literal_get', 'call_get')
 NOCOPY_KINDS = ('enum_nocopy', 'interface_nocopy', 'object_nocopy')
 
 
@@ -365,7 +367,7 @@ def held(kind, way, consumer):
     if way in GET_WAYS:
         if kind in ('enum_string', 'enum_object', 'enum_list'):
             return ('#2550', ('invalid',))
-        if kind in ('object', 'object_nocopy', 'row') and way in ('literal_get', 'call_get'):
+        if kind in ('object', 'object_nocopy', 'row'):
             return ('#2550', ('invalid',))
         if consumer in ('for_field', 'for'):
             return ('#2550', ('invalid',))
