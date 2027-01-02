@@ -1,0 +1,277 @@
+// MlModule.to_dtype converts what PyTorch's Module.to(dtype) converts
+// (#4159): the floating point and complex parameters and buffers, and the
+// gradients. An integer or Bool buffer keeps its type and its values, and an
+// element type that is neither is refused before anything changes.
+//
+//   to_dtype pytorch DEVICE    the scenarios of to_dtype_pytorch.py on DEVICE
+//                              (cpu or cuda); the output is what PyTorch
+//                              printed (to_dtype_pytorch.out)
+//   to_dtype rules DEVICE DIR  checkpoints between a converted and another
+//                              model, recurrent layers, tied parameters, the
+//                              error (to_dtype.out)
+import io
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+func outcome(e: MlError?) -> String {
+    if e == null {
+        return "ok"
+    }
+    return "{e.kind}: {e.op}: {e.message}"
+}
+
+func param(m: MlModule, name: String) -> Tensor {
+    val t = m.parameter(name)
+    if t != null {
+        return t
+    }
+    println("FAIL no parameter {name}")
+    OS.exit(1)
+    return param(m, name)
+}
+
+func buffer(m: MlModule, name: String) -> Tensor {
+    val t = m.buffer(name)
+    if t != null {
+        return t
+    }
+    println("FAIL no buffer {name}")
+    OS.exit(1)
+    return buffer(m, name)
+}
+
+func f32(values: [Float], sizes: [Int], device: MlDevice) -> Tensor {
+    var vs: [Float32] = []
+    for v in values {
+        vs.push(Float32(v))
+    }
+    return must(Ml.from_float32s(vs, sizes, device))
+}
+
+func text(t: Tensor?) -> String {
+    if t == null {
+        return "none"
+    }
+    val name = t.dtype_name()
+    if must(t.is_complex()) {
+        return name
+    }
+    var out: [String] = [name]
+    if must(t.is_floating_point()) {
+        match must(t.to_dtype(MlDtype.Float64)).to_floats() {
+            MlResult.Ok(values) -> {
+                for v in values { out.push("{v}") }
+            }
+            MlResult.Err(e) -> expect_ok(e)
+        }
+    } else {
+        match must(t.to_dtype(MlDtype.Int64)).to_ints() {
+            MlResult.Ok(values) -> {
+                for v in values { out.push("{v}") }
+            }
+            MlResult.Err(e) -> expect_ok(e)
+        }
+    }
+    return " ".join(out)
+}
+
+func show(m: MlModule, label: String) {
+    println(label)
+    for p in m.named_parameters() {
+        println("  {p.name}: {text(p.tensor)}, grad {text(p.tensor.grad())}")
+    }
+    for b in m.named_buffers() {
+        println("  {b.name}: {text(b.tensor)}")
+    }
+}
+
+func model(device: MlDevice) -> MlModule {
+    val m = MlModule.new("Model")
+    must(m.register_parameter("weight", f32([1.0, 2.0, 3.0, 4.0], [2, 2], device)))
+    must(m.register_parameter_with("scale", f32([0.25], [1], device), false))
+    val inner = MlModule.new("Inner")
+    must(inner.register_buffer("index", must(Ml.from_ints([2, 0], [2], device))))
+    must(inner.register_buffer("wide", must(Ml.from_ints([9007199254740993], [1], device))))
+    must(inner.register_buffer("mask", must(Ml.from_bools([true, false], [2], device))))
+    must(inner.register_buffer("small", must(must(Ml.from_ints([70000, -3], [2], device)).to_dtype(MlDtype.Int32))))
+    must(inner.register_buffer("table", must(Ml.from_floats([0.5, 1.5, 2.5], [3], device))))
+    expect_ok(m.register_module("inner", inner))
+    val norm = must(MlBatchNorm1d.new_with(MlBatchNorm1dOptions(2, 0.00001, 0.5, true, true)))
+    expect_ok(norm.to(device))
+    for i in range(3) {
+        must(norm.forward(f32([1.0, 2.0, 3.0, 6.0], [2, 2], device)))
+    }
+    must(buffer(norm.module(), "num_batches_tracked").add_scalar_(MlScalar.int(4096)))
+    expect_ok(m.register_module("norm", norm.module()))
+    return m
+}
+
+func backward(m: MlModule, device: MlDevice) {
+    val weight = param(m, "weight")
+    val x = must(f32([1.0, 2.0], [1, 2], device).to_dtype(weight.dtype()))
+    expect_ok(must(must(x.matmul(weight)).sum()).backward())
+}
+
+func train(m: MlModule, opt: MlOptimizer, device: MlDevice) {
+    expect_ok(opt.zero_grad())
+    backward(m, device)
+    expect_ok(opt.step())
+}
+
+func sgd(m: MlModule) -> MlOptimizer {
+    var options = MlSGDOptions.of(0.5)
+    options.momentum = 0.5
+    return must(MlOptimizer.sgd(m.parameters(), options))
+}
+
+object Named {
+    val name: String
+    val dtype: MlDtype
+}
+
+func pytorch(device: MlDevice) {
+    val m = model(device)
+    val opt = sgd(m)
+    train(m, opt, device)
+    show(m, "start")
+    val held = param(m, "weight")
+    for to in [Named("Float16", MlDtype.Float16), Named("Float64", MlDtype.Float64), Named("BFloat16", MlDtype.BFloat16),
+               Named("Float32", MlDtype.Float32)] {
+        expect_ok(m.to_dtype(to.dtype))
+        show(m, "to {to.name}")
+        val picked = must(buffer(m, "inner.table").index_select(0, buffer(m, "inner.index")))
+        println("  picked: {text(picked)}")
+        println("  same parameter: {must(held.is_set_to(param(m, "weight")))}")
+    }
+    expect_ok(m.to_dtype(MlDtype.Float64))
+    expect_ok(opt.step())
+    show(m, "step after to Float64")
+    train(m, opt, device)
+    show(m, "trained as Float64")
+    for to in [Named("Int64", MlDtype.Int64), Named("Int32", MlDtype.Int32), Named("Bool", MlDtype.Bool)] {
+        val e = m.to_dtype(to.dtype)
+        if e == null {
+            println("to {to.name}: accepted")
+        } else {
+            println("to {to.name}: refused")
+        }
+    }
+    show(m, "after the refusals")
+
+    val c = MlModule.new("Complex")
+    must(c.register_parameter("phase", must(Ml.complex(f32([1.0], [1], device), f32([2.0], [1], device)))))
+    must(c.register_buffer("spectrum", must(Ml.complex(f32([3.0], [1], device), f32([4.0], [1], device)))))
+    must(c.register_buffer("count", must(Ml.from_ints([7], [1], device))))
+    show(c, "complex")
+    expect_ok(c.to_dtype(MlDtype.Float32))
+    show(c, "complex to Float32")
+    expect_ok(c.to_dtype(MlDtype.Complex64))
+    show(c, "to Complex64")
+}
+
+func rules(device: MlDevice, dir: String) {
+    // A model converted to Float64 and back is saved and loaded like one
+    // that never was, both ways.
+    val converted = model(device)
+    expect_ok(converted.to_dtype(MlDtype.Float64))
+    expect_ok(converted.to_dtype(MlDtype.Float32))
+    val inner_table = must(buffer(converted, "inner.table").to_dtype(MlDtype.Float32))
+    println("table of the converted model: {text(inner_table)}")
+    val plain = model(device)
+    expect_ok(plain.to_dtype(MlDtype.Float32))
+    val a = IO.join_path(dir, "converted.pt")
+    val b = IO.join_path(dir, "plain.pt")
+    expect_ok(converted.save_to(a))
+    expect_ok(plain.save_to(b))
+    println("plain loads converted: {outcome(plain.load_from(a))}")
+    println("converted loads plain: {outcome(converted.load_from(b))}")
+    // Batch normalization alone: the count of a layer that was converted is
+    // the count of a layer made in that type.
+    val n = must(MlBatchNorm1d.new(2))
+    expect_ok(n.module().to_dtype(MlDtype.Float64))
+    for t in n.module().named_buffers() {
+        println("{t.name} {t.tensor.dtype_name()}")
+    }
+
+    // Every recurrent layer runs and trains in the new type, alone and
+    // inside another module, before and after a backward.
+    val x = must(Ml.from_floats([0.5, -1.0, 2.0, 0.25, 1.0, -0.5], [3, 1, 2], device))
+    val lstm = must(MlLSTM.new(2, 3))
+    val gru = must(MlGRU.new(2, 3))
+    val rnn = must(MlRNN.new(2, 3))
+    val outer = MlModule.new("Outer")
+    expect_ok(outer.register_module("lstm", lstm.module()))
+    expect_ok(outer.register_module("gru", gru.module()))
+    expect_ok(rnn.module().to(device))
+    expect_ok(outer.to(device))
+    expect_ok(outer.to_dtype(MlDtype.Float64))
+    expect_ok(rnn.module().to_dtype(MlDtype.Float64))
+    for i in range(2) {
+        val out = must(lstm.forward(x)).output
+        val out2 = must(gru.forward(x)).output
+        val out3 = must(rnn.forward(x)).output
+        expect_ok(must(must(must(out.add_tensor(out2)).add_tensor(out3)).sum()).backward())
+        println("recurrent output {out.dtype_name()} {out2.dtype_name()} {out3.dtype_name()}")
+    }
+    var other = 0
+    for m in [outer, rnn.module()] {
+        for p in m.parameters() {
+            val g = p.grad()
+            if g == null {
+                other += 1
+            } elif g.dtype_name() != "Double" or p.dtype_name() != "Double" {
+                other += 1
+            }
+        }
+    }
+    println("recurrent parameters without a Double gradient: {other}")
+
+    // A tied parameter stays one tensor, with one converted gradient.
+    val tied = MlModule.new("Tied")
+    val w = must(tied.register_parameter("a", f32([1.0, 2.0], [2], device)))
+    val head = MlModule.new("Head")
+    must(head.register_parameter("weight", w))
+    expect_ok(tied.register_module("head", head))
+    expect_ok(must(must(w.mul_tensor(w)).sum()).backward())
+    expect_ok(tied.to_dtype(MlDtype.Float64))
+    println("tied: {must(param(tied, "head.weight").is_set_to(param(tied, "a")))}, {text(w)}, grad {text(w.grad())}")
+
+    println("to Int64: {outcome(tied.to_dtype(MlDtype.Int64))}")
+    println("to Other: {outcome(tied.to_dtype(MlDtype.Other))}")
+}
+
+func main(args: [String]) {
+    val known = (args.len() == 2 and args[0] == "pytorch") or (args.len() == 3 and args[0] == "rules")
+    if not known {
+        println("usage: to_dtype pytorch cpu|cuda, or to_dtype rules cpu|cuda DIR")
+        OS.exit(2)
+    }
+    var device = MlDevice.cpu()
+    if args[1] == "cuda" {
+        device = MlDevice.cuda(0)
+    }
+    if args[0] == "pytorch" {
+        pytorch(device)
+    } else {
+        rules(device, args[2])
+        println("live tensors: {Ml.live_tensors()}")
+    }
+}

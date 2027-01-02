@@ -11,6 +11,12 @@ optimize_for_inference: output as on the cpu: true
 fused_relu: as the plain operators: true
 fused_add_relu: as the plain operators: true
 fused_add_relu_no_alpha: as the plain operators: true
+optimized, z of one value a channel, first: as on the cpu: true
+optimized, z of the output's size: as on the cpu: true
+optimized, z of one value a channel: as on the cpu: true
+optimized, z of one image: as on the cpu: true
+optimized, z in Float64: as on the cpu: true
+optimized, x and z without a batch: as on the cpu: true
 cudnn_convolution: DeviceUnavailable from MlScriptModule.cudnn_convolution: cudnn_convolution runs on cuDNN, which is not installed: libcudnn_graph.so.9 is missing beside libcudnn.so.9; reinstall the CUDA package with `iron ml install --force`, which installs cuDNN with it
 cudnn_convolution_transpose: DeviceUnavailable from MlScriptModule.cudnn_convolution_transpose: cudnn_convolution_transpose runs on cuDNN, which is not installed: libcudnn_graph.so.9 is missing beside libcudnn.so.9; reinstall the CUDA package with `iron ml install --force`, which installs cuDNN with it
 cudnn_batch_norm: DeviceUnavailable from MlScriptModule.cudnn_batch_norm: cudnn_batch_norm runs on cuDNN, which is not installed: libcudnn_graph.so.9 is missing beside libcudnn.so.9; reinstall the CUDA package with `iron ml install --force`, which installs cuDNN with it

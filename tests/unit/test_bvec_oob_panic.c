@@ -90,10 +90,9 @@ void test_panic_bvec_oob_symbol_reachable(void) {
      * fails.  We verify it's callable by emitting C that references it:
      * generate a bounded-vector push and check the symbol appears in output. */
     static const char *src =
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    var bv: [Int; <=1]\n"
         "    bv.push(1)\n"
-        "    return 0\n"
         "}\n";
 
     IronLIR_OptimizeInfo opt;
@@ -111,10 +110,9 @@ void test_panic_bvec_oob_symbol_reachable(void) {
 void test_push_bounds_check_uses_capacity_N(void) {
     /* [Int; <=4]: N = 4 */
     static const char *src =
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    var bv: [Int; <=4]\n"
         "    bv.push(1)\n"
-        "    return 0\n"
         "}\n";
 
     IronLIR_OptimizeInfo opt;
@@ -132,10 +130,10 @@ void test_push_bounds_check_uses_capacity_N(void) {
 
 void test_index_bounds_check_uses_len_not_N(void) {
     static const char *src =
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    var bv: [Int; <=4]\n"
         "    bv.push(42)\n"
-        "    return bv[0]\n"
+        "    val _ = bv[0]\n"
         "}\n";
 
     IronLIR_OptimizeInfo opt;
@@ -153,12 +151,11 @@ void test_index_bounds_check_uses_len_not_N(void) {
 
 void test_multiple_pushes_each_emit_bounds_check(void) {
     static const char *src =
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    var bv: [Int; <=4]\n"
         "    bv.push(1)\n"
         "    bv.push(2)\n"
         "    bv.push(3)\n"
-        "    return 0\n"
         "}\n";
 
     IronLIR_OptimizeInfo opt;

@@ -11,7 +11,7 @@
 import raylib
 import os
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.NONE)
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
     Window.init(Int32(160), Int32(120), "after_close").expect("Window.init")
@@ -27,7 +27,7 @@ func main() -> Int32 {
     if c == "draw_text" { Draw.text("x", Int32(1), Int32(1), Int32(10), WHITE) }
     if c == "text_measure" { println("{Text.measure("abc", Int32(20))}") }
     if c == "texture_draw" { tex.draw(Int32(0), Int32(0), WHITE) }
-    if c == "texture_mipmaps" { val m = tex.gen_mipmaps()  println("{m.mipmaps}")  return Int32(1) }
+    if c == "texture_mipmaps" { val m = tex.gen_mipmaps()  println("{m.mipmaps}")  return }
     if c == "shader_set" { sh.set_value_matrix(Int32(0), Matrix.identity()) }
     if c == "model_draw" { model.draw(Vector3.zero(), Float32(1.0), WHITE) }
     if c == "set_title" { Window.set_title("x") }
@@ -63,5 +63,4 @@ func main() -> Int32 {
     tex.unload()
     img.unload()
     println("returned")
-    return Int32(0)
 }

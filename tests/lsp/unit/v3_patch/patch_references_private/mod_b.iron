@@ -2,7 +2,7 @@
 
 import mod_a
 
-func main() -> Int {
+func main() {
     val h: Helper = Helper(21)
-    return h.compute()
+    val _ = h.compute()
 }

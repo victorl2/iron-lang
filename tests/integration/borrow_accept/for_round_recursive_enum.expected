@@ -1,0 +1,7 @@
+read 1 node 1 > name number 1 long enough for the heap
+drop name number 1 long enough for the heap
+read 2 node 2 > name number 2 long enough for the heap
+drop name number 2 long enough for the heap
+end
+drop name number 10 long enough for the heap
+drop name number 11 long enough for the heap
