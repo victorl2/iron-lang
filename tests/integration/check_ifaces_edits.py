@@ -30,6 +30,7 @@ only adds a fixture (#4272).
 """
 import argparse
 import concurrent.futures
+import hashlib
 import os
 import random
 import re
@@ -81,6 +82,26 @@ def cut(rng, lines, most):
         if rng.random() < 0.3:
             text.insert(0, "import " + rng.choice(files)[0].split("/")[-1][:-5])
     return files
+
+
+class Corpus:
+    """The programs of the repository, by path. A draw takes the path with the
+    highest hash beside a number of the generator: with one file more, one draw
+    in as many as there are files takes another program, and the generator goes
+    on as it did. An index into the list moved every draw with every new file."""
+
+    def __init__(self, texts):
+        self.texts = texts
+
+    def draw(self, salt):
+        salt = salt.to_bytes(8, "little")
+        return self.texts[max(self.texts, key=lambda path: hashlib.blake2b(
+            path.encode(), digest_size=8, key=salt).digest())]
+
+
+class Draws(random.Random):
+    def choice(self, seq):
+        return seq.draw(self.getrandbits(64)) if isinstance(seq, Corpus) else super().choice(seq)
 
 
 class Result:

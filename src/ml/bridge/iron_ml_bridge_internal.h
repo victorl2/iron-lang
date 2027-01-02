@@ -124,6 +124,11 @@ inline std::string without_kernel_source(const char *what) {
     return out;
 }
 
+// The refusal of a cuDNN operator a TorchScript graph ran with cuDNN missing
+// (#2927), taken out of the interpreter's text around it; empty when what is
+// another error.
+std::string cudnn_refusal_in(const char *what);
+
 template <typename F>
 IronMlStatus guarded(char **message, F &&body) {
     if (message) *message = nullptr;
@@ -143,10 +148,14 @@ IronMlStatus guarded(char **message, F &&body) {
     } catch (const c10::OutOfMemoryError &e) {
         return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, e.what_without_backtrace());
     } catch (const c10::Error &e) {
+        std::string refusal = cudnn_refusal_in(e.what_without_backtrace());
+        if (!refusal.empty()) return fail(message, IRON_ML_ERR_DEVICE, refusal);
         return fail(message, IRON_ML_ERR_TORCH, without_kernel_source(e.what_without_backtrace()));
     } catch (const std::bad_alloc &) {
         return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, "out of memory");
     } catch (const std::exception &e) {
+        std::string refusal = cudnn_refusal_in(e.what());
+        if (!refusal.empty()) return fail(message, IRON_ML_ERR_DEVICE, refusal);
         return fail(message, IRON_ML_ERR_BACKEND, without_kernel_source(e.what()));
     } catch (...) {
         return fail(message, IRON_ML_ERR_BACKEND, "unknown exception in the ml backend");

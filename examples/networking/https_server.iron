@@ -32,7 +32,7 @@ func serve(server: HttpsServer) {
                 spawn("https-request") {
                     match handle(pending) {
                         Result.Ok(_) -> {}
-                        Result.Err(e) -> println("request failed: {e}")
+                        Result.Err(e) -> println("request failed: {Http.describe(e)}")
                     }
                 }
             }
@@ -44,12 +44,6 @@ func serve(server: HttpsServer) {
 func main() {
     match Http.listen_tls("127.0.0.1", 8443, "cert.pem", "key.pem") {
         Result.Ok(server) -> serve(server)
-        Result.Err(e) -> {
-            match e {
-                HttpError.Connect(host, port, _, message) -> println("TLS listen failed: {host}:{port}: {message}")
-                HttpError.Tls(cause) -> println("TLS listen failed: {cause}")
-                else -> println("TLS listen failed: {e}")
-            }
-        }
+        Result.Err(e) -> println("TLS listen failed: {Http.describe(e)}")
     }
 }

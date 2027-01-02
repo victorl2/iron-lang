@@ -1,0 +1,147 @@
+// jit_cudnn.iron -- TorchScript graphs that reach cuDNN without asking
+// LibTorch's switch (#2927), on cuda:0. run_ml_tests.sh --gpu runs it with
+// the CUDA package (jit_cudnn.out) and with a copy of it whose cuDNN
+// libraries are missing (jit_cudnn_nocudnn.out), where each of them ended
+// the process ("Cannot load symbol cudnnGetVersion", then an abort).
+//
+//   jit_cudnn FIXTURES
+//
+// The module is fixtures/jit_cudnn_2_15.pt (write_jit_cudnn.cpp). What a
+// method computes is compared with the CPU, or with the same written in
+// LibTorch's plain operators. TF32 is off.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+func on_cpu(t: Tensor) -> Tensor {
+    return must(must(t.detach()).to(MlDevice.cpu()))
+}
+
+func close(a: Tensor, b: Tensor) -> Bool {
+    val sa = a.sizes()
+    val sb = b.sizes()
+    if sa.len() != sb.len() {
+        return false
+    }
+    for i in range(sa.len()) {
+        if sa[i] != sb[i] {
+            return false
+        }
+    }
+    val d = must(must(must(must(on_cpu(a).sub_tensor(on_cpu(b))).abs()).max()).item()).to_float()
+    val scale = must(must(must(on_cpu(b).abs()).max()).item()).to_float()
+    return scale > 0.0 and d <= 0.00001 * scale
+}
+
+func run(m: MlScriptModule, name: String, x: Tensor) -> MlResult[Tensor] {
+    match m.run_method(name, [MlIValue.from_tensor(x)]) {
+        MlResult.Ok(v) -> return v.to_tensor()
+        MlResult.Err(e) -> return MlResult.Err(e)
+    }
+    return run(m, name, x)
+}
+
+// The integers of -3..3 in a fixed pattern.
+func input() -> Tensor {
+    var xs: [Float] = []
+    for i in range(2 * 3 * 8 * 8) {
+        xs.push(Float((i * 11 + 4) % 7 - 3))
+    }
+    return must(must(Ml.from_floats(xs, [2, 3, 8, 8], MlDevice.cpu())).to_dtype(MlDtype.Float32))
+}
+
+// The method's output, and the gradient of sum(out * out) for x.
+func gradients(m: MlScriptModule, name: String, x: Tensor) -> [Tensor] {
+    val leaf = must(must(x.detach()).requires_grad_())
+    val out = must(run(m, name, leaf))
+    var r: [Tensor] = [out]
+    match Ml.grad([must(must(out.mul_tensor(out)).sum())], [leaf]) {
+        MlResult.Ok(gs) -> {
+            for g in gs {
+                if g != null {
+                    r.push(on_cpu(g))
+                }
+            }
+        }
+        MlResult.Err(e) -> println("FAIL {name}: {e.to_string()}")
+    }
+    return r
+}
+
+func main(args: [String]) {
+    if not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    expect_ok(Ml.set_num_threads(1))
+    Ml.set_cudnn_allow_tf32(false)
+    println("cudnn available {Ml.cudnn_is_available()}")
+    val path = "{args[0]}/jit_cudnn_2_15.pt"
+    val c = must(MlScriptModule.load(path))
+    val g = must(MlScriptModule.load_to(path, MlDevice.cuda(0)))
+    val x = input()
+    val xg = must(x.to(MlDevice.cuda(0)))
+
+    // The switch recorded in the graph as true. Three calls each: the graph
+    // executor specializes a graph after the first ones.
+    for name in ["traced_conv2d", "traced_conv2d_old", "traced_conv2d_dilated", "traced_conv2d_depthwise", "traced_conv_transpose2d", "traced_conv1d", "traced_conv3d", "traced_batch_norm"] {
+        val want = gradients(c, name, x)
+        var same = true
+        for turn in range(3) {
+            val got = gradients(g, name, xg)
+            if got.len() != 2 or not close(got[0], want[0]) or not close(got[1], want[1]) {
+                same = false
+            }
+        }
+        println("{name}: output and gradient as on the cpu: {same}")
+    }
+
+    // What optimize_for_inference makes of a convolution and a ReLU.
+    expect_ok(c.eval())
+    expect_ok(g.eval())
+    val fast = must(g.optimize_for_inference())
+    val want = must(c.forward_tensors([x]))
+    var same = true
+    for turn in range(3) {
+        if not close(must(fast.forward_tensors([xg])), want) {
+            same = false
+        }
+    }
+    println("optimize_for_inference: output as on the cpu: {same}")
+    for name in ["fused_relu", "fused_add_relu", "fused_add_relu_no_alpha"] {
+        println("{name}: as the plain operators: {close(must(run(g, name, xg)), must(run(c, "{name}_plain", x)))}")
+    }
+
+    // Operators with no other kernel on this device.
+    for name in ["cudnn_convolution", "cudnn_convolution_transpose", "cudnn_batch_norm", "cudnn_grid_sampler", "cudnn_affine_grid_generator", "quantized_max_pool2d"] {
+        match run(g, name, xg) {
+            MlResult.Ok(v) -> println("{name}: a value")
+            MlResult.Err(e) -> {
+                var kind = "another kind"
+                match e.kind {
+                    MlErrorKind.DeviceUnavailable -> kind = "DeviceUnavailable"
+                    else -> {}
+                }
+                println("{name}: {kind} from {e.op}: {e.message}")
+            }
+        }
+    }
+    println("the process goes on: {close(must(run(g, "traced_conv2d", xg)), must(run(c, "traced_conv2d", x)))}")
+}

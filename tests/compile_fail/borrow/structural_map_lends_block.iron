@@ -1,0 +1,26 @@
+-- A `drop` block that runs in the body changes the map that lends (#1627).
+nocopy object Tok {
+    val n: Int
+    val xs: [Int]
+}
+func toks(n: Int) -> [Tok] {
+    var l: [Tok] = []
+    l.push(Tok(n, [n, 2]))
+    return l.take()
+}
+var g: Map[Int, [Tok]] = Map()
+object Entry {
+    val n: Int
+    drop { g.remove(self.n) }
+}
+//iron:borrow
+func main() {
+    g.put(1, toks(1))
+    for t in g.get(1) {
+        if t.n == 1 {
+            val e = Entry(1)
+            println("{e.n}")
+        }
+        println("{t.xs[0]}")
+    }
+}
