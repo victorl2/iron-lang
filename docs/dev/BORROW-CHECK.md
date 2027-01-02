@@ -7885,7 +7885,8 @@ its last read (`iron_lir_settle_round_ends`; the pointer `__hash.pin`
 yields and its end is given is no pointer into the element that escapes,
 or the keep of a round that lent the variable's map to a call would last
 to the end of the round). The copy a loop over an array owns
-(`$loop_pin`) pins its tables in the same way, each until its round ends.
+(`$loop_pin`) pins its tables in the same way, each until the last read of
+the variable in its round (#2976).
 `tests/integration/for_round/table_matrix.py` crosses what is looped over,
 the change and when in the round it is made. A list
 keeps the pin it always had: `remove`, `pop`, `insert` and `clear` leave
@@ -8210,7 +8211,7 @@ from the pre-header to every way out of the loop:
   the loop has still to read:
   - the end of a round, on every way out of it (a `DROP_ENTRY_ROUND_END`
     entry first on the round's scope), lets go what the element of that
-    round owns: `$loop_unpin_at(slot, index)`, then `__for_done = index
+    round owns: `$loop_unpin_at(slot, index)` and `$loop_let_go_at(slot, index)`, then `__for_done = index
     + 1`, a load, an add and a store in the code of the function;
   - every way out of the loop lets go what the elements from
     `__for_done` on own: `$loop_unpin_rest(slot, done)`. After the last
@@ -8665,8 +8666,8 @@ it (`prog_fuzz_borrow_elemroute`, the near miss `before`: 17 of 300
 programs); no fixture had the shape. So the lowering offers an end of
 the keep wherever a statement of the round ends or a block of it begins,
 after the condition of an `if`, and on the way past the body of an `if`
-without `else` (`round_offer_end`; nothing is offered inside a loop of
-the body), and `iron_lir_settle_round_ends` (`lir_optimize.c`, run right
+without `else` (`round_offer_end`; for the loops of the body and `defer`
+see "Every keep of a round" below), and `iron_lir_settle_round_ends` (`lir_optimize.c`, run right
 after lowering) leaves, on every way through the round, the first one
 after which nothing that reads the element as it was can be reached
 before the round is over, and takes the others out.
@@ -8728,7 +8729,8 @@ change inside one statement, copies bound to locals, the binding of a
 match arm, a captured `var`, an interface value and an outer loop
 variable, which kept it too long), and on the final form no program has
 a memory error that main does not have. What still stops where main
-ran, three of the 2480: a read and a change inside a loop of the body
+ran, three of the 2480: a read and a change in the same turn of a loop of
+the body, which the next turn may read again
 (`while k < 1 { println(r.cells[1]); self.hook(); k += 1 }`), and a
 `var` view made before the loop that is given to a call beside a part of
 the element. A read that is after the change only on a way the run does
@@ -8736,6 +8738,66 @@ not take (`if c { read } else { change } ... if rare { read }`) stops as
 well. These are the price of a pin (#2351). The pass that takes whole
 keeps out runs after this one, so a round that changes nothing before
 the variable is last read keeps nothing.
+
+*Every keep of a round (#2976, with #4241, #2627 and a part of #2757).*
+Three things keep an element for its round, and each stops a change only
+until the last read of the variable: the keep of the round or the guard on its element
+(`keep_for_round`, `loop_guard_round`), the share of the round in the copy
+a loop over an array of fixed size or a bounded vector owns
+(`$loop_unpin_at`), and the hold of an interface value (`$round_hold`).
+The last two were offered no end before the end of the round, and a change
+after the last read stopped the program. `RoundOpen` lists the keeps of a
+round, and one call of `round_offer_end` offers an end of each.
+
+- *What stops a change, and what releases.* The last two also release what
+  the round replaced, and the manual says when: where the round ends, so
+  that a `drop` block runs there. So their end comes in two halves. What
+  stops a change goes after the last read: `$loop_unpin_at` (the pins, and
+  the guards of the parts the loop holds) and `$round_done` (the guards of
+  the hold). The rest stays on every way out of the round
+  (`round_end_stays`, `IRON_LIR_ROUND_STAYS`): `$loop_let_go_at` (the
+  counts, the copies of cells, the holds) and `$round_unhold`. Until then
+  the hold parks what is replaced, as before.
+  `EmitCtx.lent_half` picks the half `emit_lent_stmt` writes, and
+  `for_round_release_order.iron` holds the order of the `drop` blocks. (The
+  keep of a round over a list, `$lent_unpin_round` and `$parts_unhold`, has
+  released after the last read since it could end early.)
+- *A number of the element* is a value of its own once it was read, and no
+  read of the element after that. The address of one is a pointer into what
+  holds it and keeps the element for as long as the pointer is used:
+  `val p: *Int = x.n`, `Ptr.of(x.h.a)`, a `var` argument whose callee gives
+  a pointer back (`round_place_reads`).
+- *The share of a round in the copy of the loop* has the number of the
+  keep of the whole loop. Its start is the read of the element out of the
+  copy (`round_aux`), and its ends carry `round_aux` as well. For
+  `iron_lir_prune_round_keeps` such an end is no end of the keep: the walk
+  that asks whether the loop may change a place goes on past it. If it did
+  not, a change after the last read would not be seen, the copy would be
+  taken out, and the rounds still to come would read what was released.
+- *The hold of an interface value* is numbered as a keep until its ends
+  are settled, and then has a rule of its own again
+  (`iron_lir_prune_round_holds`), which takes `$round_done` out with it.
+- *Two keeps of one round* go by the same two slots
+  (`IronLIR_Func.round_names`). The ends of one are no reads for the other.
+- *Loops of the body.* Ends are offered inside them too, for every open
+  round, the innermost first. One that the next turn meets again is not
+  used (it would end a keep twice), so what is left there are the ends on
+  the ways that leave the loop for good. For those to be used the other way
+  out needs an end as well: one is offered where the condition of the loop
+  fails (`round_note_edge`) and one before the loop starts, for a loop
+  whose header alone reads the variable (`for k in range(x.n)`). The keeps
+  of inner rounds are settled first, so that an end of theirs that is not
+  used is no read of the outer element.
+- *`defer`.* An end is offered before each block that runs when a scope is
+  left: the last statement may be the last read.
+
+Two ends need not come in the reverse order of their starts any more (an
+outer keep may end inside the loop of an inner one). The pins are counts
+and the holds and guards go by their key, so the order does not matter.
+`for_round/round_end_matrix.py` has a program for each loop, element and
+change, and a pointer to a number of the element, with 26 rounds in which nothing reads the variable after the
+change, all of which run, and 13 in which something does, which do what
+they did before.
 
 *A `val` list of the function.* A loop over a part of a `val` of the
 function that owns its value, that no closure shares and that is reached

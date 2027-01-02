@@ -890,7 +890,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             if (strcmp(name, "$lent_pin") == 0 || strcmp(name, "$lent_unpin") == 0 ||
                 strcmp(name, "$lent_pin_round") == 0 || strcmp(name, "$lent_unpin_round") == 0 ||
                 strcmp(name, "$loop_pin") == 0 || strcmp(name, "$loop_unpin_at") == 0 ||
-                strcmp(name, "$loop_unpin_rest") == 0)
+                strcmp(name, "$loop_unpin_rest") == 0 || strcmp(name, "$loop_let_go_at") == 0)
                 return false;
             /* The positions a loop over an unordered list visits (#2286):
              * a list of the loop's own, made from the order of the list. */
@@ -915,7 +915,8 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
                 return false;
             /* The same for the hold a round of a `for` loop has on its
              * element (#2218). */
-            if (strcmp(name, "$round_hold") == 0 || strcmp(name, "$round_unhold") == 0)
+            if (strcmp(name, "$round_hold") == 0 || strcmp(name, "$round_unhold") == 0 ||
+                strcmp(name, "$round_done") == 0)
                 return false;
             /* The guard a round has on its element, and its end (#2382):
              * a note of an address, taken back. */

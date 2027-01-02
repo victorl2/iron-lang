@@ -172,10 +172,6 @@ def program(place, elem, change, route, when):
 
 def known(place, elem, change, route, when):
     """Cells whose verdict is not what the run does: (verdict, run)."""
-    # The round of a loop over a list of interface values keeps its guard
-    # past the last read of the variable: a stop with nothing to protect (#4241).
-    if elem == 'iface' and when in ('after', 'break') and place not in ('fixed', 'bounded'):
-        return ('accepted', 'stops')
     # A loop over an array of fixed size or a bounded vector of interface
     # values: a callee's change counts for the rounds still to come as well.
     if elem == 'iface' and when == 'after' and place in ('fixed', 'bounded') and route in ('element', 'list'):

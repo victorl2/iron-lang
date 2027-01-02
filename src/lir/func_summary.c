@@ -412,6 +412,7 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                                    strcmp(callee, "$loop_pin") == 0 ||
                                    strcmp(callee, "$loop_unpin_at") == 0 ||
                                    strcmp(callee, "$loop_unpin_rest") == 0 ||
+                                   strcmp(callee, "$loop_let_go_at") == 0 ||
                                    strcmp(callee, "$group_order") == 0))
                         continue;
                     /* Taking the hold of a match subject, and moving one
@@ -432,7 +433,8 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                      * assignment is an instruction of this function or of
                      * what it calls, and is counted where it happens. */
                     if (callee && (strcmp(callee, "$round_hold") == 0 ||
-                                   strcmp(callee, "$round_unhold") == 0))
+                                   strcmp(callee, "$round_unhold") == 0 ||
+                                   strcmp(callee, "$round_done") == 0))
                         continue;
                     /* The guard a round has on its element, and its end
                      * (#2382): a note of an address, taken back. Nothing

@@ -406,8 +406,6 @@ typedef struct IronLIR_DropEntry_s {
 #define DROP_ENTRY_MAP_UNPIN (-2)
 #define DROP_ENTRY_MATCH_UNHOLD (-3)
 #define DROP_ENTRY_VIEW_UNHOLD (-4)
-/* The end of the hold a `for` loop has on its element for the round (#2218). */
-#define DROP_ENTRY_ROUND_UNHOLD (-6)
 #define DROP_ENTRY_ROUND_END (-5)
 /* The end of the pin a type match has on a list its subject lies in (#2397). */
 #define DROP_ENTRY_HOLD_UNPIN (-7)
@@ -432,6 +430,19 @@ typedef struct IronLIR_DropEntry_s {
  * those holds as well (call.loop_holds). */
 #define LOOP_GLUE_AT_HOLDS   "$loop_unpin_at+holds"
 #define LOOP_GLUE_REST_HOLDS "$loop_unpin_rest+holds"
+/* The second half of the end of a round over such a copy: the counts the
+ * copy has on what the element of the round owns, and the holds, which
+ * release what was replaced. They go when the round ends, so that a `drop`
+ * block runs there; what only stops a change (`$loop_unpin_at`) goes after
+ * the last read of the variable (#2976). */
+#define LOOP_GLUE_LET_GO       "$loop_let_go_at"
+#define LOOP_GLUE_LET_GO_HOLDS "$loop_let_go_at+holds"
+/* Whether the end stays where the round ends and is offered nowhere
+ * before: one that releases what was replaced in the round. */
+static bool round_end_stays(const IronLIR_DropEntry *de) {
+    return de->round_glue && (strcmp(de->round_glue, "$round_unhold") == 0 ||
+                              strncmp(de->round_glue, LOOP_GLUE_LET_GO, strlen(LOOP_GLUE_LET_GO)) == 0);
+}
 
 /* An owned temporary passed as a call argument, released / dropped after
  * the call (value is the rc value, or the slot holding the object). */
@@ -475,6 +486,12 @@ typedef struct TryHoist {
     bool            required;  /* the statement must use it: it ran code */
     bool            used;
 } TryHoist;
+
+/* How many keeps of one round may end early: what it keeps of its element
+ * or the guard on it (keep_for_round, loop_guard_round), its share of the
+ * copy a loop over an array owns (LOOP_COPY_PINS), and its hold of an
+ * interface value (#2218). */
+enum { ROUND_OPEN_KEEPS = 3 };
 
 /* ── Lowering context ────────────────────────────────────────────────────── */
 /* The element a `for` variable copied, in the function that has the loop
@@ -675,18 +692,17 @@ typedef struct {
     int round_made;                   /* the keep the last keep_for_round made and marked, or 0 */
     int round_offer;                  /* the group of the end being offered (round_offer_end), or 0 */
     int round_groups;                 /* groups of offered ends made so far */
-    /* The rounds being lowered whose keep may end early, innermost last:
-     * the keep, the scope its ends are on, and how many loops were open
-     * when its body began. */
-    struct RoundOpen { int id; int depth; int loops; } *rounds_open;
-    /* The `if` statements without `else` lowered in such a round: the
-     * keep may end on the way past the body, which has no block yet
-     * (round_edge_blocks). */
+    /* The rounds being lowered whose keeps may end early, innermost last:
+     * the keeps (ROUND_OPEN_KEEPS at most) and the scope their ends are
+     * on. */
+    struct RoundOpen { int ids[ROUND_OPEN_KEEPS]; int count; int depth; } *rounds_open;
+    /* The `if` statements without `else` and the loops lowered in such a
+     * round: a keep may end on the way past the body, which has no block
+     * yet (round_edge_blocks). `ends` is an stb_ds array. */
     struct RoundEdge {
         IronLIR_Instr *branch;
         IronLIR_BlockId merge;
-        int id, end_count;
-        struct { IronLIR_ValueId on; const char *glue; } ends[4];
+        IronLIR_DropEntry *ends;
         Iron_Span span;
     } *round_edges;
     /* Method name -> whether String's method of that name is the runtime's
@@ -6272,17 +6288,6 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
         iron_lir_call(ctx->current_func, ctx->current_block, NULL, uref->id, uargs, 1, NULL, span);
         return;
     }
-    /* The end of the hold a round of a `for` loop has on its element
-     * (#2218); alloca_id is the slot that names the round. */
-    if (entry->scope_leave == DROP_ENTRY_ROUND_UNHOLD) {
-        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
-        IronLIR_Instr *uref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
-                                                "$round_unhold", NULL, span);
-        if (!uref) return;
-        IronLIR_ValueId uargs[1] = { entry->alloca_id };
-        iron_lir_call(ctx->current_func, ctx->current_block, NULL, uref->id, uargs, 1, NULL, span);
-        return;
-    }
     /* The end of the keeps of the views a round made of parts of its
      * variable (#2505); round_id is the number of the round, plus one. */
     if (entry->scope_leave == DROP_ENTRY_VIEW_UNKEEP) {
@@ -6322,11 +6327,13 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
         int from = blk->instr_count;
         if (strcmp(entry->round_glue, "$drop") == 0 || strcmp(entry->round_glue, "$lent_unpin_round") == 0)
             emit_lifecycle_glue_call(ctx, entry->round_glue, entry->alloca_id, span);
-        else if (strncmp(entry->round_glue, "$loop_unpin_", 12) == 0) {
+        else if (strncmp(entry->round_glue, "$loop_unpin_", 12) == 0 ||
+                 strncmp(entry->round_glue, LOOP_GLUE_LET_GO, strlen(LOOP_GLUE_LET_GO)) == 0) {
             /* The pins of the copy a loop over an array owns: those of the
              * element of the round, by the index the round has, and those
              * of the elements no round has ended for. */
-            bool at = entry->round_glue[12] == 'a';
+            bool let_go = strncmp(entry->round_glue, LOOP_GLUE_LET_GO, strlen(LOOP_GLUE_LET_GO)) == 0;
+            bool at = let_go || entry->round_glue[12] == 'a';
             IronLIR_Func *fn = ctx->current_func;
             Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
             /* The round is given its index and the way out the count of
@@ -6336,13 +6343,14 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
                                                   int_t, span)->id;
             IronLIR_ValueId gargs[2] = { entry->alloca_id, given };
             bool ends_holds = strchr(entry->round_glue, '+') != NULL;
-            IronLIR_Instr *gref = iron_lir_func_ref(fn, blk, at ? "$loop_unpin_at" : "$loop_unpin_rest",
+            IronLIR_Instr *gref = iron_lir_func_ref(fn, blk, let_go ? LOOP_GLUE_LET_GO
+                                                                    : at ? "$loop_unpin_at" : "$loop_unpin_rest",
                                                     NULL, span);
             if (gref) {
                 IronLIR_Instr *call = iron_lir_call(fn, blk, NULL, gref->id, gargs, 2, NULL, span);
                 if (call) call->call.self_by_addr = true;
                 if (call) call->call.loop_holds = ends_holds;
-                if (at) {
+                if (let_go) {
                     IronLIR_ValueId one = iron_lir_const_int(fn, blk, 1, int_t, span)->id;
                     IronLIR_ValueId next = iron_lir_binop(fn, blk, IRON_LIR_ADD, given, one, int_t, span)->id;
                     iron_lir_store(fn, blk, entry->round_done, next, span);
@@ -6356,7 +6364,10 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
             emit_hold_pin(ctx, entry->round_glue, entry->alloca_id, span);
         for (int i = from; ctx->current_block == blk && i < blk->instr_count; i++) {
             blk->instrs[i]->round_keep = -entry->round_id;
-            blk->instrs[i]->round_at = ctx->round_offer ? -ctx->round_offer : 1;
+            blk->instrs[i]->round_at = ctx->round_offer ? -ctx->round_offer
+                                       : round_end_stays(entry) ? IRON_LIR_ROUND_STAYS : 1;
+            /* The copy of the loop goes on without this element. */
+            blk->instrs[i]->round_aux = entry->round_index != IRON_LIR_VALUE_INVALID;
         }
         return;
     }
@@ -6520,6 +6531,9 @@ static void emit_scope_defers(HIR_to_LIR_Ctx *ctx, int target_depth, Iron_Span s
             /* Inline-emit the defer body statements */
             IronHIR_Block *defer_body = defer_list[i];
             if (defer_body) {
+                /* The statements of the round are done: a keep nothing in
+                 * the block reads ends before it runs (#2976). */
+                round_offer_end(ctx, span);
                 /* The body is a scope of its own: a defer inside it runs
                  * when the body ends, and registering it here must not
                  * append to the list being walked. */
@@ -6528,6 +6542,7 @@ static void emit_scope_defers(HIR_to_LIR_Ctx *ctx, int target_depth, Iron_Span s
                 for (int s = 0; s < defer_body->stmt_count; s++) {
                     lower_stmt(ctx, defer_body->stmts[s]);
                     if (!ctx->current_block || block_is_terminated(ctx->current_block)) break;
+                    round_offer_end(ctx, span);
                 }
                 emit_scope_defers(ctx, body_depth - 1, span);
                 pop_defer_scope(ctx);
@@ -17426,6 +17441,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronLIR_Block *body_block   = new_block(ctx, make_label(ctx, "while_body"));
         IronLIR_Block *exit_block   = new_block(ctx, make_label(ctx, "while_exit"));
 
+        /* The keep of a round around this loop may end before it starts:
+         * an end inside the loop is no end for the turns after it. */
+        round_offer_end(ctx, span);
+
         /* Jump from current block to header */
         if (!block_is_terminated(ctx->current_block)) {
             iron_lir_jump(ctx->current_func, ctx->current_block, header_block->id, span);
@@ -17436,8 +17455,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronLIR_ValueId cond = lower_expr_region(ctx, stmt->while_loop.condition);
         finish_statement_temps(ctx, span);
         if (!block_is_terminated(ctx->current_block)) {
-            iron_lir_branch(ctx->current_func, ctx->current_block, cond,
-                            body_block->id, exit_block->id, span);
+            IronLIR_Instr *br = iron_lir_branch(ctx->current_func, ctx->current_block, cond,
+                                                body_block->id, exit_block->id, span);
+            /* Left by its condition, where a `break` may have ended it. */
+            round_note_edge(ctx, br, exit_block->id, span);
         }
 
         /* A range for's increment runs after the body and on `continue`. */
@@ -17864,6 +17885,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         if (slice_checked) count_init = to_val;
         iron_lir_store(ctx->current_func, pre_header, count_alloca, count_init, span);
 
+        /* What is kept for a round around this loop may end once the loop
+         * has what it reads, and when it has read its last element. */
+        if (ctx->current_block == pre_header) round_offer_end(ctx, span);
+
         if (!block_is_terminated(pre_header)) {
             iron_lir_jump(ctx->current_func, pre_header, header->id, span);
         }
@@ -17875,8 +17900,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronLIR_ValueId done_cond = iron_lir_binop(ctx->current_func, header,
                                                      IRON_LIR_LT, idx_val, count_val, int_type, span)->id;
         if (!block_is_terminated(header)) {
-            iron_lir_branch(ctx->current_func, header, done_cond,
-                            body_blk->id, exit_blk->id, span);
+            IronLIR_Instr *br = iron_lir_branch(ctx->current_func, header, done_cond,
+                                                body_blk->id, exit_blk->id, span);
+            round_note_edge(ctx, br, exit_blk->id, span);
         }
 
         /* Body: load element, store to var, execute body */
@@ -17922,6 +17948,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * is read one implementor after another (unordered_loop_by_position):
          * no code of the program assigns or changes an element of one. */
         bool keep_round = false;
+        int round_hold = 0;     /* the keep `$round_hold` is, or 0 */
+        IronLIR_ValueId round_key = IRON_LIR_VALUE_INVALID; /* the slot that names it */
         if (blocks) {
             IronLIR_ValueId offset = iron_lir_binop(ctx->current_func, body_blk, IRON_LIR_MUL,
                                                     idx_body, lanes, int_type, span)->id;
@@ -17996,15 +18024,19 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             IronLIR_DropEntry de = {0};
             de.alloca_id = loop_copy;
             de.scope_leave = DROP_ENTRY_ROUND_END;
-            de.round_glue = loop_holds ? LOOP_GLUE_AT_HOLDS : "$loop_unpin_at";
+            de.round_glue = loop_holds ? LOOP_GLUE_LET_GO_HOLDS : LOOP_GLUE_LET_GO;
             de.round_id = loop_keep;
             de.round_index = idx_alloca;
             de.round_done = loop_done;
+            arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
+            de.round_glue = loop_holds ? LOOP_GLUE_AT_HOLDS : "$loop_unpin_at";
             arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
         }
         /* The element is held for the round, first on the round's scope so
          * that the hold ends last on every way out of it. */
         if (keep_round) {
+            int hold_from = ctx->current_block->instr_count;
+            IronLIR_ValueId hold_first = ctx->current_func->next_value_id;
             IronLIR_Instr *href = iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                                     "$round_hold", NULL, span);
             if (href) {
@@ -18028,10 +18060,21 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 IronLIR_ValueId hargs[3] = { elem_val, key, var_alloca };
                 iron_lir_call(ctx->current_func, ctx->current_block, NULL, href->id,
                               hargs, 3, NULL, span);
+                /* Numbered as a keep until its ends are settled
+                 * (iron_lir_settle_round_ends). */
+                round_hold = round_keep_mark(ctx, ctx->current_block, hold_from, hold_first);
                 IronLIR_DropEntry re = {0};
                 re.alloca_id = key;
-                re.scope_leave = DROP_ENTRY_ROUND_UNHOLD;
+                re.scope_leave = DROP_ENTRY_ROUND_END;
+                /* What was replaced is released when the round ends; what
+                 * stops a change of the element goes after the last read of
+                 * the variable (#2976). */
+                re.round_glue = "$round_unhold";
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], re);
+                re.round_glue = "$round_done";
+                re.round_id = round_hold;
+                arrput(ctx->drop_stacks[ctx->defer_depth - 1], re);
+                round_key = key;
                 note_round_slot(ctx, stmt->for_loop.var_id, key);
             }
         }
@@ -18130,19 +18173,24 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         struct HIR_LoopTarget flt = { exit_blk->id, inc_blk->id, for_base_depth };
         arrput(ctx->loops, flt);
         IronHIR_Block *round_body = stmt->for_loop.body;
-        if (round > 0 && round_body) {
-            /* The keep may end before the round does (round_offer_end).
-             * The variable and the index are named for the pass that
+        /* What the round keeps of its element may end before the round does
+         * (round_offer_end): the keep or the guard of the round, its share
+         * of the copy of the loop where that pins (`$loop_unpin_at`), and
+         * the hold of an interface value (#2976). */
+        struct RoundOpen open = { { 0 }, 0, for_base_depth - 1 };
+        if (round > 0) open.ids[open.count++] = round;
+        if (loop_keep && loop_done != IRON_LIR_VALUE_INVALID) open.ids[open.count++] = loop_keep;
+        if (round_hold > 0) open.ids[open.count++] = round_hold;
+        bool offering = open.count > 0 && round_body;
+        if (offering) {
+            /* The variable and the index are named for the pass that
              * decides where: an element read where it sits is read through
              * the index. */
-            IronLIR_ValueId named[2] = { var_alloca, at_alloca };
-            for (int k = 0; k < 2; k++)
-                if (named[k] != IRON_LIR_VALUE_INVALID &&
-                    (ptrdiff_t)named[k] < arrlen(ctx->current_func->value_table) &&
-                    ctx->current_func->value_table[named[k]] &&
-                    ctx->current_func->value_table[named[k]]->kind == IRON_LIR_ALLOCA)
-                    ctx->current_func->value_table[named[k]]->round_at = round;
-            struct RoundOpen open = { round, for_base_depth - 1, (int)arrlen(ctx->loops) };
+            for (int k = 0; k < open.count; k++) {
+                IronLIR_RoundNames names = { open.ids[k], var_alloca, at_alloca,
+                                             open.ids[k] == round_hold ? round_key : IRON_LIR_VALUE_INVALID };
+                arrput(ctx->current_func->round_names, names);
+            }
             arrput(ctx->rounds_open, open);
             /* Before the first statement as well: a round that never reads
              * its variable keeps nothing, and the code it runs may replace
@@ -18152,10 +18200,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             for (int i = 0; i < round_body->stmt_count; i++) {
                 if (!ctx->current_block) break; /* dead code after return */
                 lower_stmt_offering(ctx, round_body->stmts[i]);
-                /* After the last statement the round ends anyway. */
+                /* After the last statement the round ends anyway, or its
+                 * `defer` blocks run (emit_scope_defers). */
                 if (i + 1 < round_body->stmt_count) round_offer_end(ctx, round_body->stmts[i]->span);
             }
-            (void)arrpop(ctx->rounds_open);
         } else {
             lower_block_stmts(ctx, round_body);
         }
@@ -18176,6 +18224,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (!block_is_terminated(ctx->current_block))
                 iron_lir_jump(ctx->current_func, ctx->current_block, inc_blk->id, span);
         }
+        if (offering) (void)arrpop(ctx->rounds_open);
         if (ctx->for_elements) (void)hmdel(ctx->for_elements, stmt->for_loop.var_id);
         if (ctx->for_tracks) (void)hmdel(ctx->for_tracks, stmt->for_loop.var_id);
         if (ctx->for_var_elements) (void)hmdel(ctx->for_var_elements, stmt->for_loop.var_id);
@@ -19067,74 +19116,70 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
  * The keep is needed while the variable, or a local that got a view of
  * what it owns, may still be read. An end of the keep is offered wherever
  * a statement of the round ends or a block of it begins, after the
- * condition of an `if`, and on the way past the body of an `if` without
- * `else`; iron_lir_settle_round_ends (lir_optimize.c) leaves, on every way
+ * condition of an `if`, on the way past the body of an `if` without
+ * `else`, before a loop of the body starts and on the way out of one by
+ * its condition, and before a `defer` block runs;
+ * iron_lir_settle_round_ends (lir_optimize.c) leaves, on every way
  * through the round, the first one after which no such read is reached,
- * and takes the others out. Nothing is offered inside a loop of the body:
- * what one turn is done with the next may read. */
-static bool round_offers_here(HIR_to_LIR_Ctx *ctx) {
-    if (arrlen(ctx->rounds_open) == 0) return false;
-    struct RoundOpen *ro = &ctx->rounds_open[arrlen(ctx->rounds_open) - 1];
-    return (int)arrlen(ctx->loops) == ro->loops && ro->depth >= 0 &&
-           ro->depth < (int)arrlen(ctx->drop_stacks) && ctx->current_block &&
-           !block_is_terminated(ctx->current_block);
+ * and takes the others out. An end is offered for every round that is
+ * open, the innermost first: what an inner round keeps may be a part of
+ * what the outer one does. Inside a loop of the body only an end on a way
+ * that leaves the loop is ever left (#2627): the next turn would meet an
+ * end that is in its way again. */
+static void round_entries(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry **out) {
+    for (ptrdiff_t r = arrlen(ctx->rounds_open) - 1; r >= 0; r--) {
+        struct RoundOpen *ro = &ctx->rounds_open[r];
+        if (ro->depth < 0 || ro->depth >= (int)arrlen(ctx->drop_stacks)) continue;
+        for (ptrdiff_t e = arrlen(ctx->drop_stacks[ro->depth]) - 1; e >= 0; e--) {
+            const IronLIR_DropEntry *de = &ctx->drop_stacks[ro->depth][e];
+            if (de->scope_leave != DROP_ENTRY_ROUND_END || round_end_stays(de)) continue;
+            for (int k = 0; k < ro->count; k++)
+                if (de->round_id == ro->ids[k]) { arrput(*out, *de); break; }
+        }
+    }
 }
 
-static void round_offer_end(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
-    if (!round_offers_here(ctx)) return;
-    struct RoundOpen *ro = &ctx->rounds_open[arrlen(ctx->rounds_open) - 1];
+static void round_emit_offer(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *ends, Iron_Span span) {
     ctx->round_offer = ++ctx->round_groups;
-    for (ptrdiff_t e = arrlen(ctx->drop_stacks[ro->depth]) - 1; e >= 0; e--) {
-        IronLIR_DropEntry *de = &ctx->drop_stacks[ro->depth][e];
-        if (de->scope_leave == DROP_ENTRY_ROUND_END && de->round_id == ro->id)
-            emit_drop_entry(ctx, de, span);
-    }
+    for (ptrdiff_t e = 0; e < arrlen(ends); e++) emit_drop_entry(ctx, &ends[e], span);
     ctx->round_offer = 0;
 }
 
-/* The way past the body of an `if` without `else`, for the round being
- * lowered: noted here, and given a block of its own when the function is
- * done (round_edge_blocks), so that no block of the function is numbered
- * differently for it. */
+static void round_offer_end(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
+    if (arrlen(ctx->rounds_open) == 0 || !ctx->current_block || block_is_terminated(ctx->current_block))
+        return;
+    IronLIR_DropEntry *ends = NULL;
+    round_entries(ctx, &ends);
+    round_emit_offer(ctx, ends, span);
+    arrfree(ends);
+}
+
+/* The way past the body of an `if` without `else`, or out of a loop, for
+ * the rounds being lowered: noted here, and given a block of its own when
+ * the function is done (round_edge_blocks), so that no block of the
+ * function is numbered differently for it. */
 static void round_note_edge(HIR_to_LIR_Ctx *ctx, IronLIR_Instr *branch, IronLIR_BlockId merge,
                             Iron_Span span) {
     if (!branch || arrlen(ctx->rounds_open) == 0) return;
-    struct RoundOpen *ro = &ctx->rounds_open[arrlen(ctx->rounds_open) - 1];
-    if ((int)arrlen(ctx->loops) != ro->loops || ro->depth < 0 ||
-        ro->depth >= (int)arrlen(ctx->drop_stacks))
-        return;
-    struct RoundEdge edge = { branch, merge, ro->id, 0, { { 0, NULL } }, span };
-    for (ptrdiff_t e = arrlen(ctx->drop_stacks[ro->depth]) - 1; e >= 0; e--) {
-        IronLIR_DropEntry *de = &ctx->drop_stacks[ro->depth][e];
-        if (de->scope_leave != DROP_ENTRY_ROUND_END || de->round_id != ro->id) continue;
-        if (edge.end_count == 4) return;
-        edge.ends[edge.end_count].on = de->alloca_id;
-        edge.ends[edge.end_count++].glue = de->round_glue;
-    }
-    if (edge.end_count > 0) arrput(ctx->round_edges, edge);
+    struct RoundEdge edge = { branch, merge, NULL, span };
+    round_entries(ctx, &edge.ends);
+    if (arrlen(edge.ends) > 0) arrput(ctx->round_edges, edge);
 }
 
 static void round_edge_blocks(HIR_to_LIR_Ctx *ctx) {
     IronLIR_Block *saved = ctx->current_block;
     for (ptrdiff_t i = 0; i < arrlen(ctx->round_edges); i++) {
         struct RoundEdge *edge = &ctx->round_edges[i];
-        if (edge->branch->kind != IRON_LIR_BRANCH || edge->branch->branch.else_block != edge->merge)
-            continue;
-        IronLIR_Block *blk = new_block(ctx, "round_else");
-        if (!blk) continue;
-        switch_block(ctx, blk);
-        ctx->round_offer = ++ctx->round_groups;
-        for (int e = 0; e < edge->end_count; e++) {
-            IronLIR_DropEntry de = {0};
-            de.alloca_id = edge->ends[e].on;
-            de.scope_leave = DROP_ENTRY_ROUND_END;
-            de.round_glue = edge->ends[e].glue;
-            de.round_id = edge->id;
-            emit_drop_entry(ctx, &de, edge->span);
+        if (edge->branch->kind == IRON_LIR_BRANCH && edge->branch->branch.else_block == edge->merge) {
+            IronLIR_Block *blk = new_block(ctx, "round_else");
+            if (blk) {
+                switch_block(ctx, blk);
+                round_emit_offer(ctx, edge->ends, edge->span);
+                iron_lir_jump(ctx->current_func, blk, edge->merge, edge->span);
+                edge->branch->branch.else_block = blk->id;
+            }
         }
-        ctx->round_offer = 0;
-        iron_lir_jump(ctx->current_func, blk, edge->merge, edge->span);
-        edge->branch->branch.else_block = blk->id;
+        arrfree(edge->ends);
     }
     arrsetlen(ctx->round_edges, 0);
     ctx->current_block = saved;
@@ -19170,9 +19215,8 @@ static void round_mark_owned(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, const Iron_
 static void lower_block_stmts(HIR_to_LIR_Ctx *ctx, IronHIR_Block *block) {
     if (!block) return;
     /* A block of a round whose keep may end early (round_offer_end). */
-    bool offers = round_offers_here(ctx);
     Iron_Span none = {0};
-    if (offers) round_offer_end(ctx, block->stmt_count > 0 ? block->stmts[0]->span : none);
+    round_offer_end(ctx, block->stmt_count > 0 ? block->stmts[0]->span : none);
     /* So may the keeps of the views of a round: a branch that reads no
      * view any more starts with none kept (view_keep_offer). */
     if (ctx->view_rounds_open > 0 && block->stmt_count > 0 && ctx->current_block)
@@ -19180,7 +19224,7 @@ static void lower_block_stmts(HIR_to_LIR_Ctx *ctx, IronHIR_Block *block) {
     for (int i = 0; i < block->stmt_count; i++) {
         if (!ctx->current_block) break; /* dead code after return */
         lower_stmt_offering(ctx, block->stmts[i]);
-        if (offers) round_offer_end(ctx, block->stmts[i]->span);
+        round_offer_end(ctx, block->stmts[i]->span);
     }
 }
 

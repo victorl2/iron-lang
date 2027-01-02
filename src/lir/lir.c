@@ -119,6 +119,7 @@ void iron_lir_func_destroy(IronLIR_Func *fn) {
     hmfree(fn->value_names);
     hmfree(fn->val_scopes);
     hmfree(fn->flat_scopes);
+    arrfree(fn->round_names);
 }
 
 void iron_lir_module_destroy(IronLIR_Module *mod) {

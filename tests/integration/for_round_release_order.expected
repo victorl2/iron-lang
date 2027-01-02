@@ -1,0 +1,40 @@
+a list of interface values
+  read 2
+  changed
+  drop circle 1
+  read 4
+  changed
+  drop circle 2
+an array of them, left in the second round
+  read 6
+  changed
+  drop circle 3
+  read 8
+  changed
+  drop circle 4
+an interface value in a field
+  read 10
+  changed
+  drop circle 5
+  read 12
+  changed
+  drop circle 6
+a handle in an array
+  read 7
+  changed
+  read 8
+  changed
+  drop owner 7
+  drop owner 8
+a handle in a bounded vector, in an inner loop
+  read 9
+  changed
+  read 10
+  changed
+  drop owner 9
+  drop owner 10
+end
+  drop owner 30
+  drop owner 31
+  drop owner 20
+  drop owner 21

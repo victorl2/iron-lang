@@ -3981,11 +3981,24 @@ void emit_lent_copy_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, con
     emit_lent_copy(ctx, sb, t, lv, start, 0);
 }
 
+/* The name of the glue that writes one half of an end. */
+static const char *lent_half_suffix(const EmitCtx *ctx) {
+    return ctx->lent_half == EMIT_LENT_STOPS ? "_stops" : ctx->lent_half == EMIT_LENT_COUNTS ? "_counts" : "";
+}
+
 static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
                            const char *lv, bool pin, bool take, int depth) {
     if (!t) return;
     const char *pinf = pin ? "iron_list_iter_pin" : "iron_list_iter_unpin";
     size_t cap = strlen(lv) + 96;
+    /* One half of the end (ctx->lent_half): a part that is counted ends with
+     * the counts, one that is pinned with the pins. */
+    bool counts = pin || ctx->lent_half != EMIT_LENT_STOPS;
+    bool stops = pin || ctx->lent_half != EMIT_LENT_COUNTS;
+    if (!counts && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || emit_type_is_rc_like(t) ||
+                    t->kind == IRON_TYPE_STRING || emit_type_is_string_like(t) || t->kind == IRON_TYPE_FUNC))
+        return;
+    if (!stops && emit_field_is_owned_list(t)) return;
     if (t->kind == IRON_TYPE_RC) {
         iron_strbuf_appendf(sb, "        %s((void *)%s);\n",
                             pin ? "iron_rc_retain" : "iron_rc_release", lv);
@@ -4077,6 +4090,7 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
                              t->enu.payload_is_boxed[j][k];
                 snprintf(plv, cap + 256, "%s.data.%s._%d", lv, variant_c, k);
                 if (boxed) {
+                    if (!stops) continue;
                     iron_strbuf_appendf(&arm, "        %s((const void *)%s);\n", pinf, plv);
                     continue;
                 }
@@ -4103,14 +4117,16 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
         bool nt = take && emit_iface_lent_takes(ctx, t);
         emit_ensure_iface_lent_glue(ctx, t, nt);
         /* (`how`: the guard the cell of a copy is given, ctx->lent_take_how) */
-        iron_strbuf_appendf(sb, "        %s_lent_%s(&%s%s%s);\n", emit_type_to_c((Iron_Type *)t, ctx),
-                            nt ? (pin ? "take" : "untake") : (pin ? "pin" : "unpin"), lv,
+        iron_strbuf_appendf(sb, "        %s_lent_%s%s(&%s%s%s);\n", emit_type_to_c((Iron_Type *)t, ctx),
+                            nt ? (pin ? "take" : "untake") : (pin ? "pin" : "unpin"),
+                            pin ? "" : lent_half_suffix(ctx), lv,
                             nt && pin ? ", " : "",
                             nt && pin ? (ctx->lent_take_how ? ctx->lent_take_how
                                                             : "IRON_LENT_CELL_OPERATION") : "");
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
         struct Iron_ObjectDecl *od = t->object.decl;
         if (od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0)) {
+            if (!stops) return;
             /* The table of a map or a set: the pin of `__hash.pin`, which
              * stops every put, remove and clear: an operation is given
              * the bytes of a value, and a value lent out of the table
@@ -4126,6 +4142,7 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
             return;
         }
         if (emit_field_is_box(t)) {
+            if (!stops) return;
             /* The cell of a box: its _free looks at the pins. */
             iron_strbuf_appendf(sb, "        %s((const void *)%s.inner.addr);\n", pinf, lv);
             /* What the cell holds is read where it is (#2876). */
@@ -4137,6 +4154,7 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
             return;
         }
         const char *resource = emit_resource_field_kind(t);
+        if (resource && !counts) return;
         if (resource && strcmp(resource, "Arena") == 0) {
             /* An arena is counted as a lock is (below). */
             iron_strbuf_appendf(sb, "        iron_arena_rt_%s(%s);\n", pin ? "retain" : "destroy", lv);
@@ -4174,6 +4192,7 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
          * program (IRON_SB_PIN_CHECK, #2539). A builder that owns no
          * buffer yet has nothing to read. */
         if (od->name && strcmp(od->name, "StringBuilder") == 0 && od->is_nocopy) {
+            if (!stops) return;
             iron_strbuf_appendf(sb, "        %s((const void *)(uintptr_t)%s.data);\n", pinf, lv);
             return;
         }
@@ -4245,7 +4264,7 @@ static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
                 if (emit_ensure_iface_lent_cells(ctx, t))
                     iron_strbuf_appendf(sb, "        %s_lent_cells((const void *)&%s, &%s, IRON_LENT_CELL_ROUND);\n",
                                         tc, key, at);
-            } else {
+            } else if (ctx->lent_half != EMIT_LENT_COUNTS) {
                 iron_strbuf_appendf(sb, "        IRON_LENT_UNGUARD(&%s);\n", key);
             }
             return;
@@ -4281,7 +4300,10 @@ static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
                 iron_strbuf_appendf(sb, "        %s_lent_cells((const void *)&%s, &%s, IRON_LENT_CELL_ROUND);\n",
                                     tc, key, at);
         }
-        if (!hold)
+        /* (the hold stays and parks what is replaced, and stops nothing) */
+        if (!hold && ctx->lent_half == EMIT_LENT_STOPS)
+            iron_strbuf_appendf(sb, "        IRON_LENT_UNGUARD(&%s);\n", key);
+        else if (!hold)
             iron_strbuf_appendf(sb, "        { void *_mp = iron_match_unhold((const void *)&%s); "
                                     "if (_mp) { %s_%s((%s *)_mp); "
                                     "iron_match_parked_free(_mp, _Alignof(%s)); } }\n",
@@ -6693,7 +6715,7 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
     if (!e) return;
     const char *ic = emit_mangle_name(e->iface_name, ctx->arena);
     char done[600];
-    snprintf(done, sizeof(done), "%s%s", ic, elem ? "#elem" : take ? ":take" : "");
+    snprintf(done, sizeof(done), "%s%s%s", ic, elem ? "#elem" : take ? ":take" : "", lent_half_suffix(ctx));
     for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
         if (strcmp(ctx->emitted_lent[i], done) == 0) return;
     char *name_copy = iron_arena_strdup(ctx->arena, done, strlen(done));
@@ -6701,7 +6723,11 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
     arrput(ctx->emitted_lent, name_copy);
     /* A value in a cell may hold an interface value that holds this one:
      * the glue of that one is written first and calls this one. */
-    if (take)
+    bool half = ctx->lent_half != EMIT_LENT_ALL;
+    if (take && half)
+        iron_strbuf_appendf(&ctx->lifted_funcs, "static void %s_lent_untake%s(%s *self);\n",
+                            ic, lent_half_suffix(ctx), ic);
+    else if (take)
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void %s_lent_take(%s *self, int how);\nstatic void %s_lent_untake(%s *self);\n",
             ic, ic, ic, ic);
@@ -6711,7 +6737,8 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
      * operation. */
     const char *how = ctx->lent_take_how;
     ctx->lent_take_how = take ? "how" : "IRON_LENT_CELL_OPERATION";
-    for (int pass = 0; pass < 2; pass++) {
+    /* (one half of an end has no start of its own) */
+    for (int pass = half ? 1 : 0; pass < 2; pass++) {
         bool pin = pass == 0;
         /* Built aside: the glue of an interface value held in a field
          * lands in lifted_funcs first. */
@@ -6757,6 +6784,11 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
                         !guarded ? "" : live ? live : "NULL",
                         guarded ? ");\n" : "",
                         impl_c, iron_strbuf_get(&parts));
+                else if (ctx->lent_half == EMIT_LENT_STOPS)
+                    iron_strbuf_appendf(&arm, "        if (self->data.%s) {\n%s%s%s%s        }\n",
+                                        impl_c, iron_strbuf_get(&parts),
+                                        guarded ? "            IRON_LENT_UNGUARD(self->data." : "",
+                                        guarded ? impl_c : "", guarded ? ");\n" : "");
                 else
                     iron_strbuf_appendf(&arm,
                         "        if (self->data.%s) {\n%s%s%s%s"
@@ -6769,7 +6801,8 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
                         impl_c, impl_c);
                 iron_strbuf_free(&parts);
             } else if (iface_variant_indirect(ctx, ic, im->type_name)) {
-                iron_strbuf_appendf(&arm, "        %s((const void *)self->data.%s);\n",
+                if (ctx->lent_half != EMIT_LENT_COUNTS)
+                    iron_strbuf_appendf(&arm, "        %s((const void *)self->data.%s);\n",
                                     pin ? "iron_list_iter_pin" : "iron_list_iter_unpin", impl_c);
             } else {
                 snprintf(lv, sizeof(lv), "self->data.%s", impl_c);
@@ -6781,9 +6814,10 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
             iron_strbuf_free(&arm);
         }
         iron_strbuf_appendf(&ctx->lifted_funcs,
-            "static void %s_lent_%s%s(%s *self%s) {\n%s"
+            "static void %s_lent_%s%s%s(%s *self%s) {\n%s"
             "    switch (self->tag) {\n%s    default:\n        break;\n    }\n}\n\n",
-            ic, take ? (pin ? "take" : "untake") : (pin ? "pin" : "unpin"), elem ? "_elem" : "", ic,
+            ic, take ? (pin ? "take" : "untake") : (pin ? "pin" : "unpin"), elem ? "_elem" : "",
+            lent_half_suffix(ctx), ic,
             take && pin ? ", int how" : "", take && pin ? "    (void)how;\n" : "",
             iron_strbuf_get(&body));
         iron_strbuf_free(&body);
