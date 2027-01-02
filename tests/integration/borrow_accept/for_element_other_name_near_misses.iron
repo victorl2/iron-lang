@@ -1,0 +1,108 @@
+-- Near misses of an element changed through an interface under another name
+-- or under the inner loop of a nest (#2856): each runs as written.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var label: String
+    var count: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.count = i
+    }
+}
+interface Step {
+    readonly func run()
+}
+object Idle impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    readonly func run() {}
+}
+object Table {
+    var rows: [Row]
+    init() { self.rows = [Row(1), Row(2)] }
+    -- The variable is not read after the change in its round.
+    func early() {
+        for r in self.rows {
+            println(r.label)
+            tick()
+        }
+    }
+    -- Called on another table than the one that is changed.
+    func late() {
+        for r in self.rows {
+            tick()
+            println(r.label)
+        }
+    }
+    -- A number of the element is written: nothing the variable holds ends.
+    func counted() {
+        for r in self.rows {
+            tock()
+            println(r.label)
+        }
+    }
+}
+object Shelf {
+    var tables: [Table]
+    init() { self.tables = [Table(), Table()] }
+    -- A nest, called on another shelf than the one that is changed.
+    func late(s: Step) {
+        for t in self.tables {
+            for r in t.rows {
+                s.run()
+                println(r.label)
+            }
+        }
+    }
+}
+var changed: Table = Table()
+var table: Table = Table()
+var full: Shelf = Shelf()
+var shelf: Shelf = Shelf()
+object Renew impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    readonly func run() {
+        changed.rows[0].label = name(7)
+        full.tables[0].rows[0].label = name(8)
+    }
+}
+object Count impl Ticks {
+    var k: Int
+    init() { self.k = 0 }
+    readonly func add() { changed.rows[0].count = 5 }
+}
+interface Ticks {
+    readonly func add()
+}
+func each_first(f: func() -> Void) {
+    for r in changed.rows {
+        println(r.label)
+        f()
+    }
+}
+var step: Step = Idle()
+var ticks: Ticks = Count()
+func tick() { step.run() }
+func tock() { ticks.add() }
+func pick(n: Int) -> Step {
+    if n > 0 { return Renew() }
+    return Idle()
+}
+func main() {
+    step = Renew()
+    changed.early()
+    changed.counted()
+    table.late()
+    val s: Step = pick(1)
+    shelf.late(s)
+    -- A nest whose variable is read before the change alone.
+    for t in full.tables {
+        for r in t.rows {
+            println(r.label)
+            s.run()
+        }
+    }
+    -- A callee that is done with its variable when it runs the function.
+    each_first(tick)
+}
