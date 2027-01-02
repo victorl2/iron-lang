@@ -17562,22 +17562,6 @@ static Iron_Type *define_destructured(TypeCtx *ctx, Iron_ValDecl *vd,
     return result;
 }
 
-/* A match gives a value of a type with a destructor when every arm gives
- * the value or leaves the function: the binding then holds a value
- * wherever it can be named, and until an arm has stored one its
- * destructor does not run (the binding's flag starts as moved,
- * IronHIR_VarInfo.starts_unset). An arm that leaves with `break` or
- * `continue` is not accepted (#2245). */
-static void check_match_result_destructor(TypeCtx *ctx, Iron_VarDecl *vd, Iron_Type *t,
-                                          Iron_Span span) {
-    if (!t || !type_has_destructor(ctx, t, 0) || !vd->match_arm_leaves_loop) return;
-    emit_error(ctx, IRON_ERR_DROP_BINDING_UNINIT, span,
-               "a match with an arm that leaves with `break` or `continue` cannot give "
-               "a value of a type with a destructor",
-               "every arm must give the value or leave the function with `return`: "
-               "return the match from a function (`return match ...`) and bind the call");
-}
-
 /* The value an arm gives is the one payload its pattern binds, the subject
  * of the match is a value nothing else owns and the store is the arm's
  * last statement (IRON_NODE_MATCH_CASE): a value that is never copied
@@ -17713,7 +17697,6 @@ static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
             vt = binding_type_complete(ctx, vt, as->value->span, vd->match_val ? "val" : "var",
                                        vd->name, NULL, errs_before);
         }
-        check_match_result_destructor(ctx, vd, vt, as->value->span);
         if (vt && vt->kind == IRON_TYPE_OBJECT && vt->object.decl && vt->object.decl->is_nocopy &&
             (as->value->kind == IRON_NODE_IDENT || as->value->kind == IRON_NODE_INDEX ||
              as->value->kind == IRON_NODE_FIELD_ACCESS) && !iron_lent_parameter(as->value))
@@ -18104,11 +18087,10 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 decl_type = resolve_type_annotation(ctx, vd->type_ann);
             }
             if (vd->match_result) {
-                /* The binding a value match stores into (manual 4.7.1). An
-                 * arm may leave before it is set, so its type cannot have a
-                 * destructor; without an annotation the first arm that
-                 * gives a value gives the type (the ASSIGN case). */
-                check_match_result_destructor(ctx, vd, decl_type, vd->span);
+                /* An arm may return or leave the loop before storing a
+                 * value. The binding starts unset (IronHIR_VarInfo.starts_unset)
+                 * so only an initialized value is dropped. Without an
+                 * annotation the first store gives its type. */
                 vd->declared_type = decl_type;
                 tc_define(ctx, vd->name, IRON_SYM_VARIABLE, (Iron_Node *)vd, vd->span,
                           !vd->match_val, decl_type);

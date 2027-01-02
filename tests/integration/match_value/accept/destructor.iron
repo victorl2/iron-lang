@@ -1,5 +1,5 @@
 // A match gives a value of a type with a destructor when every arm gives
-// the value or leaves the function (#2245). The payload an arm binds moves
+// the value or leaves the scope (#2245). The payload an arm binds moves
 // out of a subject nothing else owns (the call's own result); until an arm
 // has stored its value the binding holds nothing and its destructor does
 // not run. Each value is dropped once.
@@ -257,7 +257,27 @@ func in_task(name: String) -> Int {
     return await h
 }
 
+// A successful iteration on either side of a skipped one must not cause
+// a second drop of the previous value. A break skips the remaining names.
+func loop_exits(names: [String]) {
+    for name in names {
+        val j = match open(name) {
+            Result.Ok(x) -> x
+            Result.Err(_) -> continue
+        }
+        println("{j.lines}")
+    }
+    for name in names {
+        var k: Journal = match open(name) {
+            Result.Ok(x) -> x
+            Result.Err(_) -> break
+        }
+        k.write("a")
+    }
+}
+
 func main() {
+    loop_exits(["first", "", "last"])
     println("{converted("a").is_ok()} {converted("").is_ok()}")
     println("{with_default("b")} {with_default("")}")
     println("{constructed(Side.Buy)} {constructed(Side.Sell)}")

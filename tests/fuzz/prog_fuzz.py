@@ -52,7 +52,7 @@ Areas:
     resmove   values moved out of a Result nothing else owns (#2245):
               `call().expect(message)` and a `match` that gives a value, for
               a nocopy object, a list, a holder of both, an interface value
-              and a tuple or enum that owns a list, each dropped once; E0327, E0286 / E0328 and E0337 for
+              and a tuple or enum that owns a list, each dropped once; E0286 / E0328 and E0337 for
               what must not build; the same verdict from `ironc check` with
               the borrow checker on and strict
     nocopy    closures and spawns borrowing nocopy values (each dropped once)
