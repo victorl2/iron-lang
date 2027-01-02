@@ -892,6 +892,16 @@ IronHIR_Expr *iron_hir_expr_addr_of(IronHIR_Module *mod, IronHIR_Expr *target,
     e->type             = type;
     e->addr_of.target     = target;
     e->addr_of.gen_source = gen_source;
+    for (const IronHIR_Expr *at = target; at;) {
+        if (at->kind == IRON_HIR_EXPR_IDENT) {
+            if ((ptrdiff_t)at->ident.var_id < arrlen(mod->name_table))
+                mod->name_table[at->ident.var_id].is_addressed = true;
+            break;
+        }
+        at = at->kind == IRON_HIR_EXPR_FIELD_ACCESS ? at->field_access.object
+           : at->kind == IRON_HIR_EXPR_INDEX        ? at->index.array
+           : at->kind == IRON_HIR_EXPR_CAST         ? at->cast.value : NULL;
+    }
     return e;
 }
 
