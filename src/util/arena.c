@@ -4,6 +4,26 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* In a build with AddressSanitizer the bytes of a chunk nobody has asked for
+ * are poisoned, and a gap is left after each allocation. Without it a read
+ * past the end of one (a small AST node read as a larger kind) is reported
+ * only where the node happens to be the last of its chunk. */
+#if defined(__SANITIZE_ADDRESS__)
+#define IRON_ARENA_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define IRON_ARENA_ASAN 1
+#endif
+#endif
+#ifdef IRON_ARENA_ASAN
+#include <sanitizer/asan_interface.h>
+#define IRON_ARENA_GAP 16
+#else
+#define ASAN_POISON_MEMORY_REGION(p, n)   ((void)0)
+#define ASAN_UNPOISON_MEMORY_REGION(p, n) ((void)0)
+#define IRON_ARENA_GAP 0
+#endif
+
 /* Allocate a new chunk with at least `min_capacity` usable bytes. */
 static Iron_ArenaChunk *arena_new_chunk(size_t min_capacity, size_t default_chunk_size) {
     size_t cap = default_chunk_size > min_capacity ? default_chunk_size : min_capacity;
@@ -14,6 +34,7 @@ static Iron_ArenaChunk *arena_new_chunk(size_t min_capacity, size_t default_chun
     chunk->next     = NULL;
     chunk->used     = 0;
     chunk->capacity = cap;
+    ASAN_POISON_MEMORY_REGION(chunk->data, cap);
     return chunk;
 }
 
@@ -51,6 +72,8 @@ void *iron_arena_alloc(Iron_Arena *a, size_t size, size_t align) {
     if (!align || (align & (align - 1)) || chunk->used > SIZE_MAX - (align - 1))
         return NULL;
     size_t aligned = (chunk->used + align - 1) & ~(align - 1);
+    if (IRON_ARENA_GAP && chunk->used > 0 && aligned <= chunk->capacity)
+        aligned += (IRON_ARENA_GAP + align - 1) & ~(align - 1);
 
     if (aligned > chunk->capacity || size > chunk->capacity - aligned) {
         if (size > SIZE_MAX - align) return NULL;
@@ -64,6 +87,7 @@ void *iron_arena_alloc(Iron_Arena *a, size_t size, size_t align) {
 
     chunk->used = aligned + size;
     void *ptr = chunk->data + aligned;
+    ASAN_UNPOISON_MEMORY_REGION(ptr, size);
     memset(ptr, 0, size);
 
     /* Sync legacy fields to head chunk */
