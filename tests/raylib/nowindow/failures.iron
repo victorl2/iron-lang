@@ -41,7 +41,7 @@ func did(done: Result[Void, RaylibError]) -> String {
     }
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.NONE)
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
     val dir = OS.env_or("IRON_RAYLIB_WORK", ".")
@@ -151,5 +151,4 @@ func main() -> Int32 {
         println("{ModelAnimation.load("tests/raylib/assets/good/square.glb").expect("a model that does not move").len()}")
         println("{ModelAnimation.load("tests/raylib/assets/good/square.iqm").expect("a model that moves").len()}")
     }
-    return Int32(0)
 }

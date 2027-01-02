@@ -4,7 +4,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     -- A rectangle is held to its image.
     val img = Image.color(Int32(8), Int32(8), WHITE)
     val part = img.from_rectangle(Rectangle(Float32(0.0), Float32(0.0), Float32(1000.0), Float32(1000.0)))
@@ -42,5 +42,4 @@ func main() -> Int32 {
     back.unload()
     wide.unload()
     line.unload()
-    return Int32(0)
 }

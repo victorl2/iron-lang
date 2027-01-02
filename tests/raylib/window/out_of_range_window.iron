@@ -15,7 +15,7 @@ func uniform(shader: Shader, name: String) -> Int32 {
     return at
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.NONE)
     Window.init(Int32(64), Int32(64), "out of range").expect("the window")
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
@@ -39,5 +39,4 @@ func main() -> Int32 {
         val tint = uniform(shader, "colDiffuse")
         shader.set_value(tint, bytes, ShaderUniformDataType.VEC4)
     }
-    return Int32(0)
 }

@@ -2949,9 +2949,9 @@ A binary program has exactly one `main`, with no result type, written
 either `func main()` or `func main(args: [String])` to receive the
 command-line arguments after the program name (UTF-8, `iron run file.iron
 -- a b` passes `a` and `b`); any other parameter list is an error
-(`E0202`).
+(`E0202`)<!-- unreleased -->, and so is a result type (`E0318`)<!-- /unreleased -->.
 Execution starts there and the process exits with status 0 when `main`
-returns. A run-time failure (index out of range, division by
+returns<!-- unreleased -->; `OS.exit(code)` (section 9.6.1) ends it with another<!-- /unreleased -->. A run-time failure (index out of range, division by
 zero, failed `assert`, stale pointer) prints a message to standard error and
 aborts.
 
@@ -18273,6 +18273,7 @@ codes cited in this manual:
 | E0310, E0311, E0312 | invalid cast; constant does not fit; constant index out of range |
 | E0314 | possibly uninitialized `var` |
 | <!-- unreleased -->E0315, E0316, E0317 | a `JsonStream` that can end without `finish()`; the result of `finish()` not used; the reader used after `finish()`, or finished by code that does not own it (section 9.11.1)<!-- /unreleased --> |
+| <!-- unreleased -->E0318<!-- /unreleased --> |<!-- unreleased --> `main` with a result type (5.1)<!-- /unreleased --> |
 | E0320, E0321 | private declaration used from another file, or a name private to the standard library used in a program; standalone `func Type.method` form |
 | E0322, E0323, E0324, E0325, E0326 | unsupported `is`; unsupported match subject; lambda parameter type; awaited twice; thread pools |
 | E0328, E0329, E0330 | implicit copy or capture of a list or an interface value; using an unordered list by position; address of a growable list element or of a field inside one |

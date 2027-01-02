@@ -79,10 +79,9 @@ static const char *kSrc =
     "        var dummy = 0\n"
     "    }\n"
     "}\n"
-    "func main() -> Int {\n"
+    "func main() {\n"
     "    val t = heap T(1)\n"
     "    free t\n"
-    "    return 0\n"
     "}\n";
 
 /* ── Case 1: generated C contains a direct Iron_T_drop( call ──────────────── */
