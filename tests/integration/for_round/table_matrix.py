@@ -39,11 +39,10 @@ read where they are. Each program
     variable may still read the table (before, between), whether or not
     the entry was there, having printed what the rounds read until then;
   - runs to its end otherwise and prints what the model says. The keep of
-    a round over a list or a view ends after the last read of the
-    variable (after). A loop over an array of fixed size or a bounded
-    vector reads its own copy of the array, and pins every table a round
-    has still to end for: it stops for `after` and `next` as well, and
-    not for `prev`.
+    a round ends after the last read of the variable (after). A loop over
+    an array of fixed size or a bounded vector reads its own copy of the
+    array, and pins the tables of the rounds to come: it stops for `next`
+    as well, and not for `prev`.
 
   table_matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
                   [--stride N] [--valgrind] [--expect-stale]
@@ -147,7 +146,7 @@ func main() {{
 def expected(shape, change, when):
     """(lines printed, stopped)"""
     changes = change in CHANGES
-    held = {'before', 'between'} | ({'after', 'next'} if shape in ARRAYS else set())
+    held = {'before', 'between'} | ({'next'} if shape in ARRAYS else set())
     now = [2] * N
     lines = []
     for r in range(N):

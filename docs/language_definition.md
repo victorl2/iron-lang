@@ -7366,10 +7366,11 @@ compiled code", below):
   map or set while the round may still read the variable, whatever the
   capacity and whether or not the entry was there: the variable has the
   length the table had when the round started, which would no longer say
-  what the table holds. A loop over a list or a view goes on when the
-  table is changed after the last read of the variable in the round. A
-  loop over an array of fixed size or a bounded vector pins the tables of
-  the elements it has still to read as well, each until its round ends.
+  what the table holds. The loop goes on when the table is changed after
+  the last read of the variable in the round. A loop over an array of
+  fixed size or a bounded vector pins the tables of the elements it has
+  still to read as well, each until the last read of the variable in its
+  round.
   To change the table of the element under its loop, loop over the
   indices and name the element (`xs[i]`).
 <!-- /unreleased -->
@@ -7434,7 +7435,8 @@ compiled code", below):
   uses its variable (reading another field of it, or giving it to a
   function, is a use). A loop over an array of fixed size or a bounded
   vector reads out of its own copy of the array: it pins the builder of
-  every element it has still to read, each until its round ends. To
+  every element it has still to read, each until the round of that
+  element no longer uses its variable. To
   change the builder of the element under its loop, loop over the
   indices and name the element (`xs[i]`).
 - An object with a `drop` block that is the element, or that the element
@@ -7484,8 +7486,20 @@ read in the round. A round that reads the variable and then runs code
 that replaces the element, which the rule above accepts, is not stopped
 by a pin: nothing is kept any more when the replacement runs.<!-- unreleased --> A round that never reads its variable keeps nothing.<!-- /unreleased --> A `String`,
 a handle or another value bound to a local is a copy and keeps nothing.
+<!-- unreleased -->
+This is so for every loop that keeps its element: over a list, a view, an
+array of fixed size, a bounded vector, and a list of interface values.
+What counts is whether the variable can be read again before the round is
+over. Inside a loop of the body the next turn is such a read: the element
+is kept where a turn reads the variable and a later one may read it
+again, and it is not where the replacement is followed by a `break` or a
+`return` after which nothing reads it. A `defer` block of the round that
+reads the variable is a read where the block runs.
+<!-- /unreleased -->
+<!-- released:
 Where the read and the replacement are both inside a loop of the body,
 the element is kept to the end of the round.
+-->
 
 Only a round that can run such code pays for this: one that calls a
 function value, a method through an interface, a function of a library
@@ -7519,8 +7533,9 @@ variable reads the one the element had. A change that frees or moves a
 list, a table or a box of the element a round is reading, or of an
 element the loop has still to read, stops the program with the panic of
 a list changed under a loop; where borrow checking is on it is `E0377`.
-What an element owns is let go when its round ends, so a change of an
-element the loop has finished with is not stopped.
+What an element owns is let go after the last read of the variable in
+its round, so a change of an element the loop has finished with is not
+stopped.
 
 An element that is or holds an interface value, and one where an enum
 whose payloads are not all held by a count (a recursive enum, a payload
@@ -7528,8 +7543,9 @@ with a list or a lock) comes with a part that is not copied (that lock,
 a list, a `Box`), is kept in the same way, and the loop also holds the
 place of every such interface value and enum where the array keeps it.
 A value that is replaced there, alone or with the element or the array
-around it, is released when the round of its element ends or when the
-loop is left, and the variable reads it until then. An operation that
+around it, is released after the last read of the variable in the round of
+its element or when the loop is left, and the variable reads it until
+then. An operation that
 would hand such a value to another owner while the loop has still to
 read it stops the program: `pop()` and `remove(i)` of that element,
 from the vector or from a list the array lies in, and `take()` of an

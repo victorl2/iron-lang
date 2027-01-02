@@ -230,9 +230,8 @@ struct IronLIR_Instr {
     /* On an instruction that ends a keep (negative round_keep): 1 when it
      * is written on a way out of the round, and minus the number of its
      * group when it is an end offered inside the round (hir_to_lir.c,
-     * round_offer_end). On an IRON_LIR_ALLOCA: the number of the keep
-     * whose loop variable, or whose index, the slot is; -1 for the slot of
-     * a declared local that owns its value. On any other instruction
+     * round_offer_end). On an IRON_LIR_ALLOCA: -1 for the slot of a
+     * declared local that owns its value. On any other instruction
      * without a round_keep: -1 when it is the value such a local was bound
      * to (round_mark_owned). Read by iron_lir_settle_round_ends only. */
     int                round_at;
@@ -240,7 +239,10 @@ struct IronLIR_Instr {
      * start of the keep. It reads what the keep made (the element a round
      * of a loop over an array reads out of the copy the loop owns,
      * hir_to_lir.c, loop_copy_kind) and goes with the keep when
-     * iron_lir_prune_round_keeps takes the keep out. */
+     * iron_lir_prune_round_keeps takes the keep out. On an instruction
+     * with a negative round_keep: it ends the share of one round alone
+     * (`$loop_unpin_at`), and the keep, which is that of the whole loop,
+     * goes on. */
     bool               round_aux;
     /* The `shared` handle a view operand was read through, kept until the
      * operation on the view is done (hir_to_lir.c, view_handle_keep,
@@ -1036,6 +1038,11 @@ typedef struct {
 
 /* ── Function ─────────────────────────────────────────────────────────────── */
 
+/* The keep `keep` of a round of a `for` loop (IronLIR_Instr.round_keep) whose
+ * end is not settled yet: the slot of the loop variable and the slot of the
+ * index its element is read at. */
+typedef struct { int keep; IronLIR_ValueId var, at; } IronLIR_RoundNames;
+
 struct IronLIR_Func {
     const char        *name;
     Iron_Type         *return_type;
@@ -1070,6 +1077,8 @@ struct IronLIR_Func {
     IronLIR_Instr    **value_table;     /* stb_ds array indexed by value id */
     IronLIR_Instr    **all_instrs;      /* stb_ds array: every instruction made for the function, also
                                            those no block has any more (iron_lir_instr_new) */
+
+    IronLIR_RoundNames *round_names;    /* stb_ds array, gone after iron_lir_settle_round_ends */
 
     Iron_Arena        *arena;           /* pointer to owning arena */
 
