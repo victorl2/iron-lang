@@ -6,10 +6,10 @@ func pk(n: Int) -> Int {
 }
 
 func main() {
-    val big = UInt64(pk(-1))
+    val big = UInt64(pk(-1).to_bits())
     val x: Int32 = Int32(pk(-5))
     val y: UInt8 = UInt8(pk(200))
     println("{x >> big} {x << big} {pk(7) >> big} {pk(-7) >> big} {y >> big}")
-    val c: UInt = UInt(pk(-9223372036854775807) - 1)
-    println("{pk(1) << c} {UInt64(pk(9)) >> c}")
+    val c: UInt = (pk(-9223372036854775807) - 1).to_bits()
+    println("{pk(1) << c} {UInt64(pk(9).to_bits()) >> c}")
 }

@@ -73,7 +73,7 @@ static long current_rss_kb(void) {
 /* HARD-06: repeated iron_analyze_buffer calls with per-iteration caller-
  * owned arena + diags MUST NOT grow RSS linearly. */
 void test_arena_scoping_stress_rss_bounded(void) {
-    const char *src = "func main() -> Int { val x = 42 return x }\n";
+    const char *src = "func main() { val x = 42 val _ = x }\n";
     const size_t len = strlen(src);
 
     /* Warmup: stabilise glibc heap / allocator arena decisions so the
