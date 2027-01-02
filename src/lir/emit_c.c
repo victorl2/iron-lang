@@ -6969,7 +6969,16 @@ static bool emit_checked_arith(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Fu
         }
         default: return false;
     }
-    iron_strbuf_appendf(sb, "iron_ck_%s_%s(", op, sfx);
+    if ((instr->kind == IRON_LIR_ADD || instr->kind == IRON_LIR_SUB || instr->kind == IRON_LIR_MUL) &&
+        instr->binop.overflow_power && instr->type->kind == IRON_TYPE_INT) {
+        iron_strbuf_appendf(sb, "IRON_CK_RANGE(");
+        emit_val(sb, instr->binop.overflow_param);
+        iron_strbuf_appendf(sb, ", %u, %c, iron_ck_%s_%s, ", (unsigned)instr->binop.overflow_power,
+                            instr->kind == IRON_LIR_ADD ? '+' : instr->kind == IRON_LIR_SUB ? '-' : '*',
+                            op, sfx);
+    } else {
+        iron_strbuf_appendf(sb, "iron_ck_%s_%s(", op, sfx);
+    }
     if (instr->kind == IRON_LIR_NEG) {
         emit_expr_to_buf(sb, instr->unop.operand, fn, ctx, use_block_id, depth + 1);
     } else {

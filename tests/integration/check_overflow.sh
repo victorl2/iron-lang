@@ -145,6 +145,12 @@ grep -A1 '^proved' checks.txt | grep -q check && { note "proved: a check that ca
 build proved.iron prog --check-overflow && ./prog > out.txt 2>&1
 diff "${SRC}/proved.expected" out.txt || note "proved: output"
 
+# A common range guard can take the checks off the two counters, but
+# not the accumulator. Above the limit the loop must still stop in order.
+(cd on && "${IRONC}" build --emit-c --check-overflow ../counters.iron > /dev/null 2>&1) || note "counters: emit-c"
+grep -q 'IRON_CK_RANGE(.*iron_ck_mul_i64' on/.iron-build/counters.c || note "counters: no range guard"
+grep -q '= iron_ck_add_i64(' on/.iron-build/counters.c || note "counters: accumulator lost its check"
+
 # ── Compile-time evaluation ───────────────────────────────────────────────
 cat > ct.iron <<'IRON'
 func next(a: Int) -> Int { return a * 9223372036854775807 }
