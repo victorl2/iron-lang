@@ -216,6 +216,45 @@ pub func each_own(q: func(shared Book) -> Void) {
         println(p)
     }
 }
+pub interface Turn { readonly func turn() }
+pub object Renew impl Turn {
+    pub var n: Int
+    pub init() { self.n = 0 }
+    pub readonly func turn() { rows[0].items = [name(4)] }
+}
+pub object Still impl Turn {
+    pub var n: Int
+    pub init() { self.n = 0 }
+    pub readonly func turn() {}
+}
+var turner: Turn = Renew()
+func turned() { turner.turn() }
+pub func walk_rows(var l: [El]) {
+    for e in l {
+        turned()
+        println(e.items[0])
+    }
+}
+pub func walk_rows_first(var l: [El]) {
+    for e in l {
+        println(e.items[0])
+        turned()
+    }
+}
+pub func rows_then(f: func() -> Void) {
+    for e in rows {
+        f()
+        println(e.items[0])
+    }
+}
+pub func rows_first(f: func() -> Void) {
+    for e in rows {
+        println(e.items[0])
+        f()
+    }
+}
+pub func rows_first_relay(f: func() -> Void) { rows_first(f) }
+pub func run_turn() { turned() }
 pub func setview(var dst: View[String], src: View[String]) { dst = src }
 pub func reads_first(v: View[String]) {
     println(v[0])
@@ -255,6 +294,13 @@ CASES = {
     'loop_fills_parameter_near': ('func f(o: shared Book) { o.other.clear() }\n', 'val h = shared Book()\n    each_with(h, f)', OK, OK),
     'loop_own_object': ('', 'each_own(turn)', OK, NO),
     'loop_own_object_near': ('func f(o: shared Book) { o.other.clear() }\n', 'each_own(f)', OK, OK),
+    # An element changed through an interface under another name (#2856).
+    'loop_element_interface': ('', 'walk_rows(rows)', OK, NO),
+    'near_loop_element_interface': ('', 'var l: [El] = [El(3)]\n    walk_rows(l)', OK, OK),
+    'near_loop_element_interface_read_first': ('', 'walk_rows_first(rows)', OK, OK),
+    'loop_element_interface_given': ('', 'rows_then(run_turn)', OK, NO),
+    'near_loop_element_interface_given_read_first': ('', 'rows_first(run_turn)', OK, OK),
+    'near_loop_element_interface_given_relayed': ('', 'rows_first_relay(run_turn)', OK, OK),
     # A view: nothing stops it, so every build says it.
     'view_by_value': ('', 'use(rows[0])', NO, NO),
     'view_by_value_calls_named': ('', 'hold(rows[0], reitem)', NO, NO),
@@ -525,7 +571,7 @@ def main():
                 bad.append(f'malformed ({what}): {got}, expected E0382')
         # A stub of the format before has no such line: the answer is the old one.
         old = re.sub(r'(?m)^ *//iron:clashes .*\n', '', stub)
-        old = old.replace('-- iron-stub-borrow: 36\n', '-- iron-stub-borrow: 10\n')
+        old = old.replace('-- iron-stub-borrow: 51\n', '-- iron-stub-borrow: 10\n')
         got = check(OFF, '--packed-source', pack('older', old, text))
         if got != OK:
             bad.append(f'format 10: {got}, expected {OK}')
