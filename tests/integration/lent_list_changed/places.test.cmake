@@ -1,7 +1,7 @@
 if(Python3_EXECUTABLE)
     # An interface value behind a pointer, in a field behind one, or lent to
     # the variable of a loop over a map, changed under a call that reads it
-    # (#4346): 51 programs, 1,074 runs.
+    # (#4346): 54 programs, 1,104 runs.
     add_test(NAME test_lent_places
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/places.py
             $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_places -j 4)

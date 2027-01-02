@@ -13,6 +13,8 @@ had been freed.
 One program for each place and kind of implementor; the change made under
 the call and the call itself are named by its arguments. The places that
 were held before (global, field, get, list_loop) stand beside the new ones.
+(`m.get(k).number()` changes a copy of the value, #1832: a number changed
+there is no test of the hold.)
 
   right    the callee reads the value as it was at the call
   changed  `a value that is in use was changed`
@@ -73,6 +75,7 @@ PLACES = {
                          setup="    g.push(Box[Shape](Circle(3)))\n", uses=POINTER),
     "pointer": Place("var g: Shape = Circle(3)", "p", "g", [("replace", "g = Circle(8)", "right")],
                      setup="    val p = Ptr.of(g)\n", uses=POINTER),
+    "checked_pointer": Place("var g = Hold(3)", "g.at()", "g", [("replace", "g.repl()", "right")], uses=POINTER),
     "box_holder": Place("var g = Box[Hold](Hold(3))", "g.unwrap().s", "g.unwrap()",
                         [("replace", "g.unwrap().repl()", "right"), ("box", "g = Box[Hold](Hold(8))", "right")]),
     "pointer_holder": Place("var g = Hold(3)", "p.s", "g", [("replace", "g.repl()", "right")],
@@ -160,6 +163,7 @@ object Hold {{
     func write() {{ self.s.write() }}
     func grow() {{ self.s.grow() }}
     func repl() {{ self.s = Circle(8) }}
+    func at() -> *Shape {{ return self.s }}
 }}
 var seen = 0
 var gone = 0
