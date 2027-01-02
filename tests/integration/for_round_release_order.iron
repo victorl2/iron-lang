@@ -1,0 +1,99 @@
+// What a round replaces after the last read of its variable is released when
+// the round ends, and its `drop` block runs there, although the round stops
+// no change of the element any more (#2976).
+interface Shape {
+    readonly func area() -> Int
+}
+nocopy object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.marks[0] + self.r }
+    drop { println("  drop circle {self.r}") }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+object Owner {
+    val n: Int
+    init(n: Int) { self.n = n }
+    drop { println("  drop owner {self.n}") }
+}
+object Part {
+    var shape: Shape
+    init(n: Int) { self.shape = Circle(n, [n]) }
+}
+object Shared {
+    var owner: shared Owner
+    init(n: Int) { self.owner = shared Owner(n) }
+}
+
+var shapes: [Shape] = [Circle(1, [1]), Circle(2, [2])]
+var fixed: [Shape; 2] = [Circle(3, [3]), Circle(4, [4])]
+var parts: [Part; 2] = [Part(5), Part(6)]
+var handles: [Shared; 2] = [Shared(7), Shared(8)]
+var room: [Shared; <= 3] = [Shared(9), Shared(10)]
+
+func change_shapes(i: Int) { shapes[i] = Square(i) }
+func change_fixed(i: Int) { fixed[i] = Square(i) }
+func change_parts(i: Int) { parts[i].shape = Square(i) }
+func change_handles(i: Int) { handles[i] = Shared(20 + i) }
+func change_room(i: Int) { room[i] = Shared(30 + i) }
+
+var hook: func(Int) -> Void = func(i: Int) {}
+
+//iron:noborrow
+func main() {
+    println("a list of interface values")
+    hook = change_shapes
+    var i = 0
+    for x in shapes {
+        println("  read {x.area()}")
+        hook(i)
+        println("  changed")
+        i += 1
+    }
+    println("an array of them, left in the second round")
+    hook = change_fixed
+    i = 0
+    for x in fixed {
+        println("  read {x.area()}")
+        hook(i)
+        println("  changed")
+        if i == 1 { break }
+        i += 1
+    }
+    println("an interface value in a field")
+    hook = change_parts
+    i = 0
+    for x in parts {
+        println("  read {x.shape.area()}")
+        hook(i)
+        println("  changed")
+        i += 1
+    }
+    println("a handle in an array")
+    hook = change_handles
+    i = 0
+    for x in handles {
+        println("  read {x.owner.n}")
+        hook(i)
+        println("  changed")
+        i += 1
+    }
+    println("a handle in a bounded vector, in an inner loop")
+    hook = change_room
+    i = 0
+    for x in room {
+        println("  read {x.owner.n}")
+        for k in range(3) {
+            if k == 1 {
+                hook(i)
+                println("  changed")
+                break
+            }
+        }
+        i += 1
+    }
+    println("end")
+}

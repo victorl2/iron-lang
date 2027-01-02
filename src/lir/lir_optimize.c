@@ -9511,7 +9511,8 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
          * assignment is an instruction of the region or of what it calls,
          * and is what may change a list. */
         if (cname && !in->call.func_decl &&
-            (strcmp(cname, "$round_hold") == 0 || strcmp(cname, "$round_unhold") == 0))
+            (strcmp(cname, "$round_hold") == 0 || strcmp(cname, "$round_unhold") == 0 ||
+             strcmp(cname, "$round_done") == 0))
             return false;
         /* The guard a round has on its element, and its end (#2382): a
          * note of an address, taken back. */
@@ -10786,8 +10787,13 @@ static const IronLIR_RoundNames *round_names_of(const IronLIR_Func *fn, int id) 
 
 /* Whether `in` ends another keep of the same round: the guard of the
  * round and its share of the copy of the loop go by one variable and one
- * index, and neither reads the element for the program. */
+ * index, and neither reads the element for the program. Nor does the end
+ * of the hold itself (`$round_unhold`), which releases what was replaced
+ * and stays where the round ends. */
 static bool round_ends_sibling(const IronLIR_Func *fn, const IronLIR_RoundNames *names, const IronLIR_Instr *in) {
+    if (names->hold != IRON_LIR_VALUE_INVALID && in->round_at == IRON_LIR_ROUND_STAYS && in->kind == IRON_LIR_CALL &&
+        in->call.arg_count == 1 && in->call.args[0] == names->hold)
+        return true;
     if (in->round_keep >= 0 || in->round_keep == -names->keep) return false;
     const IronLIR_RoundNames *other = round_names_of(fn, -in->round_keep);
     return other && other->var == names->var;
@@ -11090,7 +11096,8 @@ static void round_ends_settle(IronLIR_Module *module) {
         qsort(ids, (size_t)arrlen(ids), sizeof(*ids), round_id_newest_first);
         for (ptrdiff_t ki = 0; ki < arrlen(ids); ki++) {
             int id = ids[ki];
-            IronLIR_RoundNames none = { id, IRON_LIR_VALUE_INVALID, IRON_LIR_VALUE_INVALID };
+            IronLIR_RoundNames none = { id, IRON_LIR_VALUE_INVALID, IRON_LIR_VALUE_INVALID,
+                                        IRON_LIR_VALUE_INVALID };
             const IronLIR_RoundNames *names = round_names_of(fn, id);
             if (!names) names = &none;
             /* The share of a round in the copy its loop owns
@@ -11271,7 +11278,7 @@ static void round_ends_settle(IronLIR_Module *module) {
                         ptrdiff_t gi = hmgeti(by_group, -in->round_at);
                         RoundOffer *o = gi >= 0 ? &offers[by_group[gi].value] : NULL;
                         if (!settle || !o || !o->good || o->state != ROUND_KEPT) hmput(gone, in, true);
-                    } else if (settle) {
+                    } else if (settle && in->round_at != IRON_LIR_ROUND_STAYS) {
                         ptrdiff_t ei = hmgeti(exits, in);
                         if (ei >= 0 && exits[ei].value == ROUND_ENDED) hmput(gone, in, true);
                     }
@@ -12196,7 +12203,8 @@ static const char *round_hold_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (n && strcmp(n, "$round_hold") == 0 &&
         (in->call.arg_count == 3 || in->call.arg_count == 2))
         return n;
-    if (n && strcmp(n, "$round_unhold") == 0 && in->call.arg_count == 1) return n;
+    if (n && (strcmp(n, "$round_unhold") == 0 || strcmp(n, "$round_done") == 0) && in->call.arg_count == 1)
+        return n;
     return NULL;
 }
 
@@ -14691,7 +14699,11 @@ void iron_lir_prune_round_holds(IronLIR_Module *module) {
                             ended = true;
                             break;
                         }
-                        if (ug) continue;
+                        if (ug) {
+                            /* (the hold no longer stops a change from here on) */
+                            if (ug[7] == 'd' && in->call.args[0] == key) arrput(ends, in);
+                            continue;
+                        }
                         const char *mg = match_hold_glue(fn, in);
                         if (mg && ((strcmp(mg, "$match_view") == 0 && in->call.arg_count == 2) ||
                                    strcmp(mg, "$match_unview") == 0))

@@ -1040,8 +1040,13 @@ typedef struct {
 
 /* The keep `keep` of a round of a `for` loop (IronLIR_Instr.round_keep) whose
  * end is not settled yet: the slot of the loop variable and the slot of the
- * index its element is read at. */
-typedef struct { int keep; IronLIR_ValueId var, at; } IronLIR_RoundNames;
+ * index its element is read at, and for the hold of an interface value the
+ * slot that names it (`$round_hold`). */
+typedef struct { int keep; IronLIR_ValueId var, at, hold; } IronLIR_RoundNames;
+/* IronLIR_Instr.round_at of the part of an end that stays where the round
+ * ends also when the keep has ended before: what was replaced is released
+ * there. */
+#define IRON_LIR_ROUND_STAYS 2
 
 struct IronLIR_Func {
     const char        *name;

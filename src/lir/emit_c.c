@@ -11738,7 +11738,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             }
             if (gname && ((strcmp(gname, "$loop_pin") == 0 &&
                            (instr->call.arg_count == 1 || instr->call.arg_count == 2)) ||
-                          ((strcmp(gname, "$loop_unpin_at") == 0 ||
+                          ((strcmp(gname, "$loop_unpin_at") == 0 || strcmp(gname, "$loop_let_go_at") == 0 ||
                             strcmp(gname, "$loop_unpin_rest") == 0) && instr->call.arg_count == 2))) {
                 /* The pins of the copy a loop over an array of fixed size
                  * or a bounded vector owns (#2136, hir_to_lir.c,
@@ -11750,6 +11750,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * given count on own. */
                 bool start = gname[6] == 'p';
                 bool rest = !start && gname[12] == 'r';
+                /* The end of a round comes in two halves (#2976): what
+                 * stops a change of the element ends after the last read
+                 * of the variable, and the counts, the copies of cells and
+                 * the holds end with the round. */
+                int half = start || rest ? EMIT_LENT_ALL
+                           : gname[6] == 'l' ? EMIT_LENT_COUNTS : EMIT_LENT_STOPS;
                 IronLIR_ValueId ka = instr->call.args[0];
                 IronLIR_Instr *kin = (ka != IRON_LIR_VALUE_INVALID &&
                                       ka < (IronLIR_ValueId)arrlen(fn->value_table))
@@ -11785,7 +11791,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (start)
                     emit_lent_value(ctx, &walk, kt, "(*_lent)", true, true);
                 else
+                {
+                    ctx->lent_half = half;
                     emit_lent_value(ctx, &walk, kt->array.elem, "(*_lent).data[_at]", false, true);
+                    ctx->lent_half = EMIT_LENT_ALL;
+                }
                 ctx->lent_take_how = NULL;
                 if (walk.len > 0) {
                     emit_indent(sb, ind);
@@ -11822,8 +11832,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (holds) {
                     Iron_StrBuf hw = iron_strbuf_create(256);
                     ctx->parts_hold_stage = start && instr->call.loop_holds;
+                    ctx->lent_half = half;
                     emit_parts_holds(ctx, &hw, kt->array.elem, "(*_rat).data[_at]", "(*_rkey).data[_at]",
                                      start, NULL);
+                    ctx->lent_half = EMIT_LENT_ALL;
                     ctx->parts_hold_stage = false;
                     if (hw.len == 0) {
                         /* No part of an element releases anything (an
@@ -13090,6 +13102,22 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 Iron_Type *lt = start ? emit_get_value_type(fn, start->call.args[0]) : NULL;
                 if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
                     !emit_type_drop_part(ctx, lt->array.elem))
+                    break;
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ");\n");
+                break;
+            }
+            if (gname && strcmp(gname, "$round_done") == 0) {
+                /* Nothing of the variable is read any more: the round stops
+                 * no change of its element. Its hold stays, and parks what
+                 * is replaced until the round ends (#2976). */
+                if (instr->call.arg_count != 1) break;
+                IronLIR_Instr *kin = emit_def_instr(fn, instr->call.args[0]);
+                Iron_Type *kt = kin && kin->kind == IRON_LIR_ALLOCA ? kin->alloca.alloc_type : NULL;
+                if (!kt || kt->kind != IRON_TYPE_INTERFACE || !kt->interface.decl ||
+                    !emit_iface_elements_assigned(ctx, emit_type_to_c(kt, ctx)))
                     break;
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");

@@ -7533,9 +7533,9 @@ variable reads the one the element had. A change that frees or moves a
 list, a table or a box of the element a round is reading, or of an
 element the loop has still to read, stops the program with the panic of
 a list changed under a loop; where borrow checking is on it is `E0377`.
-What an element owns is let go after the last read of the variable in
-its round, so a change of an element the loop has finished with is not
-stopped.
+What an element owns is guarded until the last read of the variable in
+its round, so a change after that read, and one of an element the loop
+has finished with, is not stopped.
 
 An element that is or holds an interface value, and one where an enum
 whose payloads are not all held by a count (a recursive enum, a payload
@@ -7543,9 +7543,8 @@ with a list or a lock) comes with a part that is not copied (that lock,
 a list, a `Box`), is kept in the same way, and the loop also holds the
 place of every such interface value and enum where the array keeps it.
 A value that is replaced there, alone or with the element or the array
-around it, is released after the last read of the variable in the round of
-its element or when the loop is left, and the variable reads it until
-then. An operation that
+around it, is released when the round of its element ends or when the
+loop is left, and the variable reads it until then. An operation that
 would hand such a value to another owner while the loop has still to
 read it stops the program: `pop()` and `remove(i)` of that element,
 from the vector or from a list the array lies in, and `take()` of an

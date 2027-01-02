@@ -29,6 +29,9 @@
 /* The members of a function's first parameter (self) that it may write
  * (emit_c.c emit_self_writes). */
 
+/* Which half of the end of a keep is written (EmitCtx.lent_half). */
+enum { EMIT_LENT_ALL, EMIT_LENT_STOPS, EMIT_LENT_COUNTS };
+
 /* An entry of a function besides the one of its name (emit_has_entries):
  * the end of its name, whether the result is returned in its cell, and the
  * parameters that are the address of a cell. */
@@ -125,6 +128,10 @@ typedef struct {
     const char   *lent_take_how;
     int           lent_foreign;         /* emit_foreign_code: 0 not asked, 1 no, 2 yes */
     int           lent_hides;           /* emit_pointers_hide: the same */
+    /* Which half of the end of a keep emit_lent_stmt writes (#2976): all of
+     * it, what stops a change (the pins and the guards), or the counts and
+     * the cells of a copy. */
+    int lent_half;              /* EMIT_LENT_* */
     char        **emitted_adopt;        /* <T>_adopt already emitted (#2315) */
     /* The types a place of which can lie in bytes an operation reads
      * through a copy of their owner (#2876, emit_lent_ranges_note): the
