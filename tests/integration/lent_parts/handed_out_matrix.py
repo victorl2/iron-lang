@@ -276,7 +276,7 @@ def verdict(exe, number, want, kind):
         r = subprocess.run([exe], input=f'{number}\n', capture_output=True, text=True, timeout=300, errors='replace')
     except subprocess.TimeoutExpired:
         return 'timed out'
-    stopped = r.returncode in (134, -6) and any(s in r.stderr for s in STOPS)
+    stopped = r.returncode in (134, -6, 0xC0000409) and any(s in r.stderr for s in STOPS)
     if want == 'stop':
         return None if stopped else f'not stopped (exit {r.returncode}): {r.stdout.strip()} {r.stderr[:300]}'
     if stopped and (want == 'any' or kind != 'plain'):
