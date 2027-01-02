@@ -1,7 +1,7 @@
 -- B3 (#2344): as for_element_by_builder_param_list, and the builder is
--- changed by a method called through an interface, whose body the loop of
--- the function cannot be compared with: the list is lent to a call that
--- may change the builder of an element it is still reading.
+-- changed by a method called through an interface. The loop of the function
+-- is held against that under another name (#2856), and the call that lends
+-- the list the method changes is the error.
 object Row {
     var sb: StringBuilder
     var n: Int
