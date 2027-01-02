@@ -25,6 +25,7 @@
  */
 
 #include "analyzer/no_effect.h"
+#include "analyzer/borrow_flow.h"
 #include "analyzer/int_convert.h"
 #include "lir/c_names.h"
 #include "analyzer/channel_methods.h"
@@ -4936,6 +4937,112 @@ static void check_operands_keep_narrowing(TypeCtx *ctx, Iron_Node **ops, int n,
             return;
         }
     }
+}
+
+typedef struct {
+    TypeCtx     *ctx;
+    int          mark;
+    bool         runs_code;
+    const char **own;    /* stb_ds: the places the callee's own tests hold for, where the walk is */
+    Iron_Node   *read;
+    const char  *key;
+} EndedReadWalk;
+
+static int classify_null_check(TypeCtx *ctx, Iron_Node *expr, const char **sym_name);
+static const char *narrowing_key(TypeCtx *ctx, Iron_Node *place);
+
+/* The places that `cond` shows to be a value, or of a type, when it is
+ * `truth`: as narrow_for_cond(), for a place that is narrowed already. */
+static void own_tests(EndedReadWalk *w, Iron_Node *cond, bool truth) {
+    if (!cond) return;
+    const char *key = NULL;
+    if (cond->kind == IRON_NODE_UNARY && (int)((Iron_UnaryExpr *)cond)->op == (int)IRON_TOK_NOT) {
+        own_tests(w, ((Iron_UnaryExpr *)cond)->operand, !truth);
+    } else if (cond->kind == IRON_NODE_BINARY) {
+        Iron_BinaryExpr *be = (Iron_BinaryExpr *)cond;
+        if ((int)be->op == (int)(truth ? IRON_TOK_AND : IRON_TOK_OR)) {
+            /* What the right side runs may end what the left side showed. */
+            if (!cond_has_path_ender(w->ctx, be->right)) own_tests(w, be->left, truth);
+            own_tests(w, be->right, truth);
+        } else {
+            int dir = classify_null_check(w->ctx, cond, &key);
+            if (dir != 0 && key && (dir == 1) == truth) arrput(w->own, key);
+        }
+    } else if (cond->kind == IRON_NODE_IS && truth) {
+        key = narrowing_key(w->ctx, ((Iron_IsExpr *)cond)->expr);
+        if (key) arrput(w->own, key);
+    }
+}
+
+static bool ended_read_visit(Iron_Visitor *v, Iron_Node *n) {
+    EndedReadWalk *w = (EndedReadWalk *)v->ctx;
+    /* (A closure runs later and is narrowed by nothing outside it.) */
+    if (w->read || n->kind == IRON_NODE_LAMBDA) return false;
+    /* `x != null and show(x)`: a test the callee makes runs after the
+     * arguments as well, and holds for its right operand. */
+    if (n->kind == IRON_NODE_BINARY && ((int)((Iron_BinaryExpr *)n)->op == (int)IRON_TOK_AND ||
+                                        (int)((Iron_BinaryExpr *)n)->op == (int)IRON_TOK_OR)) {
+        Iron_BinaryExpr *be = (Iron_BinaryExpr *)n;
+        iron_ast_walk(be->left, v);
+        ptrdiff_t outer = arrlen(w->own);
+        own_tests(w, be->left, (int)be->op == (int)IRON_TOK_AND);
+        iron_ast_walk(be->right, v);
+        arrsetlen(w->own, outer);
+        return false;
+    }
+    /* `x == null` asks what `x` holds then: it takes nothing for granted. */
+    if (n->kind == IRON_NODE_BINARY && ((int)((Iron_BinaryExpr *)n)->op == (int)IRON_TOK_EQUALS ||
+                                        (int)((Iron_BinaryExpr *)n)->op == (int)IRON_TOK_NOT_EQUALS)) {
+        Iron_BinaryExpr *be = (Iron_BinaryExpr *)n;
+        Iron_Node *asked = be->right && be->right->kind == IRON_NODE_NULL_LIT ? be->left
+                         : be->left && be->left->kind == IRON_NODE_NULL_LIT ? be->right : NULL;
+        if (asked && asked->kind == IRON_NODE_IDENT) return false;
+        if (asked && asked->kind == IRON_NODE_FIELD_ACCESS) {
+            iron_ast_walk(((Iron_FieldAccess *)asked)->object, v);
+            return false;
+        }
+    }
+    ptrdiff_t at = hmgeti(w->ctx->narrow_reads, n);
+    if (at < 0) return true;
+    const char *key = w->ctx->narrow_reads[at].value;
+    for (ptrdiff_t i = 0; i < arrlen(w->own); i++)
+        if (strcmp(w->own[i], key) == 0) return false;
+    /* A field path and a `var` parameter: any code may write them. The
+     * callee's own code has ended their narrowing already, so the list of
+     * what the arguments ended does not name them. */
+    bool ended = w->runs_code && (is_open_path(w->ctx, key) || is_open_param(w->ctx, key));
+    for (ptrdiff_t i = w->mark; !ended && i < arrlen(w->ctx->narrow_kills); i++)
+        ended = strcmp(w->ctx->narrow_kills[i], key) == 0;
+    if (ended) {
+        w->read = n;
+        w->key = key;
+    }
+    return !ended;
+}
+
+/* A callee that is an expression is checked before the arguments, whose
+ * types it decides, and evaluated after them (iron_flow_callee_last). A
+ * place it reads as what a test found must still be that once they have
+ * run: `fs[idx(x)](clear(x))` read the null `clear` left as a value
+ * (#2807). `mark`: of narrow_kills, before the arguments were checked. */
+static void check_callee_keeps_narrowing(TypeCtx *ctx, const Iron_CallExpr *ce, int mark) {
+    if (hmlen(ctx->narrow_reads) == 0 || !iron_flow_callee_last(ce)) return;
+    EndedReadWalk w = { ctx, mark, false, NULL, NULL, NULL };
+    for (int i = 0; !w.runs_code && i < ce->arg_count; i++)
+        w.runs_code = cond_has_path_ender(ctx, ce->args[i]);
+    if (!w.runs_code && arrlen(ctx->narrow_kills) <= mark) return;
+    Iron_Visitor v = { .ctx = &w, .visit_node = ended_read_visit, .post_visit = NULL };
+    iron_ast_walk(ce->callee, &v);
+    arrfree(w.own);
+    if (!w.read) return;
+    char msg[512];
+    snprintf(msg, sizeof(msg),
+             "'%s' is used here as what its test found, and an argument, which is evaluated "
+             "before the function that is called, %s", w.key,
+             is_path_key(w.key) ? "may replace the field" : "may assign it");
+    emit_error(ctx, IRON_ERR_BORROW_STRUCTURAL, w.read->span,
+               iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+               "bind the function to a `val` before this statement, and call that");
 }
 
 static bool operand_is_string(Iron_Node *operand) {
@@ -13038,6 +13145,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             ctx->call_callee = ce->callee;
             Iron_Type *callee_type = check_expr(ctx, ce->callee);
             ctx->call_callee = NULL;
+            int args_mark = narrowing_mark(ctx);
 
             if (!callee_type || callee_type->kind == IRON_TYPE_ERROR) {
                 for (int i = 0; i < ce->arg_count; i++) check_expr(ctx, ce->args[i]);
@@ -13358,6 +13466,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
             skip_generic_constraints: ;
+            check_callee_keeps_narrowing(ctx, ce, args_mark);
 
             result = callee_type->func.return_type
                      ? callee_type->func.return_type

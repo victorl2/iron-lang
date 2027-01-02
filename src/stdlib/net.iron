@@ -80,13 +80,13 @@ enum NetError {
 -- A value written by hand takes stamp 0: it owns nothing, and an
 -- operation on it acts on whatever descriptor has the number `fd`.
 //iron:caps net
-object TcpSocket {
+threadsafe object TcpSocket {
     val fd: Int
     val stamp: Int
 }
 
 //iron:caps net
-object TcpListener {
+threadsafe object TcpListener {
     val fd: Int
     val stamp: Int
 }
@@ -245,7 +245,7 @@ patch object TcpSocket {
 
 -- A UDP socket; `fd` and `stamp` are as for TcpSocket.
 //iron:caps net
-object UdpSocket {
+threadsafe object UdpSocket {
     val fd: Int
     val stamp: Int
 }
@@ -474,7 +474,7 @@ patch object UdpSocket impl NetPollable {
     readonly func _poll_stamp() -> Int { return self.stamp }
 }
 
-object NetPollerCore {
+threadsafe object NetPollerCore {
     val handle: Int
 
     drop {

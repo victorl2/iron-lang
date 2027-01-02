@@ -6493,6 +6493,52 @@ block, or a list of such values, may not be destroyed after a local it
 points to: declare that local first.
 
 <!-- unreleased -->
+A task that reads through a pointer, or a value allocated in an arena, may do
+so at any time until it is awaited. What the pointer points into is freed,
+reset, replaced or left behind after the `await`, and the error is reported
+where the storage ends. A message on a channel that says the task has read the
+value does not count: the `await` does. `take()` moves what the task uses to
+the new handle.
+
+<!-- doctest-expect-error: E0376 -->
+```iron
+object World {
+    val seed: Int
+}
+
+//iron:borrow
+func main() {
+    val world = heap World(42)
+    val p: *World = world
+    val t = spawn("report") { println("{p.seed}") }
+    free world                  -- E0376: the task may read `p` after this
+    await t
+}
+```
+
+<!-- /unreleased -->
+
+<!-- unreleased -->
+A closure copies a `val` it uses and shares a `var`, so what it reads of a
+`var` is what the `var` holds when the closure runs. A call of the closure
+after `p = world` and `free world` is `E0376`, also when the closure was
+written while `p` pointed to something else, and a call after `p` was given
+a pointer to storage that is still there is not. The same is asked where
+the closure is given to a function that can call it, is returned, or is
+kept in a place that outlives the function, and again when the function
+returns.
+<!-- /unreleased -->
+
+<!-- unreleased -->
+A `return` computes its value first; then the `defer` blocks of the blocks
+it leaves run, and the locals are dropped. A returned pointer into storage
+that one of them ends, or into an interface value that one of them replaces,
+is `E0376` at the `return`. The initializer of a global is held to the rules
+of this section as the body of a function is, and a pointer to an element of
+a growable list may not be left in the global (`E0376`).
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A condition that is tested twice selects the same paths both times when
 nothing can change its value in between: a comparison or a `Bool` made of
 literals, local `val`s, parameters that are not `var` and loop variables. A
@@ -6910,6 +6956,16 @@ The variable of a `for` loop does not: see "An element is not replaced
 under the loop that reads it" below.
 
 <!-- unreleased -->
+A change made by a method called through an interface counts while a call
+holds a pointer to an element, whether that method is given the element or
+runs while another function has it. What counts is what any type of the
+program that implements the interface does: `job.take(xs[0])` is `E0377`
+when one implementation of `take` adds to `xs`. For a `for` loop over a
+growable list such a change of the list is left to the run-time check of the
+loop, also when the variable of the loop is what the method is given.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A method called through a `shared` handle that lies in an element
 (`slots[i].h.peek(f)`, `handles[i].peek(f)`) does not borrow the element.
 Its receiver is the object behind the handle, which lies in no list, and
@@ -6959,7 +7015,15 @@ and `drop` blocks of a value that is copied, replaced or ends there (section
 function is neither copied nor ended. A function that runs the function it is
 given inside its own `for` loop over a global list holds that list while the
 given function runs, as it holds a list it is given or a field of its
-receiver.
+receiver.<!-- unreleased --> That is so when the receiver or the argument
+is a `shared` handle too: the call names the list as the caller does
+(`h.each(func() { h.items.clear() })` is `E0377`), unless the handle may be
+pointed to another object before the call returns, by the callee or by a
+function the call gives it. A function that is given the list, or a handle
+that leads to it, by the callee inside such a loop is held to what it does
+to its own parameter: `each(xs, clear_it)` is `E0377` when `each` calls
+`f(xs)` in a loop over `xs` and `clear_it` empties the list it is given,
+and is accepted when `each` gives it another list there.<!-- /unreleased -->
 
 A function value that the code can see is the function it holds. A `val`
 of the function bound to a named function, to a lambda, to a parameter or
@@ -6984,6 +7048,68 @@ a second name when no statement after the copy in its block may assign the
 global (itself, through a function it calls or a function value it runs),
 none of them awaits a task, and no lambda, task or `defer` mentions the
 copy. Otherwise the copy is a name of its own (6.9.12).
+
+<!-- unreleased -->
+Also when one of them does, the copy is a second name up to the first
+assignment of the global that may run after the copy, and a name of its own
+only after it:
+
+```iron
+object Book {
+    var items: [Int]
+    init() { self.items = [1, 2] }
+}
+
+var book: shared Book = shared Book()
+
+func main() {
+    val old = book
+    book = shared Book()
+    for x in old.items {
+        book.items = []       // another object: accepted
+        println("{x}")
+    }
+}
+```
+
+With the assignment of `book` after the loop, the change in the loop is
+rejected: `old` and `book` are one object there. A lambda that is called or
+given to a function which runs it counts where it runs.
+<!-- /unreleased -->
+
+<!-- unreleased -->
+A checked pointer is another name of what it points to. A loop over a list
+behind a pointer holds the list of the object the pointer was made from, also
+when a function or a method of an interface value returned it:
+
+```iron
+object Cell {
+    val marks: [Int]
+}
+
+object Bag {
+    var k: Cell
+    var n: Int
+    init() {
+        self.k = Cell([1, 2])
+        self.n = 0
+    }
+    func cell() -> *Cell { return self.k }
+    func count() { self.n += 1 }
+}
+
+func main() {
+    var b = Bag()
+    for m in b.cell().marks {
+        b.count()                // another field: accepted
+        println("{m}")
+    }
+}
+```
+
+With `b.k = Cell([3])` in the loop, written there or in a method the loop
+calls, the program is `E0377`.
+<!-- /unreleased -->
 
 <!-- unreleased -->
 Two elements of one list are told apart by constant indices. A loop over
@@ -7128,7 +7254,15 @@ round, and is accepted when it is not, also in a loop over an array. Without
 the check the program stops where the block would run. A loop over
 a view of such an array or vector (`for s in arr.view()`) walks no copy:
 each round reads its element where it is, so it is held as the loop over a
-list is, by the read of the variable after the call.<!-- /unreleased --> What such a
+list is, by the read of the variable after the call.
+A loop over a list in the variable of an outer loop (`for r in d.items` in
+`for d in ds`) is held in the same way. Where the list is known by two
+names, as when a method loops over `self.rows` and calls a function that
+calls a method through an interface, which changes `g.rows[0]`, the function
+that loops is accepted and the call that gives one object for both
+(`g.show()`) is `E0377`. A function that is given to a callee which runs it
+in such a loop is held in the same way, when the callee reads the variable
+after it ran the function.<!-- /unreleased --> What such a
 call may change:
 
 - a call through an interface, what any method of the program that
@@ -9519,7 +9653,7 @@ the program has ("Values that hide state" below).
 
 - **`shared` handles.** A `shared` or `weak` handle shares one object. When
   that object can be written (it has a `var` field, or it is a list, a map
-  or a set), the code that started the task may not use the same binding
+  or a set<!-- unreleased -->, or a `val` field of it holds an interface or a function value behind which the program can put an object that can be written<!-- /unreleased -->), the code that started the task may not use the same binding
   while the task may run: between the `spawn` and its sure `await`, or
   anywhere after a spawn that has none. A lambda that starts a task and does not `await` it on every way out has left the task running when it returns: the code after a call of the lambda is code after the spawn. A lambda held by a local `val` that is only called runs where it is called. Any other lambda (one given to a function, stored, returned, put in a list, named by another closure) may run at any time from where it is written on, and more than once, so its task counts as started there, in a loop; a lambda or a task that names the `val` of such a lambda may start the task too. A local that the task names from outside the lambda is not private in the sense below: the lambda may run more than once for each time the local is declared. A parameter of a lambda holds what each call gives it, so an object a task reaches through one (or through a `val` or a `var` that copies it by name) has no identity, as under "Objects reached another way". A spawn in a loop reached again
   while the task of an earlier turn may still run (its `await` was
@@ -10196,6 +10330,88 @@ func main() {
 8
 ```
 
+<!-- unreleased -->
+An object all of whose fields are `val` cannot be written through a
+handle, whatever it keeps in them: a list, a map or a set in a `val` field
+is not changed there (`E0235`), so it is shared as a number is. What is
+behind a handle of its own is still written through that handle: a `val`
+field of type `shared [Int]`, or a list of `shared` objects with a `var`
+field, makes the object one that can be written.
+
+```iron
+object Market {
+    val names: [String]
+    val prices: Map[String, [Int]]
+}
+
+//iron:borrow
+func main() {
+    var prices = Map[String, [Int]]()
+    prices.put("ACME", [3, 4])
+    val market = shared Market(["ACME"], prices.take())
+    val t = spawn("last") {
+        return market.prices.get("ACME")[1]
+    }
+    println("{market.names[0]} {await t}")
+}
+```
+
+```output
+ACME 4
+```
+
+Some types of the standard library keep what their methods change in C
+code, where no field shows it. Such a type counts as written, like an object
+with a `var` field: a `Hasher`, a `JsonWriter`, a `MysqlConn`, a `MysqlStmt`,
+a `MysqlResult`, an `MlOptimizer`, an `MlGenerator`, a raylib `Image` or
+`Font`. Share one under a lock. Those that two tasks may use at once are
+declared `threadsafe object` in the library, and tasks share them as they are: files (`FileHandle`, `MappedFile`, `CompressReader`,
+`CompressWriter`), sockets and their pollers, the HTTP servers, connections
+and `HttpClient`, `WebSocket`, `MysqlPool`, and raylib's `Wave`, `Sound`,
+`Music` and `AudioStream`. A `Tensor` and an `MlModule` are not
+checked this way: tasks may compute with one, and the program must see to it
+that none changes it in place (`add_`, an optimizer's step) meanwhile.
+
+A `val` field of an interface type holds one of the types that implement
+the interface. When one of them has a `var` field, and the interface has a
+method that is neither `readonly` nor `pure`, or when one of them holds a
+handle to an object that can be written, so can the object with the field.
+A function value whose closure holds such a handle counts the same. Code
+that only reads the other fields of the object is let through; this is not:
+
+<!-- doctest-expect-error: E0379 -->
+```iron
+interface Step {
+    func step() -> Int
+}
+
+object Counter impl Step {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func step() -> Int {
+        self.n = self.n + 1
+        return self.n
+    }
+}
+
+object Engine {
+    val step: Step
+}
+
+//iron:borrow
+func main() {
+    val engine = shared Engine(Counter())
+    val t = spawn("worker") {
+        return engine.step.step()
+    }
+    println("{engine.step.step()}")
+    await t
+}
+```
+<!-- /unreleased -->
+
 A handle to an object whose fields are all `val`, a `Mutex`, `RWLock`,
 `Channel`, `Arena`, `Pool` and the atomic types are shared freely, and
 what a `Mutex` or `RWLock` holds is guarded by it, with everything
@@ -10593,6 +10809,9 @@ given, and the caller is checked against that:
 | `hands(a>result)`, `hands(a.part>result)` | the handle it returns may be `a`, or one found in `a` |
 | `hands-part(a>result)`, `hands-part(a>b)`, `hands-part(a>self.f)` | a handle that is `a`, or is found in `a`, may be found in what it returns, in `b`, or under the field `f` of the receiver, when it is done |
 | `globals(c: g)`, `globals(o: g)`, `globals(h: g)` | it may write what the global `g` holds or shares without assigning `g` by name; the handle it returns may be the one of `g`; a handle of `g` may be found in what it returns or in a parameter |
+| `into(self.a>result)`, `into(a.f>b.p)`, `into(global g>result)` | the result, or the field `p` of `b`, holds a pointer into the value the place of interface type named first has now: a use of it after the place took another value is E0376 |
+| `reads(self.p)`, `reads-late(self.p)`, `passes(self.p)`, `sets(self.p)`, `leaves-stale(self.p)`, `leaves-stale(self.a>self.p)`, `stores(self.p)`, `shares(self.p)`, `takes(self.p)`, `returns(self.p)`, `outlives(self.p)` | what it does with the pointers an object it is given keeps, for an object that holds interface values too: it may read what the field `p` held before the call; it may use that after it replaced an interface value of the object; it may leave it in another place; it gives `p` another value on every path; `p` may hold a pointer older than the last such replacement, or than that of the value of `a`, when it returns; it may hold one the function stored; such a pointer may be in another place too; `p` may hold what another field or argument held; the result may hold what `p` holds; it may hold a pointer into a value outside the object that was replaced since |
+| `revalues(self)`, `reads(self)` | it may replace an interface value of the object; it does none of these |
 <!-- /unreleased -->
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
 | `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |
@@ -11224,6 +11443,10 @@ body. It is not a proof about the program, for these reasons:
     field of what it was given, and such a value, or a lambda, that is
     given handles and no function and holds a view of what lies behind
     one while it changes what lies behind another (6.9.7).
+    A pointer to an element of a list that is given to such a value is
+    followed only into its result: when the value changes the list the
+    program stops at the list's run-time check, and when it keeps the
+    pointer, at the read of the stale pointer.
     <!-- /unreleased -->
     A task may call one only when its type
     is `threadsafe func`, which is checked where the value is made for
@@ -11240,7 +11463,17 @@ body. It is not a proof about the program, for these reasons:
     copy in a lambda, a task or a `defer`; a global `val` that copies a
     global `var`; a handle read out of a field or an element. A loop over
     the list behind one name is accepted when the list is changed through
-    the other, and stops at the list's run-time check.
+    the other, and stops at the list's run-time check.<!-- unreleased --> The
+    local copy is followed up to the assignment and in a lambda that runs at
+    the call; not across an `await`, in a task or in a `defer`.<!-- /unreleased -->
+<!-- unreleased -->
+  - A second name of an object that is a pointer (6.9.7), when the pointer is
+    a `var` that is assigned, was bound under a handle that is a `var`, is
+    read out of a field (but for one of a local `val`), or is the result of a
+    function value or of a library function. A loop over a list behind it is
+    accepted when the list is changed under the name of the object, and stops
+    at the list's run-time check.
+<!-- /unreleased -->
   - What a closure does when it runs later: one that a callee keeps, one
     reached through a field or a parameter, one that a callee passes on to
     another function before it is called. Only a lambda written at the

@@ -1,0 +1,86 @@
+-- A prepared statement is a value of its own and works on the connection it
+-- was made by: one task may run the statement while another uses the
+-- connection, with no value in common, and the runtime orders the two
+-- (#4177). The server is a stand-in that answers with an empty OK.
+import mysql
+import net
+
+val WAIT = 20000
+
+func bytes(values: [Int]) -> String {
+    var s = ""
+    for v in values { s = s + String.from_byte(v) }
+    return s
+}
+
+func packet(seq: Int, payload: String) -> String {
+    val n = payload.byte_len()
+    return bytes([n % 256, (n / 256) % 256, n / 65536, seq]) + payload
+}
+
+func greeting() -> String {
+    val low = 1 + 4 + 8 + 512 + 8192 + 32768
+    val high = 1 + 2 + 4 + 8 + 32 + 256
+    var p = String.from_byte(10) + "8.4.0-stand-in" + String.from_byte(0)
+    p = p + bytes([42, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0])
+    p = p + bytes([low % 256, low / 256, 255, 2, 0, high % 256, high / 256, 21])
+    p = p + bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    p = p + bytes([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0])
+    return packet(0, p + "mysql_native_password" + String.from_byte(0))
+}
+
+func ok_packet(seq: Int) -> String {
+    return packet(seq, bytes([0, 0, 0, 2, 0, 0, 0]))
+}
+
+-- One connection of the stand-in, until the client leaves.
+func answer(l: TcpListener) -> Int {
+    val s = TcpListener.accept(l, WAIT).expect("accept")
+    TcpSocket.write(s, greeting(), WAIT).expect("greeting")
+    val _ = TcpSocket.read(s, 65536, WAIT)
+    TcpSocket.write(s, ok_packet(2), WAIT).expect("login")
+    var statements = 0
+    while true {
+        match TcpSocket.read(s, 65536, WAIT) {
+            Result.Ok(sent) -> {
+                if sent == null { break }
+                if sent.byte_len() < 6 { break }
+                statements += 1
+                if sent.byte_len() > 4 and sent.byte_at(4) == 22 { TcpSocket.write(s, packet(1, bytes([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])), WAIT).expect("prepared") }
+                else { TcpSocket.write(s, ok_packet(1), WAIT).expect("reply") }
+            }
+            Result.Err(_) -> { break }
+        }
+    }
+    TcpSocket.close(s)
+    return statements
+}
+
+
+func main() {
+    val listener = Net.tcp_listen("127.0.0.1", 0).expect("listen")
+    val port = TcpListener.port(listener).expect("port")
+    val one = spawn("server") { return answer(listener) }
+    var c = Mysql.connect_url("mysql://app@127.0.0.1:{port}/shop?tls=disabled").expect("c")
+    var st = c.prepare("UPDATE t SET a = 1").expect("prepare")
+    val t = spawn("w") {
+        var done = 0
+        for i in range(100) {
+            match st.exec([]) {
+                Result.Ok(_) -> { done += 1 }
+                Result.Err(_) -> {}
+            }
+        }
+        st.close()
+        return done
+    }
+    var mine = 0
+    for i in range(100) {
+        if c.is_open() and not c.in_transaction() { mine += 1 }
+        c.run("UPDATE t SET a = 2").expect("run")
+    }
+    println("{mine} {await t}")
+    c.close()
+    println("{await one}")
+    TcpListener.close(listener)
+}
