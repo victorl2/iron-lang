@@ -7065,7 +7065,7 @@ if(Python3_EXECUTABLE)
     # reads the value as it was at the call. One program in thirteen here;
     # the whole matrix (matrix.py without --stride) when the hold of an
     # interface value, the record of the lent bytes or
-    # emit_fn_change_sites changes.
+    # emit_lent_write_checks changes.
     add_test(NAME test_lent_list_changed_matrix
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lent_list_changed/matrix.py
             $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_list_changed_matrix -j 4 --stride 13)
