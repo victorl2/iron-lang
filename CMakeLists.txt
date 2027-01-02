@@ -416,6 +416,14 @@ add_library(iron_compiler STATIC
     src/fmt/config_load.c
 )
 target_include_directories(iron_compiler PUBLIC src src/vendor)
+include(cmake/CompilerOptimization.cmake)
+iron_default_compiler_options(_iron_compiler_options)
+if(_iron_compiler_options)
+    target_compile_options(iron_compiler PRIVATE ${_iron_compiler_options})
+    # The analyzer's hash tables live in iron_runtime for link order.
+    set_property(SOURCE src/util/stb_ds_impl.c APPEND PROPERTY
+        COMPILE_OPTIONS ${_iron_compiler_options})
+endif()
 # stdlib_prepend.c falls back to the source tree's stdlib in dev builds
 set_source_files_properties(src/analyzer/stdlib_prepend.c PROPERTIES
     COMPILE_DEFINITIONS IRON_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src")

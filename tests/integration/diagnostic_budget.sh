@@ -25,5 +25,27 @@ if [ "$rc" != 1 ] || [ "$(grep -c '^error\[' "$work/errors")" != 512 ] ||
     exit 1
 fi
 refs=$(sed -n 's/.*I *refs: *\([0-9,]*\).*/\1/p' "$work/log" | tr -d ,)
+failed=0
 echo "512 diagnostics took $refs instructions (budget 150000000)"
-[ -n "$refs" ] && [ "$refs" -le 150000000 ]
+[ -n "$refs" ] && [ "$refs" -le 150000000 ] || failed=1
+
+# One error after a long stretch of blank lines, as in a pruned prelude
+# (#1516). Check the line and its excerpt as well as the instruction count.
+awk 'BEGIN {
+    for (i = 1; i <= 65536; i++) print ""
+    print "func main() {"
+    print "    println(missing_name)"
+    print "}"
+}' >"$work/one.iron"
+rc=0
+valgrind --tool=callgrind --callgrind-out-file="$work/one.cg" --log-file="$work/one.log" \
+    "$1" check "$work/one.iron" 2>"$work/one.errors" || rc=$?
+if [ "$rc" != 1 ] || [ "$(grep -c '^error\[' "$work/one.errors")" != 1 ] ||
+   ! grep -Fq '65538 |     println(missing_name)' "$work/one.errors"; then
+    head -20 "$work/one.errors"
+    exit 1
+fi
+refs=$(sed -n 's/.*I *refs: *\([0-9,]*\).*/\1/p' "$work/one.log" | tr -d ,)
+echo "1 diagnostic after 65536 blank lines took $refs instructions (budget 150000000)"
+[ -n "$refs" ] && [ "$refs" -le 150000000 ] || failed=1
+exit "$failed"
