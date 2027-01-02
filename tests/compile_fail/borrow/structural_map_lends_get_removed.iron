@@ -1,0 +1,18 @@
+-- A `for` loop over what `get` of a map lends pins the map until it ends
+-- (#1627): removing the entry in the body stopped the program.
+interface Show {
+    readonly func show() -> String
+}
+object Loud impl Show {
+    val name: String
+    readonly func show() -> String { return self.name }
+}
+//iron:borrow
+func main() {
+    var m: Map[String, [Show]] = Map()
+    m.put("k", [Loud("one"), Loud("two")])
+    for s in m.get("k") {
+        m.remove("k")
+        println(s.show())
+    }
+}
