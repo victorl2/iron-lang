@@ -110,6 +110,12 @@ void  *iron_mem_alloc(size_t size);
 void  *iron_mem_calloc(size_t count, size_t size);
 void  *iron_mem_realloc(void *ptr, size_t size);
 void   iron_mem_free(void *ptr);
+/* A cell: a small block whose size is known where it is made and where it
+ * is freed (iron_cells_impl.h). The cell a payload of an enum's own type is
+ * kept in is one. Aligned to 16 bytes at most; freed only by
+ * iron_small_free, with the size it was made with, by any thread. */
+void  *iron_small_alloc(size_t size);
+void   iron_small_free(void *cell, size_t size);
 /* The counters of `iron test --allocations` (#3270): nothing in any other
  * build. */
 #include "runtime/iron_alloc_count.h"
@@ -297,6 +303,9 @@ void     iron_view_unpin(int64_t *slot);
 void     iron_view_repin(int64_t *slot, const void *ptr, int64_t len, size_t size);
 bool     iron_view_is_pinned(const void *buf);    /* a pinned view starts at `buf` */
 void     iron_view_free_check(const void *block); /* `block`: what malloc returned */
+/* The same of a cell of iron_small_alloc, whose size the C library does not
+ * know. */
+void     iron_view_cell_check(const void *cell, size_t size);
 void     iron_view_range_check(const void *from, size_t bytes);
 void     iron_view_pinned_panic(void);
 /* A short text lies in the bytes of the String itself, so replacing the
