@@ -8372,29 +8372,13 @@ The rule in full:
   a subscript, the receiver and the arguments of a built-in accessor
   (`get`, `get_or`, `contains`, `len` and the like). A number, a Boolean or
   a pointer is not in use: reading it again later is the plain read of a
-  value.<!-- unreleased -->
-- *A part with a `drop` block* is in use by value as well, where the value
-  owns no memory: an object of numbers with a `drop` block, and an object,
-  an optional, a tuple, an array of fixed size or a bounded vector that
-  holds one. Replacing such a part where the value was read from, or the
-  value, emptying the list it is an element of, or taking it out of there,
-  ends the part under the operation: `E0377`. Without the check the program
-  stops where the block would run. Only a change that is known to be of this
-  value counts: the two places start at one variable. What an unknown
-  function value may do, a change of a value of the same type behind another
-  handle or `var` parameter, and a list that only grows do not. Elements of
-  one list are told apart where both are written with whole numbers in the
-  function itself (`show(hs[0], func() { hs[1].r = Res(2) })`), not where a
-  function that is called makes the change.<!-- /unreleased -->
+  value.
 - *An operand is in use by address* when the operation receives where it
   is (a `var` argument, the receiver of a method that changes it, the left
   side of a compound assignment) and where it is can move: an element of a
   growable list or of a map, the payload of an optional, a place behind a
   handle. A variable or a field of a variable does not move: `p.bump(f(p))`
-  and `xs.push(f(xs))` are accepted, and the method runs on what `f` left<!-- unreleased -->;
-  so is `xs.set(i, f(xs))`, which stores into the list `f` left, as
-  `xs[i] = f(xs)` does. A change of the list by the index, `xs.set(f(xs), v)`,
-  is an error<!-- /unreleased -->.
+  and `xs.push(f(xs))` are accepted, and the method runs on what `f` left.
 <!-- unreleased -->- *A view written as an operand* of a list, an array or a `String` that
   lies behind a `shared` handle (`show(lib.b.items.view(), f)`,
   `gx.title.bytes()`, a slice of such a view, a view a function makes of
@@ -8420,12 +8404,8 @@ The rule in full:
   `copy` and `drop` blocks of its type: what they change counts. A closure
   held by a `val` of the same function counts as what its body does; a
   call of any other function value counts as changing every place that is
-  not a local of the function free of captures and pointers<!-- unreleased -->. A
-  `val` and a parameter passed by value are changed by nothing, a closure
-  that shares them included, and a place that is given to a function value
-  as an argument is not changed by that: no function value has a `var`
-  parameter (section 2.5)<!-- /unreleased --><!-- released: , and every
-  place it is given as an argument (no function value has a `var` parameter, section 2.5, which the checker does not use yet) -->. A value whose type is an
+  not a local of the function free of captures and pointers, and every
+  place it is given as an argument (no function value has a `var` parameter, section 2.5, which the checker does not use yet). A value whose type is an
   interface, a function or a type parameter may run any `drop` or `copy`
   block of the program. A built-in that ends, replaces or copies the
   values in its receiver (`clear`, `remove`, `pop`, `put`, `set`, `free`,
@@ -8439,30 +8419,7 @@ The rule in full:
   field of the object another `var` parameter refers to, and `self` may be
   a part of a global. An object reached through a handle that is a local
   or a value parameter is not inside a value that is replaced elsewhere:
-  the handle keeps it.<!-- unreleased --> Two `val` handles that were each
-  bound to a new object (`val a = shared C()`, `val b = shared C()`) lead to
-  two objects.
-- A change that is only possible does not reject an operand that is kept by
-  a retain: a `String`, a function, a `shared` or `weak` handle, or an object, a
-  tuple, an optional or an enum made of these, of numbers and of arrays of
-  fixed size and bounded vectors of them, with no `drop` or `copy` block. The operation goes on with the value it read, in every
-  build, whether or not the two are one place. Possible is a change of a value that may
-  hold the operand by its type (`out += q.next()` where `q` takes from a
-  list of strings and `out` is a `var` parameter), a change of another `var`
-  parameter of the same type (`width(a.name, b.rename())`), and what an
-  unknown function value may reach of a place behind `self`, a parameter or a
-  handle (`"{self.label}: {self.on(x)}"`). A list, a map, an interface value
-  and a value that holds one are pinned instead, and a change of them would
-  stop the program: there a possible change is `E0377`. So is it where the
-  call may return a view of the operand, which is read after the call, and
-  for a compound assignment whose place can move (`xs[0] += wipe()`), which
-  stores there as well.
-- Two elements of one list are told apart by the function called when both
-  are written with a whole number as the index and the numbers differ:
-  `accounts[1].absorb(accounts[0])` and `merge(accounts[1], accounts[0])`
-  are accepted. The list has to be a `var` local, or lie in one, that no
-  closure or pointer refers to, and the call has to name that local nowhere
-  else.<!-- /unreleased -->
+  the handle keeps it.
 - A value stored by the operation is not in use: an argument of a
   positional construction, an element of a list, tuple or enum literal, a
   value given to `push`, `insert` or `put`. The store keeps its own copy
@@ -9431,8 +9388,8 @@ the end of an arm or by `return`, `break` or `continue`:
   not stopped: the element it replaces is kept for the match.
   <!-- unreleased -->The list may also grow, be reversed, and gain and lose
   other elements; what stops is clearing, taking or replacing it, and
-  removing the matched element. A list kept in columns (`layout: soa`) and
-  a map that lends the value (`match m.get(k)`) may not change at all.
+  removing the matched element. A map that lends the value
+  (`match m.get(k)`) may not change at all.
   <!-- /unreleased -->
 - A buffer the value owns (a list, a map or a set in a field of the
   implementor) is pinned in the same way, so a method that grows or
@@ -13569,6 +13526,24 @@ not read as `""`. And no result lets the value be read without the
 failure having been looked at: there is no record with a `data` field next
 to an `error` field. A fallback is asked for by name, `s.to_int_or(0)`,
 `r.value_or(0)`, so that it shows where the program reads.
+
+<!-- unreleased -->
+The module that reports an error also has the text of it:
+`describe(error) -> String` gives one line for a log or a message to a
+person, `IO.describe(e)` for an `IOError` and `Http.describe(e)` for an
+`HttpError`. `"{e}"` prints the name of the variant alone.
+
+| Error | Text |
+|---|---|
+| `IOError`, `ReplaceError` | `IO.describe`, `IO.describe_replace` |
+| `NetError`, `TlsError`, `HttpError`, `WebSocketError` | `Net.describe`, `Tls.describe`, `Http.describe`, `WebSocket.describe` |
+| `UrlError`, `TimeError`, `CryptoError`, `BinaryError`, `DecimalError` | `Url.describe`, `Time.describe`, `Crypto.describe`, `Binary.describe`, `Decimal.describe` |
+| `DecodeError` | `Hex.describe`, `Base64.describe` |
+| `CholeskyError`, `RandomStateError` | `Math.describe_cholesky`, `Math.describe_random_state` |
+| `MysqlError`, `MysqlReadError` | `Mysql.describe`, `Mysql.describe_read` |
+| `JsonError`, `JsonDecodeError` | `Json.describe`, `Json.describe_decode` |
+| `CsvError`, `DbError`, `CompressError`, `RegexError`, `ImageError`, `RaylibError` | `Csv.describe`, `Database.describe`, `Compress.describe`, `Regex.describe`, `Bitmap.describe`, `Raylib.describe` |
+<!-- /unreleased -->
 
 `Result` is declared for every program, without an import:
 

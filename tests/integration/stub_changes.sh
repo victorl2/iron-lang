@@ -384,17 +384,6 @@ pub func renewed(var d: Desk) -> Int {
     d.renew(8)
     return 1
 }
--- A part that is lent to a call of the library while it runs a function of
--- the consumer (#2581).
-pub func hold(d: Desk, f: func() -> Void) -> Int {
-    f()
-    return d.ticket.n
-}
-pub object Room {
-    pub var desk: Desk
-    pub init() { self.desk = Desk(1) }
-    pub func run(f: func() -> Void) -> Int { return hold(self.desk, f) }
-}
 IRON
 
 cd "${WORK}"
@@ -781,21 +770,6 @@ IRON
 both ended_part_operand ok <<'IRON'
     var desks: [Desk] = [Desk(1), Desk(2)]
     println("{number(desks[1], renewed(desks[0]))}")
-IRON
-# The same part in a value that is lent (#2581): to a later operand, and to a
-# call inside the library.
-both ended_part_lent E0377 not-run <<'IRON'
-    var desks: [Desk] = [Desk(1), Desk(2)]
-    println("{number(desks[0], renewed(desks[0]))}")
-IRON
-both ended_part_relay E0377 not-run <<'IRON'
-    var d = Room()
-    println("{d.run(func() { d.desk.ticket = Ticket(7) })}")
-IRON
-both ended_part_relay_other ok <<'IRON'
-    var d = Room()
-    var e = Room()
-    println("{d.run(func() { e.desk.ticket = Ticket(7) })}")
 IRON
 both lent_another_field ok <<'IRON'
     val c = make_cell(name(1))
