@@ -8,7 +8,7 @@ object Calculator {
     readonly func compute(x: Int) -> Int { return self.seed + x }
 }
 
-func main() -> Int {
+func main() {
     val c: Calculator = Calculator(1)
-    return c.compute(10)
+    val _ = c.compute(10)
 }

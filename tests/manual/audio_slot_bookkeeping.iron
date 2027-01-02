@@ -27,7 +27,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     -- Step 1: init window + audio (audio_smoke.iron precedent).
     Window.init(Int32(800), Int32(600), "Phase 81 audio_slot_bookkeeping").expect("Window.init")
     Audio.init().expect("Audio.init")
@@ -172,5 +172,4 @@ func main() -> Int32 {
     val _ = r23b
 
     print("PHASE 81 audio_slot_bookkeeping: 16 plays + NoFreeSlot + stop 8 + replay 8 + detach_all + replay 1 EXERCISED")
-    return Int32(0)
 }
