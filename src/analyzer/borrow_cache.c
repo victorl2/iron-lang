@@ -2,6 +2,7 @@
  * cache (#959). See borrow_cache.h for what a key covers and why. */
 #include "analyzer/borrow_turn_run.h"
 #include "analyzer/borrow_cache.h"
+#include "analyzer/borrow_loans.h"
 #include "analyzer/channel_methods.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_summary.h"
@@ -773,7 +774,10 @@ static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth) {
             h = mix(h, type_sig(k, t->ptr.pointee, depth + 1));
             break;
         case IRON_TYPE_NULLABLE: h = mix(h, type_sig(k, t->nullable.inner, depth + 1)); break;
-        case IRON_TYPE_RC:       h = mix(h, type_sig(k, t->rc.inner, depth + 1)); break;
+        case IRON_TYPE_RC:
+            h = mix(h, type_sig(k, t->rc.inner, depth + 1));
+            h = mix(h, iron_borrow_may_hold_handle(k->program, t->rc.inner) ? 1 : 0);
+            break;
         case IRON_TYPE_WEAK_RC:  h = mix(h, type_sig(k, t->weak_rc.inner, depth + 1)); break;
         case IRON_TYPE_ARRAY:
             h = mix(h, (uint64_t)(int64_t)t->array.size);
@@ -936,6 +940,23 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         const Iron_TaskFact *fact = &s->task_facts[i];
         h = mix_str(mix(h, (uint64_t)fact->kind | (fact->alone ? 256u : 0u)), fact->name);
         h = mix_str(mix(h, fact->at.line), fact->at.filename);
+    }
+    h = mix(mix(mix(h, (uint64_t)s->own_field_count), s->own_fields_known), s->own_changes);
+    for (int i = 0; i < s->own_field_count; i++) {
+        const Iron_BorrowOwnField *f = &s->own_fields[i];
+        h = mix(mix_str(mix(h, (uint64_t)f->slot), f->name), (f->reads ? 1u : 0u) | (f->late ? 2u : 0u) | (f->sets ? 4u : 0u) |
+                                                                    (f->passes ? 8u : 0u) | (f->leaves_stale ? 16u : 0u) |
+                                                                    (f->shares ? 32u : 0u) | (f->takes ? 64u : 0u) |
+                                                                    (f->outlives ? 128u : 0u) | (f->stores ? 256u : 0u) | (f->returns ? 512u : 0u));
+        h = mix_str(h, f->stale_by);
+    }
+    h = mix(h, (uint64_t)s->into_count);
+    for (int i = 0; i < s->into_count; i++) {
+        const Iron_BorrowInto *in = &s->into[i];
+        h = mix(mix(mix(h, (uint64_t)(in->to + 1)), (uint64_t)(in->slot + 1)), (uint64_t)in->depth);
+        h = mix_str(mix_str(h, in->field), in->global_name);
+        h = mix(h, in->global ? 1u : 0u);
+        for (int k = 0; k < in->depth; k++) h = mix(mix_str(h, in->steps[k]), (uint64_t)(in->index[k] + 1));
     }
     h = mix(h, (uint64_t)s->shared_type_count);
     for (int i = 0; i < s->shared_type_count; i++) h = mix_str(h, s->shared_types[i]);

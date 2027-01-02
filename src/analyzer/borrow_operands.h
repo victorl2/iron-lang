@@ -472,7 +472,21 @@ void iron_payload_watch_free(Iron_PayloadWatch *w);
 /* The number of the place `e` names (the same for the same place), or -1
  * when it names none. */
 int iron_payload_watch_place(Iron_PayloadWatch *w, const Iron_Node *e);
+/* The place a summary says a pointer is into (Iron_BorrowInto), named from
+ * the argument `arg` of the call; -1 when it has no name here. */
+int iron_payload_watch_into(Iron_PayloadWatch *w, const struct Iron_BorrowInto *in,
+                            const Iron_Node *arg);
+/* The watched place as the summary of `decl` states it; false when no
+ * caller of `decl` can name it. `to` and `field` are the caller's to fill. */
+bool iron_payload_watch_named(const Iron_PayloadWatch *w, int place, const Iron_Node *decl,
+                              struct Iron_BorrowInto *in);
 /* The place as it is written: `h.sh`. */
+/* Does the watched place lie in the local or parameter `decl`, and not
+ * behind a pointer or a handle it holds? */
+bool iron_payload_watch_inside(const Iron_PayloadWatch *w, int place, const Iron_Node *decl);
+/* The field of its root the watched place is in, or NULL. */
+const char *iron_payload_watch_field(const Iron_PayloadWatch *w, int place);
+
 const char *iron_payload_watch_text(const Iron_PayloadWatch *w, int place);
 /* Every watched place the node `n` itself (not the nodes under it, but
  * the body of a lambda written as its argument that `followed` denies, and

@@ -13702,16 +13702,20 @@ static int place_indices(const Iron_BorrowSummaries *table, const Iron_Node *e, 
     return d + 1;
 }
 
-int iron_payload_watch_place(Iron_PayloadWatch *w, const Iron_Node *e) {
-    if (!w || !e) return -1;
-    scan(&w->c);
-    WatchedPlace wp;
-    memset(&wp, 0, sizeof(wp));
-    if (!path_of(&w->c, w->c.summaries, e, &wp.hold.path)) return -1;
-    wp.hold.how = HELD_VALUE;
-    wp.hold.expr = e;
-    for (int i = 0; i < STEPS; i++) wp.index[i] = -1;
-    place_indices(w->c.summaries, e, wp.index);
+/* The place `e` names, as it is watched. A summary is made without the
+ * function being checked (`fn` NULL): its locals are then not looked at. */
+static bool watched_place(Iron_PayloadWatch *w, const Iron_Node *e, WatchedPlace *wp) {
+    memset(wp, 0, sizeof(*wp));
+    if (w->c.fn) scan(&w->c);
+    if (!path_of(w->c.fn ? &w->c : NULL, w->c.summaries, e, &wp->hold.path)) return false;
+    wp->hold.how = HELD_VALUE;
+    wp->hold.expr = e;
+    for (int i = 0; i < STEPS; i++) wp->index[i] = -1;
+    place_indices(w->c.summaries, e, wp->index);
+    return true;
+}
+
+static int watch_add(Iron_PayloadWatch *w, WatchedPlace wp) {
     const Path *p = &wp.hold.path;
     for (int i = 0; i < (int)arrlen(w->places); i++) {
         const WatchedPlace *o = &w->places[i];
@@ -13734,6 +13738,96 @@ int iron_payload_watch_place(Iron_PayloadWatch *w, const Iron_Node *e) {
     wp.text = iron_arena_strdup(w->c.arena, buf, strlen(buf));
     arrput(w->places, wp);
     return (int)arrlen(w->places) - 1;
+}
+
+int iron_payload_watch_place(Iron_PayloadWatch *w, const Iron_Node *e) {
+    WatchedPlace wp;
+    if (!w || !e || !watched_place(w, e, &wp)) return -1;
+    return watch_add(w, wp);
+}
+
+int iron_payload_watch_into(Iron_PayloadWatch *w, const Iron_BorrowInto *in, const Iron_Node *arg) {
+    if (!w || !in) return -1;
+    WatchedPlace wp;
+    if (in->slot >= 0) {
+        if (!arg || !watched_place(w, arg, &wp)) return -1;
+    } else {
+        /* A private global of a library: nothing here names it. */
+        if (!in->global) return -1;
+        memset(&wp, 0, sizeof(wp));
+        for (int i = 0; i < STEPS; i++) wp.index[i] = -1;
+        wp.hold.how = HELD_VALUE;
+        wp.hold.path.handle = wp.hold.path.unstable = -1;
+        wp.hold.path.decl = in->global;
+        wp.hold.path.type = in->types[0];
+        wp.hold.path.pointee = referred(in->types[0]);
+    }
+    Path *p = &wp.hold.path;
+    if (p->cut || p->depth + in->depth > STEPS) return -1;
+    for (int k = 0; k < in->depth; k++) {
+        const Iron_Type *to = in->types[k + 1] ? in->types[k + 1] : step_type(p->type, in->steps[k]);
+        wp.index[p->depth] = in->index[k];
+        extend(p, in->steps[k], !in->steps[k], to);
+    }
+    return watch_add(w, wp);
+}
+
+bool iron_payload_watch_inside(const Iron_PayloadWatch *w, int place, const Iron_Node *decl) {
+    if (!w || !decl || place < 0 || place >= (int)arrlen(w->places)) return false;
+    const Path *p = &w->places[place].hold.path;
+    return p->decl == decl && p->handle < 0;
+}
+
+const char *iron_payload_watch_field(const Iron_PayloadWatch *w, int place) {
+    if (!w || place < 0 || place >= (int)arrlen(w->places)) return NULL;
+    const Path *p = &w->places[place].hold.path;
+    return p->depth > 0 && !p->cut ? p->steps[0] : NULL;
+}
+
+bool iron_payload_watch_named(const Iron_PayloadWatch *w, int place, const Iron_Node *decl,
+                              Iron_BorrowInto *in) {
+    if (!w || !decl || place < 0 || place >= (int)arrlen(w->places)) return false;
+    const WatchedPlace *wp = &w->places[place];
+    const Path *p = &wp->hold.path;
+    memset(in, 0, sizeof(*in));
+    in->slot = -1;
+    if (p->cut) return false;
+    if (p->root && p->root->sym_kind == IRON_SYM_FIELD) {
+        if (decl->kind != IRON_NODE_METHOD_DECL) return false;
+        in->slot = 0;
+        in->index[0] = -1;
+        in->steps[in->depth++] = p->root->name;
+    } else if (p->self) {
+        if (decl->kind != IRON_NODE_METHOD_DECL) return false;
+        in->slot = 0;
+    } else if (p->decl && is_global_decl(p->decl)) {
+        if (!is_mutable_global(p)) return false;
+        in->global = p->decl;
+        in->global_name = global_name(p->decl);
+        if (!in->global_name) return false;
+    } else if (p->decl && p->decl->kind == IRON_NODE_PARAM) {
+        Iron_Node **params;
+        int count, recv, at = -1;
+        decl_params(decl, &params, &count, &recv);
+        for (int i = 0; i < count; i++)
+            if (params[i] == p->decl) at = i;
+        if (at < 0) return false;   /* of a lambda in the body */
+        in->slot = iron_borrow_summary_slot(NULL, decl, at);
+        if (in->slot < 0) return false;
+    } else {
+        return false;               /* a local */
+    }
+    if (in->depth + p->depth > IRON_BORROW_INTO_STEPS) return false;
+    for (int k = 0; k < p->depth; k++) {
+        in->types[in->depth] = p->types[k];
+        in->index[in->depth] = p->steps[k] ? -1 : wp->index[k];
+        in->steps[in->depth++] = p->steps[k];
+    }
+    in->types[in->depth] = p->type;
+    /* The parameter itself: `&s>result` says it, and the caller watches the
+     * place it hands over. */
+    if (in->slot >= 0 && in->depth == 0) return false;
+    return true;
 }
 
 const char *iron_payload_watch_text(const Iron_PayloadWatch *w, int place) {
