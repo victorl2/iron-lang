@@ -597,7 +597,9 @@ static inline void iron_bvec_pin(const void *len, int64_t index) {
     IronOptPins *t = iron_opt_pins;
     uint32_t n = atomic_load_explicit(&t->count, memory_order_relaxed);
     if (n < t->limit) {
-        atomic_store_explicit(&t->first[n].flag, (uintptr_t)len, memory_order_relaxed);
+        /* (release: who reads it without the lock then sees where what was in
+         * this entry before went, opt_pins_gone) */
+        atomic_store_explicit(&t->first[n].flag, (uintptr_t)len, memory_order_release);
         t->first[n].need = (uint32_t)index + 1;
         atomic_store_explicit(&t->count, n + 1, memory_order_release);
     } else {

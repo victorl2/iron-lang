@@ -537,7 +537,7 @@ void iron_opt_pin_slow(const void *flag, uint32_t need) {
         if (!m) iron_oom_abort("optional pins");
     }
     IronOptPin *p = opt_pin_slot(t, n);
-    atomic_store_explicit(&p->flag, (uintptr_t)flag, memory_order_relaxed);
+    atomic_store_explicit(&p->flag, (uintptr_t)flag, memory_order_release);    /* (as in iron_bvec_pin) */
     p->need = need;
     atomic_store_explicit(&t->pins.count, n + 1, memory_order_release);
 }
@@ -570,6 +570,7 @@ static void shared_elem_end(uint32_t id) {
  * also those marked as shared, which is one byte further on in a word. */
 static void opt_pins_gone(const void *cell, size_t size) {
     uintptr_t from = (uintptr_t)cell;
+    bool marked = false;
     for (IronOptPinsOf *t = atomic_load_explicit(&iron_opt_pin_all, memory_order_acquire); t; t = t->next) {
         uint32_t n = atomic_load_explicit(&t->pins.count, memory_order_acquire);
         bool found = n > IRON_OPT_PINS_INLINE;
@@ -585,13 +586,16 @@ static void opt_pins_gone(const void *cell, size_t size) {
             uintptr_t at = atomic_load_explicit(&p->flag, memory_order_relaxed);
             /* The owner may pin another place in this entry meanwhile, which
              * must not get the mark, or share the entry, which then does. */
+            marked |= at - from < size;
             while (at - from < size &&
                    !atomic_compare_exchange_weak_explicit(&p->flag, &at, at | PIN_GONE,
                                                           memory_order_relaxed, memory_order_relaxed)) {}
         }
         iron_spin_unlock(&t->lock);
     }
-    if (!atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) return;
+    /* (A pin in the table is one of those above, and the owner of one that was
+     * marked may be entering it now, before it counts.) */
+    if (!marked) return;
     pin_lock_no_guards();
     uint32_t n = atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed);
     for (uint32_t i = 0; i < n; i++)
@@ -617,8 +621,8 @@ void iron_elem_pins_share_slow(void) {
         }
         static uint32_t last_id;
         p->id = ++last_id;
-        /* (A `Box` freed at this moment is marked in the one or in the other:
-         * who frees it looks at the entry of the thread first.) */
+        /* (Who frees a `Box` at this moment marks the entry of the thread
+         * first: the mark is copied here, or set here under the pin lock.) */
         s_shared_elems[n].at = atomic_fetch_add_explicit(&p->flag, 1, memory_order_relaxed);
         s_shared_elems[n].need = p->need;
         s_shared_elems[n].id = p->id;
