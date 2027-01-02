@@ -1104,20 +1104,20 @@ void test_round_guard_lets_go_what_its_own_round_parks(void) {
     iron_match_hold_round(&buf[0], &slot_a, sizeof(Val));
     iron_lent_guard_round_held(&ga, &buf[0], sizeof(Val), &slot_a, sizeof(Val));
     TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
-    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[0], sizeof(Val), NULL));
     TEST_ASSERT_FALSE(iron_lent_guarded_round(&buf[0], sizeof(Val)));
     iron_lent_guard_round(&gc, &buf[0], sizeof(Val));
-    TEST_ASSERT_TRUE(iron_lent_guarded_held(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_held(&buf[0], sizeof(Val), NULL));
     TEST_ASSERT_TRUE(iron_lent_guarded_round(&buf[0], sizeof(Val)));
     IRON_LENT_UNGUARD(&gc);
     /* round B holds and guards too: both let the value go */
     iron_match_hold_round(&buf[0], &slot_b, sizeof(Val));
     iron_lent_guard_round_held(&gb, &buf[0], sizeof(Val), &slot_b, sizeof(Val));
-    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[0], sizeof(Val), NULL));
     /* a guard whose slot holds another place counts */
-    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[1], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[1], sizeof(Val), NULL));
     iron_lent_guard_round_held(&gc, &buf[1], sizeof(Val), &slot_a, sizeof(Val));
-    TEST_ASSERT_TRUE(iron_lent_guarded_held(&buf[1], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_held(&buf[1], sizeof(Val), NULL));
     IRON_LENT_UNGUARD(&gc);
     /* the assignment: moved to a copy, parked from there */
     Val out = buf[0];

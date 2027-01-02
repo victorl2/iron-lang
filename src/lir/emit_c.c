@@ -8426,8 +8426,8 @@ static void emit_guarded_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
  * operation has on the places of the interface values and enums in the
  * bytes of a value it is lent, beside the keep of what the value owns
  * (hir_to_lir.c, note_lent_parts). They are those of the round of a loop
- * over a view: each waits only for a value that owns something the keep
- * has pinned. A place whose type is not that of the slot (an optional
+ * over a view, which stop nothing and park only a value the operation
+ * reads (iron_match_hold_lent). A place whose type is not that of the slot (an optional
  * binding narrowed by a null check) is the optional around the value. */
 static void emit_lent_parts(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *instr, int ind) {
     bool hold = instr->call.arg_count == 2;
@@ -8483,9 +8483,10 @@ static void emit_lent_parts(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, Iro
         }
     }
     Iron_StrBuf walk = iron_strbuf_create(256);
-    ctx->parts_hold_view = ctx->parts_hold_lent = true;
+    ctx->parts_hold_lent = true;
+    ctx->parts_hold_sure = !instr->call.of_loop_copy;
     emit_parts_holds(ctx, &walk, walked, at_c, key_c, hold, columns);
-    ctx->parts_hold_view = ctx->parts_hold_lent = false;
+    ctx->parts_hold_lent = false;
     if (walk.len > 0) {
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "{ %s *_rkey = (%s *)", kc, kc);
@@ -13111,7 +13112,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                                      ? "IRON_LENT_HELD_PARTS_CHECK"
                                                    : "IRON_LENT_GUARD_CHECK");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
-                    iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
+                    iron_strbuf_appendf(sb, ", sizeof(%s)", emit_type_to_c(mt, ctx));
+                    if (emit_type_drop_part(ctx, mt) && emit_type_round_held(ctx, mt))
+                        iron_strbuf_appendf(sb, ", \"%s\"", emit_type_to_c(mt, ctx));
+                    iron_strbuf_appendf(sb, ");\n");
                 }
                 if (iron_lir_drop_runs_code(ctx->module, mt)) {
                     emit_indent(sb, ind);

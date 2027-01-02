@@ -39,11 +39,15 @@ var ended = 0
 var change = 0
 '''
 
-TONE = '''interface Tone { readonly func label() -> String }
+TONE = '''interface Tone {
+    readonly func label() -> String
+    func rename(s: String)
+}
 object Plain impl Tone {
     var n: Int
     init(i: Int) { self.n = i }
     readonly func label() -> String { return "plain {self.n}" }
+    func rename(s: String) {}
 }
 '''
 
@@ -92,6 +96,7 @@ func text(t: Table) -> String {
     var marks: [Int]
     init(i: Int) { self.marks = [i, i + 1] }
     readonly func label() -> String { return "small {self.marks.sum()}" }
+    func rename(s: String) {}
 }
 ''', "Tone", "Small(K)", "Plain(K)", "P.label()"),
     "large": (TONE + '''object Large impl Tone {
@@ -102,6 +107,7 @@ func text(t: Table) -> String {
         self.s = name(i)
 ''' + "".join(f"        self.w{k} = i + {k}\n" for k in range(14)) + '''    }
     readonly func label() -> String { return "large {self.marks.sum()} {self.s} {self.w13}" }
+    func rename(s: String) { self.s = s }
 }
 ''', "Tone", "Large(K)", "Plain(K)", "P.label()"),
     "treed": (TONE + '''enum Tree { Leaf(Int), Fork(Tree, Tree) }
@@ -115,10 +121,45 @@ object Treed impl Tone {
     var t: Tree
     init(i: Int) { self.t = Tree.Fork(Tree.Leaf(i), Tree.Leaf(i + 1)) }
     readonly func label() -> String { return "treed {sum(self.t)}" }
+    func rename(s: String) {}
 }
 ''', "Tone", "Treed(K)", "Plain(K)", "P.label()"),
+    # A payload, and an implementor, with a `drop` block: guarded as well.
+    "ended": ('''enum Job { Runs(Res, Int), None }
+func text(t: Job) -> String {
+    match t {
+        Job.Runs(r, i) -> { return "{r.n} {r.s} {i}" }
+        Job.None -> { return "none" }
+    }
+}
+''', "Job", "Job.Runs(Res(K), K)", "Job.None", "text(P)"),
+    "dropper": (TONE + '''object Dropper impl Tone {
+    var r: Res
+    var s: String
+    init(i: Int) {
+        self.r = Res(i)
+        self.s = name(i)
+    }
+    readonly func label() -> String { return "dropper {self.r.s} {self.s}" }
+    func rename(s: String) { self.s = s }
+}
+''', "Tone", "Dropper(K)", "Plain(K)", "P.label()"),
+    "ender": (TONE + '''object Ender impl Tone {
+    var r: Res
+    var marks: [Int]
+    var s: String
+    init(i: Int) {
+        self.s = name(i)
+        self.r = Res(i)
+        self.marks = [i, i + 1]
+    }
+    readonly func label() -> String { return "ender {self.r.s} {self.s} {self.marks.sum()}" }
+    func rename(s: String) { self.s = s }
+}
+''', "Tone", "Ender(K)", "Plain(K)", "P.label()"),
 }
 
+RENAMED = ("large", "ender", "dropper")
 # How the value has the part: the type of the field, what makes it, and the
 # part itself as a place of the value `X`.
 HOLDERS = {
@@ -135,13 +176,16 @@ REACHES = {
     "global": ("var g_H = H(1)", "g_H"),
     "part": ("object Own_H {\n    var inner: H\n    init() { self.inner = H(1) }\n}\nvar g_H = Own_H()", "g_H.inner"),
     "list": ("var g_H: [H] = [H(8), H(1)]", "g_H[1]"),
+    "columns": ("var g_H: [H, layout: soa] = [H(8), H(1)]", "g_H[1]"),
     "array": ("object Arr_H {\n    var xs: [H; 2]\n    init() { self.xs = [H(8), H(1)] }\n}\nvar g_H = Arr_H()", "g_H.xs[1]"),
     "shared": ("object Box_H {\n    var inner: H\n    init() { self.inner = H(1) }\n}\nvar g_H = shared Box_H()", "g_H.inner"),
     "param": ("var g_H = H(1)", "g_H"),
     "narrowed": ("var g_H = Opt_H()", "self.inner"),
     "loop": ("var g_H: [H] = [H(1)]", "g_H[0]"),
 }
-CHANGES = ("bare", "same kind", "twice", "null")
+# `around`: the whole of what the value has the part in. `in place`: an
+# implementor that keeps a text has it changed first.
+CHANGES = ("bare", "same kind", "twice", "null", "around", "in place")
 WAYS = ("callee", "function value", "later operand")
 
 
@@ -186,6 +230,7 @@ func show_{hn}(x: {hn}_v) -> String {{
             src += re.sub(r"\bH\b", f"{hn}_v", decls.replace("_H", f"_{tag}")) + "\n"
             place = place.replace("_H", f"_{tag}")
             at = part.replace("X", place)
+            again = re.sub(r"\bk\b", "9", fill(init))
             null = f"{at} = null" if hn == "optional" else f"{at} = {put(mk(bare, '4'))}"
             set_ = f'''    if change == 0 {{ {at} = {put(mk(bare, "5"))} }}
     if change == 1 {{ {at} = {put(mk(made, "6"))} }}
@@ -194,7 +239,13 @@ func show_{hn}(x: {hn}_v) -> String {{
         {at} = {put(mk(bare, "7"))}
     }}
     if change == 3 {{ {null} }}
+    if change == 4 {{ {place}.p = {again} }}
 '''
+            if kind in RENAMED:
+                named = f"{at}.rename(name(40))"
+                if hn == "optional":    # (not seen as narrowed here)
+                    named = ""
+                set_ += f"    if change == 5 {{\n        {named}\n        {at} = {mk(bare, '5')}\n    }}\n"
             owner = ""
             if rn == "narrowed":
                 # (Only methods of the object see the field as narrowed, and
@@ -245,7 +296,7 @@ func use2_{tag}(x: {hn}_v, n: Int) -> String {{ return "{{x.d.n}} {{show_{hn}(x)
 {was}{body}{now}}}
 '''
             runs.append((hn, rn, f"cell_{tag}"))
-    src += "func main() {\n    val only = OS.env(\"CELL\")\n    for w in range(3) {\n        for c in range(4) {\n            change = c\n"
+    src += "func main() {\n    val only = OS.env(\"CELL\")\n    for w in range(3) {\n        for c in range(6) {\n            change = c\n"
     for n, (_, _, f) in enumerate(runs):
         src += f'''            if only == null or only == "{n} {{c}} {{w}}" {{
                 println("cell {n} {{c}} {{w}}")
@@ -330,7 +381,7 @@ def main():
                 continue
             # (a narrowed field is refused beside anything else that runs code)
             cells = [(n, c, w) for n in range(len(runs)) for c in range(len(CHANGES)) for w in range(len(WAYS))
-                     if runs[n][1] != "narrowed" or w == 0]
+                     if (runs[n][1] != "narrowed" or w == 0) and (c != 5 or kind in RENAMED and runs[n][0] != "optional")]
             done += len(cells)
             errs = judge(kind, runs, cells, *ran)
             if not errs:

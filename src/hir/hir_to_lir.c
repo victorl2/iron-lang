@@ -3974,16 +3974,15 @@ static int round_parts_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, Ir
  * place and the call goes on reading it. `key` is the slot of the keep,
  * whose bytes say which parts there are.
  *
- * A hold waits only for a value that shares something with what the keep
- * has pinned (iron_match_hold_round_view) and stops nothing, so it needs no
- * place that stays where it is: where the address is that of other bytes by
- * then, the program stops at the pin as it does without the hold. It ends
- * after the pins of the keep, when what was parked may be freed. */
+ * Such a hold parks a release and stops nothing (iron_match_hold_lent), so
+ * it needs no place that stays where it is: a value that has left the place
+ * is released where it went, under the pins of the keep, as without the
+ * hold. It ends after the pins, when what was parked may be freed. */
 static void note_lent_parts(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
                             IronHIR_Expr *given, IronLIR_ValueId av, IronLIR_ValueId key,
                             Iron_Span span) {
     if (!ae || !ctx->current_block || block_is_terminated(ctx->current_block) ||
-        ctx->hold_for_subject || !(round_parts_held_by_place(ctx, ae->type, NULL) & ROUND_PARTS_HELD))
+        ctx->hold_for_subject || round_parts_held_by_place(ctx, ae->type, NULL) != ROUND_PARTS_HELD)
         return;
     /* (The copy a loop over an array reads is not where the element is.) */
     if (round_track_of(ctx, given) != IRON_LIR_VALUE_INVALID) return;
@@ -3993,7 +3992,10 @@ static void note_lent_parts(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr
     IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block, "$lent_hold", NULL, span);
     if (!ref) return;
     IronLIR_ValueId args[2] = { place, key };
-    if (!iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 2, NULL, span)) return;
+    IronLIR_Instr *held = iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 2, NULL, span);
+    if (!held) return;
+    /* (The element of a round may have another value than the variable.) */
+    held->call.of_loop_copy = ae != given || for_variable_round_slot(ctx, given) != IRON_LIR_VALUE_INVALID;
     TempOwned to = { .value = key, .place = true, .lent = true, .pin_for_key = IRON_LIR_VALUE_INVALID };
     arrput(*temps, to);
 }

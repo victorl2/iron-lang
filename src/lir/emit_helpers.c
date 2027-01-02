@@ -1291,11 +1291,14 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type) {
         size_t at = 0;
         if (emit_type_lent_unkept(ctx, elem_type))
             at += (size_t)snprintf(lent_ask + at, sizeof(lent_ask) - at,
-                "    if (box && box->inner.addr) %s(box->inner.addr, sizeof(%s));\n",
+                "    if (box && box->inner.addr) %s(box->inner.addr, sizeof(%s)%s%s%s);\n",
                 !emit_type_drop_part(ctx, elem_type) ? "IRON_LENT_PART_CHECK"
                 : emit_type_round_held(ctx, elem_type) ? "IRON_LENT_HELD_CHECK"
                 : !emit_type_drop_part_unheld(ctx, elem_type) ? "IRON_LENT_HELD_PARTS_CHECK"
-                : "IRON_LENT_GUARD_CHECK", elem_c);
+                : "IRON_LENT_GUARD_CHECK", elem_c,
+                emit_type_drop_part(ctx, elem_type) && emit_type_round_held(ctx, elem_type) ? ", \"" : "",
+                emit_type_drop_part(ctx, elem_type) && emit_type_round_held(ctx, elem_type) ? elem_c : "",
+                emit_type_drop_part(ctx, elem_type) && emit_type_round_held(ctx, elem_type) ? "\"" : "");
         if (at < sizeof(lent_ask) && emit_type_lent_single(ctx, elem_type))
             snprintf(lent_ask + at, sizeof(lent_ask) - at,
                 "    if (box && box->inner.addr) IRON_LENT_REPLACE_CHECK(box->inner.addr, sizeof(%s));\n",
@@ -4257,7 +4260,12 @@ static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
             return;
         }
         const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
-        if (hold && ctx->parts_hold_view)
+        if (hold && ctx->parts_hold_lent)
+            iron_strbuf_appendf(sb, "        iron_match_hold_lent((const void *)&%s, (const void *)&%s, "
+                                    "sizeof(%s), %s, \"%s\", %s, (const void *)_rkey, %s);\n", at, key, tc,
+                                emit_round_same_fn(ctx, t), tc, emit_round_pins_fn(ctx, t),
+                                ctx->parts_hold_sure ? "true" : "false");
+        else if (hold && ctx->parts_hold_view)
             iron_strbuf_appendf(sb, "        iron_match_hold_round_view((const void *)&%s, (const void *)&%s, "
                                     "sizeof(%s), %s, \"%s\", %s);\n", at, key, tc,
                                 emit_round_same_fn(ctx, t), tc, emit_round_pins_fn(ctx, t));

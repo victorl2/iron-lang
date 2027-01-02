@@ -829,7 +829,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
      * (IRON_LENT_PART_CHECK, _HELD_CHECK, _HELD_PARTS_CHECK,
      * _GUARD_CHECK); in columns it is asked of each member (#2938). */
     SOA("static inline bool @_lent_released_one(const void *p, size_t n, int how) {\n"
-        "  return how == 0 ? iron_lent_guarded_part(p, n) : how == 1 ? iron_lent_guarded_held(p, n)\n"
+        "  return how == 0 ? iron_lent_guarded_part(p, n) : how == 1 ? iron_lent_guarded_held(p, n, NULL)\n"
         "       : how == 2 ? iron_lent_guarded_held_parts(p, n) : iron_lent_guarded_in(p, n);\n}\n"
         "static inline bool @_lent_released_at(@ self, int64_t i, int how) {\n"
         "  if (!self.soa) return @_lent_released_one((const void *)&self.items[i], sizeof($), how);\n");
