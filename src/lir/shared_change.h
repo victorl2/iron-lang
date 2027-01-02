@@ -151,6 +151,8 @@ bool iron_lir_instr_releases_cell(IronLIR_Module *module, IronLIR_Func *fn, Iron
 /* Insert the questions whether the `Box` the receiver or a `var` parameter of
  * a function lies in was freed while the function ran (cell_watch.c, #4368). */
 void iron_lir_watch_cells(IronLIR_Module *module);
+/* The place a captured value names: the id its note goes by. */
+IronLIR_ValueId iron_lir_cell_root(const IronLIR_Func *fn, IronLIR_ValueId v);
 
 /* The table of `iron_lir_viewed_change_compute` for a view of bytes (`Bytes`,
  * #3508): only what may release, replace or move something that owns the

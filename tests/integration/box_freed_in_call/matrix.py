@@ -67,6 +67,9 @@ THEN = {
     "array_before": ("val had = self.a\n        ", "return had[1].k", False, "3"),
     "self_before": ("val had = self.copy()\n        ", "return had.k + had.xs[0]", False, "6"),
     "list_before": ("val had = self.xs.copy()\n        ", "return had.len() + had[0]", False, "4"),
+    "view": ("val b = self.s.bytes()\n        ", "return Int(b[0])", True, "51"),
+    "view_before": ("val b = self.s.bytes()\n        val had = Int(b[0])\n        ", "return had", False, "51"),
+    "lambda_made_after": ("", "val ys = [1, 2].map(func(x: Int) -> Int { return x + self.k })\n        return ys[0]", True, "4"),
 }
 
 HEAD = """
@@ -243,6 +246,37 @@ ALONE = {
                      "    func each() -> Int {\n        [1, 2].forEach(func(x: Int) {\n            nswap()\n            self.k += x\n        })\n        return 1\n    }\n"
                      "    func in_task() -> Int {\n        val h = spawn(\"s\") {\n            nswap()\n            print(\"{self.k}\")\n        }\n        await h\n        return 1\n    }\n}\n"
                      "var nb = Box[Num](Num(3))\nfunc nswap() { nb = Box[Num](Num(8)) }", "return nb.unwrap().go()", STOP),
+    "lambda_run_by_another": ("object Run {\n    var k: Int\n    init(k: Int) { self.k = k }\n"
+                              "    func given() -> Int { return late(func() -> Int { return self.k }) }\n"
+                              "    func rounds() -> Int {\n        [1, 2, 3].forEach(func(x: Int) {\n            self.k += x\n"
+                              "            if x == 1 { rswap() }\n        })\n        return 1\n    }\n"
+                              "    func last_round() -> Int {\n        [1, 2, 3].forEach(func(x: Int) {\n            self.k += x\n"
+                              "            if x == 3 { rswap() }\n        })\n        return 1\n    }\n"
+                              "    func replaced() -> Int {\n        var f = func() -> Int { return self.k }\n        val a = f()\n"
+                              "        f = func() -> Int { return 1 }\n        rswap()\n        return f() + a\n    }\n"
+                              "    func nested() -> Int {\n        val f = func() -> Int {\n            val h = func() -> Int { return self.k }\n"
+                              "            return late(h)\n        }\n        return f()\n    }\n"
+                              "    func awaited() -> Int {\n        val f = func() -> Int { return self.k }\n        rswap()\n"
+                              "        val t = spawn(\"a\") { return f() }\n        return await t\n    }\n}\n"
+                              "var rb = Box[Run](Run(3))\nfunc rswap() { rb = Box[Run](Run(8)) }\n"
+                              "func late(f: func() -> Int) -> Int {\n    rswap()\n    return f()\n}\n"
+                              "func late_v(f: func() -> Void) {\n    swap()\n    f()\n}", "return rb.unwrap().given()", STOP),
+    "lambda_rounds": ("", "return rb.unwrap().rounds()", STOP),
+    "lambda_last_round": ("", "return rb.unwrap().last_round()", "1"),
+    "lambda_replaced": ("", "return rb.unwrap().replaced()", "4"),
+    "lambda_nested": ("", "return rb.unwrap().nested()", STOP),
+    "lambda_in_task": ("", "return rb.unwrap().awaited()", STOP),
+    "lambda_var_run_by_another": ("func f57(var n: Int) -> Int {\n    late_v(func() { n += 1 })\n    return 1\n}",
+                                  "return f57(g.unwrap().k)", STOP),
+    "view_of_array": ("func f58(var a: [Int; 4]) -> Int {\n    val b = a.view()\n    vswap()\n    return b.len() + b[0]\n}\n"
+                      "object Flat {\n    var m: [Int; 4]\n    var b: [Int; <=4]\n    init(k: Int) {\n        self.m = [k, k, k, k]\n"
+                      "        self.b = [k, k, k]\n    }\n}\nvar fb = Box[Flat](Flat(1))\nfunc vswap() { fb = Box[Flat](Flat(5)) }",
+                      "return f58(fb.unwrap().m)", STOP),
+    "view_of_bounded": ("func f59(var a: [Int; <=4]) -> Int {\n    val b = a.view()\n    vswap()\n    return b.len() + b[0]\n}",
+                        "return f59(fb.unwrap().b)", STOP),
+    "view_of_text": ("func f60(var s: String) -> Int {\n    val b = s.bytes()\n    swap()\n    return Int(b[0])\n}", "return f60(g.unwrap().s)", STOP),
+    "view_passed": ("func vsum(b: Bytes, n: Int) -> Int { return Int(b[0]) + n }\n"
+                    "func f61(var s: String) -> Int { return vsum(s.bytes(), swapped_7()) }", "return f61(g.unwrap().s)", STOP),
     "lambda_called_before": ("", "return nb.unwrap().early()", "3"),
     "lambda_frees": ("", "return nb.unwrap().inside()", STOP),
     "lambda_given_to_a_method": ("", "return nb.unwrap().each()", STOP),
@@ -331,6 +365,8 @@ def check(job):
     got = bad.group(0) if bad else stop.group(0) if stop else lines[0] if lines else ""
     if want is None:        # either end is right, freed memory is not
         return None if not bad and (stop or lines[-1:] == ["end"]) else "%s: %s\n%s" % (name, got, r.stderr[:1200])
+    if want == STOP and "view" in name and stop and not bad:
+        return None         # the guard of the view may come first, in the drop block or the function that frees
     if got == want and (want == STOP or (r.returncode == 0 and lines[-1] == "end")):
         return None
     return "%s: wanted %r, got %r, exit code %d\n%s" % (name, want, got, r.returncode, r.stderr[:1200])

@@ -11303,20 +11303,31 @@ the `drop` block ran twice, before an arm of a match had read the object.
   would stop a method that frees its own `Box` last, which is correct, and
   would cost every `b.unwrap().m()`. A method that changes its receiver, and a
   function with a `var` parameter, notes the address (`$cell_watch`,
-  `IronCellWatch`, a record in its own frame) while it runs something that may
-  free a `Box`, if it uses the address afterwards. The `_free` of a `Box`
-  marks the notes that lie in its cell and goes on, and the function stops at
+  `IronCellWatch`, a record in its own frame) before the first thing that may
+  free a `Box`, if it uses the address afterwards, and keeps the note until it
+  returns: a task may free the `Box` at any moment in between. The `_free` of a
+  `Box` marks the notes that lie in its cell and goes on, and the function stops at
   its next use of the address (`$cell_watch_use`). "May free" is a table of
   its own (`iron_lir_cells_change_compute`): only a `Box` whose cell can hold
   a value of the parameter's type in place counts, so nothing is emitted in a
   program without such a `Box`. A library, and a program that uses one, take
-  every type for one that may lie in a `Box`. The callee does not know how the
+  every type for one that may lie in a `Box`. A use is an operand that is read
+  where it lies or is given by address; a number, an object, an enum or an
+  optional that shares no memory was copied when it was read, and using that
+  copy is none (`uses_place`, `shares_memory`). A view of the place, or
+  of what it owns, is the place again wherever it is read. A lambda that
+  captured the address reads the note of the function that made it, which opens
+  where the lambda is made (`Iron_CaptureEntry.has_note`, a pointer in the
+  environment): whoever calls the lambda, and after whatever freed the `Box`,
+  it stops before it uses the place. E0271 keeps such a lambda from outliving
+  the call. The body of a task or of a parallel `for` has a note of its own. The callee does not know how the
   caller reached the place, so the way does not matter: a pointer with a name,
   a part, a box in a list. An interface parameter that was given an object
   where it lies notes the address of the object. The pins of an optional place
   and of an element of a bounded vector or an array (`iron_opt_pin`,
   `iron_bvec_pin`) read the place they pin after a write; those in the cell
-  are marked when it goes (`PIN_GONE`) and read nothing any more.
+  are marked when it goes (`PIN_GONE`) and read nothing any more. Not covered:
+  such a pin taken after the task that frees the `Box` started (#4373).
   Test: `tests/integration/box_freed_in_call/matrix.py`.
 - `try_walk_operand` lets the temporary wait for a later `try`, not the
   part, where the part is a receiver, an indexed list or the object of a

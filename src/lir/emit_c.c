@@ -155,6 +155,8 @@ static void emit_closure_env_typedef(EmitCtx *ctx, const char *env_type,
                                 cap_meta[ci].is_borrowed ? "    %s const *%s;\n" : "    %s %s;\n",
                                 field_type, cap_c_name(cap_meta[ci].name, ctx));
     }
+    for (int ci = 0; ci < cap_count; ci++)
+        if (cap_meta[ci].has_note) iron_strbuf_appendf(&ctx->struct_bodies, "    IronCellWatch *_cellw%d;\n", ci);
     iron_strbuf_appendf(&ctx->struct_bodies, "} %s;\n\n", env_type);
 }
 
@@ -12065,12 +12067,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "IRON_CELL_UNWATCH(_cellw%u);\n", p);
                     break;
                 }
-                if (gname[11]) {
-                    iron_strbuf_appendf(sb, "IRON_CELL_WATCHED(_cellw%u);\n", p);
-                    break;
-                }
                 bool param = p <= (unsigned)fn->param_count;
                 const Iron_CaptureEntry *cap = param ? NULL : iron_lir_slot_capture(fn, emit_def_instr(fn, p));
+                if (gname[11]) {
+                    if (cap && cap->has_note)
+                        iron_strbuf_appendf(sb, "IRON_CELL_WATCHED(*_e->_cellw%d);\n", emit_def_instr(fn, p)->alloca.capture - 1);
+                    else iron_strbuf_appendf(sb, "IRON_CELL_WATCHED(_cellw%u);\n", p);
+                    break;
+                }
                 const Iron_Type *pt = param ? fn->params[p - 1].type : emit_def_instr(fn, p)->alloca.alloc_type;
                 char at[300];
                 if (cap) snprintf(at, sizeof at, "_e->%s", cap_c_name(cap->name, ctx));
@@ -18707,6 +18711,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     snprintf(lv, sizeof(lv), "_env_%u->%s", instr->id, cap_c_name(cap_meta[ci].name, ctx));
                     emit_copy_fixup_lvalue(sb, ind, ctx, cap_meta[ci].type, lv);
                 }
+            }
+
+            /* The note of the function around it (cell_watch.c, #4368). */
+            for (int ci = 0; ci < cap_count; ci++) {
+                if (!cap_meta[ci].has_note) continue;
+                IronLIR_ValueId root = iron_lir_cell_root(fn, instr->make_closure.captures[ci]);
+                const IronLIR_Instr *slot = root > (IronLIR_ValueId)fn->param_count ? emit_def_instr(fn, root) : NULL;
+                const Iron_CaptureEntry *outer = iron_lir_slot_capture(fn, slot);
+                emit_indent(sb, ind);
+                if (outer && outer->has_note)
+                    iron_strbuf_appendf(sb, "_env_%u->_cellw%d = _e->_cellw%d;\n", instr->id, ci, slot->alloca.capture - 1);
+                else
+                    iron_strbuf_appendf(sb, "_env_%u->_cellw%d = &_cellw%u;\n", instr->id, ci, (unsigned)root);
             }
 
             /* Build Iron_Closure with env */
