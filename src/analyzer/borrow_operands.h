@@ -217,6 +217,7 @@ const Iron_Node **iron_borrow_operand_blocks_of(const struct Iron_Type *t);
  * stands for need not both run. `ends`: may the end of a value of type `t`
  * run `block`? `ends_then`: may the end of one value run `a` and then `b`?
  * True when it cannot be told. */
+const Iron_Node **iron_borrow_end_blocks_of(const struct Iron_Type *t);   /* (all of them, kept as above) */
 bool iron_borrow_operand_ends(const struct Iron_Type *t, const Iron_Node *block);
 bool iron_borrow_operand_ends_then(const struct Iron_Type *t, const Iron_Node *a, const Iron_Node *b);
 /* What those two answers rest on, for a unit's key: 0 for a type that runs
@@ -317,6 +318,9 @@ void iron_borrow_blocks_of_match_sources(const Iron_Node *subject, const Iron_No
  * back as the last one, appended to `out`. */
 void iron_borrow_blocks_of_kept(const Iron_Node *e, const Iron_Node ***out);
 /* May making a value of type `t`, or the value of `n`, run a `copy` block? */
+/* `copy_blocks_of`: which (stb_ds, kept until the next program). Not those
+ * behind a handle or in a function value: the copies share what these hold. */
+const Iron_Node **iron_borrow_copy_blocks_of(const struct Iron_Type *t);
 bool iron_borrow_copy_block_in(const struct Iron_Type *t);
 bool iron_borrow_copies_at(const Iron_Node *n);
 
