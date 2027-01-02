@@ -1104,7 +1104,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
             /* An element kept in rows ends where it lies: the guard of
              * one lent by value names those bytes (#2580). */
             "  if (!_walk.soa) { for (int64_t i = 0; i < _walk.count; i++) $_drop(&_walk.items[i]); }\n"
-            "  else for (int64_t i = 0; i < _walk.count; i++) { $ v = @_read(_walk, i); $_drop(&v); }\n"
+            /* (One in columns ends in a copy: what a call holds of it
+             * follows it there, #2974.) */
+            "  else for (int64_t i = 0; i < _walk.count; i++) { $ v = @_read(_walk, i); @_moved(_walk, i, &v); $_drop(&v); }\n"
             "  IRON_LIST_WALK_END(self);\n"
             "  self->items = _walk.items; self->capacity = _walk.capacity;\n"
             /* (The rows are left owning nothing, IRON_SLOT_LEFT, #2772.
