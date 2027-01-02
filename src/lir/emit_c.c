@@ -9851,8 +9851,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx) {
     int ind = ctx->indent;
 
-    /* A statement of a method that may write inside a list, a map, a set
-     * or a `Box` of its receiver (#2384, emit_fn_change_sites): the
+    /* A statement of a method that may hand a list, a map, a set or a `Box`
+     * of its receiver to C or to a library (#2384, emit_fn_change_sites): the
      * program stops here when an operation is reading a copy of the
      * receiver's bytes. */
     if (ctx->lent_change_sites) {
@@ -22889,11 +22889,11 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
              * one holds by value, that is or holds a list, a map, a set
              * or a `Box` (#2384): the copy the operation reads does not
              * copy those, so it would read the plain fields as they were
-             * and the list as the method left it. Asked before each
-             * statement that may write inside such a part
-             * (emit_fn_change_sites); a method that only replaces parts
-             * of its receiver is not asked, and the operation goes on
-             * reading the whole value as it was (#2088). */
+             * and the list as the method left it. A statement that writes
+             * there asks for itself (emit_lent_write_checks); the
+             * receiver is asked about before each statement that hands
+             * such a part to code this build does not write
+             * (emit_fn_change_sites). */
             int how = emit_fn_change_sites(ctx, fn);
             const char *self_c = emit_vname(1);
             ctx->lent_change_head_pos = sb->len;

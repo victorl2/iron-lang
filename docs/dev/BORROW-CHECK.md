@@ -12877,59 +12877,32 @@ it was and the row as it is now: `73` for a value that was `6` and is
   one of #2391: it ends with the guards of its key and counts while the
   hold is armed, so a value assigned whole under the call (parked) is not
   watched any more.
-- **Who asks.** A method that changes its receiver, of an object type
-  that is an implementor of an interface or is held by value by one
-  (`emit_type_lent_change_listed`) and is or holds such a part. Not at its
-  head: before each statement that may write inside such a part
-  (`emit_fn_change_sites`, `IRON_LENT_LIST_CHANGE_AT`). The released
-  manual says a method that changes the value under the call is read as it
-  was (#2088), and the fixtures of #2032 change a String, an enum, a
-  handle beside a list: asking at the head stopped them, and stopped a
-  method on a path that writes nothing (`grow(0)`). `emit_fn_change_sites`
-  says "no" only for uses of the receiver it knows to be harmless (the
-  list is in its comment): reads, stores into the method's own variables,
-  assignments of fields of the receiver and of objects it holds by value
-  (what is replaced is kept for the call or stopped by the pin, #2032),
-  elements of an array of fixed size or a bounded vector on that path,
-  `$drop` of what is replaced, a method of a list, a map or a set that
-  only reads it (`emit_name_reads_collection`), a method of an object on
-  the path that holds such a part (which asks for
-  itself: its receiver lies in the recorded bytes), a method of an
-  interface value on the path whose implementors with such a part all lie
-  in its bytes, a readonly method of an interface value (every
-  implementor's is looked at, `emit_iface_method_writes`; also for a
-  value given by value to a method of another interface value), the
-  method's own pins and holds, a type test, a stage over a list of
-  values that share nothing, a number of an optional part once a null
-  test narrowed it (the optional lies in the bytes of its owner), and a
-  call given a part on the path that owns no such collection and holds
-  no pointer. Every other use of a value derived from the receiver is a
-  statement that asks, and so is a call that gives a number read from a
-  list of the receiver to a `var` parameter (the number is written back
-  where the list keeps it).
-  A value given **by value** to a function of the program, or the
-  receiver of a readonly method, cannot be assigned there, but it is not
-  harmless as it stands: `unwrap()` of a `Box` in it and `Ptr.of` hand
-  out a pointer that can be written through, or the value is such a
-  pointer. So the callee is scanned the same way with that parameter as
-  the root (`emit_param_writes`), and the call asks when the scan finds
-  a write, a store into a global, or anything it does not know. The
-  answer is kept per function and parameter. A function that is being
-  scanned (it calls itself, or two call each other) is taken to write
-  nothing, since it writes only where one of its statements does and
-  those are seen by the scan that is running; what was concluded on that
-  assumption is kept only if the outermost scan finds no write (then the
-  assumption held for every function on the way), and dropped
-  otherwise.
-  A derived value whose type shares nothing with what it was read from
-  (`emit_type_shares_nothing`: a number, a `String`, an enum, an
-  optional, an array of fixed size or an object made of those) is two
-  things: a place when it is written through (`self.pts[0].a = 70`
-  writes inside the list) and a plain copy when it is given away
-  (`self.pt = self.pts[0]`, `val l = [self.pt]`, a by-value argument),
-  which is no use of the receiver. The result of `copy()` is not derived
-  for a list, a map or a set of numbers, Bools, Strings or lists of them
-  (one of objects or pointers is: a pointer in it names the same cell).
+- **Who asks.** The statement that writes, by the address it writes to
+  (#2876, below). Until #2878 the method asked as well, by its receiver,
+  before every statement the emitter could not show to be harmless. That
+  was written before the address was asked about, and the approximation
+  stopped correct programs: a list the method had copied and then changed,
+  a part given to a `var` parameter that only replaces a number of it, a
+  stage over a list of lists, a method of a large interface value in the
+  receiver, a read-only view. The receiver is asked about only where no
+  statement of the build writes: a part of it is handed to a function of C
+  (`extern func`) or of a library built on its own
+  (`emit_fn_change_sites`, `IRON_LENT_LIST_CHANGE_AT`). A program that
+  calls no such code has no such question (`emit_outside_code`).
+  `emit_fn_change_scan` follows what is derived from the receiver (a
+  pointer `Ptr.of` makes of a number read from one of its lists too)
+  through the functions of the program, the methods of every implementor of
+  an interface, and function values: if no function value the program makes
+  hands a parameter of its own to C, none does
+  (`emit_function_values_outside`). A derived value that is stored in a
+  global or returned asks as well, in such a program. The answer is kept per
+  function and parameter. A function that is being scanned (it calls
+  itself, or two call each other) is taken to hand nothing on, since it
+  does only where one of its statements does and those are seen by the scan
+  that is running; what was concluded on that assumption is kept only if
+  the outermost scan finds nothing, and dropped otherwise. C that only
+  reads is stopped too: nothing says which it does (#4334, where the same
+  write under a call that reads a plain object is not seen at all).
   A statement that is not written out as one in C (a block nothing
   reaches, an expression kind this does not name) makes the method ask
   at its head.
@@ -12973,30 +12946,27 @@ it was and the row as it is now: `73` for a value that was `6` and is
   name outside the implementor's methods; the variable of a loop over an
   array of fixed size or a bounded vector; what `Map.get` hands out.
   A concrete object converted at the call is recorded by
-  the place it was read from (#2572, below). Some
-  statements ask where they need not (#2878): a part that holds a list
-  given to a `var` parameter of a function that only replaces a number
-  in it, a copy of an object that owns a list which a reader returned
-  and the method then changes (`get` on a list of lists does share the
-  inner list, #1982), a method of an interface value in the receiver
-  whose list-owning implementor is large, a list a stage, a slice,
-  `keys()` or `values()` made that is then changed, a stage that reads
-  over a list of lists or of objects that own one, a number, an enum or a
-  tuple that is optional or a field of the receiver given to a `var`
-  parameter, `push` on a bounded vector of parts that own a list, a
-  read-only view of a list of the receiver.
+  the place it was read from (#2572, below).
+- **An element of a list of interface values (#4333).** Its hold walks the
+  copy of the element under `iron_lent_walk_key` like every other hold.
+  Until #2878 it did so only where the operation is given copies, so the
+  element's lists were not recorded, and the question of the receiver hid
+  it for the methods that change the element: a readonly method that wrote
+  through `unwrap()` left the callee with a mix.
 - **The gate.** `tests/integration/lent_list_changed/matrix.py`
   (`test_lent_list_changed_matrix` runs one program in thirteen of the
   first group and all of the others): size of the implementor by what it
   owns by where the value is kept by the route of the change by the
   change (2,808 programs); the ways a method reaches the write or only
-  reads, for a global and an element of a list (`WAYS`, 188); a method
-  that starts the lend itself (`SELF_LENDS`, 10); the cells that were
-  known gaps until #2876 (15) and its own group (886, below).
-  Each prints a direct read before the call and what the callee read:
-  1,141 must stop with the message, 54 stop at the pin of a `Box` as
-  before, 2,711 run and the callee reads what the direct read gave, three
-  are held as known gaps (3,909 programs). With main's compiler 432 of the 540
+  reads, for a global and an element of a list (`WAYS`); a method
+  that starts the lend itself (`SELF_LENDS`); the cells that were
+  known gaps until #2876 and the groups below. Each prints a direct read
+  before the call and what the callee read. `writes.py` beside it
+  (`test_lent_list_writes`) holds every statement in one program and runs
+  the one its argument names: 129 statements by 8 places, what is given to
+  C, and the writes of an element that no method of it makes (#4333),
+  1,144 runs; with the compiler before #2878 434 of them fail. With the
+  compiler before #2384 432 of the 540
   must-stop programs of the first group read a mix. Run the whole matrix
   after a change to the hold of an interface value, to
   `emit_fn_change_scan` or to the record. The generator knows the stop

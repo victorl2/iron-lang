@@ -226,7 +226,8 @@
 #       plain fields as they were and the list as it is now (73 for a
 #       value that was 6 and is 173). The method stops before the
 #       statement that writes, after "before", with `a value that is in
-#       use was changed`, in four builds and without a memory error: an inner
+#       use was changed` (a map by its pin), in four builds and without a
+#       memory error: an inner
 #       list replaced, a number in it assigned, a number added to it, a
 #       String in a list replaced, a map written; by the callee, a
 #       function value, a later argument, a `var` parameter; the value
@@ -392,16 +393,12 @@ run() {
 no_memory_error() {
     ! grep -qE '^==[0-9]+== ' "${work}/$1.vg"
 }
-# The fixtures whose change is made by a method that writes inside a list,
-# a map or a set of an interface value lent by value: the method is
-# stopped before the statement that writes, before the pin is asked (#2384).
+# The fixtures whose change is made by a method that writes an element of a
+# list of an interface value lent by value: stopped at the statement that
+# writes (#2384). One that moves or releases a buffer, or puts into a map or
+# a set, is stopped by the pin.
 LENT_LIST_MESSAGE='^iron: a value that is in use was changed'
-LENT_LIST_CHANGED='stopped_interface_inner_list_replaced stopped_interface_large_variant_list_grows \
-    stopped_interface_list_element_large_part_grows stopped_interface_list_element_part_grows \
-    stopped_interface_list_grows stopped_interface_list_of_interface_values \
-    stopped_interface_map_grows \
-    stopped_interface_object_list stopped_interface_set_grows \
-    stopped_interface_vector_of_lists'
+LENT_LIST_CHANGED='stopped_interface_inner_list_replaced'
 LENT_LIST_REJECTED='operand_interface_changed_in_place'
 stopped_by_pin() {
     [ "${rc}" -eq 134 ] && no_memory_error "$1" || return 1
@@ -660,6 +657,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
             { cat "${work}/${name}.log"; fail "does not build (${flag:-default}): ${f}"; }
         run "${name}"
         case "${name}" in
+        changed_interface_list_map) message="^iron: ${PIN_MESSAGE}" ;;
         changed_interface_list_*) message="${LENT_LIST_MESSAGE}" ;;
         changed_view_list_cleared|changed_view_list_cleared_kept_in_columns_elsewhere) message='^iron: list changed while one of its elements is lent by value' ;;
         *) message='^iron: an object that is in use was changed' ;;
