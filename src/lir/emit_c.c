@@ -8422,6 +8422,92 @@ static void emit_guarded_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
     else emit_receiver_addr(sb, fn, ctx, place, ctx->current_block_id);
 }
 
+/* `$lent_hold(place, key)` and `$lent_unhold(key)` (#2974): the holds an
+ * operation has on the places of the interface values and enums in the
+ * bytes of a value it is lent, beside the keep of what the value owns
+ * (hir_to_lir.c, note_lent_parts). They are those of the round of a loop
+ * over a view: each waits only for a value that owns something the keep
+ * has pinned. A place whose type is not that of the slot (an optional
+ * binding narrowed by a null check) is the optional around the value. */
+static void emit_lent_parts(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *instr, int ind) {
+    bool hold = instr->call.arg_count == 2;
+    IronLIR_ValueId key = instr->call.args[hold ? 1 : 0];
+    IronLIR_Instr *kin = emit_def_instr(fn, key);
+    Iron_Type *kt = kin && kin->kind == IRON_LIR_ALLOCA ? kin->alloca.alloc_type : NULL;
+    if (!kt) {
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "#error \"holds of a lent value without its slot\"\n");
+        return;
+    }
+    const char *kc = emit_type_to_c(kt, ctx), *columns = NULL;
+    const Iron_Type *walked = kt;
+    const char *key_c = "(*_rkey)", *at_c = "(*_rat)";
+    Iron_StrBuf at = iron_strbuf_create(128);
+    if (hold) {
+        IronLIR_ValueId place = instr->call.args[0];
+        bool behind_rc = false, whole_row = false;
+        Iron_Type *gt = emit_lent_guard_type(fn, place, &behind_rc);
+        IronLIR_Instr *row = emit_lent_guard_columns(ctx, fn, place, &whole_row);
+        const char *lent = behind_rc ? NULL : emit_lent_optional(fn, ctx, place);
+        if (row && whole_row && gt && iron_type_equals(gt, kt) && kt->kind == IRON_TYPE_OBJECT &&
+            kt->object.decl) {
+            /* Each member of the element is where its column has it. */
+            columns = emit_mangle_name(kt->object.decl->name, ctx->arena);
+            iron_strbuf_appendf(&at, "%s _rlist = ", emit_type_to_c(emit_get_value_type(fn, row->index.array), ctx));
+            emit_expr_to_buf(&at, row->index.array, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(&at, "; int64_t _rindex = ");
+            emit_column_index(&at, fn, ctx, row, ctx->current_block_id, NULL);
+            iron_strbuf_appendf(&at, "; (void)_rlist; (void)_rindex;\n");
+        } else if (lent && gt && gt->kind == IRON_TYPE_NULLABLE) {
+            /* A parameter `M?` that may be lent a plain `M` (#3180). */
+            const Iron_Type *inner = gt->nullable.inner;
+            iron_strbuf_appendf(&at, "%s *_rat = (%s *)", emit_type_to_c((Iron_Type *)inner, ctx),
+                                emit_type_to_c((Iron_Type *)inner, ctx));
+            emit_guarded_addr(&at, fn, ctx, place, lent);
+            iron_strbuf_appendf(&at, ";\n");
+            if (!iron_type_equals(inner, kt)) key_c = "(*_rkey).value";
+            walked = inner;
+        } else if (gt && (iron_type_equals(gt, kt) ||
+                          (gt->kind == IRON_TYPE_NULLABLE && iron_type_equals(gt->nullable.inner, kt)))) {
+            const char *gc = emit_type_to_c(gt, ctx);
+            iron_strbuf_appendf(&at, "%s *_rat = (%s *)", gc, gc);
+            if (behind_rc) emit_expr_to_buf(&at, place, fn, ctx, ctx->current_block_id, 0);
+            else emit_receiver_addr(&at, fn, ctx, place, ctx->current_block_id);
+            iron_strbuf_appendf(&at, ";\n");
+            if (!iron_type_equals(gt, kt)) at_c = "(*_rat).value";
+        } else {
+            /* (No place of that type: the keep stops the program where the
+             * value is released, as it does for what is not held.) */
+            iron_strbuf_free(&at);
+            return;
+        }
+    }
+    Iron_StrBuf walk = iron_strbuf_create(256);
+    ctx->parts_hold_view = ctx->parts_hold_lent = true;
+    emit_parts_holds(ctx, &walk, walked, at_c, key_c, hold, columns);
+    ctx->parts_hold_view = ctx->parts_hold_lent = false;
+    if (walk.len > 0) {
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "{ %s *_rkey = (%s *)", kc, kc);
+        emit_receiver_addr(sb, fn, ctx, key, ctx->current_block_id);
+        iron_strbuf_appendf(sb, ";\n");
+        if (hold) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "  %s", iron_strbuf_get(&at));
+        }
+        if (walked != kt) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "  if ((*_rkey).has_value) {\n%s  }\n", iron_strbuf_get(&walk));
+        } else {
+            iron_strbuf_appendf(sb, "%s", iron_strbuf_get(&walk));
+        }
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "}\n");
+    }
+    iron_strbuf_free(&walk);
+    iron_strbuf_free(&at);
+}
+
 /* Records, for the hold with the key `key`, the implementor the interface
  * value at `place` keeps inline (iron_lent_copy_guard_in, #2391, #4254);
  * with `opt` the place is an optional of it. */
@@ -12386,6 +12472,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "}\n");
                 }
                 iron_strbuf_free(&walk);
+                break;
+            }
+            if (gname && ((strcmp(gname, "$lent_hold") == 0 && instr->call.arg_count == 2) ||
+                          (strcmp(gname, "$lent_unhold") == 0 && instr->call.arg_count == 1))) {
+                emit_lent_parts(sb, fn, ctx, instr, ind);
                 break;
             }
             if (gname && strcmp(gname, "$lent_guard") == 0 &&

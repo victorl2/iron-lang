@@ -441,7 +441,8 @@ typedef struct {
     bool            is_slot;
     bool            statement_lifetime;
     bool            pin;    /* a list held for the operation: unpinned, not dropped */
-    bool            place;  /* the key of a held place (HOLD_PLACE): the hold ends */
+    bool            place;  /* the key of a held place (HOLD_PLACE): the hold ends; with `lent`, the
+                             * holds on the places of the parts of a lent value (#2974) */
     const char     *for_callee;  /* a copy kept only for this callee (HOLD_FOR_CALLEE) */
     bool            lent;   /* the bytes whose parts are kept (HOLD_LENT): they are let go */
     bool            grows;  /* with `pin`: the list may grow under the pin (#2310) */
@@ -1767,6 +1768,8 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
         if ((*temps)[ti].statement_lifetime) continue;
         if ((*temps)[ti].guard)
             emit_hold_pin(ctx, "$lent_unguard", (*temps)[ti].value, span);
+        else if ((*temps)[ti].place && (*temps)[ti].lent)
+            emit_hold_pin(ctx, "$lent_unhold", (*temps)[ti].value, span);
         else if ((*temps)[ti].place)
             emit_hold_pin(ctx, "$match_unhold", (*temps)[ti].value, span);
         else if ((*temps)[ti].lent)
@@ -3881,30 +3884,22 @@ static IronLIR_ValueId for_variable_round_slot(HIR_to_LIR_Ctx *ctx, const IronHI
            ? ctx->for_round_slots[ri].value.slot : IRON_LIR_VALUE_INVALID;
 }
 
-/* The guard on the bytes operand `ae` (the place that is kept, `given` the
- * operand as written, `av` its value) is read from, for the operation
- * (#2390). `key` names the guard: the slot of the keep of the value when
- * it has one, a slot of its own otherwise. */
-static bool note_lent_guard(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
-                            IronHIR_Expr *given, IronLIR_ValueId av, IronLIR_ValueId key,
-                            Iron_Span span) {
-    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return false;
-    /* The place the value lies in: an optional binding narrowed by a null
-     * check is the binding, and a `for` variable the element, each read
-     * again, which runs nothing. */
+/* The place operand `ae` (the place that is kept, `given` the operand as
+ * written, `av` its value) lies in, as `$lent_guard` and `$lent_hold` name
+ * it: an optional binding narrowed by a null check is the binding, and a
+ * `for` variable the element, each read again, which runs nothing.
+ * IRON_LIR_VALUE_INVALID when it has none that can be named. `round`: the
+ * round of a loop over an array that knows where the element is, or
+ * IRON_LIR_VALUE_INVALID (round_track_of). */
+static IronLIR_ValueId lent_place_value(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ae, IronHIR_Expr *given,
+                                        IronLIR_ValueId av, IronLIR_ValueId round) {
     IronLIR_ValueId place = av;
-    /* The variable of a loop over an array of fixed size or a bounded
-     * vector: the element may have changed its place in the array since
-     * the loop took its copy, or have left it. The guard names the
-     * variable and the round, which knows where the element is (#3042,
-     * iron_lent_guard_to_round). */
-    IronLIR_ValueId round = round_track_of(ctx, given);
     const IronHIR_Expr *whole = narrowed_optional_binding(round != IRON_LIR_VALUE_INVALID ? given : ae);
     if (!whole && round == IRON_LIR_VALUE_INVALID) {
         /* What `get` lends is guarded as the element, read again. */
         bool again = false;
         IronHIR_Expr *named = lent_guard_place(ctx, ae, &again);
-        if (!named) return false;
+        if (!named) return IRON_LIR_VALUE_INVALID;
         if (again || ae != given) whole = named;
     }
     /* A variable a null check narrowed is not among those: its element is
@@ -3917,10 +3912,28 @@ static bool note_lent_guard(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr
     }
     if (whole) {
         place = lower_expr(ctx, (IronHIR_Expr *)whole);
-        if (place == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
-            block_is_terminated(ctx->current_block))
-            return false;
+        if (!ctx->current_block || block_is_terminated(ctx->current_block))
+            return IRON_LIR_VALUE_INVALID;
     }
+    return place;
+}
+
+/* The guard on the bytes operand `ae` (the place that is kept, `given` the
+ * operand as written, `av` its value) is read from, for the operation
+ * (#2390). `key` names the guard: the slot of the keep of the value when
+ * it has one, a slot of its own otherwise. */
+static bool note_lent_guard(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
+                            IronHIR_Expr *given, IronLIR_ValueId av, IronLIR_ValueId key,
+                            Iron_Span span) {
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return false;
+    /* The variable of a loop over an array of fixed size or a bounded
+     * vector: the element may have changed its place in the array since
+     * the loop took its copy, or have left it. The guard names the
+     * variable and the round, which knows where the element is (#3042,
+     * iron_lent_guard_to_round). */
+    IronLIR_ValueId round = round_track_of(ctx, given);
+    IronLIR_ValueId place = lent_place_value(ctx, ae, given, av, round);
+    if (place == IRON_LIR_VALUE_INVALID) return false;
     if (key == IRON_LIR_VALUE_INVALID)
         key = emit_alloca_in_entry(ctx, iron_type_make_primitive(IRON_TYPE_BOOL), "__guard", span);
     IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block, "$lent_guard",
@@ -3946,6 +3959,43 @@ static bool note_lent_guard(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr
     TempOwned to = { key, NULL, false, false, false, false, NULL, false, false, true, IRON_LIR_VALUE_INVALID };
     arrput(*temps, to);
     return true;
+}
+
+/* What round_parts_held_by_place answers. */
+enum { ROUND_PARTS_HELD = 1, ROUND_PARTS_UNREACHED = 2 };
+static int round_parts_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, Iron_TypeSeen *seen);
+
+/* The places of the parts of operand `ae` that an operand of their own type
+ * would be held by (round_parts_held_by_place), held for the operation
+ * beside the keep of what the value owns (#2974): `$lent_hold(place, key)`.
+ * The keep pins the buffers and the cells of such a part. Given another
+ * value under the call, the part released them under that pin and the
+ * program stopped, where one lent on its own is parked by the hold of its
+ * place and the call goes on reading it. `key` is the slot of the keep,
+ * whose bytes say which parts there are.
+ *
+ * A hold waits only for a value that shares something with what the keep
+ * has pinned (iron_match_hold_round_view) and stops nothing, so it needs no
+ * place that stays where it is: where the address is that of other bytes by
+ * then, the program stops at the pin as it does without the hold. It ends
+ * after the pins of the keep, when what was parked may be freed. */
+static void note_lent_parts(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
+                            IronHIR_Expr *given, IronLIR_ValueId av, IronLIR_ValueId key,
+                            Iron_Span span) {
+    if (!ae || !ctx->current_block || block_is_terminated(ctx->current_block) ||
+        ctx->hold_for_subject || !(round_parts_held_by_place(ctx, ae->type, NULL) & ROUND_PARTS_HELD))
+        return;
+    /* (The copy a loop over an array reads is not where the element is.) */
+    if (round_track_of(ctx, given) != IRON_LIR_VALUE_INVALID) return;
+    IronLIR_ValueId place = place_in_view(ae) && ae == given
+                            ? av : lent_place_value(ctx, ae, given, av, IRON_LIR_VALUE_INVALID);
+    if (place == IRON_LIR_VALUE_INVALID) return;
+    IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block, "$lent_hold", NULL, span);
+    if (!ref) return;
+    IronLIR_ValueId args[2] = { place, key };
+    if (!iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 2, NULL, span)) return;
+    TempOwned to = { .value = key, .place = true, .lent = true, .pin_for_key = IRON_LIR_VALUE_INVALID };
+    arrput(*temps, to);
 }
 
 /* The record of the objects declared `nocopy` in the elements of the view
@@ -4202,6 +4252,8 @@ static IronLIR_ValueId note_operand_kept(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
             is_guarded = note_lent_guard(ctx, temps, ae, given, guard_at, key, span);
             if (!ctx->current_block || block_is_terminated(ctx->current_block)) return av;
         }
+        note_lent_parts(ctx, temps, ae, given, guard_at, key, span);
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return av;
         /* A value lent as a guarded copy (#2420): the keep yields the
          * kept bytes, and a parameter that takes an address is given
          * theirs, as for a value that owns only a `Box`. Without its
@@ -4765,8 +4817,6 @@ static void note_round_receiver(HIR_to_LIR_Ctx *ctx, TempOwned **temps, const Ir
  * ROUND_PARTS_HELD: there is such a part. ROUND_PARTS_UNREACHED: there may
  * be one where the walk of the generated code does not go
  * (emit_parts_holds walks the same kinds in the same way). */
-enum { ROUND_PARTS_HELD = 1, ROUND_PARTS_UNREACHED = 2 };
-
 static int round_parts_held_by_place(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, Iron_TypeSeen *seen) {
     IRON_TYPE_WALK_START(int, seen, round_parts_held_by_place(ctx, t, &start));
     if (!t || !iron_type_enter(seen, t)) return 0;

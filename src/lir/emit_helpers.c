@@ -4236,7 +4236,7 @@ static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
              * interface value that can be or hold an object declared
              * `nocopy` is recorded all the same (below, #2891), under
              * the key of a hold that is not taken. */
-            if (!emit_type_lent_single(ctx, t)) return;
+            if (ctx->parts_hold_lent || !emit_type_lent_single(ctx, t)) return;
             const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
             if (hold) {
                 iron_strbuf_appendf(sb, "        iron_lent_copy_guard_in((const void *)&%s, (const void *)&%s.data, "
@@ -4273,7 +4273,7 @@ static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
          * implementor where the element keeps it stops the program in both
          * layouts; the record ends with the hold, and does not count once
          * the value of the place is parked (another value is there). */
-        if (hold && iface && emit_type_lent_single(ctx, t)) {
+        if (hold && iface && !ctx->parts_hold_lent && emit_type_lent_single(ctx, t)) {
             iron_strbuf_appendf(sb, "        iron_lent_copy_guard_in((const void *)&%s, (const void *)&%s.data, "
                                     "sizeof(%s.data), &%s, %s);\n", key, at, at, at,
                                     emit_lent_parts_fn(ctx, t));
