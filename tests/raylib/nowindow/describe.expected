@@ -1,0 +1,16 @@
+hero.png: no such file
+hero.xyz: no reader or writer for '.xyz'
+hero.png: not a valid image
+not a valid image
+there is nothing to work on
+the texture was refused
+the vertex shader does not compile: 0:1: syntax error
+the shader does not link: no main
+GLFW: no display (error 65550)
+GLFW
+a render texture has at least one pixel
+the sound device is not open
+opening the device failed (miniaudio error -2)
+no buffer
+16 sounds and music are playing
+no/such.png: no such file

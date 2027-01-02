@@ -338,7 +338,7 @@ func resolve_currency(app: shared App, wk: *Worker, route: Route, q: Query) -> C
 -- failure is temporary, 500 otherwise. The failure is counted and logged.
 func db_reply(wk: *Worker, route: Route, err: MysqlError) -> Reply {
     wk.metrics.db_error()
-    logger_warn("database error").str("route", route_name(route_index(route))).int("code", mysql_error_code(err)).str("error", mysql_error_text(err)).emit()
+    logger_warn("database error").str("route", route_name(route_index(route))).int("code", mysql_error_code(err)).str("error", Mysql.describe(err)).emit()
     if db_status(err) == 503 {
         return error_reply(route, 503, "database unavailable, retry later")
     }
@@ -671,7 +671,7 @@ func ready_handler(app: shared App) -> Reply {
     if db_ready {
         match ping(app.db) {
             Result.Ok(_) -> db_ok = true
-            Result.Err(e) -> db_message = mysql_error_text(e)
+            Result.Err(e) -> db_message = Mysql.describe(e)
         }
     }
     val snap = rates_snapshot(app.rates)

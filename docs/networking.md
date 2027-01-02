@@ -860,11 +860,25 @@ answered with, but gives no response. An error number is the system's
 Linux, macOS and Windows; `message` is the system's text for it. A host
 that does not resolve is `Resolve`, and never a `Connect`.
 
+<!-- unreleased -->
+`"{e}"` prints only the name of the variant. `Http.describe(e)` is the whole
+of it as one line for a log:
+
+```iron
+func main() {
+    match Http.get("http://127.0.0.1:8080/api/status", 5000) {
+        Result.Ok(response) -> println("{response.status}")
+        Result.Err(e) -> println(Http.describe(e))
+    }
+}
+```
+<!-- /unreleased -->
+<!-- released:
 `"{e}"` prints only the name of the variant. A function that turns an
 `HttpError` into a line for a log matches the variants it wants to tell
 apart:
 
-```iron
+```released iron
 func describe(e: HttpError) -> String {
     match e {
         HttpError.InvalidArgument(name) -> return "the argument {name} cannot be used"
@@ -887,6 +901,7 @@ func main() {
     }
 }
 ```
+-->
 
 ## TLS errors
 
@@ -916,7 +931,34 @@ up the name as well as the connection<!-- /unreleased -->; `TcpSocket.read` retu
 caller's limit as a binary-safe `String` (embedded zero bytes are
 preserved), and `null` once the peer has closed the stream:
 
+<!-- unreleased -->
 ```iron
+import net
+
+func main() {
+    match Net.tcp_dial("127.0.0.1", 9000, 2000) {
+        Result.Ok(socket) -> {
+            if TcpSocket.write(socket, "ping", 1000).is_ok() {
+                match TcpSocket.read(socket, 65536, 1000) {
+                    Result.Ok(payload) -> {
+                        if payload != null {
+                            println(payload)
+                        } else {
+                            println("the peer closed the connection")
+                        }
+                    }
+                    Result.Err(e) -> println(Net.describe(e))
+                }
+            }
+            TcpSocket.close(socket)
+        }
+        Result.Err(e) -> println(Net.describe(e))
+    }
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import net
 
 func describe(e: NetError) -> String {
@@ -950,6 +992,7 @@ func main() {
     }
 }
 ```
+-->
 
 TCP is a byte stream: one write does not guarantee one read. Loop until the
 protocol's delimiter or expected length is complete; a read of `null` is the
