@@ -1999,8 +1999,11 @@ static bool guards_lent_from(const void *home) {
 
 /* Is the guard at `g` in force? Called with the pin lock held. */
 static bool key_armed(const void *key) {
+    /* (The hold of a part of what is lent, #2974, is no hold of the value:
+     * it has the key of its guards where the part comes first in it, and
+     * ends those on its own bytes when it parks.) */
     for (size_t i = s_nholds; i-- > 0;)
-        if (s_holds[i].key == key) return !s_holds[i].parked;
+        if (s_holds[i].key == key && !s_holds[i].lent) return !s_holds[i].parked;
     return true;
 }
 static bool guard_armed(size_t g) {
@@ -3934,7 +3937,7 @@ void iron_lent_of_round(const void *key, const void *slot, size_t size) {
     pin_lock();
     size_t own = s_nholds;
     for (size_t i = s_nholds; i-- > 0 && own == s_nholds;)
-        if (s_holds[i].key == key) own = i;
+        if (s_holds[i].key == key && !s_holds[i].lent) own = i;
     for (size_t i = 0; i < s_nholds; i++) {
         IronMatchParked *p = s_holds[i].parked;
         if (!p || i == own || (uintptr_t)s_holds[i].key - (uintptr_t)slot >= size) continue;

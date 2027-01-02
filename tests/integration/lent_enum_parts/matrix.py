@@ -15,11 +15,15 @@ value is kept for is a cell, chosen when it runs. Of every cell this asks:
   - the place has what the change gave it after the call;
   - the program ends with status 0, and valgrind finds no error and no leak.
 
+The part with a `drop` block beside it is not held, and replacing that one
+under the call stops the program as before (RESTS).
+
   matrix.py IRONC WORKDIR [-j N] [--only SUBSTRING] [--no-valgrind]
 """
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -164,6 +168,7 @@ RENAMED = ("large", "ender", "dropper")
 # part itself as a place of the value `X`.
 HOLDERS = {
     "field": ("T", "MADE", "X.p", ""),
+    "first": ("T", "MADE", "X.p", ""),      # (before the part with the `drop` block)
     "optional": ("T?", "MADE", "X.p", ""),
     "tuple": ("(Int, T)", "(1, MADE)", "X.p", ""),     # (replaced as a whole)
     "vector": ("[T; <=3]", "[BARE, MADE]", "X.p[1]", ""),
@@ -185,6 +190,9 @@ REACHES = {
 }
 # `around`: the whole of what the value has the part in. `in place`: an
 # implementor that keeps a text has it changed first.
+# The part with the `drop` block is not held: after the other one was given
+# another value it still stops the program, alone or with the whole value.
+RESTS = ("field", "first")
 CHANGES = ("bare", "same kind", "twice", "null", "around", "in place")
 WAYS = ("callee", "function value", "later operand")
 
@@ -213,10 +221,10 @@ def program(kind):
         src += re.sub(r"\bT\b", ty, fill(extra))
         # With a part that has a `drop` block the value is kept by what it
         # owns whatever the kind of the part is.
+        fields = ["    var d: Res\n", "    var p: " + re.sub(r"\bT\b", ty, ft) + "\n"]
+        fields = "".join(fields[::-1] if hn == "first" else fields)
         src += f'''object {hn}_v {{
-    var d: Res
-    var p: {re.sub(r"\bT\b", ty, ft)}
-    init(k: Int) {{
+{fields}    init(k: Int) {{
         self.d = Res(k)
         self.p = {fill(init)}
     }}
@@ -296,6 +304,16 @@ func use2_{tag}(x: {hn}_v, n: Int) -> String {{ return "{{x.d.n}} {{show_{hn}(x)
 {was}{body}{now}}}
 '''
             runs.append((hn, rn, f"cell_{tag}"))
+        if hn in RESTS:
+            at = part.replace("X", f"g_{hn}_global")
+            src += f'''func rest_{hn}(x: {hn}_v, whole: Bool) -> Int {{
+    {at} = {mk(bare, "5")}
+    println("part")
+    if whole {{ g_{hn}_global = {hn}_v(9) }} else {{ g_{hn}_global.d = Res(9) }}
+    println("rest")
+    return x.d.n
+}}
+'''
     src += "func main() {\n    val only = OS.env(\"CELL\")\n    for w in range(3) {\n        for c in range(6) {\n            change = c\n"
     for n, (_, _, f) in enumerate(runs):
         src += f'''            if only == null or only == "{n} {{c}} {{w}}" {{
@@ -303,7 +321,12 @@ func use2_{tag}(x: {hn}_v, n: Int) -> String {{ return "{{x.d.n}} {{show_{hn}(x)
                 {f}(w)
             }}
 '''
-    src += "        }\n    }\n}\n"
+    src += "        }\n    }\n"
+    for hn in RESTS:
+        for w in ("false", "true"):
+            src += f'''    if only != null and only == "rest {hn} {w}" {{ println("read {{rest_{hn}(g_{hn}_global, {w})}}") }}
+'''
+    src += "}\n"
     return src, runs
 
 
@@ -382,7 +405,12 @@ def main():
             # (a narrowed field is refused beside anything else that runs code)
             cells = [(n, c, w) for n in range(len(runs)) for c in range(len(CHANGES)) for w in range(len(WAYS))
                      if (runs[n][1] != "narrowed" or w == 0) and (c != 5 or kind in RENAMED and runs[n][0] != "optional")]
-            done += len(cells)
+            done += len(cells) + 2 * len(RESTS)
+            rests = [f"rest {h} {w}" for h in RESTS for w in ("false", "true")]
+            for what, (rc, out, err) in zip(rests, pool.map(lambda c: sh([exe], 60, dict(env, CELL=c)), rests)):
+                if rc != -signal.SIGABRT or out != "part\n" or "a part of a value that is in use was released" not in err:
+                    wrong += 1
+                    bad.append(f"{kind} {what}: ended with {rc}, not with a stop at the guarded part:\n{out}{err[:300]}")
             errs = judge(kind, runs, cells, *ran)
             if not errs:
                 continue
