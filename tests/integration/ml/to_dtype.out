@@ -1,0 +1,13 @@
+table of the converted model: Float 0.5 1.5 2.5
+plain loads converted: ok
+converted loads plain: ok
+running_mean Double
+running_var Double
+num_batches_tracked Long
+recurrent output Double Double Double
+recurrent output Double Double Double
+recurrent parameters without a Double gradient: 0
+tied: true, Double 1 2, grad Double 2 4
+to Int64: InvalidArgument: MlModule.to_dtype: to_dtype takes a floating point or complex element type, not Long
+to Other: InvalidArgument: MlModule.to_dtype: unknown element type -1
+live tensors: 0

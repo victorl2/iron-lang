@@ -1,0 +1,4 @@
+// The form that takes the arguments has none either (#1986).
+func main(args: [String]) -> Result[Int, String] {
+    return Result.Ok(args.len())
+}

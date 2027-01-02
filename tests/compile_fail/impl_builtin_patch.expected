@@ -1,0 +1,1 @@
+error[E0304]: a patch of the built-in type 'String' cannot implement an interface

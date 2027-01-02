@@ -67,7 +67,7 @@ static void test_facade_type_definition_smoke(void) {
      * resolution. */
     const char *src =
         "object Foo { var x: Int }\n"
-        "func main() -> Int { val v: Foo = Foo{x: 1}; return v.x }\n";
+        "func main() { val v: Foo = Foo{x: 1}; val _ = v.x }\n";
     IronLsp_Server server;
     memset(&server, 0, sizeof(server));
     server.position_encoding = ILSP_ENC_UTF16;
