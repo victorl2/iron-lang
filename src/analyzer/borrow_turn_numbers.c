@@ -1971,8 +1971,9 @@ static const Iron_Type *list_of(Iron_TurnNumbers *t, const Iron_Type *elem) {
 /* What the caller found, as it is held here. The list that a view is of may
  * not be made longer or shorter. */
 static Number found(Iron_TurnNumbers *t, bool there, Iron_NumberValue v, const Iron_Type *type) {
-    if (v.kind == IRON_NUMBER_OBJECT && is_view(type)) {
-        const Iron_Type *list = there ? list_of(t, type->view.elem) : NULL;
+    const bool as_given = v.count >= 0 && is_list(type) && !is_handle(type) && !is_view(type) && !is_fixed(type);   /* (a list that grew since a call was given it) */
+    if (v.kind == IRON_NUMBER_OBJECT && (is_view(type) || as_given)) {
+        const Iron_Type *list = there ? list_of(t, elem_of(type)) : NULL;
         if (!list) return NOTHING;
         const int of = (int)node_of(t, v.obj, list).n;
         t->nodes[of].pinned++;
