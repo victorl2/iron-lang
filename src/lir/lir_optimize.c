@@ -1551,6 +1551,8 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                       strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
                              "$lent_guard") == 0 ||
                       strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
+                             "$lent_hold") == 0 ||
+                      strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
                              "$hold_elem") == 0 ||
                       strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
                              "$match_moved") == 0))
@@ -9801,6 +9803,7 @@ static void lent_map_pin_ends(IronLIR_Func *fn, IronLIR_ValueId value, IronLIR_V
                 if (in->kind == IRON_LIR_CALL && !in->call.func_decl) {
                     const char *g = call_callee_name(fn, in);
                     own = g && (strcmp(g, "$lent_pin") == 0 || strcmp(g, "$match_hold") == 0 ||
+                                strcmp(g, "$lent_hold") == 0 ||
                                 strcmp(g, "$lent_guard") == 0) &&
                           ((in->call.arg_count > 0 && in->call.args[0] == slot) ||
                            (in->call.arg_count > 1 && in->call.args[1] == slot));
@@ -9982,6 +9985,44 @@ static void copy_lent_where_ordered(IronLIR_Module *module) {
     iron_lir_order_free(&table);
 }
 
+/* Takes out the holds on the places of the parts of a lent value
+ * (`$lent_hold(place, key)`, #2974) and their ends where the keep they
+ * stand beside, the `$lent_pin` of the slot `key`, pins nothing: it is one
+ * of `dead`, or it copies what the operation reads (#3098). (A lookup in
+ * an empty map makes one: the caller's, which it frees.) */
+typedef struct { IronLIR_Instr *key; bool value; } DeadInstrEntry;
+static void drop_lent_holds(IronLIR_Func *fn, DeadInstrEntry **dead) {
+    struct { IronLIR_ValueId key; bool value; } *kept = NULL;
+    bool any = false;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            int n = 0;
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                const char *g = in->kind == IRON_LIR_CALL && !in->call.func_decl && in->call.arg_count > 0
+                                ? call_callee_name(fn, in) : NULL;
+                bool hold = g && in->call.arg_count == 2 && strcmp(g, "$lent_hold") == 0;
+                bool end = g && in->call.arg_count == 1 && strcmp(g, "$lent_unhold") == 0;
+                if (pass == 0) {
+                    any = any || hold;
+                    if (g && strcmp(g, "$lent_pin") == 0 && !in->call.lent_copies && hmgeti(*dead, in) < 0)
+                        hmput(kept, in->call.args[0], true);
+                } else if ((hold || end) && hmgeti(kept, in->call.args[hold ? 1 : 0]) < 0) {
+                    continue;
+                }
+                blk->instrs[n++] = in;
+            }
+            if (n != blk->instr_count) {
+                arrsetlen(blk->instrs, n);
+                blk->instr_count = n;
+            }
+        }
+        if (!any) break;
+    }
+    hmfree(kept);
+}
+
 static void prune_iter_pins(IronLIR_Module *module) {
     IronLIR_FuncSummaryEntry *summaries = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
@@ -9993,7 +10034,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
-        struct { IronLIR_Instr *key; bool value; } *dead = NULL;
+        DeadInstrEntry *dead = NULL;
         for (int bi = 0; bi < fn->block_count; bi++) {
             IronLIR_Block *pb = fn->blocks[bi];
             for (int pi = 0; pi < pb->instr_count; pi++) {
@@ -10246,6 +10287,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
                 hmfree(seen);
             }
         }
+        drop_lent_holds(fn, &dead);
         if (hmlen(dead) > 0) {
             /* A keep that yields the value the operation is given (#2088)
              * is removed with its uses: they read the value again. */

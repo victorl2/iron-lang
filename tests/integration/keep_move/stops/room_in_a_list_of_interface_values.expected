@@ -6,5 +6,7 @@ iron: list changed while a pointer to one of its elements is in use
   sorted while a call has one of its elements
   (a list, a map or a set given to a call, and every one owned by a value
   given to a call, is held the same way while the other arguments of the
-  call are evaluated and while the call runs)
+  call are evaluated and while the call runs; so are the cells of an
+  enum in such a value: it may be assigned where it lies, but not be
+  moved out and dropped)
 exit 134

@@ -459,6 +459,67 @@ void test_round_over_a_view_waits_for_the_value_it_read(void) {
     TEST_ASSERT_EQUAL_INT(0, s_walks);
 }
 
+/* The hold of an operation on a part of what it is lent (#2974). `now` is
+ * what the place has when it is given another value, `as` the type it is
+ * released as. */
+static bool s_handed_out;
+static bool lent_parks(Owner now, const char *as, bool sure, bool in_round) {
+    static int text, list;
+    Owner buf[2] = { { &text, &list }, { &text, &list } }, key[2] = { buf[0], buf[1] }, slot = buf[0];
+    if (now.counted == (const void *)1) now.counted = &text;
+    if (now.pinned == (const void *)1) now.pinned = &list;
+    if (in_round) iron_match_hold_round(&buf[0], &slot, sizeof(Owner));
+    iron_match_hold_lent(&buf[0], &key[0], sizeof(Owner), owner_same, "Owner", owner_pins, key, sure);
+    iron_lent_guard_object(key, &buf[0], sizeof(buf));
+    if (s_handed_out) iron_match_left_slow(&buf[0], sizeof(Owner));
+    buf[0] = now;
+    bool waits = !iron_lent_guarded_held(&buf[0], sizeof(Owner), as);
+    /* a part with no hold is guarded whatever the other one has */
+    TEST_ASSERT_TRUE(iron_lent_guarded_held(&buf[1], sizeof(Owner), as));
+    TEST_ASSERT_TRUE(iron_lent_guarded_held_parts(&buf[1], sizeof(Owner)));
+    Owner out = buf[0];
+    IRON_MATCH_MOVED(&buf[0], &out, sizeof(Owner));
+    buf[0] = (Owner){ NULL, NULL };
+    bool parked = iron_match_park_as(&out, sizeof(Owner), _Alignof(Owner), as);
+    if (waits) {
+        /* the value the place has now is not the one that was lent */
+        TEST_ASSERT_TRUE(parked);
+        TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Owner)));
+        TEST_ASSERT_FALSE(iron_lent_guarded_in(&out, sizeof(Owner)));
+        TEST_ASSERT_FALSE(iron_match_park_as(&buf[0], sizeof(Owner), _Alignof(Owner), as));
+    }
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1], sizeof(Owner)));
+    IRON_LENT_UNGUARD(key);
+    void *p = iron_match_unhold(&key[0]);
+    if (waits && !in_round) TEST_ASSERT_NOT_NULL(p);
+    if (p) iron_match_parked_free(p, _Alignof(Owner));
+    if (in_round) {
+        p = iron_match_unhold(&slot);
+        if (p) iron_match_parked_free(p, _Alignof(Owner));
+    }
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+    return waits;
+}
+
+void test_part_of_a_lent_value_waits_for_the_operation(void) {
+    static int other, another;
+    const void *const was = (const void *)1;
+    TEST_ASSERT_TRUE(lent_parks((Owner){ was, was }, "Owner", true, false));
+    TEST_ASSERT_TRUE(lent_parks((Owner){ was, was }, "Owner", false, false));
+    /* all it owns was changed where it is: the place says it is the value */
+    TEST_ASSERT_TRUE(lent_parks((Owner){ &other, &another }, "Owner", true, false));
+    TEST_ASSERT_FALSE(lent_parks((Owner){ &other, &another }, "Owner", false, false));
+    /* ... and so does a round that holds the place and has parked nothing */
+    TEST_ASSERT_TRUE(lent_parks((Owner){ &other, &another }, "Owner", false, true));
+    /* handed out (pop, take): another value may be there by now */
+    s_handed_out = true;
+    TEST_ASSERT_TRUE(lent_parks((Owner){ was, was }, "Owner", true, false));
+    TEST_ASSERT_FALSE(lent_parks((Owner){ &other, &another }, "Owner", true, false));
+    s_handed_out = false;
+    /* the bytes of another type are not that value */
+    TEST_ASSERT_FALSE(lent_parks((Owner){ &other, &another }, "Other", true, false));
+}
+
 void test_round_copy_is_refreshed_after_a_change_in_place(void) {
     Val order[2] = { { 0, 0 }, { 0, 1 } };      /* stands for the order entries */
     Val column[2] = { { 7, 10 }, { 7, 20 } };   /* the elements where the list keeps them */
@@ -1104,20 +1165,20 @@ void test_round_guard_lets_go_what_its_own_round_parks(void) {
     iron_match_hold_round(&buf[0], &slot_a, sizeof(Val));
     iron_lent_guard_round_held(&ga, &buf[0], sizeof(Val), &slot_a, sizeof(Val));
     TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
-    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[0], sizeof(Val), NULL));
     TEST_ASSERT_FALSE(iron_lent_guarded_round(&buf[0], sizeof(Val)));
     iron_lent_guard_round(&gc, &buf[0], sizeof(Val));
-    TEST_ASSERT_TRUE(iron_lent_guarded_held(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_held(&buf[0], sizeof(Val), NULL));
     TEST_ASSERT_TRUE(iron_lent_guarded_round(&buf[0], sizeof(Val)));
     IRON_LENT_UNGUARD(&gc);
     /* round B holds and guards too: both let the value go */
     iron_match_hold_round(&buf[0], &slot_b, sizeof(Val));
     iron_lent_guard_round_held(&gb, &buf[0], sizeof(Val), &slot_b, sizeof(Val));
-    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[0], sizeof(Val), NULL));
     /* a guard whose slot holds another place counts */
-    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[1], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[1], sizeof(Val), NULL));
     iron_lent_guard_round_held(&gc, &buf[1], sizeof(Val), &slot_a, sizeof(Val));
-    TEST_ASSERT_TRUE(iron_lent_guarded_held(&buf[1], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_held(&buf[1], sizeof(Val), NULL));
     IRON_LENT_UNGUARD(&gc);
     /* the assignment: moved to a copy, parked from there */
     Val out = buf[0];
@@ -2520,6 +2581,7 @@ int main(void) {
     RUN_TEST(test_guard_on_a_shelf_follows_a_move);
     RUN_TEST(test_guard_of_a_thread_that_ended_still_answers);
     RUN_TEST(test_round_over_a_view_waits_for_the_value_it_read);
+    RUN_TEST(test_part_of_a_lent_value_waits_for_the_operation);
     RUN_TEST(test_many_threads_guard_and_ask);
     RUN_TEST(test_hold_of_an_operation_after_its_round_parked);
     RUN_TEST(test_hold_of_an_operation_whose_round_parked_nothing);

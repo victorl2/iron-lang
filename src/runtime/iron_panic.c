@@ -2019,7 +2019,9 @@ void iron_list_pinned_panic(const void *buf) {
               "  sorted while a call has one of its elements\n"
               "  (a list, a map or a set given to a call, and every one owned by a value\n"
               "  given to a call, is held the same way while the other arguments of the\n"
-              "  call are evaluated and while the call runs)\n", stderr);
+              "  call are evaluated and while the call runs; so are the cells of an\n"
+              "  enum in such a value: it may be assigned where it lies, but not be\n"
+              "  moved out and dropped)\n", stderr);
     }
     iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
                            iron_list_call_line, "B3");
@@ -2087,8 +2089,8 @@ void iron_lent_guarded_panic(void) {
         fputs("iron: a part of a value that is in use was released\n", stderr);
         fputs("  a call that was given the value, or a for loop that reads it, is still\n"
               "  running; a part of it with a drop block, a lock or a channel cannot be\n"
-              "  replaced or dropped until it is done (change it afterwards; a value of\n"
-              "  an interface type may be assigned as a whole)\n", stderr);
+              "  replaced or dropped until it is done (change it afterwards; an enum\n"
+              "  or a value of an interface type may be assigned as a whole)\n", stderr);
     }
     iron_borrow_audit_note(NULL, 0, "B3");
     fflush(stdout);

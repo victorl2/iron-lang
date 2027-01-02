@@ -8792,7 +8792,48 @@ program replaces the value. What follows for a program:
   with the pin's panic, as it does for a list lent by itself (#2007):
   replacing or clearing the place, growing a list or a table of the value
   past its capacity (`stopped_lent_*.iron`). main's compiler ran each of
-  these and read freed memory.
+  these and read freed memory. A part that is an enum or an interface
+  value is held at its place beside the keep and may be given another
+  value (#2974, below).
+
+**An enum or an interface value in what is lent (#2974).** The cells of a
+recursive enum, the list in an implementor and the payload of an enum are
+pinned with the rest, so an assignment of the field they are in stopped
+the program with the pin's panic, which spoke of a list. A program that
+gives one `enum` field another value moves no buffer of its own, and the
+same assignment ran where the operand was a part of its own
+(`HOLD_PLACE`) or the variable of a loop (#2326). The operation now holds
+the place of each such part as a round over a view does (#2759, #2774):
+`$lent_hold(place, slot)` after the pins and the guards, where the slot is
+that of the keep, and `$lent_unhold(slot)` after both have ended
+(`note_lent_parts` in `hir_to_lir.c`, `emit_lent_parts` in `emit_c.c`).
+What is released at the place is parked and dropped when the operation
+ends. The hold only parks (`iron_match_hold_lent`): it stops nothing, so a
+program that ran before runs as it did, and what has no hold keeps its
+pin and stops. That is a list or a table of the value itself, and a value
+whose parts are not all at a place that can be held (`ROUND_PARTS_UNREACHED`).
+
+- *Which release.* The first value of the type of the part that is
+  released at its place is the one the operation reads, whatever was
+  changed in it before (`sure`); a hold follows its place when the value
+  is moved to be released or shifted. A value that is handed out (`pop()`,
+  `remove()`, `take()`) leaves the hold where it was, and what comes to
+  the place is known by what it owns (`iron_match_left_slow`): another
+  value is dropped when it is replaced, not when the call ends. The element of a loop may have been given another value
+  earlier in the round than its variable has. There the value is known by
+  what it owns (#2774), or by a hold the round itself has on the place and
+  that nothing has been parked for.
+- *Guards.* A part with a `drop` block is guarded as well (#2390), and the
+  check before an assignment counts the guard of an operation only where
+  the value would not be parked for it (`guard_lent_holds`). Once it is,
+  the place has a value the operation does not read: its guards on those
+  bytes end (`match_park`).
+- *Cost.* The holds go where the pins go: a keep that `prune_iter_pins`
+  removes, or that becomes a copy, takes them along (`drop_lent_holds`).
+
+`tests/integration/lent_enum_parts/matrix.py` has what the part is by how
+the value has it, where the value is, the change and the reason the value
+is kept.
 
 When (`operand_needs_hold_for`): the conditions of a held place. A later
 operand that runs code, a function value among the operands, a callee
@@ -9429,11 +9470,10 @@ with such a part is built.
   (`place_is_kept_parameter`): handed on to another function it takes no
   second keep. The parameter of a function value is not.
 
-What a program pays: one that replaces such an object while a call reads
+What a program paid: one that replaces such an object while a call reads
 it, and whose callee read nothing of the old value afterwards, ran before
-and now stops at the pin, as the same program without the `nocopy`
-implementor does (`stopped_lent_nocopy_implementor_type_match.iron`, which
-was half of a fixture that ran). Fixtures:
+and stopped at the pin. Since #2974 the place of the interface value is
+held and it runs (`kept_lent_nocopy_implementor_type_match.iron`). Fixtures:
 `operand_kept/{stopped,changed,released,kept}_lent_nocopy_implementor*`,
 the `nocopy_impl_*` kinds of `lent_parts/matrix.py`.
 

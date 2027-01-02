@@ -575,7 +575,9 @@ struct IronLIR_Instr {
              * the call is made (#3027): the read its bytes come from was
              * made for it alone and goes with it (prune_iter_pins). */
             bool            own_read;
-            /* On a `$lent_guard` (#3106): the operand is the variable of a
+            /* On a `$lent_hold` (#2974): the operand is the variable of a
+             * loop or a part of it.
+             * On a `$lent_guard` (#3106): the operand is the variable of a
              * `for` loop or a part of it in its bytes, so a value that is
              * lent where it lies (an object declared `nocopy`) is lent as
              * the loop's copy, and what a copy records is recorded where

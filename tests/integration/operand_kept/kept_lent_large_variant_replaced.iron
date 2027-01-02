@@ -1,10 +1,10 @@
 -- #2891: an object that holds an interface value is lent by value, and
 -- the implementor, which has a `drop` block, is large and lies behind a
 -- pointer (`Dot` is constructed). The callee reads a copy of the cell;
--- assigning the field under the call releases the cell where nothing
--- parks it, and its `drop` block ran while the callee still read the
--- copy. The program stops before it runs, as for the small implementor,
--- whose bytes lie in the guarded object.
+-- assigning the field under the call released the cell, and its `drop`
+-- block ran while the callee still read the copy. Now the call holds the
+-- place of the field (#2974): the cell waits there, and the block runs
+-- when the call has ended.
 interface Shape {
     readonly func area() -> Int
 }
@@ -60,5 +60,5 @@ func main() {
     println("{go(hs[0], func() { })} {d.area()}")
     println("before")
     println("{go(hs[0], func() { hs[0].shape = Big(2) })}")
-    println("not reached")
+    println("end")
 }

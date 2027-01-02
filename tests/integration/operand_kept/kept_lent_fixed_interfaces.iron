@@ -1,7 +1,7 @@
 -- #2027: an array of fixed size of interface values lent by value. What
 -- each value owns is kept for the call. The function gives an element
--- another implementor: dropping the old one frees its list, which stops
--- the program instead of leaving the function a freed list.
+-- another implementor: the old one waits for the end of the call, which
+-- reads its list (#2974; the program stopped before).
 interface Shape {
     readonly func area() -> Int
 }
@@ -23,5 +23,5 @@ func run(l: [Shape; 2]) {
 func main() {
     println("before")
     run(xs)
-    println("not reached")
+    println("end")
 }

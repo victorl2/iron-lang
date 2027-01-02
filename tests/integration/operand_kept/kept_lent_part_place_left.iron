@@ -1,0 +1,67 @@
+-- #2974: the value a call is lent leaves its slot of the list under the
+-- call (`pop`, `remove`) and lives on in another list. What is put in the
+-- slot is another value: a part of it that is given another value is
+-- dropped there and then, and does not wait for the call, which reads
+-- nothing of it.
+func nm(i: Int) -> String { return "a long string for the heap number {i}" }
+object Res {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = nm(n)
+        println("make {n}")
+    }
+    drop { println("drop {self.n} {self.s.len()}") }
+}
+enum Job { Str(shared Res), Two(Job, Job), Tr(Int, [Int]), None }
+func text(t: Job) -> String {
+    match t {
+        Job.Str(r) -> { return "s{r.n}{r.s}" }
+        Job.Two(a, b) -> { return "({text(a)} {text(b)})" }
+        Job.Tr(n, q) -> { return "t{n} {q.sum()}" }
+        Job.None -> { return "none" }
+    }
+}
+object H {
+    var p: Job
+    var n: Int
+    init(n: Int) {
+        self.p = Job.Str(shared Res(n))
+        self.n = n
+    }
+}
+var l: [H] = []
+var keep: [H] = []
+func popped(x: H) -> String {
+    keep.push(l.pop())
+    l.push(H(2))
+    l[0].p = Job.Str(shared Res(3))
+    println("replaced 2")
+    return text(x.p)
+}
+func removed(x: H) -> String {
+    l.push(H(5))
+    keep.push(l.remove(0))
+    l[0].p = Job.Str(shared Res(6))
+    println("replaced 5")
+    return text(x.p)
+}
+func stayed(x: H) -> String {
+    l[0].p = Job.Str(shared Res(8))
+    println("replaced 7")
+    return text(x.p)
+}
+func main() {
+    l.push(H(1))
+    val a = popped(l[0])
+    println("popped {a}")
+    l.clear()
+    l.push(H(4))
+    val b = removed(l[0])
+    println("removed {b}")
+    l.clear()
+    l.push(H(7))
+    val c = stayed(l[0])
+    println("stayed {c}")
+}

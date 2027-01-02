@@ -845,6 +845,16 @@ typedef bool (*IronPinsOf)(const void *value, IronPartSeen seen, const void *arg
 void   iron_match_hold_round_view(const void *place, const void *key, size_t size,
                                   bool (*same)(const void *place, const void *key),
                                   const char *type, IronPinsOf pins);
+/* The same hold for an operation that is lent the value the part lies in
+ * and keeps what it owns (#2974). `lent` is the key of the guards the
+ * operation has on the bytes of the value: once the part is parked, the
+ * place has another one, which they do not answer for. `sure`: the value of
+ * that type released at the place first is the one the operation reads, so
+ * it waits whatever was changed in it. Not for a part of the variable of a
+ * `for` loop, whose element may have another value by now. */
+void   iron_match_hold_lent(const void *place, const void *key, size_t size,
+                            bool (*same)(const void *place, const void *key),
+                            const char *type, IronPinsOf pins, const void *lent, bool sure);
 /* The hold of a round for a list stage over an array of fixed size or a
  * bounded vector (#2670). The stage keeps what each element owns by its
  * pins and counts wherever the value goes, so this hold parks what is
@@ -1020,6 +1030,10 @@ void   iron_list_permuting(const void *base, size_t count, size_t size, const si
  * the program instead (iron_take_held_panic). */
 void   iron_take_held_panic(void);
 bool   iron_match_held_in(const void *place, size_t size);
+/* The `size` bytes at `place` go to a new owner, which is no move the holds
+ * of what an operation is lent (iron_match_hold_lent) follow or stop: what
+ * is released at their places from here on may be another value. */
+void   iron_match_left_slow(const void *place, size_t size);
 #define IRON_TAKE_CHECK(place, size)                                                \
     do {                                                                            \
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed) &&   \
@@ -1619,8 +1633,9 @@ bool   iron_lent_guarded_out(const void *place, size_t size, bool drops);
 /* iron_lent_guarded_in for an enum or an interface value released at
  * `place`: such a value is parked for the holds of its place, and the
  * guard of a round that holds the place itself (iron_match_hold_round,
- * iron_lent_guard_round_held) does not count. */
-bool   iron_lent_guarded_held(const void *place, size_t size);
+ * iron_lent_guard_round_held) does not count, nor does that of an operation
+ * that does (iron_match_hold_lent). `type` is the C type it is released as. */
+bool   iron_lent_guarded_held(const void *place, size_t size, const char *type);
 /* iron_lent_guarded_in for a value released at `place` whose objects with
  * a `drop` block all lie in enums and interface values: a round that
  * holds the places of those in its element (iron_lent_guard_round_held)
@@ -1661,6 +1676,8 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
         if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_guarded_out((const void *)(place), (size), true))             \
             iron_element_held_panic(op);                                            \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
+            iron_match_left_slow((const void *)(place), (size));                    \
     } while (0)
 /* An enum or an interface value that holds an object with a `drop` block
  * is released at `place`. A match arm or an operation that holds the place
@@ -1677,10 +1694,10 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
             iron_lent_guarded_round((const void *)(place), (size)))                 \
             iron_lent_guarded_panic();                                              \
     } while (0)
-#define IRON_LENT_HELD_CHECK(place, size)                                           \
+#define IRON_LENT_HELD_CHECK(place, size, type)                                     \
     do {                                                                            \
         if (IRON_LENT_GUARDS() &&                                                   \
-            iron_lent_guarded_held((const void *)(place), (size)))                  \
+            iron_lent_guarded_held((const void *)(place), (size), (type)))          \
             iron_lent_guarded_panic();                                              \
     } while (0)
 #define IRON_LENT_HELD_PARTS_CHECK(place, size)                                     \

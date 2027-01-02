@@ -829,7 +829,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
      * (IRON_LENT_PART_CHECK, _HELD_CHECK, _HELD_PARTS_CHECK,
      * _GUARD_CHECK); in columns it is asked of each member (#2938). */
     SOA("static inline bool @_lent_released_one(const void *p, size_t n, int how) {\n"
-        "  return how == 0 ? iron_lent_guarded_part(p, n) : how == 1 ? iron_lent_guarded_held(p, n)\n"
+        "  return how == 0 ? iron_lent_guarded_part(p, n) : how == 1 ? iron_lent_guarded_held(p, n, NULL)\n"
         "       : how == 2 ? iron_lent_guarded_held_parts(p, n) : iron_lent_guarded_in(p, n);\n}\n"
         "static inline bool @_lent_released_at(@ self, int64_t i, int how) {\n"
         "  if (!self.soa) return @_lent_released_one((const void *)&self.items[i], sizeof($), how);\n");
@@ -1104,7 +1104,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
             /* An element kept in rows ends where it lies: the guard of
              * one lent by value names those bytes (#2580). */
             "  if (!_walk.soa) { for (int64_t i = 0; i < _walk.count; i++) $_drop(&_walk.items[i]); }\n"
-            "  else for (int64_t i = 0; i < _walk.count; i++) { $ v = @_read(_walk, i); $_drop(&v); }\n"
+            /* (One in columns ends in a copy: what a call holds of it
+             * follows it there, #2974.) */
+            "  else for (int64_t i = 0; i < _walk.count; i++) { $ v = @_read(_walk, i); @_moved(_walk, i, &v); $_drop(&v); }\n"
             "  IRON_LIST_WALK_END(self);\n"
             "  self->items = _walk.items; self->capacity = _walk.capacity;\n"
             /* (The rows are left owning nothing, IRON_SLOT_LEFT, #2772.

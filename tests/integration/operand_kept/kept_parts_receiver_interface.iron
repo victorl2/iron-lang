@@ -2,8 +2,8 @@
 -- holding an interface value, and an argument clears that field through a
 -- `var` parameter. The method read the list of the value that was freed.
 -- What the operand owns is kept while the later operands run: its lists,
--- maps and sets are pinned, and the operand that would free one stops the
--- program.
+-- maps and sets are pinned, and the value of the field waits for the end of
+-- the call (#2974; the program stopped before).
 interface Shape {
     readonly func area() -> Int
 }
@@ -33,5 +33,5 @@ func main() {
     println("before")
     var m = Meter()
     println("{m.add(wipe_n(m.shape))}")
-    println("not reached")
+    println("end")
 }

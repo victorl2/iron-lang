@@ -405,6 +405,10 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                     if (callee && (strcmp(callee, "$lent_pin") == 0 ||
                                    strcmp(callee, "$lent_unpin") == 0 ||
                                    strcmp(callee, "$lent_guard") == 0 ||
+                                   /* (what ends is a value the operation
+                                    * itself replaced, #2974) */
+                                   strcmp(callee, "$lent_hold") == 0 ||
+                                   strcmp(callee, "$lent_unhold") == 0 ||
                                    strcmp(callee, "$lent_unguard") == 0 ||
                                    strncmp(callee, "$lent_changed", 13) == 0 ||
                                    strcmp(callee, "$lent_pin_round") == 0 ||
