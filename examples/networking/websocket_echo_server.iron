@@ -25,7 +25,7 @@ func echo(socket: WebSocket) {
                 match sent {
                     Result.Ok(_) -> {}
                     Result.Err(e) -> {
-                        println("send failed: {e}")
+                        println("send failed: {WebSocket.describe(e)}")
                         return
                     }
                 }
@@ -38,7 +38,7 @@ func echo(socket: WebSocket) {
                         if not usable { return }
                     }
                     else -> {
-                        println("receive failed: {e}")
+                        println("receive failed: {WebSocket.describe(e)}")
                         return
                     }
                 }
@@ -59,13 +59,13 @@ func handle_websocket(connection: HttpConnection) -> Int {
                 }
                 Result.Err(e) -> {
                     -- A failed upgrade leaves the connection with its caller.
-                    println("upgrade failed: {e}")
+                    println("upgrade failed: {WebSocket.describe(e)}")
                     HttpConnection.close(connection)
                 }
             }
         }
         Result.Err(e) -> {
-            println("no request: {e}")
+            println("no request: {Http.describe(e)}")
             HttpConnection.close(connection)
         }
     }
@@ -89,11 +89,6 @@ func serve(server: HttpServer) {
 func main() {
     match Http.listen("127.0.0.1", 8081) {
         Result.Ok(server) -> serve(server)
-        Result.Err(e) -> {
-            match e {
-                HttpError.Connect(host, port, _, message) -> println("listen failed: {host}:{port}: {message}")
-                else -> println("listen failed: {e}")
-            }
-        }
+        Result.Err(e) -> println("listen failed: {Http.describe(e)}")
     }
 }

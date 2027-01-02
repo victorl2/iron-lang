@@ -77,8 +77,8 @@ with tempfile.TemporaryDirectory() as d:
         # What another version of the format kept is not read.
         kept = root / "kept" / "ifaces-v1.bin"
         old = kept.read_bytes()
-        assert old[:8] == b"IRIFACE3", old[:8]
-        kept.write_bytes(b"IRIFACE2" + old[8:])
+        assert old[:8] == b"IRIFACE4", old[:8]
+        kept.write_bytes(b"IRIFACE3" + old[8:])
         said = package(a="import json\n\npub func one() -> Int { return 3 }\n")
         assert "no interfaces are kept" in said and "W0611" not in said, said
         # The last use goes from another file: reported, and by each check after.
