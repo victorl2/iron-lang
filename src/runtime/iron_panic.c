@@ -2019,7 +2019,9 @@ void iron_list_pinned_panic(const void *buf) {
               "  sorted while a call has one of its elements\n"
               "  (a list, a map or a set given to a call, and every one owned by a value\n"
               "  given to a call, is held the same way while the other arguments of the\n"
-              "  call are evaluated and while the call runs)\n", stderr);
+              "  call are evaluated and while the call runs; so are the cells of an\n"
+              "  enum in such a value: it may be assigned where it lies, but not be\n"
+              "  moved out and dropped)\n", stderr);
     }
     iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
                            iron_list_call_line, "B3");

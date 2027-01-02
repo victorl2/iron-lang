@@ -31,3 +31,7 @@ for_over_list_element | off | call | ok
 callee_writes_lent_global | run | take | stops: iron: take() of a value that is in use
 operand_then_write        | run | take | stops: iron: take() of a value that is in use
 operand_then_write_global | run | take | stops: iron: take() of a value that is in use
+# The same where the value lies in what the operation reads (#2974): the
+# hold stops no move, and the program stops at the pin of the list when the
+# new owner drops the value.
+receiver_then_write       | run | take | stops: iron: list changed while a pointer to one of its elements is in use
