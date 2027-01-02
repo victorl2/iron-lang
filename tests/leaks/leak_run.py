@@ -229,9 +229,8 @@ def one_program(ironc, outdir, name, iters, viters, use_valgrind, each):
     if name in leak_modules.MODS:
         # A round of a module program is a file written and read back or a
         # connection made and closed: a tenth of the rounds takes as long.
-        # (Less for a program whose round is slow for a filed reason.)
         text, manifest = leak_modules.program(name)
-        iters = max(64, iters // 10 // manifest.get('rounds_divisor', 1))
+        iters = max(64, iters // 10)
         missing = leak_modules.prepare(name, ENV['LEAK_TMP'])
         if missing is None and 'ml' in manifest['needs'] and not ml_installed(ironc):
             missing = 'the ml backend is not installed (ironc ml status)'

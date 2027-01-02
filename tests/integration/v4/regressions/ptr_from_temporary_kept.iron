@@ -1,0 +1,21 @@
+-- @expect-panic: stale pointer dereference
+-- A pointer a method makes into a value made in the expression is good until
+-- the statement ends, where the value is dropped. Kept past it, the read
+-- stops (#2125): it read the freed list.
+object Leaf {
+    var xs: [Int]
+    init(n: Int) { self.xs = [n, n, n] }
+}
+object Node {
+    var leaf: Leaf
+    init(n: Int) { self.leaf = Leaf(n) }
+    func get() -> *Leaf { return self.leaf }
+}
+func make(n: Int) -> Node { return Node(n) }
+func total(p: *Leaf) -> Int { return p.xs.sum() }
+
+func main() {
+    println("{total(make(2).get())}")
+    val p = make(3).get()
+    println("{total(p)}")
+}

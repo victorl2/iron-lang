@@ -303,6 +303,11 @@ struct IronHIR_Stmt {
              * it cannot hold is copied and dropped like any binding
              * (lower_lent_subject, #2397). */
             bool           subject_lent;
+            /* The binding of a block of its own that holds the subject of a
+             * `match`: a temporary that a pointer in the subject may point
+             * into (`match make().find() { Ok(p) -> ... }`) is dropped when
+             * the match is left, not after this statement (#2125). */
+            bool           match_subject;
             struct IronHIR_ViewUse *view_uses;
             const IronHIR_Block *view_arm;  /* the arm of a `type_view` */
             /* `//iron:align=N` on the binding (IRON_ALIGN_CACHELINE for
@@ -492,6 +497,9 @@ struct IronHIR_Expr {
             IronHIR_Expr *array;
             IronHIR_Expr *index;
             bool unchecked;   /* stands for a get_unchecked */
+            IronHIR_Expr *gone;     /* what the element is where the vector no longer has it
+                                     * (for_element_place, #2361), or NULL */
+            int           gone_keep;    /* the keep of the round that keeps `gone` */
         } index;
 
         /* IRON_HIR_EXPR_SLICE */

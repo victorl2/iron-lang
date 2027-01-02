@@ -1,0 +1,20 @@
+-- A function the body calls puts into the map that lends (#1627).
+nocopy object Tok {
+    val n: Int
+    val xs: [Int]
+}
+func toks(n: Int) -> [Tok] {
+    var l: [Tok] = []
+    l.push(Tok(n, [n, 2]))
+    return l.take()
+}
+func add(var m: Map[String, [Tok]]) { m.put("z", toks(3)) }
+//iron:borrow
+func main() {
+    var m: Map[String, [Tok]] = Map()
+    m.put("a", toks(1))
+    for t in m.get("a") {
+        add(m)
+        println("{t.xs[0]}")
+    }
+}

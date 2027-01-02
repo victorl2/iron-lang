@@ -85,6 +85,7 @@
 #define RAYLIB_H
 
 #include <stdarg.h>     // Required for: va_list - Only used by TraceLogCallback
+#include <stddef.h>     // Required for: size_t (Iron)
 
 #define RAYLIB_VERSION_MAJOR 6
 #define RAYLIB_VERSION_MINOR 0
@@ -128,14 +129,27 @@
 
 // Allow custom memory allocators
 // NOTE: Require recompiling raylib sources
+// Iron: these do not return NULL. raylib writes what it asked for without a look at the pointer almost everywhere,
+// so an allocation that fails stops the program with "iron: out of memory at raylib's <function>" (#4061, defined in
+// src/stdlib/iron_raylib.c). What a file says of a size has to be held against the length of the file before it gets here:
+// a damaged file is a file that does not load, not one the program ends at
+#if defined(__cplusplus)
+extern "C" {
+#endif
+void *iron_raylib_malloc(size_t size, const char *where);
+void *iron_raylib_calloc(size_t count, size_t size, const char *where);
+void *iron_raylib_realloc(void *block, size_t size, const char *where);
+#if defined(__cplusplus)
+}
+#endif
 #ifndef RL_MALLOC
-    #define RL_MALLOC(sz)       malloc(sz)
+    #define RL_MALLOC(sz)       iron_raylib_malloc((sz), __func__)
 #endif
 #ifndef RL_CALLOC
-    #define RL_CALLOC(n,sz)     calloc(n,sz)
+    #define RL_CALLOC(n,sz)     iron_raylib_calloc((n), (sz), __func__)
 #endif
 #ifndef RL_REALLOC
-    #define RL_REALLOC(ptr,sz)  realloc(ptr,sz)
+    #define RL_REALLOC(ptr,sz)  iron_raylib_realloc((ptr), (sz), __func__)
 #endif
 #ifndef RL_FREE
     #define RL_FREE(ptr)        free(ptr)

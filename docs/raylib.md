@@ -723,6 +723,9 @@ read, whatever its header says.
 - A font with an offset that leaves the file, a glyph made of itself, no
   height, or none of the characters asked for is not loaded. A font size is
   1 to 32767.
+- A sound has at least 1000 frames a second. One that states fewer is
+  converted to the rate of the device for the whole of its time, which for a
+  damaged number is gigabytes from a small file.
 - A `.dds` file holds every mipmap level its header counts, in one of the
   formats raylib reads: 16, 24 and 32 bits a pixel, DXT1, DXT3 and DXT5.
 - A wave has the frames that could be decoded, when a file that was cut
@@ -844,7 +847,8 @@ call answers is what the function answers when there is nothing there:
   slices. A larger count draws the shape with that many.
 - **A wave of any length.** `Wave.copy`, `crop` and `load_samples` take a wave
   as long as memory holds. `Sound.from_wave` and `Wave.to_sound` are an error
-  for a sound of 4 GiB or more once it is in the device's format, and
+  for a sound of 4 GiB or more once it is in the device's format and for a
+  wave of fewer than 1000 frames a second, and
   `Wave.export` for a file of 2 GiB or more.
 - **A range of random values.** `Random.get_value` and `load_sequence` take
   any two `Int32`, in either order.

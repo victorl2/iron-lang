@@ -480,7 +480,8 @@ typedef struct TryHoist {
 /* The element a `for` variable copied, in the function that has the loop
  * (for_element_place). */
 struct ForElement { IronHIR_Expr *place; IronLIR_Func *func;
-                    int kept;   /* the keep of its round (keep_for_round): its number, -1 unnumbered, 0 none */ };
+                    int kept;   /* the keep of its round (keep_for_round): its number, -1 unnumbered, 0 none */
+                    bool owned; /* that keep is of what the element owns, not its guard alone */ };
 /* The slot of the round that names where the element of a loop over an
  * array is, in the function that has the loop (round_track_of). */
 struct ForTrack { IronLIR_ValueId key; IronLIR_Func *func;
@@ -488,6 +489,10 @@ struct ForTrack { IronLIR_ValueId key; IronLIR_Func *func;
                                  * variable alone (note_view_of_round, #3105) */
                   bool whole;   /* the round has said what the variable stands for
                                  * (loop_track_captured, #3107) */ };
+/* The slot the holds of the round of a `for` variable have their keys in
+ * (`$round_hold`, `$parts_hold`, or the `$match_hold` of the round), in the
+ * function that has the loop (for_variable_round_slot, #2517). */
+struct ForRoundSlot { IronLIR_ValueId slot; IronLIR_Func *func; };
 /* Where the loop of a `for` variable reads the element the variable is a
  * copy of (#2192): the list value the loop took and its counter, in the
  * function that has the loop. `source` is the loop's list as written, for
@@ -530,6 +535,10 @@ typedef struct {
      * the first statement after them that is not marked. */
     StatementTemp *carried_temps;
     bool conditional_operand;
+    /* The type the call being lowered returns, NULL outside one. A checked
+     * pointer in it may be one into a temporary the call is given: such a
+     * temporary lives to the end of the statement (note_owned_temp, #2125). */
+    const Iron_Type *call_result;
 
     /* `try` (#2037). The expressions of the statement being lowered that
      * were evaluated ahead of it, innermost region last (see try_walk),
@@ -553,6 +562,7 @@ typedef struct {
     /* for-loop variables: they borrow list elements (LOOP_VAR_PINNED_COPY:
      * an element of the copy the loop made of an array) */
     VarValEntry     *loop_vars;
+    struct { IronHIR_VarId key; struct ForRoundSlot value; } *for_round_slots;
     /* for-loop variable -> where its loop reads the element (ForVarElement) */
     struct { IronHIR_VarId key; struct ForVarElement value; } *for_var_elements;
     /* The `for` variables of the loops being lowered that nothing keeps for
@@ -722,6 +732,10 @@ typedef struct {
     /* the note of where the elements of the array of that stage are, or
      * IRON_LIR_VALUE_INVALID (lower_list_stage_loop, #3042) */
     IronLIR_ValueId stage_track;
+    /* The operands of a list stage that is lowered as a `for` loop over the
+     * array itself (lower_list_stage_loop, #2670): the loop evaluates them
+     * once it has read the array and taken its keeps. */
+    struct StageOperands *stage_operands;
     /* Set while the array a list stage goes over is noted: the stage keeps
      * the bytes of an array of fixed size or of a bounded vector whole
      * and reads them in a slot of its own (#2623), so the array is not
@@ -861,6 +875,7 @@ static void round_note_edge(HIR_to_LIR_Ctx *ctx, IronLIR_Instr *branch, IronLIR_
 static void round_mark_owned(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, const Iron_Type *type,
                              ptrdiff_t first);
 static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt);
+static IronHIR_VarId place_root_var(const IronHIR_Expr *e);
 static void ssa_construct_func(IronLIR_Func *fn);
 static bool block_is_terminated(IronLIR_Block *block);
 
@@ -1709,18 +1724,28 @@ static IronLIR_ValueId note_owned_temp(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
     if (ae->kind == IRON_HIR_EXPR_STRING_LIT) return av;
     if (type_is_rc_like(at)) {
         if (rc_expr_transfers_ownership(ae)) {
-            TempOwned to = { av, at, false, false, false, false, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
+            /* (A pointer into the object: see statement_lifetime below.) */
+            bool lasts = iron_type_holds_pointer(ctx->call_result);
+            TempOwned to = { av, at, false, lasts, false, false, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
             arrput(*temps, to);
+            if (lasts) (void)register_statement_temp(ctx, at, av, span);
         }
     } else if (!iron_hir_expr_is_place(ae) && type_needs_drop(at, ctx->program)) {
         IronLIR_ValueId ts = emit_alloca_in_entry(ctx, at, "__arg_tmp", span);
         iron_lir_store(ctx->current_func, ctx->current_block, ts, av, span);
+        ctx->current_func->value_table[ts]->alloca.owned_temp = true;
         /* A loan of a temporary lasts through the caller's full expression. */
-        bool statement_lifetime = iron_type_lent_part(at) != NULL;
+        bool lends = iron_type_lent_part(at) != NULL;
+        /* So does one that a pointer the call returns may point into: dropped
+         * after the call, it was read where the statement used the pointer
+         * (`show(make().cell())`, #2125). */
+        bool statement_lifetime = lends || iron_type_holds_pointer(ctx->call_result);
         TempOwned to = { ts, at, true, statement_lifetime, false, false, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
         arrput(*temps, to);
-        if (statement_lifetime)
-            return register_statement_temp(ctx, at, ts, span);
+        if (statement_lifetime) {
+            (void)register_statement_temp(ctx, at, ts, span);
+            if (lends) return ts;
+        }
     }
     return av;
 }
@@ -2375,6 +2400,23 @@ static void operand_scan(const IronHIR_Expr *e, OperandScan *s, int depth) {
     }
 }
 
+/* The keep of the round (for_variable_kept) when it keeps everything that
+ * `e`, a `for` variable or a part of one (also of a narrowed one), owns; 0 where there is none, or
+ * where the round has only a guard (keep_for_round). */
+static int for_variable_owned(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e);
+static IronHIR_VarId place_root_var(const IronHIR_Expr *e);
+
+/* `place` is the element of the list for `part`, an index into the variable
+ * of a `for` loop whose round keeps what it owns (`keep`): where a bounded
+ * vector no longer has the element there, it is `part` (#2361). An array of
+ * fixed size loses none. */
+static void element_or_gone(IronHIR_Expr *place, IronHIR_Expr *part, int keep) {
+    const Iron_Type *at = part->index.array ? part->index.array->type : NULL;
+    if (keep == 0 || !at || at->kind != IRON_TYPE_ARRAY || !at->array.is_bounded || at->array.was_fixed) return;
+    place->index.gone = part->index.gone ? part->index.gone : part;
+    place->index.gone_keep = keep;
+}
+
 /* The place a `for` variable, or a part of it, was copied from (#2136).
  * The variable of `for t in ts` is the bytes of the element, copied
  * without a retain, so what it owns is released where the element is: a
@@ -2383,8 +2425,18 @@ static void operand_scan(const IronHIR_Expr *e, OperandScan *s, int depth) {
  * fields and elements only, the keep is decided for and taken on the
  * element, `ts[i]` with the loop's own list and index, as if the program
  * had written that. `e` itself when it is no such place, or when the loop
- * has no element to name (for_element_note). */
+ * has no element to name (for_element_note).
+ *
+ * The round may have shortened a bounded vector of the element in the list
+ * since the variable was copied: `x.shapes[1]` is there in the variable and
+ * `ts[i].shapes[1]` is past the end (#2361). A variable that is kept for
+ * the round keeps that part whatever the list has by now, so an element
+ * the vector no longer has is the part of the variable (index.gone): the
+ * keep on the place is then one on bytes nothing releases, and the program
+ * goes on. A variable the round does not keep has no such answer: the
+ * index is checked, and the program stops as it did. */
 static IronHIR_Expr *for_element_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    int keep = for_variable_owned(ctx, e);
     for (int round = 0; e && round < 8; round++) {
         IronHIR_Expr *steps[64];
         int n = 0;
@@ -2413,9 +2465,12 @@ static IronHIR_Expr *for_element_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
         IronHIR_Expr *place = ctx->for_elements[fi].value.place;
         for (int k = n - 1; k >= 0; k--) {
             IronHIR_Expr *st = steps[k];
-            place = st->kind == IRON_HIR_EXPR_FIELD_ACCESS
-                  ? iron_hir_expr_field_access(ctx->hir, place, st->field_access.field, st->type, st->span)
-                  : iron_hir_expr_index(ctx->hir, place, st->index.index, st->type, st->span);
+            if (st->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+                place = iron_hir_expr_field_access(ctx->hir, place, st->field_access.field, st->type, st->span);
+                continue;
+            }
+            place = iron_hir_expr_index(ctx->hir, place, st->index.index, st->type, st->span);
+            element_or_gone(place, st, keep);
         }
         e = place;      /* the list of the loop may itself lie in an outer loop's variable */
     }
@@ -2437,6 +2492,26 @@ static int for_variable_kept(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     ptrdiff_t fi = hmgeti(ctx->for_elements, e->ident.var_id);
     return fi >= 0 && ctx->for_elements[fi].value.func == ctx->current_func
            ? ctx->for_elements[fi].value.kept : 0;
+}
+
+static int for_variable_owned(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    IronHIR_VarId root = place_root_var(e);
+    ptrdiff_t fi = root != IRON_HIR_VAR_INVALID ? hmgeti(ctx->for_elements, root) : -1;
+    return fi >= 0 && ctx->for_elements[fi].value.func == ctx->current_func &&
+           ctx->for_elements[fi].value.owned ? ctx->for_elements[fi].value.kept : 0;
+}
+
+/* The slot with what the element `e` reads is where its vector no longer
+ * has it (for_element_place, #2361); INVALID for an index that is checked.
+ * Filled here, before the element is read. */
+static IronLIR_ValueId index_gone_slot(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    if (!e->index.gone) return IRON_LIR_VALUE_INVALID;
+    IronLIR_ValueId part = lower_expr(ctx, e->index.gone);
+    if (part == IRON_LIR_VALUE_INVALID || !ctx->current_block || block_is_terminated(ctx->current_block))
+        return IRON_LIR_VALUE_INVALID;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, e->type, "__gone", e->span);
+    iron_lir_store(ctx->current_func, ctx->current_block, slot, part, e->span);
+    return slot;
 }
 
 /* Note the element the variable `vid` of a `for` loop is a copy of:
@@ -2482,7 +2557,7 @@ static void for_element_note(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronHIR_Exp
     hmput(ctx->var_alloca_map, iv, idx_alloca);
     IronHIR_Expr *ix = iron_hir_expr_ident(ctx->hir, iv, iron_hir_var_name(ctx->hir, iv), int_type, span);
     struct ForElement fe = { iron_hir_expr_index(ctx->hir, list, ix, lt->array.elem, span),
-                             ctx->current_func, 0 };
+                             ctx->current_func, 0, false };
     hmput(ctx->for_elements, vid, fe);
 }
 
@@ -2986,6 +3061,28 @@ static bool operand_read_as_copy(const IronHIR_Expr *e) {
     return false;
 }
 
+/* Whether operand `e` is an element of a list laid out in columns, or a
+ * part of one in its bytes (the walk of operand_read_as_copy). */
+static bool operand_in_columns(const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            const IronHIR_Expr *base = e->field_access.object;
+            if (!base || !base->type ||
+                (base->type->kind != IRON_TYPE_OBJECT && base->type->kind != IRON_TYPE_TUPLE))
+                return false;
+            e = base;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
+            if (!at || at->kind != IRON_TYPE_ARRAY) return false;
+            if (at->array.size < 0 && !at->array.is_bounded) return at->array.layout_hint == 1;
+            e = e->index.array;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
 /* Whether the place `e` lies in an element of a view: `v[0]`, `v[0].tag`,
  * `v[i].rows[1]`, `v[i].items[0]`. A view names a buffer and no list, so
  * the place cannot be found again once the list has left that buffer. */
@@ -3043,6 +3140,11 @@ static HoldKind operand_keep_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     HoldKind kind = operand_hold_kind(ctx, e);
     Iron_Type *t = e ? e->type : NULL;
     if (kind != HOLD_NONE || !t || !type_needs_drop(t, ctx->program)) return kind;
+    /* An element of a list in columns that its parameter borrows, or such a
+     * part of one, is lent where it lies: the callee reads the row in the
+     * columns (#3240). It is guarded as one in rows is, and a kept copy
+     * would show the callee no change of it. */
+    if (operand_in_columns(e) && iron_type_lent_part(t)) return kind;
     if (operand_read_as_copy(e)) return HOLD_LENT;
     if (hold_kind(ctx, t) == HOLD_PLACE && place_in_view(e)) return HOLD_PLACE;
     return kind;
@@ -3731,11 +3833,51 @@ static IronHIR_Expr *narrowed_element_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e
         return e;
     IronHIR_Expr *place = narrowed_element_place(ctx, base, depth + 1);
     if (place == base) return e;
+    if (e->kind == IRON_HIR_EXPR_INDEX) {
+        IronHIR_Expr *at = iron_hir_expr_index(ctx->hir, place, e->index.index, e->type, e->span);
+        element_or_gone(at, e, for_variable_owned(ctx, e));
+        return at;
+    }
     return e->kind == IRON_HIR_EXPR_FIELD_ACCESS
            ? iron_hir_expr_field_access(ctx->hir, place, e->field_access.field, e->type, e->span)
-         : e->kind == IRON_HIR_EXPR_INDEX
-           ? iron_hir_expr_index(ctx->hir, place, e->index.index, e->type, e->span)
            : iron_hir_expr_cast(ctx->hir, place, e->cast.target_type, e->span);
+}
+
+static void note_round_slot(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_ValueId slot) {
+    struct ForRoundSlot rs = { slot, ctx->current_func };
+    hmput(ctx->for_round_slots, vid, rs);
+}
+
+/* The slot the holds of the round of `e` have their keys in, when `e` is a
+ * `for` variable of this function or a part that lies in its own bytes
+ * (IronLIR_Instr.call.round_slot, #2517): reached through fields of objects
+ * and elements of arrays of fixed size, and through what a null check or a
+ * type test narrowed. What lies behind a `shared` handle, a pointer or a
+ * list is not in those bytes: other code can reach it where it is, however
+ * the element that named it was replaced, so its guard stays. The slot
+ * only names the holds: whether one of them speaks for the place `e` is
+ * read from is seen where the operation begins. */
+static IronLIR_ValueId for_variable_round_slot(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 64; guard++) {
+        const IronHIR_Expr *base = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
+                                   : e->kind == IRON_HIR_EXPR_INDEX ? e->index.array
+                                   : e->kind == IRON_HIR_EXPR_CAST ? e->cast.value : NULL;
+        if (!base) break;
+        const Iron_Type *bt = base->type;
+        if (!bt) return IRON_LIR_VALUE_INVALID;
+        bool inside = e->kind == IRON_HIR_EXPR_FIELD_ACCESS
+                          ? bt->kind == IRON_TYPE_OBJECT || bt->kind == IRON_TYPE_TUPLE
+                      : e->kind == IRON_HIR_EXPR_INDEX
+                          ? bt->kind == IRON_TYPE_ARRAY && (bt->array.size >= 0 || bt->array.is_bounded)
+                          : bt->kind == IRON_TYPE_NULLABLE || bt->kind == IRON_TYPE_INTERFACE;
+        if (!inside) return IRON_LIR_VALUE_INVALID;
+        e = base;
+    }
+    if (!e || e->kind != IRON_HIR_EXPR_IDENT || e->ident.var_id == IRON_HIR_VAR_INVALID)
+        return IRON_LIR_VALUE_INVALID;
+    ptrdiff_t ri = hmgeti(ctx->for_round_slots, e->ident.var_id);
+    return ri >= 0 && ctx->for_round_slots[ri].value.func == ctx->current_func
+           ? ctx->for_round_slots[ri].value.slot : IRON_LIR_VALUE_INVALID;
 }
 
 /* The guard on the bytes operand `ae` (the place that is kept, `given` the
@@ -3792,6 +3934,7 @@ static bool note_lent_guard(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr
      * which is lent where it lies elsewhere: a change of it in the element
      * is recorded, as it is for an object that holds one (#3106). */
     guard->call.of_loop_copy = operand_is_loop_copy(ctx, given);
+    guard->call.round_slot = for_variable_round_slot(ctx, given);
     guard->call.of_view = !guard->call.of_loop_copy && !ctx->operand_converted &&
                           operand_may_be_loop_copy(ctx, given);
     guard->call.records_only = (guard->call.of_loop_copy || guard->call.of_view) && ctx->guard_records_only;
@@ -4006,6 +4149,7 @@ static IronLIR_ValueId note_operand_kept(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
             IronLIR_Instr *eheld = iron_lir_call(ctx->current_func, ctx->current_block, NULL,
                                                  href->id, eargs, 3, NULL, span);
             if (eheld) eheld->call.subject_hold = ctx->hold_for_subject;
+            if (eheld && of_element) eheld->call.round_slot = for_variable_round_slot(ctx, given);
             TempOwned to = { key, at, false, false, false, true, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
             arrput(*temps, to);
             IronLIR_Instr *lent = iron_lir_load(ctx->current_func, ctx->current_block, key, at, span);
@@ -4035,6 +4179,7 @@ static IronLIR_ValueId note_operand_kept(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
         if (yields && held && of_element)
             held->call.hold_key_round = for_variable_kept(ctx, given);
         if (held) held->call.subject_hold = ctx->hold_for_subject;
+        if (held) held->call.round_slot = for_variable_round_slot(ctx, given);
         TempOwned to = { key, at, false, false, false, true, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
         arrput(*temps, to);
         return yields && held ? held->id : av;
@@ -4197,28 +4342,6 @@ static bool place_in_bounded_vector(const IronHIR_Expr *e) {
     return false;
 }
 
-/* Whether operand `e` is an element of a list laid out in columns, or a
- * part of one in its bytes (the walk of operand_read_as_copy). */
-static bool operand_in_columns(const IronHIR_Expr *e) {
-    for (int guard = 0; e && guard < 256; guard++) {
-        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
-            const IronHIR_Expr *base = e->field_access.object;
-            if (!base || !base->type ||
-                (base->type->kind != IRON_TYPE_OBJECT && base->type->kind != IRON_TYPE_TUPLE))
-                return false;
-            e = base;
-        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
-            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
-            if (!at || at->kind != IRON_TYPE_ARRAY) return false;
-            if (at->array.size < 0 && !at->array.is_bounded) return at->array.layout_hint == 1;
-            e = e->index.array;
-        } else {
-            return false;
-        }
-    }
-    return false;
-}
-
 static bool operand_converts(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *ae, const Iron_Type *pt) {
     if (!ae || !ae->type || ctx->no_lent_guard) return false;
     if (!param_converts_object(pt, ae->type)) return false;
@@ -4330,9 +4453,72 @@ static IronLIR_ValueId lent_optional_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId 
     return ft && iron_type_equals(ft, pt) ? from : IRON_LIR_VALUE_INVALID;
 }
 
+static bool match_index_is_simple(const IronHIR_Expr *ix);
+
+/* `e`, a part of the variable of a `for` loop that was evaluated as `v`,
+ * with every index that is computed written as the value it had there. The
+ * keep of such a part is taken on the element (for_element_place), which
+ * names the place by reading it again: `x.rows[next()]` ran `next()` a
+ * second time for the keep, and kept another row (#2361). `e` itself when
+ * it has no such index, is no such part, or was not evaluated as the place
+ * it is written as. */
+static IronHIR_Expr *for_part_indexes_bound(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, IronLIR_ValueId v) {
+    bool computed = false;
+    const IronHIR_Expr *r = e;
+    for (int guard = 0; r && guard < 64; guard++) {
+        if (r->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            r = r->field_access.object;
+        } else if (r->kind == IRON_HIR_EXPR_INDEX) {
+            if (!match_index_is_simple(r->index.index)) computed = true;
+            r = r->index.array;
+        } else {
+            break;
+        }
+    }
+    if (!computed || !r || r->kind != IRON_HIR_EXPR_IDENT) return e;
+    ptrdiff_t fe = hmgeti(ctx->for_elements, r->ident.var_id);
+    if (fe < 0 || ctx->for_elements[fe].value.func != ctx->current_func) return e;
+    IronLIR_Func *fn = ctx->current_func;
+    IronHIR_Expr *steps[64];
+    IronHIR_Expr *index[64];
+    int n = 0;
+    for (IronHIR_Expr *at = e; at != r; n++) {
+        if (n == 64 || v == IRON_LIR_VALUE_INVALID || (ptrdiff_t)v >= arrlen(fn->value_table)) return e;
+        const IronLIR_Instr *in = fn->value_table[v];
+        steps[n] = at;
+        index[n] = NULL;
+        if (at->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            if (!in || in->kind != IRON_LIR_GET_FIELD) return e;
+            v = in->field.object;
+            at = at->field_access.object;
+            continue;
+        }
+        if (!in || in->kind != IRON_LIR_GET_INDEX) return e;
+        index[n] = at->index.index;
+        if (!match_index_is_simple(index[n])) {
+            IronHIR_VarId iv = iron_hir_alloc_var(ctx->hir, "__part_at", index[n]->type, false);
+            hmput(ctx->val_binding_map, iv, in->index.index);
+            index[n] = iron_hir_expr_ident(ctx->hir, iv, iron_hir_var_name(ctx->hir, iv), index[n]->type,
+                                           index[n]->span);
+        }
+        v = in->index.array;
+        at = at->index.array;
+    }
+    IronHIR_Expr *bound = (IronHIR_Expr *)r;
+    for (int k = n - 1; k >= 0; k--) {
+        IronHIR_Expr *st = steps[k];
+        bound = st->kind == IRON_HIR_EXPR_FIELD_ACCESS
+              ? iron_hir_expr_field_access(ctx->hir, bound, st->field_access.field, st->type, st->span)
+              : iron_hir_expr_index(ctx->hir, bound, index[k], st->type, st->span);
+        if (st->kind == IRON_HIR_EXPR_INDEX) bound->index.unchecked = st->index.unchecked;
+    }
+    return bound;
+}
+
 static IronLIR_ValueId note_operand_for(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
                                         IronLIR_ValueId av, int hold, IronLIR_ValueId *slot,
                                         const Iron_Type *pt, bool source, Iron_Span span) {
+    if (hold != HOLD_NO && ae) ae = for_part_indexes_bound(ctx, ae, av);
     if (hold == HOLD_RECORD && operand_is_nocopy_view(ctx, ae)) {
         note_lent_view(ctx, temps, av, span);
         hold = HOLD_NO;
@@ -4944,6 +5130,21 @@ static int loop_copy_kind(HIR_to_LIR_Ctx *ctx, Iron_Type *at) {
     return LOOP_COPY_COUNTS;
 }
 
+/* Whether the array a loop goes over is a part of a `val` of the function
+ * that is no parameter: nothing can change it (see keep_for_round). */
+static bool loop_source_is_fixed(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *source) {
+    IronHIR_VarId private_var = IRON_HIR_VAR_INVALID;
+    if (!place_is_private(ctx, source, &private_var) ||
+        ctx->hir->name_table[private_var].is_mutable)
+        return false;
+    ptrdiff_t ai = hmgeti(ctx->var_alloca_map, private_var);
+    ptrdiff_t vi = hmgeti(ctx->val_binding_map, private_var);
+    IronLIR_ValueId def = ai >= 0 ? ctx->var_alloca_map[ai].value
+                        : vi >= 0 ? ctx->val_binding_map[vi].value : IRON_LIR_VALUE_INVALID;
+    return def != IRON_LIR_VALUE_INVALID &&
+           def > (IronLIR_ValueId)(2 * ctx->current_func->param_count);
+}
+
 /* The lists to pin for the holds a loop over the array at `source` takes
  * on the parts of its elements (LOOP_COPY_HOLDS), innermost first. -1 when
  * `source` is no place whose address the holds can go by: it is not a
@@ -4962,12 +5163,7 @@ static int loop_hold_lists(IronHIR_Expr *source, IronHIR_Expr **out, int max) {
             if (!at || at->kind != IRON_TYPE_ARRAY || !ix ||
                 (ix->kind != IRON_HIR_EXPR_INT_LIT && ix->kind != IRON_HIR_EXPR_IDENT))
                 return -1;
-            if (at->array.size < 0 && !at->array.is_bounded) {
-                /* The columns of a `layout: soa` list do not carry the grow
-                 * pin: a hold in one would stop the list's next push. */
-                if (at->array.layout_hint == 1) return -1;
-                growable++;
-            }
+            if (at->array.size < 0 && !at->array.is_bounded) growable++;
             e = e->index.array;
         } else if (e->kind == IRON_HIR_EXPR_IDENT) {
             break;
@@ -5181,6 +5377,7 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
             for (ptrdiff_t i = arrlen(temps) - 1; i >= 0; i--) {
                 ends[end_count].glue = temps[i].place ? "$match_unhold"
                                      : temps[i].grows ? ROUND_GLUE_UNPIN_GROWS : "$hold_unpin";
+                if (temps[i].place) note_round_slot(ctx, vid, temps[i].value);
                 ends[end_count++].on = temps[i].value;
             }
             arrfree(temps);
@@ -5241,6 +5438,7 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
             iron_lir_call(fn, ctx->current_block, NULL, href->id, hargs, 3, NULL, span);
             ends[end_count].glue = "$parts_unhold";
             ends[end_count++].on = slot;
+            note_round_slot(ctx, vid, slot);
             /* The guard of a round over a view is not told of the holds:
              * one of them may park nothing (see above), and an object with
              * a `drop` block released under the round stops the program as
@@ -5282,6 +5480,7 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
     }
     ptrdiff_t fe = hmgeti(ctx->for_elements, vid);
     if (fe >= 0) ctx->for_elements[fe].value.kept = id ? id : -1;
+    if (fe >= 0) ctx->for_elements[fe].value.owned = kind != HOLD_NONE;
     /* First on the round's scope, so they run last on every way out. */
     for (int i = end_count - 1; i >= 0; i--) {
         IronLIR_DropEntry de = {0};
@@ -8223,6 +8422,7 @@ static PlaceHandle place_root_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bo
         return ph;
     IronLIR_ValueId slot = emit_alloca_in_entry(ctx, he->type, "__place_handle", span);
     iron_lir_store(ctx->current_func, ctx->current_block, slot, hv, span);
+    ctx->current_func->value_table[slot]->alloca.owned_temp = in_temp;
     IronHIR_VarId vid = iron_hir_alloc_var(ctx->hir, "__place_handle", he->type, false);
     hmput(ctx->var_alloca_map, vid, slot);
     if (scoped && ctx->drop_stacks && ctx->defer_depth > 0) {
@@ -8707,6 +8907,32 @@ static bool ask_replace_ends(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *target, bool kno
     return true;
 }
 
+/* A statement that is a `pop()` or a `remove(i)` and nothing else: the
+ * element it hands out, `v`, ends with the statement and comes back to no
+ * place. Where a running call was lent a copy of an interface value in it,
+ * what is recorded of that value ends too (#2577), so the element that lies
+ * in its bytes next may be changed. Asked before the element is released
+ * (IRON_LENT_OUT_WAITS) and, with `done`, after that (IRON_LENT_OUT_ENDS). */
+static void note_handed_out_ends(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e, IronLIR_ValueId v, bool done,
+                                 Iron_Span span) {
+    if (!e || e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.object || !e->method_call.method)
+        return;
+    const Iron_Type *of = e->method_call.object->type;
+    if (!of || of->kind != IRON_TYPE_ARRAY || !of->array.elem ||
+        (strcmp(e->method_call.method, "pop") != 0 && strcmp(e->method_call.method, "remove") != 0) ||
+        !iron_lir_type_holds_iface(of->array.elem, 0))
+        return;
+    if (!done) {
+        ask_nocopy_place(ctx, "$lent_changed_out", v, of->array.elem, span);
+        return;
+    }
+    if (v == IRON_LIR_VALUE_INVALID || !ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block, "$lent_changed_outs", NULL,
+                                           span);
+    if (ref)
+        iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, NULL, 0, of->array.elem, span);
+}
+
 static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, IronHIR_Expr *arg,
                                           const Iron_Type *param, int index, int count,
                                           bool **by_addr, bool **handle_places, int **scopes) {
@@ -8894,6 +9120,76 @@ static bool list_stage_needs_loop(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *expr)
     return !place_is_private(ctx, ro, &root);
 }
 
+/* What a stage evaluates after the list and before the first element: the
+ * start value of a reduce (or the empty list a map or a filter fills),
+ * then the function value. */
+struct StageOperands {
+    IronHIR_VarId el;           /* the variable of the loop of the stage */
+    IronHIR_VarId out;          /* the accumulator or the result; invalid for a forEach */
+    IronHIR_VarId fn;           /* the function value */
+    IronHIR_Expr *init_e;       /* the start value of a reduce, or NULL */
+    IronHIR_Expr *fn_e;
+    Iron_Type *et, *rt;
+    IronLIR_ValueId out_slot;
+    TempOwned *temps;           /* what the stage ends after the loop */
+    bool ready;
+};
+
+/* False when the evaluation does not return. */
+static bool lower_stage_operands(HIR_to_LIR_Ctx *ctx, struct StageOperands *so, Iron_Span span) {
+    IronHIR_Module *hir = ctx->hir;
+    /* The start value of a reduce: the accumulator is a value of its own. */
+    if (so->out != IRON_HIR_VAR_INVALID) {
+        IronLIR_ValueId first;
+        if (so->init_e) {
+            first = lower_list_stage_start(ctx, so->init_e, so->rt, span);
+        } else {
+            IronHIR_Expr *empty = iron_hir_expr_array_lit(hir, so->rt && so->rt->kind == IRON_TYPE_ARRAY
+                                                               ? so->rt->array.elem : so->et,
+                                                          NULL, 0, so->rt, span);
+            first = lower_expr_as(ctx, empty, so->rt);
+        }
+        if (first == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+            block_is_terminated(ctx->current_block))
+            return false;
+        so->out_slot = emit_alloca_in_entry(ctx, so->rt, iron_hir_var_name(hir, so->out), span);
+        iron_lir_store(ctx->current_func, ctx->current_block, so->out_slot, first, span);
+        hmput(ctx->var_alloca_map, so->out, so->out_slot);
+        hmput(ctx->owned_vars, so->out, 1);
+    }
+    /* The function value, read once and, when another name can reach the
+     * place it is read from, kept for the whole loop: a function that
+     * assigns that place goes on running. */
+    IronLIR_ValueId fv = lower_expr(ctx, so->fn_e);
+    if (fv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block))
+        return false;
+    IronHIR_VarId fn_root = IRON_HIR_VAR_INVALID;
+    fv = note_operand(ctx, &so->temps, so->fn_e, fv,
+                      iron_hir_expr_is_place(so->fn_e) && !place_is_private(ctx, so->fn_e, &fn_root)
+                      ? HOLD_YES : HOLD_NO, NULL, span);
+    hmput(ctx->val_binding_map, so->fn, fv);
+    hmput(ctx->owned_vars, so->fn, 1);
+    so->ready = true;
+    return true;
+}
+
+/* A stage over a fixed array or a bounded vector that is the `for` loop a
+ * program would write over it (#2670). Kept whole for the stage, an array
+ * whose elements own a buffer or a cell stopped every replacement of an
+ * element, and one whose elements have a `drop` block guarded all of them
+ * until the stage was over. The loop keeps what each element owns until its
+ * own round is over, holds the places of the interface values and enums in
+ * them, so what is replaced there is parked, and guards each element until
+ * it was read (loop_copy_kind, loop_guard_start). False where that loop
+ * would take no copy; `held` tells whether the stage has to keep anything. */
+static bool stage_is_array_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ro, bool held) {
+    Iron_Type *lt = ro->type;
+    return held && (lt->array.size >= 0 || lt->array.is_bounded) && iron_hir_expr_is_place(ro) &&
+           loop_copy_kind(ctx, lt) != LOOP_COPY_NONE && !loop_source_is_fixed(ctx, ro) &&
+           hmgeti(ctx->for_vars_unkept, place_root_var(ro)) < 0;
+}
+
 static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     IronHIR_Module *hir = ctx->hir;
     Iron_Span span = expr->span;
@@ -8932,7 +9228,11 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
      * pinned), and the loop goes over those bytes, which are then the
      * stage's own. No block of the program runs, and a function that
      * replaces any element either reads what the stage was given or is
-     * stopped by a pin. */
+     * stopped by a pin.
+     *
+     * All of that is the loop's own work where it takes a copy of the array
+     * (stage_is_array_loop), element by element; the keep here is for the
+     * arrays it takes none of. */
     int op_count = expr->method_call.arg_count + 1;
     IronHIR_Expr *ops[3] = { ro, expr->method_call.args[0],
                              op_count > 2 ? expr->method_call.args[1] : NULL };
@@ -8945,7 +9245,14 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
     IronHIR_Expr *tracked = NULL;
     IronLIR_ValueId track_outer = IRON_LIR_VALUE_INVALID, track = IRON_LIR_VALUE_INVALID;
     int track_scope_depth = 0;
-    if (!grows && loop_guard_wanted(ctx, ro, true)) {
+    bool kept_whole = stage_array_kept_whole(ctx, lt);
+    bool outer_no_copy = ctx->no_guarded_copy;
+    ctx->no_guarded_copy = kept_whole;
+    int hold = operand_needs_hold(ctx, ops, op_count, 0, false, NULL, false);
+    ctx->no_guarded_copy = outer_no_copy;
+    bool array_loop = stage_is_array_loop(ctx, ro, kept_whole || hold != HOLD_NO);
+    if (array_loop) own_bytes = true;
+    if (!array_loop && !grows && loop_guard_wanted(ctx, ro, true)) {
         if (match_subject_computes_inner_index(ro)) {
             ro = match_subject_index_once(ctx, ro, 0);
             if (!ctx->current_block || block_is_terminated(ctx->current_block))
@@ -8954,21 +9261,19 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
         }
         tracked = loop_track_place(ctx, ro, NULL, &track_outer);
     }
-    {
+    if (!array_loop) {
         IronLIR_ValueId lv = lower_expr(ctx, ro);
         IronLIR_ValueId read = lv;
         if (lv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
             block_is_terminated(ctx->current_block))
             return IRON_LIR_VALUE_INVALID;
-        bool outer_no_copy = ctx->no_guarded_copy;
-        ctx->no_guarded_copy = stage_array_kept_whole(ctx, lt);
-        int hold = operand_needs_hold(ctx, ops, op_count, 0, false, NULL, false);
+        ctx->no_guarded_copy = kept_whole;
         IronLIR_ValueId bytes_slot = IRON_LIR_VALUE_INVALID;
         if (!grows && hold != HOLD_NO) {
             hold = HOLD_PARTS;
             own_bytes = true;
         }
-        if (stage_array_kept_whole(ctx, lt)) {
+        if (kept_whole) {
             /* The guard of the place against the release of a part
              * whose release runs code, where the operand has one (#2390:
              * nothing else is kept of such an array there). */
@@ -9016,52 +9321,24 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
         iter = iron_hir_expr_ident(hir, lvar, iron_hir_var_name(hir, lvar), lt, span);
     }
 
-    /* The start value of a reduce: the accumulator is a value of its own. */
-    IronHIR_VarId out = IRON_HIR_VAR_INVALID;
-    IronLIR_ValueId out_slot = IRON_LIR_VALUE_INVALID;
-    IronHIR_Expr *out_e = NULL;
-    if (!is_each) {
-        IronLIR_ValueId first;
-        if (is_reduce) {
-            first = lower_list_stage_start(ctx, init_e, rt, span);
-        } else {
-            IronHIR_Expr *empty = iron_hir_expr_array_lit(hir, rt && rt->kind == IRON_TYPE_ARRAY
-                                                               ? rt->array.elem : et,
-                                                          NULL, 0, rt, span);
-            first = lower_expr_as(ctx, empty, rt);
-        }
-        if (first == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
-            block_is_terminated(ctx->current_block)) {
-            if (track_scope_depth > 0) pop_defer_scope(ctx);
-            release_owned_temps(ctx, &temps, span);
-            return IRON_LIR_VALUE_INVALID;
-        }
-        out = iron_hir_alloc_var(hir, is_reduce ? "__stage_acc" : "__stage_out", rt, true);
-        out_slot = emit_alloca_in_entry(ctx, rt, iron_hir_var_name(hir, out), span);
-        iron_lir_store(ctx->current_func, ctx->current_block, out_slot, first, span);
-        hmput(ctx->var_alloca_map, out, out_slot);
-        hmput(ctx->owned_vars, out, 1);
-        out_e = iron_hir_expr_ident(hir, out, iron_hir_var_name(hir, out), rt, span);
-    }
-
-    /* The function value, read once and, when another name can reach the
-     * place it is read from, kept for the whole loop: a function that
-     * assigns that place goes on running. */
-    IronLIR_ValueId fv = lower_expr(ctx, fn_e);
-    if (fv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
-        block_is_terminated(ctx->current_block)) {
+    struct StageOperands so = {0};
+    so.out = is_each ? IRON_HIR_VAR_INVALID
+                     : iron_hir_alloc_var(hir, is_reduce ? "__stage_acc" : "__stage_out", rt, true);
+    so.fn = iron_hir_alloc_var(hir, "__stage_fn", fn_e->type, false);
+    so.init_e = init_e;
+    so.fn_e = fn_e;
+    so.et = et;
+    so.rt = rt;
+    so.out_slot = IRON_LIR_VALUE_INVALID;
+    so.temps = temps;
+    if (!array_loop && !lower_stage_operands(ctx, &so, span)) {
         if (track_scope_depth > 0) pop_defer_scope(ctx);
-        release_owned_temps(ctx, &temps, span);
+        release_owned_temps(ctx, &so.temps, span);
         return IRON_LIR_VALUE_INVALID;
     }
-    IronHIR_VarId fn_root = IRON_HIR_VAR_INVALID;
-    fv = note_operand(ctx, &temps, fn_e, fv,
-                      iron_hir_expr_is_place(fn_e) && !place_is_private(ctx, fn_e, &fn_root)
-                      ? HOLD_YES : HOLD_NO, NULL, span);
-    IronHIR_VarId fvar = iron_hir_alloc_var(hir, "__stage_fn", fn_e->type, false);
-    hmput(ctx->val_binding_map, fvar, fv);
-    hmput(ctx->owned_vars, fvar, 1);
-    IronHIR_Expr *f_ident = iron_hir_expr_ident(hir, fvar, iron_hir_var_name(hir, fvar),
+    IronHIR_Expr *out_e = is_each ? NULL
+                        : iron_hir_expr_ident(hir, so.out, iron_hir_var_name(hir, so.out), rt, span);
+    IronHIR_Expr *f_ident = iron_hir_expr_ident(hir, so.fn, iron_hir_var_name(hir, so.fn),
                                                 fn_e->type, span);
 
     IronHIR_VarId el = iron_hir_alloc_var(hir, "__stage_el", et, false);
@@ -9125,16 +9402,29 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
             iron_hir_block_add_stmt(body, push);
         }
     }
-    const IronHIR_Expr *outer_stage = ctx->stage_operand;
-    const char *outer_callee = ctx->stage_callee;
-    IronLIR_ValueId outer_track = ctx->stage_track;
-    ctx->stage_track = track;
-    ctx->stage_operand = el_e;
-    ctx->stage_callee = fn_e->kind == IRON_HIR_EXPR_CLOSURE ? fn_e->closure.lifted_name : NULL;
-    lower_stmt(ctx, iron_hir_stmt_for(hir, el, iter, body, span));
-    ctx->stage_operand = outer_stage;
-    ctx->stage_callee = outer_callee;
-    ctx->stage_track = outer_track;
+    IronHIR_Stmt *loop = iron_hir_stmt_for(hir, el, iter, body, span);
+    if (array_loop) {
+        struct StageOperands *outer = ctx->stage_operands;
+        so.el = el;
+        ctx->stage_operands = &so;
+        lower_stmt(ctx, loop);
+        ctx->stage_operands = outer;
+        if (!so.ready) {
+            release_owned_temps(ctx, &so.temps, span);
+            return IRON_LIR_VALUE_INVALID;
+        }
+    } else {
+        const IronHIR_Expr *outer_stage = ctx->stage_operand;
+        const char *outer_callee = ctx->stage_callee;
+        IronLIR_ValueId outer_track = ctx->stage_track;
+        ctx->stage_track = track;
+        ctx->stage_operand = el_e;
+        ctx->stage_callee = fn_e->kind == IRON_HIR_EXPR_CLOSURE ? fn_e->closure.lifted_name : NULL;
+        lower_stmt(ctx, loop);
+        ctx->stage_operand = outer_stage;
+        ctx->stage_callee = outer_callee;
+        ctx->stage_track = outer_track;
+    }
     if (track_scope_depth > 0) {
         emit_scope_defers(ctx, track_scope_depth - 1, span);
         pop_defer_scope(ctx);
@@ -9143,18 +9433,18 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
     IronLIR_ValueId result = IRON_LIR_VALUE_INVALID;
     if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
         if (!is_each)
-            result = iron_lir_load(ctx->current_func, ctx->current_block, out_slot, rt, span)->id;
+            result = iron_lir_load(ctx->current_func, ctx->current_block, so.out_slot, rt, span)->id;
         if (by_key) {
             IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                                    "Iron_List_keyed_sort", NULL, span);
             IronLIR_ValueId args[] = { to_sort, result };
             iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 2, void_t, span);
-            emit_lifecycle_glue_call(ctx, "$drop", out_slot, span);
+            emit_lifecycle_glue_call(ctx, "$drop", so.out_slot, span);
             result = IRON_LIR_VALUE_INVALID;
         }
-        release_owned_temps(ctx, &temps, span);
+        release_owned_temps(ctx, &so.temps, span);
     }
-    arrfree(temps);
+    arrfree(so.temps);
     return result;
 }
 
@@ -11475,11 +11765,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                                    method_runs);
                 ctx->hold_callee = NULL;
                 if (hold_copy != HOLD_NO) {
-                    IronLIR_ValueId read = lower_expr(ctx, expr->method_call.object);
+                    IronHIR_Expr *part = for_part_indexes_bound(ctx, expr->method_call.object, self_val);
+                    IronLIR_ValueId read = lower_expr(ctx, part);
                     bool outer = ctx->guard_records_only;
                     ctx->guard_records_only = true;     /* (nothing was guarded for it) */
-                    note_lent_guard(ctx, &temps, operand_keep_place(ctx, expr->method_call.object),
-                                    expr->method_call.object, read, IRON_LIR_VALUE_INVALID, span);
+                    note_lent_guard(ctx, &temps, operand_keep_place(ctx, part), part, read,
+                                    IRON_LIR_VALUE_INVALID, span);
                     ctx->guard_records_only = outer;
                 }
             }
@@ -11725,9 +12016,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             if (!place) return IRON_LIR_VALUE_INVALID;
             IronLIR_ValueId idx = lower_expr(ctx, expr->index.index);
             IronLIR_ValueId arr = lower_expr(ctx, place);
+            IronLIR_ValueId gone = index_gone_slot(ctx, expr);
             IronLIR_Instr *elem = iron_lir_get_index(ctx->current_func, ctx->current_block,
                                                      arr, idx, type, span);
             if (expr->index.unchecked) elem->index.bounds_unchecked = true;
+            elem->index.gone = gone;
+            elem->index.gone_keep = expr->index.gone_keep;
             return elem->id;
         }
         IronLIR_ValueId arr = lower_expr(ctx, expr->index.array);
@@ -11745,9 +12039,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             IronLIR_ValueId args[] = {arr, idx};
             return intr_call(ctx, "iron_simd_lane", NULL, args, 2, type, false, span);
         }
+        IronLIR_ValueId gone = index_gone_slot(ctx, expr);
         IronLIR_Instr *elem = iron_lir_get_index(ctx->current_func, ctx->current_block,
                                                  arr, idx, type, span);
         if (expr->index.unchecked) elem->index.bounds_unchecked = true;
+        elem->index.gone = gone;
+        elem->index.gone_keep = expr->index.gone_keep;
         IronLIR_ValueId ev = elem->id;
         if (hold_list) emit_hold_pin(ctx, "$hold_unpin", arr, span);
         return take_from_owned_temp(ctx, &temps, ev, type, NULL, span);
@@ -13407,7 +13704,17 @@ static void view_handles_end(HIR_to_LIR_Ctx *ctx, ptrdiff_t first, Iron_Span spa
 }
 
 static IronLIR_ValueId lower_expr_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr);
+static IronLIR_ValueId lower_expr_asked(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr);
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
+    const Iron_Type *outer = ctx->call_result;
+    ctx->call_result = expr && (expr->kind == IRON_HIR_EXPR_CALL || expr->kind == IRON_HIR_EXPR_METHOD_CALL)
+                       ? expr->type : NULL;
+    IronLIR_ValueId v = lower_expr_asked(ctx, expr);
+    ctx->call_result = outer;
+    return v;
+}
+
+static IronLIR_ValueId lower_expr_asked(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     /* An index of the target of an assignment, kept for the second
      * reading of the target (asked_indexes). */
     for (int i = 0; i < ctx->asked_indexes.count; i++) {
@@ -15849,6 +16156,35 @@ static bool value_names_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
     return true;
 }
 
+/* Gives the owned temporaries of the statement being lowered to a scope
+ * around its body, so that they are dropped where the body is left, on every
+ * way out: the head of a `for` or a `match` may read them for as long as the
+ * body runs (#2125). `depth` is the depth of a scope the caller already
+ * pushed for the statement, 0 for none; the answer is the same, of the scope
+ * that was pushed here when one was needed. */
+static int temps_to_scope(HIR_to_LIR_Ctx *ctx, int depth) {
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return depth;
+    ptrdiff_t left = 0;
+    for (ptrdiff_t ti = 0; ti < arrlen(ctx->statement_temps); ti++) {
+        StatementTemp temp = ctx->statement_temps[ti];
+        if (!temp.type || temp.view_handle != 0 || temp.active != IRON_LIR_VALUE_INVALID) {
+            ctx->statement_temps[left++] = temp;
+            continue;
+        }
+        if (depth == 0) {
+            push_defer_scope(ctx);
+            depth = ctx->defer_depth;
+        }
+        IronLIR_DropEntry owner = {0};
+        owner.alloca_id = temp.slot;
+        owner.object_type = temp.type;
+        owner.is_direct_value = type_is_rc_like(temp.type);
+        arrput(ctx->drop_stacks[depth - 1], owner);
+    }
+    if (ctx->statement_temps) arrsetlen(ctx->statement_temps, left);
+    return depth;
+}
+
 static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     if (!stmt) return;
     if (!ctx->current_block) return; /* dead code after return */
@@ -17095,6 +17431,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                             &slice_from, &slice_to);
         /* A list a map lends is read in place by the whole loop: the
          * table stays pinned until the loop is left, on every way out. */
+        int depth_before = ctx->defer_depth;
+        bool array_stage = ctx->stage_operands && ctx->stage_operands->el == stmt->for_loop.var_id;
         int loan_scope_depth = 0;
         if (iron_hir_scope_map_loans(source)) {
             push_defer_scope(ctx);
@@ -17157,6 +17495,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                    it, span)->id };
             intr_call(ctx, "iron_view_check_range", NULL, rargs, 3, NULL, false, span);
             slice_checked = true;
+        }
+        /* A list read in place through a pointer into a temporary
+         * (`for x in make().get().xs`) is the temporary's for the whole
+         * loop: it is dropped when the loop is left, on every way out
+         * (#2125). */
+        if (!of_stage && source && iron_hir_expr_is_place(source) && ctx->current_block &&
+            !block_is_terminated(ctx->current_block)) {
+            loan_scope_depth = temps_to_scope(ctx, loan_scope_depth);
         }
         finish_statement_temps(ctx, span);
         pre_header = ctx->current_block;
@@ -17244,17 +17590,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             Iron_Type *it = source ? source->type : NULL;
             bool stage = ctx->stage_operand && ctx->stage_operand->kind == IRON_HIR_EXPR_IDENT &&
                          ctx->stage_operand->ident.var_id == stmt->for_loop.var_id;
-            IronHIR_VarId private_var = IRON_HIR_VAR_INVALID;
-            bool fixed_val = false;
-            if (source && place_is_private(ctx, source, &private_var) &&
-                !ctx->hir->name_table[private_var].is_mutable) {
-                ptrdiff_t ai = hmgeti(ctx->var_alloca_map, private_var);
-                ptrdiff_t vi = hmgeti(ctx->val_binding_map, private_var);
-                IronLIR_ValueId def = ai >= 0 ? ctx->var_alloca_map[ai].value
-                                    : vi >= 0 ? ctx->val_binding_map[vi].value : IRON_LIR_VALUE_INVALID;
-                fixed_val = def != IRON_LIR_VALUE_INVALID &&
-                            def > (IronLIR_ValueId)(2 * ctx->current_func->param_count);
-            }
+            bool fixed_val = source && loop_source_is_fixed(ctx, source);
             loop_fixed_val = fixed_val && !blocks && it && it->kind == IRON_TYPE_ARRAY;
             if (!blocks && !stage && !fixed_val && iter_scope_depth == 0 && arrlen(iter_temps) == 0 &&
                 it && it->kind == IRON_TYPE_ARRAY && (it->array.size >= 0 || it->array.is_bounded) &&
@@ -17301,6 +17637,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                         IronLIR_Instr *call = href ? iron_lir_call(fn, blk, NULL, href->id, hargs, 2,
                                                                    NULL, span) : NULL;
                         if (call) call->call.self_by_addr = true;
+                        /* A stage has always let its function take an
+                         * element out of the array: its holds go on. */
+                        if (call) call->call.loop_holds = array_stage;
                         started = call != NULL;
                     } else {
                         started = emit_lifecycle_glue_call(ctx, pins ? "$loop_pin"
@@ -17364,6 +17703,21 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             loop_track_begin(ctx, tracked, tracked == once || tracked == guarded, iterable_val,
                              track_outer, &loop_track, span);
             if (loop_track != IRON_LIR_VALUE_INVALID) track_scope_depth = ctx->defer_depth;
+        }
+        /* The loop of a list stage over an array (#2670): what the stage
+         * evaluates after the array runs here, under the keeps of the loop. */
+        if (array_stage) {
+            bool go_on = lower_stage_operands(ctx, ctx->stage_operands, span);
+            if (!go_on) {
+                /* It does not return: there is no loop. */
+                IronLIR_Block *none[4] = { header, body_blk, inc_blk, exit_blk };
+                for (int i = 0; i < 4; i++)
+                    iron_lir_jump(ctx->current_func, none[i], exit_blk->id, span);
+                while (ctx->defer_depth > depth_before) pop_defer_scope(ctx);
+                release_owned_temps(ctx, &iter_temps, span);
+                break;
+            }
+            pre_header = ctx->current_block;
         }
         /* The loop variable borrows each element from the list: returning
          * it hands the caller a copy instead of moving the slot. */
@@ -17596,6 +17950,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 re.alloca_id = key;
                 re.scope_leave = DROP_ENTRY_ROUND_UNHOLD;
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], re);
+                note_round_slot(ctx, stmt->for_loop.var_id, key);
             }
         }
         /* The loop variable is a local of the iteration: a pointer to it
@@ -17820,6 +18175,12 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             }
         }
         IronLIR_ValueId subj = lower_expr(ctx, subject_expr);
+        /* A subject read in place through a pointer into a temporary, or one
+         * that holds such a pointer (`match make().find() { Ok(p) -> ... }`),
+         * is the temporary's while the arm runs. */
+        if (!subject_is_copy && (iron_hir_expr_is_place(stmt->match_stmt.scrutinee) ||
+                                 iron_type_holds_pointer(loan_t)))
+            match_loan_depth = temps_to_scope(ctx, match_loan_depth);
         finish_statement_temps(ctx, span);
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) {
             if (match_loan_depth > 0) pop_defer_scope(ctx);
@@ -17845,7 +18206,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * element the variable copied (for_element_place, #2136): that is
          * the place held and those are the lists pinned. */
         IronHIR_Expr *subject_place = subject_is_copy ? subject_expr
-                                    : for_element_place(ctx, subject_expr);
+                                    : for_element_place(ctx, for_part_indexes_bound(ctx, subject_expr, subj));
         if (!subject_is_copy && match_views_payload(stmt)) {
             IronHIR_Expr *lists[4];
             int list_count = hold_subject_lists(ctx, subject_place, lists, 4);
@@ -18495,8 +18856,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             /* A discarded fresh object or list (`make()` as a statement)
              * is dropped at the end of the statement. */
             TempOwned *disc = NULL;
+            note_handed_out_ends(ctx, ex, ev, false, span);
             note_owned_temp(ctx, &disc, ex, ev, span);
             release_owned_temps(ctx, &disc, span);
+            note_handed_out_ends(ctx, ex, ev, true, span);
         }
         tested_place_end(ctx, unused, span);
         break;
@@ -18610,6 +18973,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         ctx->statement_temps = outer;
         return;
     }
+    if (stmt->kind == IRON_HIR_STMT_LET && stmt->let.match_subject && ctx->defer_depth > 0 &&
+        iron_type_holds_pointer(stmt->let.type))
+        (void)temps_to_scope(ctx, ctx->defer_depth);
     finish_statement_temps(ctx, span);
     arrfree(ctx->statement_temps);
     ctx->statement_temps = outer;
@@ -19280,6 +19646,9 @@ static void ssa_collect_addr_taken(IronLIR_Func *fn) {
                     hmput(g_ssa_addr_taken, in->id, true);
                 /* An over-aligned slot is storage, never a register. */
                 if (in->alloca.align) hmput(g_ssa_addr_taken, in->id, true);
+                break;
+            case IRON_LIR_GET_INDEX:
+                ssa_mark_addr_taken(fn, in->index.gone);
                 break;
             case IRON_LIR_CALL:
                 for (int ai = 0; ai < in->call.arg_count; ai++) {
@@ -20138,6 +20507,7 @@ cleanup:
     hmfree(ctx.unordered_loops);
     /* ── Cleanup context ── */
     hmfree(ctx.loop_vars);
+    hmfree(ctx.for_round_slots);
     hmfree(ctx.for_elements);
     hmfree(ctx.for_tracks);
     hmfree(ctx.for_lists);

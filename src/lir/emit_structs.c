@@ -572,6 +572,21 @@ static SoaMember *soa_members(EmitCtx *ctx, Iron_ObjectDecl *od, const char *bar
     return ms;
 }
 
+/* The number of columns a list of `od` has when it is kept in columns. */
+int emit_soa_column_count(EmitCtx *ctx, Iron_ObjectDecl *od) {
+    SoaMember *ms = soa_members(ctx, od, od->name);
+    int n = (int)arrlen(ms);
+    arrfree(ms);
+    return n;
+}
+
+const Iron_Type *emit_soa_column_type(EmitCtx *ctx, Iron_ObjectDecl *od, int at) {
+    SoaMember *ms = soa_members(ctx, od, od->name);
+    const Iron_Type *t = ms[at].type;
+    arrfree(ms);
+    return t;
+}
+
 /* Appends `text` with @ replaced by the list type and $ by the element. */
 static void soa_template(Iron_StrBuf *sb, const char *text, const char *elem) {
     for (const char *p = text; *p; p++) {
@@ -802,6 +817,10 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     /* Project a place lent as a whole row back into the physical columns. */
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
+        /* (The same as a place, for a parameter that is lent by value: of
+         * a row the value is gathered into `room`, #3240.) */
+        "static inline $ *@_seen_ref($ *p, $ *room) { IronRowRef r; "
+        "if (!iron_row_find(p, &r)) return p; *room = @_read(*(const @ *)r.list, r.index); return room; }\n"
         "static inline void @_store_ref($ *p, $ value) { IronRowRef r; "
         "if (iron_row_find(p, &r)) { @_store((@ *)r.list, r.index, value); return; } "
         "@_viewed_at(p, 1); *p = value; @_shortened_at(p); }\n"
@@ -908,13 +927,23 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         m, ms[f].name, m, ms[f].name, m, m, ms[f].name, m, ms[f].name);
 
     /* Moves count elements from index src to index dst inside the list's
-     * storage (the ranges may overlap): one memmove per column. What notes
-     * where an element is follows it, and ends for the one that leaves the
-     * list (`_left`, #3042). */
-    SOA("static void @_left(@ *self, int64_t i) {\n");
+     * storage (the ranges may overlap): one memmove per column. What holds,
+     * guards or notes an element, or a part of one, goes by an address in
+     * the column of that member and follows it there, as it follows an
+     * element in rows (IRON_MATCH_SHIFTED, #2917). It ends for the one that
+     * leaves the list (`_left`, #3042), which `pop()` and `remove(i)` ask
+     * about first (`_leaving`): under the pin of an element lent by value
+     * every other element may go (IRON_LIST_HANDOUT_CHECK). */
+    SOA("static void @_leaving(@ *self, int64_t i, const char *op) {\n  (void)i; (void)op;\n");
+    EACH iron_strbuf_appendf(sb,
+        "  IRON_LIST_HANDOUT_CHECK(self->items, &Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d, op);\n"
+        "  IRON_LENT_HANDOUT_CHECK(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d, op);\n",
+        m, f, m, f, m, f, m, f);
+    SOA("}\n");
+    SOA("static inline void @_left(@ *self, int64_t i) {\n");
     EACH iron_strbuf_appendf(sb,
         "  IRON_VIEW_RANGE_CHECK(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d);\n"
-        "  IRON_LENT_TRACK_MOVED(&Iron_List_%s_col%d(self)[i], NULL, Iron_List_%s_S%d);\n",
+        "  IRON_LENT_TRACK_LEFT(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d);\n",
         m, f, m, f, m, f, m, f);
     SOA("}\n");
     SOA("static void @_move(@ *self, int64_t dst, int64_t src, int64_t count) {\n"
@@ -923,16 +952,17 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "    iron_mem_move(&self->items[dst], &self->items[src], (size_t)count * sizeof($));\n"
         "    return;\n  }\n");
     EACH iron_strbuf_appendf(sb,
-        "  IRON_VIEW_SHIFT_CHECK(&Iron_List_%s_col%d(self)[src], &Iron_List_%s_col%d(self)[dst],"
-        " (size_t)count * Iron_List_%s_S%d);\n"
-        "  IRON_LENT_TRACK_MOVED(&Iron_List_%s_col%d(self)[src], &Iron_List_%s_col%d(self)[dst],"
+        "  IRON_MATCH_SHIFTED(&Iron_List_%s_col%d(self)[src], &Iron_List_%s_col%d(self)[dst],"
         " (size_t)count * Iron_List_%s_S%d);\n"
         "  iron_mem_move(&Iron_List_%s_col%d(self)[dst], &Iron_List_%s_col%d(self)[src],"
-        " (size_t)count * Iron_List_%s_S%d);\n", m, f, m, f, m, f, m, f, m, f, m, f, m, f, m, f, m, f);
+        " (size_t)count * Iron_List_%s_S%d);\n", m, f, m, f, m, f, m, f, m, f, m, f);
     SOA("}\n");
 
     /* Construction and capacity. Growing a soa list moves every column to
-     * its place in a block of the new capacity. */
+     * its place in a block of the new capacity, and what goes by an address
+     * in it (IRON_LIST_COLUMN_GROWN). The old block is freed last, when the
+     * pin of an element lent by value is on the new one: until then no other
+     * thread can be given its address (iron_list_grow_slow). */
     SOA("@ @_create(void) {\n"
         "  @ out;\n  out.items = NULL; out.count = 0; out.capacity = 0; out.soa = false; out.storage_align = 0;\n"
         "  return out;\n}\n"
@@ -950,6 +980,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "    self->items = items;\n"
         "    self->capacity = cap;\n"
         "    return;\n  }\n"
+        "  IRON_LIST_GROW_CHECK(self->items);\n"
         "  @ grown = *self;\n"
         "  grown.capacity = cap;\n"
         "  grown.items = ($ *)IRON_LIST_ALLOC($, self->storage_align, (size_t)cap * (@_ROW ? @_ROW : 1));\n"
@@ -958,20 +989,19 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     EACH iron_strbuf_appendf(sb,
         "    iron_mem_copy(Iron_List_%s_col%d(&grown), Iron_List_%s_col%d(self),"
         " (size_t)self->count * Iron_List_%s_S%d);\n"
-        "    IRON_LENT_TRACK_MOVED(Iron_List_%s_col%d(self), Iron_List_%s_col%d(&grown),"
+        "    IRON_LIST_COLUMN_GROWN(Iron_List_%s_col%d(self), Iron_List_%s_col%d(&grown),"
         " (size_t)self->count * Iron_List_%s_S%d);\n", m, f, m, f, m, f, m, f, m, f, m, f);
     SOA("  }\n"
-        "  IRON_LENT_TRACK_HOME(self->items, grown.items);\n"
+        "  IRON_LIST_COLUMNS_GROWN(self->items, grown.items);\n"
         "  IRON_LIST_FREE($, self->storage_align, self->items);\n"
         "  *self = grown;\n}\n"
         "@ @_create_with_capacity(int64_t cap) {\n"
         "  @ out = @_create();\n  if (cap > 0) @_reserve_impl(&out, cap);\n  return out;\n}\n");
 
     /* Mutation. Under the pin of an element lent by value (#2310,
-     * iron_list_grow_pin) a list kept in rows grows and has other elements
-     * inserted and removed, and the holds follow the values. A list kept
-     * in columns stops as under any pin: each member has its own address
-     * there, and growing it frees the block (IRON_LIST_FREE). */
+     * iron_list_grow_pin) a list grows and has other elements inserted and
+     * removed, and the holds follow the values, in columns member by member
+     * (@_move, #2917). */
     SOA("void @_push(@ *self, $ v) {\n"
         "  if (self->count >= self->capacity) {\n"
         "    int64_t cap = self->capacity ? self->capacity * 2 : 8;\n"
@@ -989,21 +1019,21 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  @_store(self, i, v);\n}\n"
         "$ @_pop(@ *self) {\n"
         "  if (self->count <= 0) iron_panic_index_oob(\"Iron_List_$_pop\", 0, -1, self->count);\n"
-        "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
+        "  if (self->soa) @_leaving(self, self->count - 1, \"pop\");\n"
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof($), \"pop\");\n"
         "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof($), \"pop\");\n"
+        "  else IRON_LENT_VALUE_OUT(NULL, 0);\n"
         "  $ out = @_read(*self, --self->count);\n"
-        "  if (self->soa) @_left(self, self->count);\n"
         "  if (!self->soa) IRON_SLOT_LEFT(&self->items[self->count], sizeof($));\n"
         "  return out;\n}\n"
         "$ @_remove(@ *self, int64_t i) {\n"
         "  if ((uint64_t)i >= (uint64_t)self->count)\n"
         "    iron_panic_index_oob(\"Iron_List_$_remove\", 0, i, self->count);\n"
-        "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
+        "  if (self->soa) @_leaving(self, i, \"remove\");\n"
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[i], sizeof($), \"remove\");\n"
         "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[i], sizeof($), \"remove\");\n"
+        "  else IRON_LENT_VALUE_OUT(NULL, 0);\n"
         "  $ out = @_read(*self, i);\n"
-        "  if (self->soa) @_left(self, i);\n"
         "  if (!self->soa) IRON_MATCH_SHIFTED(&self->items[i + 1], &self->items[i], (size_t)(self->count - i - 1) * sizeof($));\n"
         "  @_move(self, i, i + 1, self->count - i - 1);\n"
         "  self->count--;\n"
@@ -1012,8 +1042,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "void @_insert(@ *self, int64_t i, $ v) {\n"
         "  if ((uint64_t)i > (uint64_t)self->count)\n"
         "    iron_panic_index_oob(\"Iron_List_$_insert\", 0, i, self->count + 1);\n"
-        "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
-        "  else IRON_LIST_GROW_CHECK(self->items);\n"
+        "  IRON_LIST_GROW_CHECK(self->items);\n"
         "  @_push(self, v);\n"
         "  if (!self->soa) IRON_MATCH_SHIFTED(&self->items[i], &self->items[i + 1], (size_t)(self->count - 1 - i) * sizeof($));\n"
         "  @_move(self, i + 1, i, self->count - 1 - i);\n"
@@ -1866,11 +1895,9 @@ static void emit_object_struct_body(EmitCtx *ctx, IronLIR_TypeDecl *td,
                 /* (A tuple field has no name: its resolved type spells
                  * Iron_Tuple_..., the annotation path dereferenced NULL.) */
                 if ((ta->generic_arg_count > 0 || ta->is_weak_rc || ta->is_rc || iface_list ||
-                     ta->is_array || (ta->is_func && ta->is_nullable) ||
+                     ta->is_array || ta->is_nullable ||
                      ta->is_pointer || ta->is_tuple || !ta->name ||
-                     strcmp(ta->name, "Arena") == 0 ||
-                     (ta->is_array && ta->is_nullable) ||
-                     (ta->is_array && (ta->bounded || ta->array_size || ta->array_elem_ann))) &&
+                     strcmp(ta->name, "Arena") == 0) &&
                     f->resolved_type && f->resolved_type->kind != IRON_TYPE_ERROR) {
                     /* Box[T], a generic enum, weak rc T, a pointer (`*T` is
                      * an Iron_FatPtr, `?*T` its optional), a bounded vector or
@@ -2255,7 +2282,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                     "    default: break;\n    }\n",
                     iron_strbuf_get(&units), mangled, mangled);
             iron_strbuf_appendf(&ctx->struct_bodies,
-                "    %s *cell = (%s *)iron_mem_alloc(sizeof(%s));\n"
+                "    %s *cell = (%s *)iron_small_alloc(sizeof(%s));\n"
                 "    if (!cell) iron_oom_abort(\"enum payload\");\n"
                 "    *cell = v;\n    return cell;\n}\n\n",
                 mangled, mangled, mangled);
@@ -2383,7 +2410,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                         emit_enum_tag(ctx, td->type, "(*v)"), iron_strbuf_get(&cell_body));
                 else
                     iron_strbuf_appendf(&ctx->struct_bodies, "    %s_free(v);\n", mangled);
-                iron_strbuf_appendf(&ctx->struct_bodies, "    iron_mem_free(v);\n}\n");
+                iron_strbuf_appendf(&ctx->struct_bodies, "    iron_small_free(v, sizeof(*v));\n}\n");
             }
             if (drop) {
                 bool noted = iron_lir_drop_runs_code(ctx->module, td->type);
@@ -2514,6 +2541,35 @@ static void record_indirect_variants(EmitCtx *ctx, Iron_IfaceEntry *entry) {
     }
 }
 
+/* What is asked before the value of type `t` that `p` points at is written
+ * over by a function of the interface (`<I>_store_ref`), as emit_instr asks
+ * it where an assignment is written out: whether a view reads bytes that lie
+ * in the value (#3081) and, where it holds an interface value, whether a
+ * call uses that (#2849). The pointers into that one end (#2105). */
+static void emit_replaced_before(Iron_StrBuf *sb, EmitCtx *ctx, const Iron_Type *t,
+                                 const char *p, bool holds_iface) {
+    char lv[64];
+    snprintf(lv, sizeof(lv), "(*%s)", p);
+    if (emit_may_run_under_view_pin(ctx)) emit_view_rows_check(sb, 1, ctx, p, "1", t, lv, 0, 0);
+    if (holds_iface)
+        iron_strbuf_appendf(sb, "  IRON_RECV_PIN_CHECK_IN(%s, sizeof(*%s)); IRON_PAYLOAD_REPLACED(%s);\n", p, p, p);
+}
+
+/* And once it is written: the pointers to elements a bounded vector in it
+ * no longer has, or to the value of an optional that is null now, end
+ * (#2848, #2995), and no view may read more elements than such a vector
+ * has (#3167). */
+static void emit_replaced_after(Iron_StrBuf *sb, EmitCtx *ctx, const Iron_Type *t,
+                                const char *p, bool emptied) {
+    char lv[64];
+    snprintf(lv, sizeof(lv), "(*%s)", p);
+    if (emptied) iron_strbuf_appendf(sb, "  IRON_PLACE_WRITTEN(%s, sizeof(*%s));\n", p, p);
+    if (!emit_may_run_under_view_pin(ctx) || !emit_view_left_check(NULL, 0, ctx, t, lv, 0)) return;
+    iron_strbuf_appendf(sb, "  if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {\n");
+    emit_view_left_check(sb, 2, ctx, t, lv, 0);
+    iron_strbuf_appendf(sb, "  }\n");
+}
+
 /* An interface's tagged union with its constructors and reference
  * helpers, its split collection and its reduced-storage constructors.
  * Each live implementor's struct is complete by now: the dependency walk
@@ -2640,7 +2696,7 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         const char *cols = emit_object_in_columns(ctx, im->type_name);
         if (cols)
             iron_strbuf_appendf(sb, "static inline %s Iron_List_%s_read_ref(%s *p);\n"
-                "static inline void Iron_List_%s_store_ref(%s *p, %s value);\n"
+                "static inline void Iron_List_%s_replace_ref(%s *p, %s value, int what);\n"
                 "static inline %s *Iron_List_%s_fresh_ref(%s *p);\n"
                 "static inline bool Iron_List_%s_lent_replaced(const %s *p);\n",
                 cols, cols, cols, cols, cols, cols, cols, cols, cols, cols, cols);
@@ -2711,12 +2767,26 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
                 iron_strbuf_appendf(sb, "IRON_LENT_REPLACE_CHECK(%s_ref_%s(p), sizeof(*%s_ref_%s(p))); ",
                                     iface_mangled, member, iface_mangled, member);
         }
-        if (cols)
-            iron_strbuf_appendf(sb, "Iron_List_%s_store_ref(%s_ref_%s(p), *%s_ref_%s(&value)); ",
-                                cols, iface_mangled, member, iface_mangled, member);
-        else
-            iron_strbuf_appendf(sb, "*%s_ref_%s(p) = *%s_ref_%s(&value); ",
-                                iface_mangled, member, iface_mangled, member);
+        /* It is written over as an assignment of the place by its name
+         * writes over it, and the same is asked: of a call that uses an
+         * interface value in it, of the pointers into it and of the views
+         * of it, before the write and after it (#3823). */
+        Iron_Type own = { .kind = IRON_TYPE_OBJECT };
+        own.object.decl = im->decl;
+        const Iron_Type *obj = im->decl ? &own : NULL;
+        bool holds_iface = iron_type_stores_interface(obj), emptied = iron_type_stores_emptied(obj);
+        if (cols) {
+            iron_strbuf_appendf(sb, "Iron_List_%s_replace_ref(%s_ref_%s(p), *%s_ref_%s(&value), %d); ",
+                                cols, iface_mangled, member, iface_mangled, member,
+                                (holds_iface ? 1 : 0) | (emptied ? 2 : 0));
+        } else {
+            iron_strbuf_appendf(sb, "{ %s *_o = %s_ref_%s(p);\n",
+                                emit_mangle_name(im->type_name, ctx->arena), iface_mangled, member);
+            emit_replaced_before(sb, ctx, obj, "_o", holds_iface);
+            iron_strbuf_appendf(sb, "  *_o = *%s_ref_%s(&value);\n", iface_mangled, member);
+            emit_replaced_after(sb, ctx, obj, "_o", emptied);
+            iron_strbuf_appendf(sb, "} ");
+        }
         /* The object moved out of the cell of the new value, which the
          * place has no use for (#2478). */
         char key[512];
@@ -2729,7 +2799,13 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
      * end (#2105). A value that refers to a concrete object keeps its
      * implementor, and an element lent by position is replaced by its
      * list's set. */
-    iron_strbuf_appendf(sb, "default: IRON_PAYLOAD_REPLACED(p); *p = value; } }\n");
+    Iron_Type whole = { .kind = IRON_TYPE_INTERFACE };
+    whole.interface.decl = entry->iface_decl;
+    iron_strbuf_appendf(sb, "default:\n");
+    emit_replaced_before(sb, ctx, &whole, "p", false);
+    iron_strbuf_appendf(sb, "  IRON_PAYLOAD_REPLACED(p); *p = value;\n");
+    emit_replaced_after(sb, ctx, &whole, "p", true);
+    iron_strbuf_appendf(sb, "} }\n");
 
     /* Phase 52-03: Split collection emission (delegated to emit_split) */
     emit_split_collection_for_iface(ctx, iface_mangled, entry, false);
@@ -2998,6 +3074,8 @@ void emit_settle_lent_holds(EmitCtx *ctx) {
                         emit_place_may_be_iface_ref(fn, in->call.args[0]))
                         continue;
                 }
+                /* (what the operation is given: the key may take it, #2517) */
+                if (in->call.arg_count == 3) in->call.round_given = in->call.args[2];
                 iron_lir_hold_yield_place(fn, in);
             }
         }

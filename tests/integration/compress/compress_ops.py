@@ -38,7 +38,10 @@ case; it does one operation per run and prints its outcome.
      Gzip, and streams from zlib with every strategy, window and block
      kind, with several members, header fields, a wrong length, cut and
      changed.
- 10. A build for the web target names the module and stops.
+ 10. Lz4 and Zlib on the program's own buffers (lz4_buffers.iron and
+     zlib_buffers.iron), also in a debug build, which stops at an integer
+     overflow.
+ 11. A build for the web target names the module and stops.
 
 With --sanitize the program is built with AddressSanitizer and
 UndefinedBehaviorSanitizer (IRON_CFLAGS), and with --valgrind the smaller
@@ -867,16 +870,36 @@ def zlib_buffers(ironc, work, env, extra_env, quick, paths):
         check(False, "zlib_buffers builds: " + built.stdout.decode("utf-8", "replace"))
         return
     rounds = "3000" if quick else "30000"
+    far_rounds = "200" if quick else "1000"
     for args, expected in (
-            (["edges"], "edges OK 1960"),
+            (["edges"], "edges OK 2292"),
             (["malformed"], "malformed OK"),
             (["fuzz", rounds, "1"], "fuzz OK " + rounds),
+            (["far", far_rounds, "1"], "far OK " + far_rounds),
             (["files", *(paths[name] for name in sorted(paths))], "files OK")):
         run = subprocess.run([binary, *args], env=dict(os.environ, **extra_env), stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, timeout=3000)
         said = run.stdout.decode("utf-8", "replace")
         check(run.returncode == 0 and said.rstrip("\n").split("\n")[-1].startswith(expected),
               "zlib_buffers %s: status %d, %s" % (args[0], run.returncode, said[-2000:]))
+
+
+def checked_buffers(ironc, work, env):
+    """Both programs as a debug build, where an integer overflow stops the
+    program: the hashes and checksums wrap on purpose, and say so."""
+    for name, modes in (("lz4_buffers", (["edges"], ["malformed"], ["fuzz", "500", "1", os.path.join(HERE, "fixtures")])),
+                        ("zlib_buffers", (["edges"], ["malformed"], ["fuzz", "500", "1"], ["far", "30", "1"]))):
+        binary = os.path.join(work, name + "_debug")
+        built = subprocess.run([ironc, "build", "--debug", os.path.join(HERE, name + ".iron"), "-o", binary],
+                               env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+        if built.returncode != 0 or not os.path.exists(binary):
+            check(False, name + " builds with --debug: " + built.stdout.decode("utf-8", "replace"))
+            continue
+        for args in modes:
+            run = subprocess.run([binary, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3000)
+            said = run.stdout.decode("utf-8", "replace")
+            check(run.returncode == 0 and said.rstrip("\n").split("\n")[-1].startswith(args[0] + " OK"),
+                  "%s %s, debug build: status %d, %s" % (name, args[0], run.returncode, said[-2000:]))
 
 
 def main():
@@ -954,6 +977,7 @@ def main():
             ("tasks and embedded", lambda: tasks_and_embedded(tool, work, sets, paths)),
             ("lz4 buffers", lambda: windows or lz4_buffers(ironc, work, env, extra_env, quick)),
             ("zlib buffers", lambda: windows or zlib_buffers(ironc, work, env, extra_env, quick, paths)),
+            ("buffers, debug build", lambda: windows or "--sanitize" in flags or checked_buffers(ironc, work, env)),
             ("web target", lambda: web_refusal(ironc, work)),
         ]
         for label, stage in stages:

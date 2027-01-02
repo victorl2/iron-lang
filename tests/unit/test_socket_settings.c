@@ -148,6 +148,9 @@ void test_poller_next_says_that_a_connection_cannot_be_non_blocking(void) {
         TEST_ASSERT_EQUAL_INT64(0, sent.v1.code);
         atomic_store(&g_refused, turn == 0 ? NONBLOCKING : NOTHING);
         Iron_HttpConnection ready = Iron_httppollernative_next(poller, TEST_IO_TIMEOUT_MS);
+        /* (the client of the next turn is made non-blocking by fcntl where
+         * socket() has no flag for it, as on macOS) */
+        atomic_store(&g_refused, NOTHING);
         if (turn == 0) {
             TEST_ASSERT_EQUAL_INT64(-1, ready.fd);
             TEST_ASSERT_EQUAL_INT64(EPERM, Iron_http__error_errno());
