@@ -21682,10 +21682,11 @@ static void report_library_interface(TypeCtx *ctx, const Iron_ObjectDecl *od,
 /* An interface a declaration names outside type annotations: in an
  * object's or patch's `impl` list or as the bound of a generic parameter.
  * A name that is no type, enum or interface is E0202, as in a type
- * annotation (#1536); one private to another file is E0320 (#842).
+ * annotation, and so is the name of a type that is no interface (#1536);
+ * one private to another file is E0320 (#842).
  * `ThreadSafe` is a bound with no declaration; `impl ThreadSafe` is
  * E0840 from the thread check. */
-static void check_interface_name(TypeCtx *ctx, const char *name, Iron_Span span) {
+static void check_interface_name(TypeCtx *ctx, const char *name, Iron_Span span, bool bound) {
     if (!name || strcmp(name, "ThreadSafe") == 0) return;
     /* A module that is there only because another one needs it (net under
      * `import websocket`) is hidden from the program, not from itself. */
@@ -21695,11 +21696,22 @@ static void check_interface_name(TypeCtx *ctx, const char *name, Iron_Span span)
     if (sym && sym->sym_kind != IRON_SYM_TYPE && sym->sym_kind != IRON_SYM_ENUM &&
         sym->sym_kind != IRON_SYM_INTERFACE)
         sym = NULL;
-    if (!sym) {
-        if (!is_builtin_type_name(name)) report_unknown_type(ctx, name, span);
+    if (!sym && !is_builtin_type_name(name)) {
+        report_unknown_type(ctx, name, span);
         return;
     }
-    if (sym->sym_kind == IRON_SYM_INTERFACE && !sym->is_pub && sym->name) {
+    if (!sym || sym->sym_kind != IRON_SYM_INTERFACE) {
+        const char *kind = sym && sym->sym_kind == IRON_SYM_ENUM ? "an enum"
+                         : sym && sym->decl_node ? "an object" : "a built-in type";
+        char msg[256];
+        snprintf(msg, sizeof(msg), "'%s' is %s, not an interface", name, kind);
+        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg,
+                   bound ? "a type parameter is constrained by an interface, which its type "
+                           "arguments declare with `impl`"
+                         : "only the name of an interface can follow `impl`");
+        return;
+    }
+    if (!sym->is_pub && sym->name) {
         char what[256];
         snprintf(what, sizeof(what), "interface '%s'", sym->name);
         report_private_use(ctx, sym->span, span, false, what);
@@ -21717,7 +21729,7 @@ static void check_generic_bound_names(TypeCtx *ctx, Iron_Node **params, int coun
             span = iron_span_make(gp->span.filename, gp->span.line, gp->constraint_col,
                                   gp->span.line, gp->constraint_col + (len ? len - 1 : 0));
         }
-        check_interface_name(ctx, gp->constraint_name, span);
+        check_interface_name(ctx, gp->constraint_name, span, true);
     }
 }
 
@@ -21756,6 +21768,13 @@ done:
     iron_strbuf_free(&params);
 }
 
+/* A patch of `Int`, `String` and the like. An interface value holds one of
+ * the objects that implement the interface, and these are none, so an
+ * `impl` here would promise a conversion that does not exist (#1512). */
+static bool patches_builtin_type(const Iron_ObjectDecl *od) {
+    return od->is_patch && od->target_type_name && is_builtin_type_name(od->target_type_name);
+}
+
 static void check_interface_names(TypeCtx *ctx, Iron_Program *program) {
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
@@ -21785,8 +21804,17 @@ static void check_interface_names(TypeCtx *ctx, Iron_Program *program) {
         for (int j = 0; j < od->own_implements_count; j++) {
             if (!od->implements_names || !od->implements_names[j]) continue;
             Iron_Span span = od->implements_spans ? od->implements_spans[j] : od->span;
-            check_interface_name(ctx, od->implements_names[j], span);
+            check_interface_name(ctx, od->implements_names[j], span, false);
             report_library_interface(ctx, od, od->implements_names[j], span);
+            if (j == 0 && patches_builtin_type(od)) {
+                char msg[256];
+                snprintf(msg, sizeof(msg),
+                         "a patch of the built-in type '%s' cannot implement an interface",
+                         od->target_type_name);
+                emit_error(ctx, IRON_ERR_PATCH_BUILTIN_IMPL, span, msg,
+                           "remove `impl` and keep the methods, or implement the interface on "
+                           "an object that holds the value");
+            }
         }
     }
 }
@@ -21797,7 +21825,7 @@ static void check_interface_completeness(TypeCtx *ctx, Iron_Program *program) {
         if (!decl || decl->kind != IRON_NODE_OBJECT_DECL) continue;
 
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)decl;
-        if (od->implements_count == 0) continue;
+        if (od->implements_count == 0 || patches_builtin_type(od)) continue;
 
         for (int j = 0; j < od->implements_count; j++) {
             const char *iface_name = od->implements_names[j];

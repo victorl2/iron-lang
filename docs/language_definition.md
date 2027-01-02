@@ -1309,7 +1309,8 @@ Functions, objects and enums may take type parameters in square brackets:
 `enum Result[T, E]`. A parameter may carry an interface constraint,
 `[T: Hashable]`, which every type argument must satisfy (`E0206`). The
 constraint names an interface visible at the declaration, or the built-in
-`ThreadSafe`; an undeclared name is an unknown type (`E0202`). Type
+`ThreadSafe`; an undeclared name is an unknown type (`E0202`)<!-- unreleased -->, and
+the name of a type that is no interface is an error (`E0202`)<!-- /unreleased -->. Type
 arguments are inferred from the arguments of a call or construction
 (`Pair(1, "one")`) or written on the type (`Stack[Int]()`,
 `val r: Result[Int, String]`). An argument without a complete type of its
@@ -3416,7 +3417,9 @@ func invoke(job: threadsafe func() -> Int) -> Int { return job() }
 
 `patch object Name { ... }` adds methods and initializers to an existing
 object declared in the same package or in the standard library. A patch may
-declare `impl Interface` to make the type conform; it may not add fields
+declare `impl Interface` to make the type conform<!-- unreleased -->, unless the type is
+built in (`Int`, `String`: `E0304`; such a type is no object, so an
+interface value cannot hold it)<!-- /unreleased -->; it may not add fields
 (`E0253`), patch an unknown type (`E0254`), redefine an existing method
 (`E0255`) or take type parameters. Methods added by a patch have the same
 tiers and visibility rules as methods declared in the object body, and a
@@ -3476,7 +3479,8 @@ conforms by naming the interface after `impl` and defining every listed
 method without a default body (`E0205`) with a tier at least as strict as
 the interface's (`E0257`; a `pure` method satisfies a `readonly`
 signature). Each name after `impl`, on an object or a patch, is an
-interface visible there; an undeclared name is an unknown type (`E0202`).
+interface visible there; an undeclared name is an unknown type (`E0202`)<!-- unreleased -->, and
+the name of an object, an enum or a built-in type is an error (`E0202`)<!-- /unreleased -->.
 A signature with a body is a default: an implementor that does not define
 the method inherits it, and may override it. Interfaces may not declare
 `init` (`E0256`), and the keyword is `impl`, not `implements`. An
@@ -18244,6 +18248,7 @@ codes cited in this manual:
 | E0293 | missing return |
 | E0299, E0301, E0302 | dereferencing a `weak`; `shared` inside an arena block; `shared` applied to an optional value |
 | E0303 | an `init` called on a value that exists: `x.init(args)`, `x.name(args)`, `Name.init(x, args)` (5.3) |
+| <!-- unreleased -->E0304<!-- /unreleased --> |<!-- unreleased --> `impl` in a patch of a built-in type (5.4)<!-- /unreleased --> |
 | E0310, E0311, E0312 | invalid cast; constant does not fit; constant index out of range |
 | E0314 | possibly uninitialized `var` |
 | <!-- unreleased -->E0315, E0316, E0317 | a `JsonStream` that can end without `finish()`; the result of `finish()` not used; the reader used after `finish()`, or finished by code that does not own it (section 9.11.1)<!-- /unreleased --> |
