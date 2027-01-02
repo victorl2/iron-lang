@@ -42,7 +42,8 @@ stop with the panic of a changed object. `cells()` says what is not written and 
 
 An arm that reads its binding after the value was changed inside is refused
 in every build (E0377, #2584), as it is for a local variable: `refused()`.
-Those programs must be refused, and are then built with `--no-borrow-check`
+So is a function value that runs under a view of an object named by a copy
+of a global handle (#1826). Those programs must be refused, and are then built with `--no-borrow-check`
 and held to the same, since the checker does not follow every change (#3844).
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
@@ -239,14 +240,26 @@ def program(route, shape, mode, when):
 
 
 def refused(cell):
-    """The arm reads its binding, or lends it to a function that reads it, after the builder grew.
+    """What the error says, for a program that is refused in every build.
+
+    The arm reads its binding, or lends it to a function that reads it, after the builder grew.
 
     A builder or bytes taken out of a list are not the binding any more.
+
+    `rows` and `handle` name the object by a copy of a global handle, and a
+    function value nothing is known of runs while a view of it is held. That
+    is refused in every build, as for the global itself. `within` and `other`
+    are right programs all the same (#3145).
     """
     route, shape, mode, when = cell
+    if route in ('rows', 'handle'):
+        held = when in ('under', 'within', 'other') and shape != 'box' and (shape, mode) != ('field', 'read')
+        return 'it runs a function value' if held else None
     if route not in ('arm', 'large', 'elem') or when not in ('under', 'within', 'before'):
-        return False
-    return mode == 'call' or (mode == 'read' and when == 'before') or (mode == 'lend' and shape == 'field')
+        return None
+    if mode == 'call' or (mode == 'read' and when == 'before') or (mode == 'lend' and shape == 'field'):
+        return 'as it was matched'
+    return None
 
 
 def run_cell(ironc, work, cell):
@@ -256,9 +269,10 @@ def run_cell(ironc, work, cell):
     with open(src, 'w') as f:
         f.write(program(*cell))
     mode = '--borrow-check=off'
-    if refused(cell):
+    says = refused(cell)
+    if says:
         c = subprocess.run([ironc, 'check', mode, src], cwd=work, capture_output=True, text=True, timeout=300)
-        if c.returncode == 0 or 'E0377' not in c.stderr + c.stdout or 'as it was matched' not in c.stderr + c.stdout:
+        if c.returncode == 0 or 'E0377' not in c.stderr + c.stdout or says not in c.stderr + c.stdout:
             return name + ': is not refused with E0377: ' + (c.stderr + c.stdout)[:400]
         mode = '--no-borrow-check'
     b = subprocess.run([ironc, 'build', mode, src, '-o', exe], cwd=work, capture_output=True, text=True, timeout=300)
@@ -304,7 +318,7 @@ def main():
     for r in bad:
         print('FAIL ' + r)
     print('%d programs, %d refused and built without the checker, %d failed' %
-          (len(todo), sum(map(refused, todo)), len(bad)))
+          (len(todo), sum(1 for c in todo if refused(c)), len(bad)))
     if bad or not todo:
         return 1
     print('builder_below_keep_matrix OK')

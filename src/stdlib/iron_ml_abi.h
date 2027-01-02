@@ -69,7 +69,9 @@
  * 29 adds TorchScript modules and their values (#2815). 30 adds files
  * torch.save wrote (#2815). 31 adds hooks on autograd nodes, hooks after a
  * gradient is accumulated and callbacks queued for the end of a backward
- * (#2815). */
+ * (#2815). 32 changes no declaration: with cuDNN missing, a TorchScript
+ * graph that reaches it runs without it or fails, where a bridge before it
+ * ends the process (#2927). */
 
 #include <stdint.h>
 
@@ -77,7 +79,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 31
+#define IRON_ML_ABI_VERSION 32
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)

@@ -148,7 +148,7 @@ patch object Tensor {
     }
 }
 
-nocopy object MlNodeOwner {
+threadsafe nocopy object MlNodeOwner {
     val raw: Int
 
     drop {

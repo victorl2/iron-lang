@@ -253,10 +253,14 @@ cells('bounded', BOUNDED, 'xs[0]', {
     'clear': ('xs.clear()', 'runs'), 'remove': ('val t = xs.remove(0)', 'stops'),
     'remove_other': ('val t = xs.remove(1)', 'runs'), 'new': ('xs = []', 'runs'),
 }, (0,))
+# A list in columns is held as one in rows is (#2757).
+cells('columns', COLUMNS, 'xs[0].sh', {k: (c.replace('NEW', 'Row(K, 9)'), v) for k, (c, v) in ON_LIST.items()})
 cells('columns', COLUMNS, 'xs[0].sh', {
-    'push': ('for q in range(40) { xs.push(Row(K, 1)) }', 'stops'),
-    'pop': ('val t = xs.pop()', 'stops'), 'none': ('', 'runs'),
-}, (0,))
+    'none': ('', 'runs'), 'assigned': ('xs[0] = Row(K, 7)', 'runs'),
+    'assigned_removed': ('xs[0] = Row(K, 7)\nval t = xs.remove(0)', 'runs'),
+    'inserted_twice': ('xs.insert(0, Row(K, 9))\nxs.insert(0, Row(K, 9))\nval t = xs.remove(1)', 'runs'),
+    'behind_then_front': ('val t = xs.remove(1)\nval u = xs.remove(0)', 'stops'),
+})
 cells('global', GLOBAL, 'g[0]', {
     'clear': ('wipe_g()', 'stops'), 'lambda': ('run(func() { g.clear() })', 'stops'),
     'named': ('val f = wipe_g\nf()', 'stops'), 'lambda_adds': ('run(func() { g.push(Big(1)) })', 'runs'),
