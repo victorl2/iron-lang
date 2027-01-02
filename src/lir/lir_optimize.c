@@ -9988,9 +9988,10 @@ static void copy_lent_where_ordered(IronLIR_Module *module) {
 /* Takes out the holds on the places of the parts of a lent value
  * (`$lent_hold(place, key)`, #2974) and their ends where the keep they
  * stand beside, the `$lent_pin` of the slot `key`, pins nothing: it is one
- * of `dead`, or it copies what the operation reads (#3098). */
+ * of `dead`, or it copies what the operation reads (#3098). (A lookup in
+ * an empty map makes one: the caller's, which it frees.) */
 typedef struct { IronLIR_Instr *key; bool value; } DeadInstrEntry;
-static void drop_lent_holds(IronLIR_Func *fn, DeadInstrEntry *dead) {
+static void drop_lent_holds(IronLIR_Func *fn, DeadInstrEntry **dead) {
     struct { IronLIR_ValueId key; bool value; } *kept = NULL;
     bool any = false;
     for (int pass = 0; pass < 2; pass++) {
@@ -10005,7 +10006,7 @@ static void drop_lent_holds(IronLIR_Func *fn, DeadInstrEntry *dead) {
                 bool end = g && in->call.arg_count == 1 && strcmp(g, "$lent_unhold") == 0;
                 if (pass == 0) {
                     any = any || hold;
-                    if (g && strcmp(g, "$lent_pin") == 0 && !in->call.lent_copies && hmgeti(dead, in) < 0)
+                    if (g && strcmp(g, "$lent_pin") == 0 && !in->call.lent_copies && hmgeti(*dead, in) < 0)
                         hmput(kept, in->call.args[0], true);
                 } else if ((hold || end) && hmgeti(kept, in->call.args[hold ? 1 : 0]) < 0) {
                     continue;
@@ -10286,7 +10287,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
                 hmfree(seen);
             }
         }
-        drop_lent_holds(fn, dead);
+        drop_lent_holds(fn, &dead);
         if (hmlen(dead) > 0) {
             /* A keep that yields the value the operation is given (#2088)
              * is removed with its uses: they read the value again. */
