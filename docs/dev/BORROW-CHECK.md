@@ -1465,6 +1465,17 @@ reason in `check_ifaces.c` to check the whole program. The tests are
 `check_ifaces_edits.py` and `check_ifaces_parts.py`, which has a program for
 each thing the slices stand on.
 
+Whether the facts about handles are inferred at all
+(`iron_borrow_handles_matter`) is such a question: a global, a `drop` block or
+`main` in a file the slice does not have decides it. Each kept file says what
+it adds to the answer, a slice is analyzed with the answer of the program
+before the edit, and when the edit changes it the whole program is checked
+(#4272). Without that the interface of a function said `hands-part(f>self.f)`
+or not by which files were in the slice. A template with a `drop` or `copy`
+block counts, made or not, since the file that makes the first value of it is
+another one. No report depended on it: only the thread rule reads these facts,
+and a program with a task is never checked as a slice.
+
 A type hashed for a key is followed 256 levels deep, well past what any
 rule follows; a program with a deeper one is not cached at all rather
 than keyed on part of a type.
@@ -5926,16 +5937,62 @@ now E0377 (`for_iface_list_nested_cleared`, `for_iface_list_get_cleared`,
 (`for_iface_list_pin_ok.iron`) was the only program of the corpus that the
 rule newly rejected and that is correct. Accepted since #3283, below.
 
-**Not closed.** A loop over a list or a map that `Map.get` lends
-(`for s in m.get(k) { m.remove(k) }`, with values that are lent and not
-copied): a map's `put` replaces a value and is no change in B3's sense, so
-the hold would need a fact of its own (#1775).
+A loop over what `Map.get` lends was left open here and is closed below
+(#1627).
 
 **With the rule for two names of one list (#1765).** A clash carries the
 change as an effect, with the same paths and the `shrinks` fact, so a
 function that loops over `p.ins[0].list` and pops `go.ins` is reported at
 `drain(go)` (`structural_element_path_clash`), and one that only grows
 `go.ins` is not.
+
+### A map that lends to a loop (#1627)
+
+`for s in m.get("k") { m.remove("k") }` was accepted and stopped at the pin
+of the table: `m.get("k")` had no place, so the loop held nothing. And a
+`put` is no change of a map in B3's sense, so `for (k, t) in ms[0] {
+ms[0].put(..) }` was accepted where `remove` was not.
+
+**Which maps.** One whose values are lent where they lie
+(`iron_type_map_value_lends`: they hold an interface value or a `nocopy`
+part; `table_lends` here). Any other map hands out a copy, and its table is
+free to change under a loop over that copy.
+
+**The place.** For what a loop reads, and for nothing else (`loop_place`,
+`g_map_values`), `m.get(k)` is an element step of `m`, in the buffer of the
+table. The place a statement changes is never reached through a `get` of a
+map (E0235), and a value lent to a call or to a `match` is the rule of the
+operands' (`map_get_lends`, `borrow_operands.c`), which had both already.
+The key is no part of the place: the pin is of the table, so a change of
+any entry stops the program.
+
+**The change.** `put` of such a map is a change like `remove` (`changes`),
+whether the key is there or not: both stop at the pin. A change of a map
+is a hit on what the loop reads through an element of it, whatever the
+method; a list on the way has to lose an element for that. No new fact is
+carried: an effect of a callee, a clash and a line of a stub say it with the
+path and `is_table`, as for `remove`.
+
+**Every build or not.** An array in a value that is lent
+(`m.get(k).cells`) is held also when its elements own nothing, and is an
+error of the checker alone, since the pin stops the program without it
+(`Hold.pinned`).
+
+**Two maps of a list** with constant indices (`ms[0]`, `ms[1]`) are told
+apart as two lists are (next section), when the list is a local.
+
+**Tests.** `map_lends_loop_matrix.py`: five kinds of value, five places of
+the map, nine statements, six ways to make them, with what must happen
+derived from the four and each program run without the checker.
+`compile_fail/borrow/structural_map_lends_*` (10) and
+`borrow_accept/structural_map_lends_near_misses`. Four fixtures of the trap
+corpus are E0377 now.
+
+**Not closed.** What was open for a list in a list is open here: a method
+that runs the function it is given in a loop under its receiver, called
+through a `shared` handle (`under_place`); a map behind a handle in a field;
+a map of a generic function whose value is a type parameter. Each stops at
+the pin.
 
 ### Two elements of one list with constant indices (#3283)
 

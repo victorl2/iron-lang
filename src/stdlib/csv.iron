@@ -2511,25 +2511,7 @@ patch object Csv {
                 }
                 return out
             }
-            CsvError.Io(e) -> { return Csv._describe_io(e) }
-        }
-        return ""
-    }
-
-    static func _describe_io(error: IOError) -> String {
-        match error {
-            IOError.NotFound(path) -> { return path + ": there is no such file" }
-            IOError.PermissionDenied(path) -> { return path + ": access is denied" }
-            IOError.IsDirectory(path) -> { return path + " is a directory" }
-            IOError.NotDirectory(path) -> { return path + ": a part of the path is not a directory" }
-            IOError.AlreadyExists(path) -> { return path + " exists" }
-            IOError.InvalidPath(path) -> { return "'" + path + "' names no file" }
-            IOError.TooLarge(path, limit) -> { return path + " has more than {limit} bytes" }
-            IOError.DiskFull(path, _) -> { return path + ": no space is left" }
-            IOError.Closed(path) -> { return path + " was closed" }
-            IOError.Changed(path) -> { return path + " changed while it was read" }
-            IOError.Unsupported(path) -> { return path + ": the file cannot do this" }
-            IOError.Other(path, _, message) -> { return path + ": " + message }
+            CsvError.Io(e) -> { return __io_error_text(e) }
         }
         return ""
     }

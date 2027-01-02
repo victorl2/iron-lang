@@ -11,23 +11,6 @@ import io
 import mysql
 import os
 
--- What went wrong, for the message on standard error.
-func failure(e: MysqlError) -> String {
-    return match e {
-        MysqlError.Server(code, sqlstate, message) -> "{message} (error {code}, SQLSTATE {sqlstate})"
-        MysqlError.Network(_, _, message, _) -> message
-        MysqlError.Protocol(message) -> message
-        MysqlError.Auth(message) -> message
-        MysqlError.InsecureAuth(message) -> message
-        MysqlError.InvalidArgument(message) -> message
-        MysqlError.BadUrl(message) -> message
-        MysqlError.Tls(_, _) -> "the TLS session failed"
-        MysqlError.TlsRequired -> "the server does not offer TLS"
-        MysqlError.Closed -> "the connection is closed"
-        else -> "the MySQL client failed"
-    }
-}
-
 -- Do what the command says on the server at `url`.
 func run(what: String, url: String, arg: String) -> Result[Void, MysqlError] {
     var conn = try Mysql.connect_url(url)
@@ -66,7 +49,7 @@ func main(args: [String]) {
         Result.Ok(_) -> {}
         Result.Err(e) -> {
             -- The exit status reports the failure; if standard error is closed there is nowhere left to say so.
-            val _ = IO.write_stderr("dbtool: {what}: {failure(e)}\n")
+            val _ = IO.write_stderr("dbtool: {what}: {Mysql.describe(e)}\n")
             OS.exit(1)
         }
     }
