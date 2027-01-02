@@ -47,10 +47,11 @@ and holds a build without the checker of each, under valgrind, to this:
   - `after`, a builder: the program stops at the pin of the keep
     ("StringBuilder changed while a for loop is reading the element it
     is in");
-  - a builder that is assigned: the program stops at the guard of the
-    round in every layout, `before` and `after` ("a part of a value that is in use
-    was released": a builder has a drop block, #2382, #2971), with or
-    without the view;
+  - a builder that is assigned `after`: the program stops at the guard of
+    the round in every layout ("a part of a value that is in use was
+    released": a builder has a drop block, #2382, #2971). `before`, the
+    guard of the round has ended with the last read (#2976), and only the
+    binding of a match arm still stops it;
   - `after`: `--borrow-check=on` rejects the program with E0377, and a
     unchecked build either accepts it or, where the variable is a part of
     a global that code which is called changes, rejects it with E0377
@@ -85,11 +86,11 @@ GUARD = 'a part of a value that is in use was released'
 
 def stop_of(cell):
     """The panic a cell stops with, or None for one that runs to its end."""
-    _, part, _, _, change, when = cell
+    _, part, _, reach, change, when = cell
     # A builder has a drop block: replacing it stops at the guard of the
-    # round (#2382, #2971), whether a view is read afterwards or not, as it
-    # does without a view.
-    if part == 'sb' and change == 'assign':
+    # round (#2382, #2971) while the variable can still be read, and at the
+    # hold of a match arm to the end of the arm.
+    if part == 'sb' and change == 'assign' and (when == 'after' or reach == 'match'):
         return GUARD
     if when == 'after' and part != 'bytes':
         return SB_PIN if part == 'sb' else PIN
