@@ -6176,14 +6176,15 @@ static bool each_lock_alone(const Iron_Type *t, const void *want, const void ***
 }
 
 bool iron_borrow_takes_held(const Iron_Node *n) {
-    const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
     if (n->kind == IRON_NODE_FOR) {
         const Iron_Node *over = ((const Iron_ForStmt *)n)->iterable;
         const Iron_Type *o = over ? through_sync_handle(((const Iron_ExprNode *)over)->resolved_type) : NULL;
         return iron_sync_type(o) && !type_inert(o->object.elem);
     }
+    if (n->kind != IRON_NODE_AWAIT && n->kind != IRON_NODE_METHOD_CALL) return false;
+    /* (only an expression has a type: `n` may be any node) */
+    const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
     if (n->kind == IRON_NODE_AWAIT) return !t || !type_inert(t);
-    if (n->kind != IRON_NODE_METHOD_CALL) return false;
     const Iron_Node *o = ((const Iron_MethodCallExpr *)n)->object;
     const Iron_Type *ot = o ? ((const Iron_ExprNode *)o)->resolved_type : NULL;
     if (ot && ot->kind == IRON_TYPE_NULLABLE) ot = ot->nullable.inner;
