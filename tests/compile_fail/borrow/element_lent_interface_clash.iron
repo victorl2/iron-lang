@@ -1,0 +1,24 @@
+-- B3 (#2788): the callee holds an element of the list its caller gives it, and
+-- an implementation of the interface changes the list under another name: a
+-- clash of `use`, placed where it is called.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+interface Job { func run() -> Void }
+object Worker impl Job {
+    val k: Int
+    func run() -> Void { xs.pop() }
+}
+var job: Job = Worker(1)
+func read(p: *Holder) {
+    job.run()
+    println(p.note.upper())
+}
+func use(var l: [Holder]) { read(l[0]) }
+//iron:borrow
+func main() {
+    use(xs)
+}
