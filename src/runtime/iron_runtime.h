@@ -273,6 +273,26 @@ void     iron_cell_use_pin(const void *addr);
 void     iron_cell_use_unpin(const void *addr);
 bool     iron_cell_in_use(const void *cell, size_t size);
 IRON_NORETURN void iron_cell_in_use_panic(void);
+/* A function that was given the address `addr` (its receiver, a `var`
+ * parameter) notes it here while it runs something that may free the `Box`
+ * the address lies in (#4368, src/lir/cell_watch.c). The free goes on and
+ * says so in the note, and the function stops where it uses the address
+ * again: one that frees its own `Box` last uses nothing afterwards. The
+ * notes lie in the frames of the functions, by address in a small table, so
+ * a deep recursion adds little to a free. */
+typedef struct IronCellWatch {
+    struct IronCellWatch *next, *prev;
+    const void *addr;
+    bool on;                /* in the table */
+    bool gone;              /* written under the lock while it is on */
+} IronCellWatch;
+extern _Atomic uint64_t iron_cell_watch_count;
+void iron_cell_watch(IronCellWatch *w, const void *addr);
+void iron_cell_unwatch(IronCellWatch *w);
+void iron_cell_gone(const void *cell, size_t size);
+IRON_NORETURN void iron_cell_gone_panic(void);
+#define IRON_CELL_WATCHED(w)                                                        \
+    do { if (__builtin_expect((w).gone, 0)) iron_cell_gone_panic(); } while (0)
 void     iron_list_lent_panic(void);              /* an element is lent by value (#2310) */
 void     iron_sb_pinned_panic(void);              /* a builder in the element of a for loop (#2539) */
 bool     iron_list_is_pinned(const void *buf);
@@ -669,6 +689,10 @@ static inline const void *iron_lent_plain(const void *place) {
         if (_cu && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
             iron_cell_in_use(_cu, (size)))                                          \
             iron_cell_in_use_panic();                                               \
+        if (_cu && (iron_opt_pin_count ||                                           \
+                    atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed) || \
+                    atomic_load_explicit(&iron_cell_watch_count, memory_order_relaxed))) \
+            iron_cell_gone(_cu, (size));                                            \
     } while (0)
 /* The same for an operation on a list kept in columns (`layout: soa`) that
  * gives its elements to C in rows and takes them back: what notes where an
