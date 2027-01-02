@@ -67,6 +67,7 @@ KNOWN = {
     'for_loop_guard_near_misses': 'on', 'for_round_drop_parts': 'on',
     'for_round_parked_parts': 'on', 'for_round_parked_under_arm': 'on',
     'for_round_parked_whole': 'on',
+    'for_round_holds_nothing': 'on', 'for_element_other_name_near_misses': 'on',
     'function_value_field_list': 'on',
     # The same for a function value that is given a view beside a function (#3218).
     'view_given_near_misses': 'on',
