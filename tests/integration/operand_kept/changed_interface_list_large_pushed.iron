@@ -1,6 +1,7 @@
--- #2384: a large implementor whose list is added to: the callee would
--- read the old length from its copy of the cell and the new number of the
--- list.
+-- #2384: a large implementor with an inner list that is added to: the
+-- callee would read the number from its copy of the cell and the length of
+-- the inner list as it is now. (Added to the list itself, within the
+-- capacity, the callee reads the count it was given: #2878.)
 func text(i: Int) -> String { return "text number {i} long enough for the heap" }
 interface Shape {
     readonly func first() -> Int
@@ -16,6 +17,7 @@ interface Shape {
 object Wide impl Shape {
     var r: Int
     var nums: [Int]
+    var rows: [[Int]]
     var a: Int
     var b: Int
     var c: Int
@@ -30,6 +32,7 @@ object Wide impl Shape {
         self.r = r
         self.nums = []
         for k in range(3) { self.nums.push(r + k) }
+        self.rows = [[r, r + 1, r + 2]]
         self.a = 0
         self.b = 0
         self.c = 0
@@ -42,7 +45,7 @@ object Wide impl Shape {
         self.j = 0
     }
     readonly func first() -> Int { return self.nums[0] + self.r }
-    readonly func count() -> Int { return self.nums.len() + self.r }
+    readonly func count() -> Int { return self.rows[0].len() + self.r }
     func replace_row() {
         self.r += 100
         self.nums[0] = 70
@@ -53,7 +56,7 @@ object Wide impl Shape {
     }
     func push_number() {
         self.r += 100
-        self.nums.push(9)
+        self.rows[0].push(9)
     }
     func set_name() { self.r += 100 }
     func step() -> Int {
