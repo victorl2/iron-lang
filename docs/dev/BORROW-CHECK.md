@@ -6897,17 +6897,34 @@ is, and what is read through them is what lies there at the time
 (`read_pointer`). One that leads to a field of a value keeps the way to it
 (`Binding.part`), which is walked at each read: after `o = Outer(1)` a pointer
 to `o.c` leads to the new object's `c`, while one through a handle stays with
-the old object. `p == null` and `p == q` compare the places, where the names
-they lead to have a place of their own: a parameter and `self` may lie where
-the caller's value does, and a lambda has a copy of a `val`. `self` is still
-bound to the object that lay there and not to its place; another one that is
-put there while the method runs takes its place (`lies_there`, #4357). A
-pointer that is returned, or lies in a field, a list or a closure that outlives
-its function, still ends what is known of the turn (#4364).
+the old object. `p == null` and `p == q` compare the places.
+
+A pointer that a function returns, or that is put in a field, a list, a map, an
+enum, a `var` or a channel, is a value, `V_POINTER` (#4364). Its object says
+where it leads as a binding does (`Obj.points`), so a copy of what holds it
+leads there too, and `pointer_to` makes a name of it again. It may be there
+longer than what it leads to. The program stops when it reads through such a
+one, and the evaluator gives the number of a name that is gone to another one:
+so the pointer has the `born` of its binding, a block marks its names as `gone`,
+and the turn is left where they do not agree (`still_lies`). That the last
+handle to an object is gone is not seen; the program stops there in any case. A
+turn may not capture a pointer at all (`E0379`), so none comes from before the
+loop, and one that is put where others find it ends what is known of the turn
+(`give`). A task whose captures hold one is run where it is started.
+
+What `p == q` says where a name may be that of a caller's place was measured,
+and is the same for every size (`compare_pointers`, `one_place`): `self` of a
+method that may change it, and a parameter and `self` of a `nocopy` type, lie
+where the caller's value does, and so does a captured `var`, or a `nocopy` value
+that a task borrows. Another parameter, `self` of a `readonly` method and a
+captured `val` are copies. Not answered: a list that a task captured.
+
+Left: a lambda that captured a name of a round of a loop, once the next round
+declares that again, whatever it is (#4379).
 `tests/integration/turn_pointer_matrix.py` has the ways to read through a
-pointer by what it leads to, how the function is called and when the place is
-changed, with the same oracle; `tests/fuzz/turn_pointer_fuzz.py` makes random
-turns of these parts.
+pointer and to keep one, by what it leads to, how the function is called and
+when the place is changed, with the same oracle; `tests/fuzz/turn_pointer_fuzz.py`
+makes random turns of these parts.
 
 **What a call was given, in the turns of a parallel `for` (#4357).** The
 turns were run as if a call saw the later value of an argument that a later
