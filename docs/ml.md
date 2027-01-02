@@ -49,12 +49,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 33); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 34); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi33 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi34 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -235,7 +235,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 33, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi33; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 34, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi34; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -1171,6 +1171,18 @@ each name back into the one tensor, which stays shared. A program that
 needs LibTorch's list with every name builds it from those names.
 `named_children()` and `named_modules()` are not changed: a submodule
 registered under two parents is listed under each.
+
+`to_dtype(dtype)` converts what PyTorch's `Module.to(dtype)` converts: the
+floating point and complex parameters, their gradients, and the floating
+point and complex buffers, of the module and of every submodule. An integer
+or Bool buffer (the count of a batch normalization, an index, a mask) keeps
+its type and its values. This is a deliberate difference from LibTorch's C++
+`Module::to(dtype)`, which converts every tensor and leaves the gradients.
+`dtype` is a floating point or complex type; another is an
+`InvalidArgument` error and changes nothing. A converted parameter stays the
+tensor an optimizer holds; what the optimizer itself has kept for it (a
+momentum) is not converted, as in PyTorch. `to(device)` moves the gradients
+with their parameters.
 
 `load` and `load_from` compare the archive with the module before they
 change anything, and then copy the archive's values into the module's own
