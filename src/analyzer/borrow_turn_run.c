@@ -635,6 +635,7 @@ typedef struct {
     const Iron_Node            *doing;      /* the statement */
     const Iron_ForStmt         *round_of;   /* the loop whose body was come to last */
     Val                         result, bound;   /* `bound`: what was bound last */
+    bool                        over_pointers;   /* an argument of a function value is evaluated: a call in it that only reads through a pointer gives an unknown number (call_value) */
     Val                         parsed;     /* what `String._parse_status()` says now */
 } Run;
 
@@ -3816,6 +3817,7 @@ static Val run_given(Run *r, const Iron_Node *call, Val f, const Val *recv, Give
     }
     if (!body || count - first != argc || arrlen(r->frames) >= CALLS_MAX) return stop(r);
     Binding *bound = NULL;
+    const bool over = r->over_pointers;
     if (recv) {
         const char *name = first ? ((const Iron_Param *)params[0])->name : "self";
         arrput(bound, ((Binding){ .decl = first ? params[0] : fn, .name = name, .v = *recv }));
@@ -3837,6 +3839,7 @@ static Val run_given(Run *r, const Iron_Node *call, Val f, const Val *recv, Give
         arrput(bound, b);
     }
     Val result = unknown(0);
+    r->over_pointers = false;
     if (!r->left) {
         bool top = r->call == NULL;
         if (top) r->call = call, r->callee = fn;
@@ -3853,6 +3856,7 @@ static Val run_given(Run *r, const Iron_Node *call, Val f, const Val *recv, Give
         r->result = (Val){ .kind = V_NULL };
         if (top) r->call = r->callee = NULL;
     }
+    r->over_pointers = over;
     arrfree(bound);
     return result;
 }
@@ -5691,15 +5695,25 @@ static Val call_value(Run *r, const Iron_Node *e) {
     Val *given = iron_arena_alloc(r->arena, (size_t)(argc + 1) * sizeof(*given), _Alignof(Val));
     Place *lies = iron_arena_alloc(r->arena, (size_t)(argc + 1) * sizeof(*lies), _Alignof(Place));
     if (!given || !lies) return stop(r);
+    const bool over = r->over_pointers;
     bool lost = false;
     for (int i = 0; i < argc; i++) {
         if (!r->joint && orders_by_hand(type_of(ce->args[i]))) return stop(r);
         lies[i] = (Place){ .at = -1 };
-        if (reads_through_pointer(r, ce->args[i], type->func.param_types[i])) {
+        const Iron_Type *to = bare(type->func.param_types[i]);
+        if (reads_through_pointer(r, ce->args[i], to)) {
             lost = true;
             continue;
         }
+        if (to && to->kind == IRON_TYPE_PTR) {   /* (`l[next(k)]`: what it does on the way is followed) */
+            lost = true;
+            if (!place_of(r, ce->args[i], &lies[i])) return stop(r);
+            lies[i].at = -1;
+            continue;
+        }
+        r->over_pointers = true;
         given[i] = argument(r, ce->args[i], type->func.param_types[i]);
+        r->over_pointers = over;
         if (r->left) return unknown(0);
         waiting_end(r, given[i]);
         /* There is only the one, which is lent where it lies: the callee may put another there. */
@@ -7096,6 +7110,7 @@ static Val eval_node(Run *r, const Iron_Node *e) {
             return v;
         }
         case IRON_NODE_CALL: {
+            if (r->over_pointers && is_scalar(type_of(e)) && reads_through_pointer(r, (Iron_Node *)e, NULL)) return unknown(0);
             ptrdiff_t from = arrlen(r->temps);
             Val v = eval_call(r, e, use);
             ptrdiff_t to = arrlen(r->temps);

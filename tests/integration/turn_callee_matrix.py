@@ -141,6 +141,10 @@ MORE = {
     'pointer_beside_half': 'p_pointed(hit(k / 2) + SET)(o)',
     'pointer_read_beside': 'g_done(hit(k) + SET)(look(o) + 1)',
     'pointer_read_beside_half': 'g_done(hit(k / 2) + SET)(look(o) + 1)',
+    'pointer_read_and_set': 'g_done(hit(k))(look(o) + SET)',
+    'pointer_read_and_set_half': 'g_done(hit(k / 2))(look(o) + SET)',
+    'pointer_on_the_way': 'p_pointed(hit(k))(os[SET])',
+    'pointer_on_the_way_half': 'p_pointed(hit(k / 2))(os[SET])',
     'inside': 'g_done(hit(k))(g_done(hit(k))(SET))',
     'in_expression': '1 + g_done(hit(k))(SET) * 2',
 }
@@ -215,7 +219,7 @@ def cells():
                 yield 'held-%s-%s-%s-%s' % (place, kind, name, change), [start, before, '%s(%s)' % (callee, given)]
     for (name, call), change in itertools.product(MORE.items(), CHANGES):
         at_first, to = CHANGES[change]
-        yield 'more-%s-%s' % (name, change), ['var k = ' + at_first, 'var o = Cell(0)', call.replace('SET', 'set_n(k, %s)' % to if to else 'none()')]
+        yield 'more-%s-%s' % (name, change), ['var k = ' + at_first, 'var o = Cell(0)', 'var os = [Cell(0)]', call.replace('SET', 'set_n(k, %s)' % to if to else 'none()')]
     for a, b in itertools.product(('hit', 'half', 'done'), repeat=2):
         yield 'name-%s-%s' % (a, b), ['var f: func(Int) -> Int = ' + a, 'f(swap(f, %s, i))' % b]
         yield 'name_copy-%s-%s' % (a, b), ['var f: func(Int) -> Int = ' + a, 'f.copy()(swap(f, %s, i))' % b]

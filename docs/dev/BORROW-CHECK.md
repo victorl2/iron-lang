@@ -6867,9 +6867,10 @@ function is not known yet; one with a `var` parameter is no value (E0395). A
 name comes last there too, unlike in the flow engine, where reading it does
 nothing: `f(swap(f))` calls the function that `swap` put in `f`.
 A `nocopy` argument is read again after the callee, which may have put
-another object where it lies, and a turn that cannot follow an argument since
-it reads through a pointer (#4354) still sees what the callee writes, when the
-argument changes nothing (`reads_through_pointer`).
+another object where it lies. A turn is not followed through a pointer
+(#4354); in an argument, a call that only reads through one gives a number
+that is not known (`over_pointers`), and a pointer argument is passed over, so
+that what the callee writes after it is still seen.
 `tests/integration/turn_callee_matrix.py` runs each loop without `parallel`
 and has every turn print what it writes, which says whether two turns meet.
 
