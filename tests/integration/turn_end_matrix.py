@@ -440,6 +440,8 @@ var m: Map[Int, func() -> Int] = Map()|m.put(1, adder(D(c, 1)))|val f = m.get(1)
 var m: Map[Int, func() -> Int] = Map()|m.put(1, adder(D(c, 1)))|val n = m.get(1)() + num(c, 3)|c.add(715)
 val i: [Sh] = [S1(c, 1), S1(c, 2)]|for x in i { c.add(714 + x.id()) }|c.add(715)
 val n = see(D(c, 1).copy()) + num(c, 3)|c.add(n)
+val d = D(c, 1)|val e = D(c, 2)|val f = func() -> Int { return d.k + e.k }|c.add(715 + f())
+var d = D(c, 1)|val f = func() -> Int { return d.k }|c.add(715 + f())
 '''
 
 # Accepted though the turns race: the order is not said by the language, or
@@ -452,8 +454,6 @@ var m: Map[Int, D] = Map()|m.put(1, D(c, 1))|m.put(2, D(c, 2))|for (k, v) in m {
 var m: Map[Int, D] = Map()|m.put(1, D(c, 1))|m.put(2, D(c, 2))|for v in m.values() { c.add(714 + v.k) }|c.add(715)
 var m: Map[Int, D] = Map()|m.put(1, D(c, 1))|m.put(2, D(c, 2))|for k in m.keys() { c.add(714 + k) }|c.add(715)
 val n = [U(c, 1), U(c, 2)][1].k + num(c, 3)|c.add(715)
-val d = D(c, 1)|val e = D(c, 2)|val f = func() -> Int { return d.k + e.k }|c.add(715 + f())
-var d = D(c, 1)|val f = func() -> Int { return d.k }|c.add(715 + f())
 '''
 
 

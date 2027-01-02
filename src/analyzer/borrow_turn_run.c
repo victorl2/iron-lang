@@ -249,7 +249,8 @@ typedef struct {
     bool             stirred;   /* a list whose elements may not lie in memory in the order they are numbered in */
     bool             heap;      /* made with `shared`: a capture is a handle to it, and no copy */
     bool             ended;     /* its `drop` block ran, and nothing may read it */
-    int              of_name, of_frame;   /* what a lambda captured: the binding it is a copy of, and its frame (0: none) */
+    int              of_frame, of_name;   /* the cell of a `var` that a lambda captured: the frame of its binding, and which one of that frame it is; `of_frame` 0: it is no cell */
+    bool             name_over;   /* ... whose own block is done: its value ends with the last closure that has the cell */
     bool             task;      /* what a task returned is in it, until it is awaited */
     bool             part;      /* a name from outside the loop that is no global, or what lies in its value: no turn writes it (E0208) */
     bool             picked;    /* a list of parts of what is shared, whose length is not known */
@@ -1037,12 +1038,15 @@ static bool taken_up(Run *r, Val v) {
     return i >= 0;
 }
 
+static int var_cell_of(const Run *r, int at);
+
 /* What a local of this function holds does not end with the block of the
  * local, but where it is moved to. False when it is no such value. */
 static bool moved_on(Run *r, Val v) {
     for (ptrdiff_t i = arrlen(r->ends) - 1; !r->left && (v.kind == V_OBJ || v.kind == V_REF) && i >= 0; i--) {
         const End e = r->ends[i];
         if (e.at < 0 || e.frame != arrlast(r->frames).id || r->bindings[e.at].v.kind != v.kind || r->bindings[e.at].v.obj != v.obj) continue;
+        if (var_cell_of(r, e.at) >= 0) (void)stop(r);   /* (a closure has it, too) */
         r->bindings[e.at].v = unknown(0);
         arrdel(r->ends, i);
         return true;
@@ -1936,6 +1940,8 @@ static Val eval(Run *r, const Iron_Node *e);
 #define TASK_RESULT "#task"
 
 static Val kept(Run *r, const Iron_Node *e);
+typedef enum { KEPT_BY_NONE, KEPT, KEPT_UNSURE } Keeper;
+static Keeper kept_by(Run *r, int obj);
 static void end_value(Run *r, const End *e);
 static void ends_now(Run *r, const Iron_Node *call, Val v, const Iron_Type *t);
 static void consumed(Run *r, const Iron_Node *e, ptrdiff_t from, ptrdiff_t to);
@@ -3054,13 +3060,14 @@ static int binding_of(const Run *r, const Iron_Symbol *sym) {
         below = env < 0 ? r->frames[frame].below : r->envs[env].below;
         if (below < 0) return env < 0 && frame == 0 ? OUTSIDE : NOT_KNOWN;
         int at = -1, kept = -1;
-        for (int i = 0; env < 0 && i < frame; i++)
+        for (int i = 0; i < frame; i++)   /* (also where a lambda that is done was written in it) */
             if (r->frames[i].id == below) at = i;
         for (ptrdiff_t i = 0; at < 0 && kept < 0 && i < arrlen(r->envs); i++)
             if (r->envs[i].id == below) kept = (int)i;
         if (at >= 0) {
             end = r->frames[at + 1].first;
             frame = at;
+            env = -1;
         } else if (kept >= 0) {
             env = kept;
             end = (int)arrlen(r->envs[env].bindings);
@@ -3699,6 +3706,40 @@ static void number_set(Run *r, int at, const Iron_Type *type) {
     else if (!r->numbered) r->numbered = !is_unread(r, r->bindings[at].decl);
 }
 
+/* The frame of a binding, and which one of that frame it is (0: not told). */
+static int frame_of(const Run *r, int at, int *which) {
+    if (at >= IN_ENV) {
+        *which = at % IN_ENV;
+        return r->envs[at / IN_ENV - 1].id;
+    }
+    for (ptrdiff_t i = arrlen(r->frames) - 1; at >= 0 && i >= 0; i--)
+        if (r->frames[i].first <= at) {
+            *which = at - r->frames[i].first;
+            return r->frames[i].id;
+        }
+    return 0;
+}
+
+/* The cell of the `var`, which the closures that captured it share with its
+ * name; -1: none captured it. */
+static int var_cell_of(const Run *r, int at) {
+    int which = 0;
+    const int frame = r->closures ? frame_of(r, at, &which) : 0;
+    for (ptrdiff_t i = arrlen(r->objs) - 1; frame && i >= 0; i--)
+        if (r->objs[i].of_frame == frame && r->objs[i].of_name == which) return (int)i;
+    return -1;
+}
+
+/* What lies in the cell is what the binding has; NULL: that is gone. */
+static Binding *in_cell(Run *r, int cell) {
+    const Obj *o = &r->objs[cell];
+    for (ptrdiff_t i = 0; i < arrlen(r->frames); i++)
+        if (r->frames[i].id == o->of_frame) return &r->bindings[r->frames[i].first + o->of_name];
+    for (ptrdiff_t i = 0; i < arrlen(r->envs); i++)
+        if (r->envs[i].id == o->of_frame) return o->of_name < arrlen(r->envs[i].bindings) ? &r->envs[i].bindings[o->of_name] : NULL;
+    return NULL;
+}
+
 static void write_place(Run *r, Place p, Val v, const Iron_Type *type) {
     if (p.local && arrlen(r->waiting) && !r->left) name_changes(r, p.at);
     if (r->left) return;
@@ -3734,6 +3775,8 @@ static void write_place(Run *r, Place p, Val v, const Iron_Type *type) {
     if (p.local) {
         bool ends = false;
         for (ptrdiff_t i = 0; i < arrlen(r->ends); i++) ends |= r->ends[i].at == p.at;
+        const int cell = ends ? -1 : var_cell_of(r, p.at);
+        ends |= cell >= 0 && r->objs[cell].name_over;
         if (!ends && (old.kind != V_NULL || (v.kind != V_NULL && (v.kind != V_FUNC || v.count)))) (void)stop(r);
     } else {
         const Obj *o = &r->objs[p.at];
@@ -4005,10 +4048,18 @@ static Val run_given(Run *r, const Iron_Node *call, Val f, const Val *recv, Give
         arrput(r->frames, ((Frame){ .first = (int)arrlen(r->bindings), .temps = (int)arrlen(r->temps), .depth = r->depth, .id = ++r->frame_ids,
                                     .below = fn->kind == IRON_NODE_LAMBDA ? f.frame : -1 }));
         for (ptrdiff_t i = 0; i < arrlen(bound); i++) arrput(r->bindings, bound[i]);
-        if (fn->kind == IRON_NODE_LAMBDA) bind_own(r, ((const Iron_LambdaExpr *)fn)->captures, ((const Iron_LambdaExpr *)fn)->capture_count, f.own);
+        ptrdiff_t bound_own = 0;
+        if (fn->kind == IRON_NODE_LAMBDA) {
+            bind_own(r, ((const Iron_LambdaExpr *)fn)->captures, ((const Iron_LambdaExpr *)fn)->capture_count, f.own);
+            bound_own = arrlen(r->bindings);
+            bind_own(r, ((const Iron_LambdaExpr *)fn)->captures, ((const Iron_LambdaExpr *)fn)->capture_count, f.count);
+            bound_own = arrlen(r->bindings) - bound_own;
+        }
+        const ptrdiff_t names = arrlen(r->bindings);
         r->result = (Val){ .kind = V_NULL };
         Go go = run_block(r, body);
         result = go == GO_RETURN ? r->result : unknown(0);
+        for (ptrdiff_t i = names - bound_own; i < names; i++) r->bindings[i].v = unknown(0);   /* (a lambda written there has its own) */
         if (arrlast(r->frames).kept) keep_frame(r, (int)arrlen(r->frames) - 1);
         arrsetlen(r->bindings, arrlast(r->frames).first);
         (void)arrpop(r->frames);
@@ -5454,8 +5505,11 @@ static Val construct(Run *r, const Iron_Node *call, Iron_Node *const *args, int 
     if (!init || init->kind != IRON_NODE_METHOD_DECL || iron_borrow_decl_is_foreign(init) || !((const Iron_MethodDecl *)init)->is_init)
         return stop(r);
     ptrdiff_t temps = arrlen(r->temps);
+    arrput(r->temps, ((Temp){ .v = v, .guard = true }));   /* (what `init` put into it does not end with the arguments) */
     (void)run_function(r, call, (Val){ .kind = V_FUNC, .func = init, .frame = -1 }, &v, args, argc);
     consumed(r, call, temps, arrlen(r->temps));
+    if (r->left) return unknown(0);
+    arrdel(r->temps, temps);
     if (runs_blocks(r, t)) made_one(r, v, t);
     return v;
 }
@@ -5534,6 +5588,33 @@ static bool one_entry(Run *r, const Iron_MethodCallExpr *mc, Val of, const Slot 
     return name && !r->left;
 }
 
+/* `o.f(x)`, where `f` is a field with a function in it, and no method: that field. */
+static const Iron_Field *called_field(const Iron_MethodCallExpr *mc) {
+    const Iron_Type *t = behind(pointed(type_of(mc->object)));
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT && !mc->intrinsic ? t->object.decl : NULL;
+    for (int i = 0; od && i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f && f->kind == IRON_NODE_FIELD && f->name && f->resolved_type && f->resolved_type->kind == IRON_TYPE_FUNC && strcmp(f->name, mc->method) == 0) return f;
+    }
+    return NULL;
+}
+
+/* The function is read before the arguments are: one of them may put another
+ * there, and this one is called all the same. */
+static Val call_field(Run *r, const Iron_Node *e, const Iron_Field *field, Val of) {
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+    if ((of.kind != V_OBJ && of.kind != V_REF) || of.may_be_null) return stop(r);
+    const Val f = slot_get(r, of.obj, field->name, field->resolved_type);
+    if (r->left || f.kind != V_FUNC || iron_borrow_decl_is_foreign(f.func)) return stop(r);
+    const ptrdiff_t guard = arrlen(r->temps);
+    arrput(r->temps, ((Temp){ .v = f, .guard = true }));
+    const Val gives = run_function(r, e, f, NULL, mc->args, mc->arg_count);
+    if (r->left) return unknown(0);
+    arrdel(r->temps, guard);
+    if (f.count && kept_by(r, f.count - 1) == KEPT_BY_NONE) return stop(r);   /* (it ended while it ran) */
+    return gives;
+}
+
 static Val eval_method(Run *r, const Iron_Node *e) {
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
     const Iron_Node *decl = iron_borrow_call_target(r->table, e);
@@ -5599,6 +5680,8 @@ static Val eval_method(Run *r, const Iron_Node *e) {
         else if (!takes_handle(r, mc, recv)) waiting_end(r, recv);
         if (r->left) return unknown(0);
     }
+    const Iron_Field *called = decl ? NULL : called_field(mc);
+    if (called) return call_field(r, e, called, recv);
     /* A view of all of a list is the list, for as long as it is used. */
     if ((mc->intrinsic == IRON_INTR_LIST_VIEW || mc->intrinsic == IRON_INTR_LIST_VIEW_MUT) && argc == 0 &&
         (recv.kind == V_REF || recv.kind == V_OBJ) && r->objs[recv.obj].list && !r->objs[recv.obj].lost)
@@ -6065,6 +6148,7 @@ static bool is_dynamic_list(const Iron_Type *t) {
 }
 
 static bool captured_own(Run *r, const Iron_CaptureEntry *c, int i, Val v, bool copied_now, int *own);
+static void keeps_copy(Run *r, int i, Val v, int *own);
 
 /* May what the task captured end with the task, in a way that others see? It
  * has no list of its own, and a function that captured nothing that ends
@@ -6085,9 +6169,7 @@ static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
     if (t->pool_expr && t->pool_expr->kind != IRON_NODE_IDENT) return stop(r);
     /* It has a copy of a `val` that it names, which ends with it, and handles.
      * A `var` and a value of an interface it reads where they are. */
-    Val copy = { .kind = V_NULL };
-    const Iron_Type *copy_type = NULL;
-    int own = given;
+    int own = given, ending = 0;   /* `ending`: the object that has the copies that end, plus one */
     for (int i = 0; !given && i < t->capture_count; i++) {
         if (iron_borrow_copy_block_in(t->captures[i].type)) {
             const Iron_Symbol *of = t->captures[i].sym;
@@ -6098,26 +6180,27 @@ static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
             if ((name || outer) && copies_capture(&t->captures[i])) copy_made(r, (const Iron_Node *)t, v, t->captures[i].type);
             if (!captured_own(r, &t->captures[i], i, v, name || outer, &own)) return stop(r);
         }
-        if (!ends_with_task(r, &t->captures[i])) continue;
+        if (!ends_with_task(r, &t->captures[i]) || !copies_capture(&t->captures[i])) continue;
         const Iron_Symbol *of = t->captures[i].sym;
-        const Iron_Type *is = bare(t->captures[i].type);
-        if (is && (is->kind == IRON_TYPE_INTERFACE || (of && of->decl_node && of->decl_node->kind == IRON_NODE_VAR_DECL))) continue;
         int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
         Val v = at >= 0 && !binding_at(r, at)->is_place ? binding_at(r, at)->v : unknown(0);
         if (at == OUTSIDE && !is_global(of->decl_node)) v = slot_get(r, root_of(r, of, t->captures[i].type), "", t->captures[i].type);
-        if (v.kind == V_REF) continue;
-        if (v.kind != V_OBJ || copy_type || r->objs[v.obj].list) return stop(r);
-        copy = copied(r, v, false);
-        copy_type = t->captures[i].type;
+        /* (a handle more, or a closure: the name has it as well, and for longer) */
+        if (v.kind == V_NULL || v.kind == V_REF || v.kind == V_FUNC || v.kind == V_LOCK || v.kind == V_SYNC) continue;
+        keeps_copy(r, i, v, &ending);
+        if (r->left) return unknown(0);
     }
     Val before = r->result;
     const Iron_Type *gave = r->gives;
     int task_objs = r->task_objs;
     arrput(r->frames, ((Frame){ .first = (int)arrlen(r->bindings), .temps = (int)arrlen(r->temps), .depth = r->depth, .id = ++r->frame_ids, .below = around }));
     bind_own(r, t->captures, t->capture_count, own);
+    bind_own(r, t->captures, t->capture_count, ending);
     r->task_objs = (int)arrlen(r->objs);
     r->result = (Val){ .kind = V_NULL };
     r->gives = NULL;
+    const ptrdiff_t guard = arrlen(r->temps);
+    if (ending) arrput(r->temps, ((Temp){ .v = { .kind = V_OBJ, .obj = ending - 1 }, .guard = true }));
     if (before.kind >= V_REF) arrput(r->temps, ((Temp){ .v = before, .guard = true }));
     Go go = run_block(r, t->body);
     if (before.kind >= V_REF && !r->left) (void)arrpop(r->temps);
@@ -6134,7 +6217,14 @@ static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
     Val handle = { .kind = V_OBJ, .obj = obj };
     if (gives && !r->left) arrput(r->temps, ((Temp){ .v = handle, .type = gives }));   /* it ends with the handle, or where it is awaited */
     r->result = (Val){ .kind = V_NULL };
-    ends_now(r, (const Iron_Node *)t, copy, copy_type);
+    for (int i = 0; ending && !r->left && i < t->capture_count; i++) {
+        Slot *s = slot_in(r, ending - 1, element_name(r, i));
+        if (!s) continue;
+        const Val copy = s->v;
+        s->v = (Val){ .kind = V_NULL };
+        ends_now(r, (const Iron_Node *)t, copy, t->captures[i].type);
+    }
+    if (ending && !r->left) arrdel(r->temps, guard);
     r->result = before;
     return r->left ? unknown(0) : handle;
 }
@@ -7125,8 +7215,8 @@ static bool captured_own(Run *r, const Iron_CaptureEntry *c, int i, Val v, bool 
     const Iron_Type *t = bare(c->type);
     if (t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0) return true;
     if (r->left || !copies_capture(c) || !copied_now || !copies_out(r, c->type)) return false;
-    if (v.kind == V_NULL || r->made_of < 0 || !r->own_changed) return true;
-    if (r->in_main || ends_out(r, c->type)) return false;
+    if (v.kind == V_NULL || r->made_of < 0 || !r->own_changed || ends_out(r, c->type)) return true;   /* (one that ends: keeps_copy) */
+    if (r->in_main) return false;
     v = copied(r, v, true);
     if (!*own) *own = new_obj(r, false) + 1;
     arrput(r->objs[*own - 1].slots, ((Slot){ element_name(r, i), v }));
@@ -7137,7 +7227,7 @@ static bool captured_own(Run *r, const Iron_CaptureEntry *c, int i, Val v, bool 
 static void bind_own(Run *r, const Iron_CaptureEntry *in, int count, int own) {
     for (int i = 0; own && i < count; i++) {
         const Slot *s = slot_in(r, own - 1, element_name(r, i));
-        if (s && in[i].sym) arrput(r->bindings, ((Binding){ .decl = in[i].sym->decl_node, .name = in[i].sym->name, .v = s->v }));
+        if (s && in[i].sym && !(s->v.kind == V_REF && r->objs[s->v.obj].of_frame)) arrput(r->bindings, ((Binding){ .decl = in[i].sym->decl_node, .name = in[i].sym->name, .v = s->v }));
     }
 }
 
@@ -7149,34 +7239,74 @@ static bool reads_lent_value(const Run *r, const Iron_MethodCallExpr *mc) {
            iron_type_map_value_lends(t->object.elem2) && copies_out(r, t->object.elem2) && !ends_out(r, t->object.elem2);
 }
 
-/* The value of the lambda, with a copy of what it captured that has a `drop`
- * block. The copy ends with the last one that has the function. */
+/* The copy of the capture `i`, of the value `v`, which ends with the lambda or
+ * with the task, lies in the object `own` by its number. */
+static void keeps_copy(Run *r, int i, Val v, int *own) {
+    if (r->left || v.kind == V_UNKNOWN || (v.kind == V_OBJ && r->objs[v.obj].list && !r->objs[v.obj].fixed)) {
+        (void)stop(r);
+        return;
+    }
+    const Val copy = copied(r, v, v.kind == V_OBJ && r->made_of == v.obj);   /* (as its `copy` block left it) */
+    if (r->left) return;
+    if (!*own) *own = new_obj(r, false) + 1;
+    r->objs[*own - 1].heap = true;
+    arrput(r->objs[*own - 1].slots, ((Slot){ element_name(r, i), copy }));
+}
+
+/* The cell of the `var`: one for all closures that captured it. False when it
+ * is not told where its value ends. */
+static bool shares_cell(Run *r, int at, int i, int *own) {
+    int cell = var_cell_of(r, at), which = 0;
+    if (cell < 0) {
+        bool ends = false;
+        for (ptrdiff_t k = 0; k < arrlen(r->ends); k++) ends |= r->ends[k].at == at;
+        const int frame = frame_of(r, at, &which);
+        if (!ends || !frame || binding_at(r, at)->is_place) return false;
+        cell = new_obj(r, false);
+        r->objs[cell].heap = true;
+        r->objs[cell].of_frame = frame;
+        r->objs[cell].of_name = which;
+    }
+    if (!*own) *own = new_obj(r, false) + 1;
+    r->objs[*own - 1].heap = true;
+    arrput(r->objs[*own - 1].slots, ((Slot){ element_name(r, i), (Val){ .kind = V_REF, .obj = cell } }));
+    return true;
+}
+
+/* The value of the lambda, with a copy of each `val` and parameter that it
+ * captured and that has a `drop` block. It shares a `var` with its name, and
+ * what it only borrows ends elsewhere. All of it ends with the last one that
+ * has the function, in the order it was captured in. */
 static Val captured(Run *r, const Iron_LambdaExpr *e) {
     Val f = { .kind = V_FUNC, .func = (const Iron_Node *)e, .frame = arrlast(r->frames).id };
-    int own = 0;
+    const Iron_Type *ends = NULL;
+    const ptrdiff_t guard = arrlen(r->temps);
+    arrput(r->temps, ((Temp){ .v = { .kind = V_NULL }, .guard = true }));   /* what it has so far is still there */
     for (int i = 0; r->blocks && i < e->capture_count; i++) {
-        const Iron_Symbol *of = e->captures[i].sym;
-        const Iron_Type *t = e->captures[i].type;
-        int at = of && of->decl_node ? binding_of(r, of) : OUTSIDE;
-        bool name = at >= 0 && !binding_at(r, at)->is_place;
-        Val v = name ? binding_at(r, at)->v : unknown(0);
-        if (v.kind == V_FUNC && !v.count) continue;
+        const Iron_CaptureEntry *c = &e->captures[i];
+        const Iron_Symbol *of = c->sym;
+        const Iron_Type *t = c->type;
+        const int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
+        const bool name = at >= 0 && !binding_at(r, at)->is_place;
+        const bool outer = at == OUTSIDE && !is_global(of->decl_node) && copies_capture(c) && (ends_out(r, t) || copies_out(r, t));
+        const Val v = name ? binding_at(r, at)->v : outer ? slot_get(r, root_of(r, of, t), "", t) : unknown(0);
+        if (v.kind == V_FUNC && !v.count && !c->is_mutable) continue;
         /* A copy that a block changes is not what the name has. */
-        if (name && copies_capture(&e->captures[i])) copy_made(r, (const Iron_Node *)e, v, t);
-        if (iron_borrow_copy_block_in(t) && !captured_own(r, &e->captures[i], i, v, name, &f.own)) return stop(r);
-        if (!ends_out(r, t)) continue;
-        const Iron_Type *is = bare(t);
-        if (own++ || !is || is->kind == IRON_TYPE_INTERFACE || (v.kind != V_OBJ && v.kind != V_REF) || of->decl_node->kind != IRON_NODE_VAL_DECL || (v.kind == V_OBJ && r->objs[v.obj].list)) {
+        if ((name || outer) && copies_capture(c)) copy_made(r, (const Iron_Node *)e, v, t);
+        if (iron_borrow_copy_block_in(t) && !captured_own(r, c, i, v, name || outer, &f.own)) return stop(r);
+        if (!ends_out(r, t) || is_dynamic_list(t) || c->is_borrowed) continue;
+        if (c->is_mutable ? !shares_cell(r, at, i, &f.count) : !copies_capture(c) || v.kind == V_UNKNOWN) {
             made_one(r, unknown(0), t);   /* (how it ends is not followed) */
             continue;
         }
-        Val copy = copied(r, v, false);
-        f.count = new_obj(r, false) + 1;
-        r->objs[f.count - 1].heap = true;
-        if (at < IN_ENV && r->ends && copy.kind == V_OBJ) r->objs[f.count - 1].of_name = at, r->objs[f.count - 1].of_frame = f.frame;
-        slot_put(r, f.count - 1, element_name(r, i), copy);
-        made_one(r, f, t);
+        if (!c->is_mutable) keeps_copy(r, i, v, &f.count);
+        if (r->left) return unknown(0);
+        r->temps[guard].v = f;
+        ends = t;
     }
+    if (r->left) return unknown(0);
+    arrdel(r->temps, guard);
+    if (ends) made_one(r, f, ends);
     return f;
 }
 
@@ -7530,6 +7660,12 @@ static void leads_to(Run *r, Val v, unsigned char *seen) {
             seen[at] = 1;
             arrput(next, at);
         }
+        const Binding *in = r->objs[obj].name_over ? in_cell(r, obj) : NULL;
+        at = in ? leads(in->v) : -1;
+        if (at >= 0 && !seen[at]) {
+            seen[at] = 1;
+            arrput(next, at);
+        }
         at = r->objs[obj].keys - 1;
         if (at < 0 || seen[at]) continue;
         seen[at] = 1;
@@ -7539,8 +7675,6 @@ static void leads_to(Run *r, Val v, unsigned char *seen) {
 }
 
 /* Who still has a handle to the object, now that one ended? */
-typedef enum { KEPT_BY_NONE, KEPT, KEPT_UNSURE } Keeper;
-
 static Keeper kept_by(Run *r, int obj) {
     size_t n = arrlenu(r->objs);
     unsigned char *seen = calloc(n, 1);
@@ -7787,13 +7921,28 @@ static void end_object(Run *r, const Iron_Node *call, int obj, const Iron_Type *
 }
 
 /* A value of the type `t` ends. */
+/* A closure and a task let go of handles, closures and cells first, and then
+ * of the values that they have a copy of, each in the order of the captures
+ * (emit_c.c: the drop of an environment). */
+static bool ends_after_handles(const Iron_CaptureEntry *c) {
+    const Iron_Type *t = c->type;
+    if (c->is_mutable || !t || iron_type_is_shared_handle(t)) return false;
+    return t->kind == IRON_TYPE_OBJECT || t->kind == IRON_TYPE_INTERFACE || t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_ENUM ||
+           t->kind == IRON_TYPE_TUPLE || t->kind == IRON_TYPE_ARRAY;
+}
+
 static void end_val(Run *r, const Iron_Node *call, Val v, const Iron_Type *t, int depth) {
     if (r->left || v.kind == V_NULL || (v.kind == V_FUNC && !v.count) || v.kind == V_GUARD || v.weak) return;
     if (v.kind == V_FUNC) {   /* the last one that has it */
         const Iron_LambdaExpr *of = (const Iron_LambdaExpr *)v.func;
         Keeper k = kept_by(r, v.count - 1);
         if (k == KEPT_UNSURE) (void)stop(r);
-        for (int i = 0; k == KEPT_BY_NONE && i < of->capture_count; i++) end_slot(r, call, v.count - 1, element_name(r, i), of->captures[i].type, depth);
+        if (k != KEPT_BY_NONE) return;
+        arrput(r->temps, ((Temp){ .v = v, .guard = true }));   /* (what it still has is there until its turn comes) */
+        for (int after = 0; after < 2; after++)
+            for (int i = 0; i < of->capture_count; i++)
+                if (ends_after_handles(&of->captures[i]) == after) end_slot(r, call, v.count - 1, element_name(r, i), of->captures[i].type, depth);
+        if (!r->left) (void)arrpop(r->temps);
         return;
     }
     if (v.kind < V_REF || v.kind == V_VIEW) {
@@ -7809,6 +7958,20 @@ static void end_val(Run *r, const Iron_Node *call, Val v, const Iron_Type *t, in
         return;
     }
     const Obj *o = &r->objs[v.obj];
+    if (o->of_frame) {   /* one closure less that has the cell of a `var` */
+        if (!o->name_over) return;
+        const Keeper k = kept_by(r, v.obj);
+        Binding *in = in_cell(r, v.obj);
+        if (k == KEPT) return;
+        if (k == KEPT_UNSURE || !in || in->is_place) {
+            (void)stop(r);
+            return;
+        }
+        const Val last = in->v;
+        in->v = unknown(0);
+        end_val(r, call, last, t, depth);
+        return;
+    }
     if (v.kind != V_OBJ) {
         if (v.kind == V_REF && o->shared) return;   /* what a global holds is still there */
         Keeper k = o->shared || (o->given && !r->in_main) || (r->start.known && v.obj < arrlen(r->start.objs)) ? KEPT_UNSURE : kept_by(r, v.obj);
@@ -7839,12 +8002,16 @@ static void ends_now(Run *r, const Iron_Node *call, Val v, const Iron_Type *t) {
 /* The end of a block: guards that came later are gone by then. */
 static void end_value(Run *r, const End *e) {
     let_go(r, e->held, unknown(0));
+    const int cell = e->at >= 0 ? var_cell_of(r, e->at) : -1;
+    if (cell >= 0 && !r->left) {   /* (the last of the closures that have it ends it) */
+        const Keeper k = kept_by(r, cell);
+        if (k == KEPT_UNSURE) (void)stop(r);
+        r->objs[cell].name_over = k == KEPT;
+        if (k != KEPT_BY_NONE) return;
+    }
     Val v = e->at >= 0 ? r->bindings[e->at].v : e->v;
     if (e->at >= 0) r->bindings[e->at].v = unknown(0);
     ends_now(r, e->call, v, e->type);
-    /* A lambda that goes on has a copy of its own. */
-    for (ptrdiff_t i = arrlen(r->objs) - 1; e->at >= 0 && r->closures && !r->left && i >= 0; i--)
-        if (r->objs[i].of_frame == e->frame && r->objs[i].of_name == e->at && arrlen(r->objs[i].slots)) r->bindings[e->at].v = r->objs[i].slots[0].v;
 }
 
 /* What used the temporaries `from`..`to` is done. */
@@ -10328,7 +10495,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         loop_done(r, over);
     }
     apart_end(r, jumbled, &around);
-    if (named_at >= 0 && !r->left && r->bindings[named_at].v.kind == V_REF) r->bindings[named_at].v = unknown(0);   /* it had it for the loop */
+    if (named_at >= 0 && !r->left && (r->bindings[named_at].v.kind == V_REF || r->bindings[named_at].v.kind == V_FUNC)) r->bindings[named_at].v = unknown(0);   /* it had it for the loop */
     if (made >= 0 && !r->left) {
         (void)arrpop(r->temps);
         ends_now(r, f->iterable, own.v, own.type);
