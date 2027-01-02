@@ -1,0 +1,39 @@
+-- B3 (#2856): a method loops over a list behind `self` and runs the function
+-- it is given in the loop. That function calls a method through an
+-- interface, which replaces an element of the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+interface Step {
+    readonly func run()
+}
+object Idle impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    readonly func run() {}
+}
+object Table {
+    var rows: [Row]
+    init() { self.rows = [Row(1), Row(2)] }
+    func each(f: func() -> Void) {
+        for r in self.rows {
+            f()
+            println(r.label)
+        }
+    }
+}
+var table: Table = Table()
+object Renew impl Step {
+    var k: Int
+    init() { self.k = 0 }
+    readonly func run() { table.rows[0] = Row(9) }
+}
+var step: Step = Idle()
+func tick() { step.run() }
+//iron:borrow
+func main() {
+    step = Renew()
+    table.each(tick)
+}

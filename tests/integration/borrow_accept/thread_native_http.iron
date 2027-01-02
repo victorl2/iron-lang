@@ -1,0 +1,90 @@
+-- An HTTP server, a client with its pool of connections, a poller and a
+-- WebSocket are numbers the runtime looks up under its own locks: two tasks
+-- may use one (#4177).
+import net
+import http
+import websocket
+
+object Web {
+    val server: HttpServer
+    val client: HttpClient
+    val poller: HttpPoller
+}
+
+object Talk {
+    val near: WebSocket
+    val far: WebSocket
+}
+
+val WAIT = 20000
+
+-- Takes connections from the shared poller until it is closed.
+func serve(web: shared Web) -> Int {
+    var answered = 0
+    while true {
+        match web.poller.next(WAIT) {
+            Result.Ok(c) -> {
+                match HttpConnection.read_request(c, 8192, 8192, WAIT) {
+                    Result.Ok(_) -> {
+                        HttpConnection.send_response_keep_alive(c, Http.text_response(200, "ok"), true, WAIT).expect("answer")
+                        answered += 1
+                        val _ = web.poller.park(c)
+                    }
+                    Result.Err(_) -> { web.poller.discard(c) }
+                }
+            }
+            Result.Err(_) -> return answered
+        }
+    }
+    return answered
+}
+
+func ask(web: shared Web) -> Int {
+    var bytes = 0
+    for i in range(50) {
+        bytes += HttpClient.request(web.client, "GET", "/", "", "", 1024, WAIT).expect("request").body.byte_len()
+        bytes += 0 * (web.poller.parked() + web.poller.waiting() + web.poller.accepted())
+        bytes += 0 * HttpServer.port(web.server).expect("port")
+    }
+    return bytes
+}
+
+func chat(t: shared Talk) -> Int {
+    var got = 0
+    for i in range(100) {
+        WebSocket.send_text(t.near, "hello", WAIT).expect("send")
+        match WebSocket.receive(t.far, WAIT).expect("receive") {
+            WebSocketMessage.Text(s) -> { got += s.byte_len() }
+            else -> { return -1 }
+        }
+        if not WebSocket.is_open(t.near) { return -2 }
+    }
+    return got
+}
+
+func main() {
+    val server = Http.listen("127.0.0.1", 0).expect("listen")
+    val port = HttpServer.port(server).expect("port")
+    val client = HttpClient.open("http://127.0.0.1:{port}", "", false, 2, WAIT).expect("client")
+    val web = shared Web(server, client, Http.poller(server, WAIT).expect("poller"))
+    val one = spawn("serve") { return serve(web) }
+    val two = spawn("serve") { return serve(web) }
+    val asking = spawn("ask") { return ask(web) }
+    val bytes = ask(web) + await asking
+    web.poller.close()
+    println("{bytes} {await one + await two}")
+    HttpClient.close(client)
+
+    val upgrade = spawn("upgrade") {
+        val c = HttpServer.accept(server, WAIT).expect("accept")
+        val request = HttpConnection.read_request(c, 8192, 8192, WAIT).expect("head")
+        return HttpConnection.upgrade_websocket(c, request, 65536, WAIT).expect("upgrade")
+    }
+    val near = WebSocket.connect("ws://127.0.0.1:{port}/", "", 65536, WAIT).expect("connect")
+    val talk = shared Talk(near, await upgrade)
+    val other = spawn("chat") { return chat(talk) }
+    println("{chat(talk) + await other}")
+    WebSocket.abort(talk.near)
+    WebSocket.abort(talk.far)
+    HttpServer.close(server)
+}

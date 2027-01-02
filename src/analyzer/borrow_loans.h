@@ -104,4 +104,10 @@ typedef enum {
                                another value (#2124) */
 } Iron_LoanEnd;
 
+/* Can an object of this type hold a handle to anything? An interface value
+ * is what the program's implementations of it are, when all are in view.
+ * Read by the rule for the last handle of a `shared` object, and by the key
+ * of its results. */
+bool iron_borrow_may_hold_handle(const Iron_Program *program, const struct Iron_Type *t);
+
 #endif /* IRON_BORROW_LOANS_H */
