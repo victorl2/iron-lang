@@ -6910,6 +6910,16 @@ The variable of a `for` loop does not: see "An element is not replaced
 under the loop that reads it" below.
 
 <!-- unreleased -->
+A change made by a method called through an interface counts while a call
+holds a pointer to an element, whether that method is given the element or
+runs while another function has it. What counts is what any type of the
+program that implements the interface does: `job.take(xs[0])` is `E0377`
+when one implementation of `take` adds to `xs`. For a `for` loop over a
+growable list such a change of the list is left to the run-time check of the
+loop, also when the variable of the loop is what the method is given.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A method called through a `shared` handle that lies in an element
 (`slots[i].h.peek(f)`, `handles[i].peek(f)`) does not borrow the element.
 Its receiver is the object behind the handle, which lies in no list, and
@@ -7128,7 +7138,15 @@ round, and is accepted when it is not, also in a loop over an array. Without
 the check the program stops where the block would run. A loop over
 a view of such an array or vector (`for s in arr.view()`) walks no copy:
 each round reads its element where it is, so it is held as the loop over a
-list is, by the read of the variable after the call.<!-- /unreleased --> What such a
+list is, by the read of the variable after the call.
+A loop over a list in the variable of an outer loop (`for r in d.items` in
+`for d in ds`) is held in the same way. Where the list is known by two
+names, as when a method loops over `self.rows` and calls a function that
+calls a method through an interface, which changes `g.rows[0]`, the function
+that loops is accepted and the call that gives one object for both
+(`g.show()`) is `E0377`. A function that is given to a callee which runs it
+in such a loop is held in the same way, when the callee reads the variable
+after it ran the function.<!-- /unreleased --> What such a
 call may change:
 
 - a call through an interface, what any method of the program that
@@ -11234,6 +11252,10 @@ body. It is not a proof about the program, for these reasons:
     field of what it was given, and such a value, or a lambda, that is
     given handles and no function and holds a view of what lies behind
     one while it changes what lies behind another (6.9.7).
+    A pointer to an element of a list that is given to such a value is
+    followed only into its result: when the value changes the list the
+    program stops at the list's run-time check, and when it keeps the
+    pointer, at the read of the stale pointer.
     <!-- /unreleased -->
     A task may call one only when its type
     is `threadsafe func`, which is checked where the value is made for
@@ -12613,7 +12635,10 @@ apart from the check the error is about (6.9.14).
 - the operands of a binary operator from left to right (`and` and `or`
   evaluate the right operand only when it decides the result);
 - a call's arguments from left to right, then the call; a method call's
-  receiver first, then its arguments; the arguments of a construction
+  receiver first, then its arguments;<!-- unreleased --> a function in a
+  field (`o.f(x)`), or one that a null check found in an optional field or
+  variable, is read before the arguments, and is the one that is called even
+  if an argument assigns the field or the variable;<!-- /unreleased --> the arguments of a construction
   (`T(a, b)`), the elements of a list or tuple literal and the parts of a
   string interpolation from left to right;
 - `xs[i]`: the list, then the index, then the bounds check;

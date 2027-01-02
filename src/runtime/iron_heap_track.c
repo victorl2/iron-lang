@@ -4831,6 +4831,13 @@ uint64_t iron_opt_value_gen(const void *flag, uint64_t owner) {
     return payload_gen(flag, owner, 0, flag, 0);
 }
 
+/* Whether two generations found at one address are both live, and so name
+ * the same storage (iron_fatptr_equal, #4308). */
+static bool gen_is_live(uint64_t gen) {
+    return (gen & IRON_STACK_TAG) ? iron_stack_gen_live(gen) : iron_gen_live(gen);
+}
+bool iron_fatptr_gens_live(uint64_t a, uint64_t b) { return gen_is_live(a) && gen_is_live(b); }
+
 /* Under the lock: whether the element or the value the entry stands for is
  * still in its slot. */
 static bool pl_still_held(const IronPayloadGen *e) {

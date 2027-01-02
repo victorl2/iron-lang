@@ -760,6 +760,7 @@ typedef struct {
     VarValEntry     *val_binding_map; /* HIR VarId -> LIR ValueId (immutable, no alloca) */
     PayloadAliasEntry *payload_aliases; /* FileHandle bindings of match arms */
     ParamEntry      *param_map;       /* HIR VarId -> LIR param ValueId */
+    VarValEntry     *val_view_slots;  /* HIR VarId -> the slot a pointer to a val of val_binding_map is made of */
 
     /* Module globals (2026-07 remediation): per-function global-slot cache,
      * surface name -> tagged ALLOCA ValueId (see get_global_slot). Reset at
@@ -2148,6 +2149,51 @@ static bool cast_reads_narrowed_place(const IronHIR_Expr *e) {
     }
     return from && from->kind == IRON_TYPE_INTERFACE &&
            (e->type->kind == IRON_TYPE_OBJECT || e->type->kind == IRON_TYPE_INTERFACE);
+}
+
+/* Whether the callee of a call is evaluated before the arguments: a
+ * function read from a field (`o.f(x)`, lowered as `(o.f)(x)`), as the
+ * receiver of a method call is, and one a null check found in an optional
+ * field or binding (#4337). What the check found is called: read after the
+ * arguments, it was the null that one of them had put there, and the call
+ * jumped to address 0. Any other callee that is an expression is evaluated
+ * after the arguments; a name is read for the call. */
+static bool callee_is_read_first(const IronHIR_Expr *callee) {
+    return callee && (callee->kind == IRON_HIR_EXPR_FIELD_ACCESS || cast_reads_narrowed_place(callee));
+}
+
+/* `o.f(args)` where `f` is a func-typed field of the object `o` is, or
+ * names through a handle or a pointer: the call `(o.f)(args)`. NULL for a
+ * call of a method. Lowered as that call, the field read off a temporary
+ * receiver (`m.get(k).f()`, `mk().f()`) takes its own reference to the
+ * closure and drops the receiver, the call releases that reference, and the
+ * arguments get what any call's get: an owned temporary is dropped after
+ * the call, a value passed for a T? parameter is wrapped. The callee has the
+ * field's own func type: the call site casts to its exact prototype (#191,
+ * #196). */
+static IronHIR_Expr *function_field_call(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    if (e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.object || !e->method_call.method)
+        return NULL;
+    const Iron_Type *t = e->method_call.object->type;
+    if (t && t->kind == IRON_TYPE_RC && t->rc.inner) t = t->rc.inner;
+    if (t && t->kind == IRON_TYPE_PTR && t->ptr.pointee) t = t->ptr.pointee;
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl) return NULL;
+    const Iron_ObjectDecl *od = t->object.decl;
+    for (int fi = 0; fi < od->field_count; fi++) {
+        const Iron_Field *fld = (const Iron_Field *)od->fields[fi];
+        if (!fld || strcmp(fld->name, e->method_call.method) != 0) continue;
+        if (!fld->type_ann || fld->type_ann->kind != IRON_NODE_TYPE_ANNOTATION ||
+            !((const Iron_TypeAnnotation *)fld->type_ann)->is_func)
+            continue;
+        Iron_Type *closure_type = fld->resolved_type && fld->resolved_type->kind == IRON_TYPE_FUNC
+                                  ? fld->resolved_type
+                                  : iron_type_make_func(ctx->lir_arena, NULL, 0, e->type);
+        IronHIR_Expr *callee = iron_hir_expr_field_access(ctx->hir, e->method_call.object, fld->name,
+                                                          closure_type, e->span);
+        return iron_hir_expr_call(ctx->hir, callee, e->method_call.args, e->method_call.arg_count,
+                                  e->type, e->span);
+    }
+    return NULL;
 }
 
 static IronHIR_Expr *match_index_binding(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ix);
@@ -9859,13 +9905,13 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * operands run (#2008): unpinned before the call. */
         TempOwned *addr_pins = NULL;
         LateKeep *late_keeps = NULL;   /* kept when the call is made (round_operand_waits) */
-        /* A closure read from a field (`o.f(x)`, lowered as `(o.f)(x)`) is
-         * evaluated before the arguments, as a method call's receiver is;
-         * read off a temporary receiver it is an owned temporary released
-         * after the call. */
-        IronLIR_ValueId field_callee = IRON_LIR_VALUE_INVALID;
+        /* A closure read from a field or found by a null check is evaluated
+         * before the arguments (callee_is_read_first); read off a temporary
+         * receiver it is an owned temporary released after the call. */
+        bool callee_first = callee_is_read_first(expr->call.callee);
+        IronLIR_ValueId first_callee = IRON_LIR_VALUE_INVALID;
         /* The operands in the order they are evaluated, for the ones to
-         * keep for the call (#1522): a callee read from a field, then the
+         * keep for the call (#1522): a callee that is read first, then the
          * arguments. A call of a function value runs code not seen here. */
         bool callee_is_value = expr->call.callee && expr->call.callee->kind != IRON_HIR_EXPR_FUNC_REF;
         /* Any other callee that is an expression (`pick()(xs[0], 1)`,
@@ -9878,9 +9924,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         int op_count = expr->call.arg_count + 2;
         IronHIR_Expr **ops = NULL;
         arrsetlen(ops, op_count);
-        ops[0] = expr->call.callee && expr->call.callee->kind == IRON_HIR_EXPR_FIELD_ACCESS
-                 ? expr->call.callee : NULL;
-        ops[op_count - 1] = expr->call.callee && expr->call.callee->kind != IRON_HIR_EXPR_FIELD_ACCESS &&
+        ops[0] = callee_first ? expr->call.callee : NULL;
+        ops[op_count - 1] = expr->call.callee && !callee_first &&
                             expr->call.callee->kind != IRON_HIR_EXPR_FUNC_REF &&
                             expr->call.callee->kind != IRON_HIR_EXPR_IDENT
                             ? expr->call.callee : NULL;
@@ -9893,9 +9938,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             op_by_addr[i + 1] = callee_hf && callee_hf->param_is_var && i < callee_hf->param_count &&
                                 callee_hf->param_is_var[i];
         }
-        if (expr->call.callee && expr->call.callee->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
-            field_callee = lower_expr(ctx, expr->call.callee);
-            field_callee = note_operand(ctx, &temps, expr->call.callee, field_callee,
+        if (callee_first) {
+            first_callee = lower_expr(ctx, expr->call.callee);
+            first_callee = note_operand(ctx, &temps, expr->call.callee, first_callee,
                                         operand_needs_hold(ctx, ops, op_count, 0, true, NULL, false), NULL, span);
         }
         for (int i = 0; i < expr->call.arg_count; i++) {
@@ -10014,8 +10059,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 TempOwned to = { ts, ct, true, false, false, false, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
                 arrput(temps, to);
             }
-        } else if (field_callee != IRON_LIR_VALUE_INVALID) {
-            func_ptr = field_callee;
+        } else if (first_callee != IRON_LIR_VALUE_INVALID) {
+            func_ptr = first_callee;
         } else {
             func_ptr = lower_expr(ctx, expr->call.callee);
             /* A closure produced by the callee expression itself
@@ -10858,37 +10903,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             }
             if (obj_type->kind == IRON_TYPE_OBJECT && obj_type->object.decl) {
                 type_name = obj_type->object.decl->name;
-                /* Check if method name is actually a func-typed field on the object.
-                 * If so, dispatch through the closure field rather than a static method. */
-                Iron_ObjectDecl *od = obj_type->object.decl;
-                for (int fi = 0; fi < od->field_count; fi++) {
-                    Iron_Field *fld = (Iron_Field *)od->fields[fi];
-                    if (!fld || strcmp(fld->name, expr->method_call.method) != 0) continue;
-                    if (!fld->type_ann ||
-                        fld->type_ann->kind != IRON_NODE_TYPE_ANNOTATION) continue;
-                    Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)fld->type_ann;
-                    if (!ta->is_func) continue;
-                    /* The method is a func-typed field: `o.f(args)` is the
-                     * call `(o.f)(args)`. Lowered as that call, the field
-                     * read off a temporary receiver (`m.get(k).f()`,
-                     * `mk().f()`) takes its own reference to the closure
-                     * and drops the receiver, the call releases that
-                     * reference, and the arguments get what any call's
-                     * get: an owned temporary is dropped after the call,
-                     * a value passed for a T? parameter is wrapped. The
-                     * field's own func type: the call site casts to its
-                     * exact prototype (#191, #196). */
-                    Iron_Type *closure_type = (fld->resolved_type &&
-                                               fld->resolved_type->kind == IRON_TYPE_FUNC)
-                        ? fld->resolved_type
-                        : iron_type_make_func(ctx->lir_arena, NULL, 0, type);
-                    IronHIR_Expr *callee = iron_hir_expr_field_access(
-                        ctx->hir, expr->method_call.object, fld->name, closure_type, span);
-                    IronHIR_Expr *call = iron_hir_expr_call(
-                        ctx->hir, callee, expr->method_call.args,
-                        expr->method_call.arg_count, type, span);
-                    return lower_expr(ctx, call);
-                }
+                /* A func-typed field: dispatch through the closure in it
+                 * rather than a method. */
+                IronHIR_Expr *call = function_field_call(ctx, expr);
+                if (call) return lower_expr(ctx, call);
             } else if (obj_type->kind == IRON_TYPE_STRING) {
                 /* String: "string" is already lowercase — lowercasing loop is a no-op.
                  * Result: snprintf → "string_upper" → mangle_func_name → "Iron_string_upper" */
@@ -12504,10 +12522,16 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             expr->addr_of.gen_source != IRON_HIR_GEN_HEAP) {
             Iron_Type *vt = expr->addr_of.target->type;
             if (vt && vt->kind != IRON_TYPE_RC && vt->kind != IRON_TYPE_PTR) {
-                IronLIR_ValueId slot = emit_alloca_in_entry(ctx, vt, "__val_view", span);
-                /* The view lives as long as the val: its declaring scope. */
-                {
-                    ptrdiff_t si = hmgeti(ctx->var_scope_map, expr->addr_of.target->ident.var_id);
+                /* One for each val, filled again with the same value: two
+                 * pointers to one val are equal (#4322). */
+                IronHIR_VarId vid = expr->addr_of.target->ident.var_id;
+                ptrdiff_t known = hmgeti(ctx->val_view_slots, vid);
+                IronLIR_ValueId slot = known >= 0 ? ctx->val_view_slots[known].value
+                                                  : emit_alloca_in_entry(ctx, vt, "__val_view", span);
+                if (known < 0) {
+                    hmput(ctx->val_view_slots, vid, slot);
+                    /* The view lives as long as the val: its declaring scope. */
+                    ptrdiff_t si = hmgeti(ctx->var_scope_map, vid);
                     IronLIR_Instr *sa = ctx->current_func->value_table[slot];
                     if (sa) sa->alloca.scope_id = si >= 0 ? ctx->var_scope_map[si].value : 0;
                 }
@@ -12646,13 +12670,13 @@ static IronHIR_Expr **try_operands(IronHIR_Expr *e, bool *ordered) {
         break;
     case IRON_HIR_EXPR_UNOP: arrput(out, e->unop.operand); break;
     case IRON_HIR_EXPR_CALL: {
-        /* A callee read from a field comes before the arguments, any
-         * other callee expression after them (see the CALL arm). */
+        /* A callee read from a field or found by a null check comes before
+         * the arguments, any other after them (see the CALL arm). */
         IronHIR_Expr *callee = e->call.callee;
-        bool field = callee && callee->kind == IRON_HIR_EXPR_FIELD_ACCESS;
-        if (field) arrput(out, callee);
+        bool first = callee_is_read_first(callee);
+        if (first) arrput(out, callee);
         for (int i = 0; i < e->call.arg_count; i++) arrput(out, e->call.args[i]);
-        if (callee && !field) arrput(out, callee);
+        if (callee && !first) arrput(out, callee);
         break;
     }
     case IRON_HIR_EXPR_METHOD_CALL:
@@ -12972,6 +12996,29 @@ static void try_hold_place_handle(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
     try_wait(ctx, h, v, h->type, false, true, h->span);
 }
 
+/* The function `e` that a call reads before its arguments
+ * (callee_is_read_first), when a later argument has a `try`: it is read
+ * now, as it is without the `try`, and a copy of it, which keeps what the
+ * closure captured, waits for the call until the statement ends. Read when
+ * the call runs, it was the function the tried call had put there, or the
+ * null (#4337). A `val` reads the same then. */
+static void try_hold_first_callee(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    const IronHIR_Expr *named = e->kind == IRON_HIR_EXPR_CAST ? e->cast.value : e;
+    if (named->kind == IRON_HIR_EXPR_IDENT && named->ident.var_id != IRON_HIR_VAR_INVALID &&
+        !ctx->hir->name_table[named->ident.var_id].is_mutable)
+        return;
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    IronLIR_ValueId v = lower_expr(ctx, e);
+    if (v == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block)) return;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, e->type, "__callee", e->span);
+    iron_lir_store(ctx->current_func, ctx->current_block, slot, v, e->span);
+    emit_lifecycle_glue_call(ctx, "$copy", slot, e->span);
+    register_statement_temp(ctx, e->type, slot, e->span);
+    v = iron_lir_load(ctx->current_func, ctx->current_block, slot, e->type, e->span)->id;
+    try_wait(ctx, e, v, e->type, false, true, e->span);
+}
+
 static void try_walk(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole) {
     try_walk_operand(ctx, e, whole, false, false);
 }
@@ -13042,6 +13089,15 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
         /* A read through a list, a table or a pointer: what it evaluates
          * on the way runs now, the read itself where it is used. */
     }
+    /* `o.f(try g())` of a function in a field is the call it is lowered as
+     * from here on, so that the callee that waits is the one it reads. */
+    if (has && e->kind == IRON_HIR_EXPR_METHOD_CALL && iron_hir_expr_is_place(e->method_call.object)) {
+        const IronHIR_Expr *call = function_field_call(ctx, e);
+        if (call) {
+            e->kind = call->kind;
+            e->call = call->call;
+        }
+    }
     bool ordered;
     IronHIR_Expr **ops = try_operands(e, &ordered);
     int n = (int)arrlen(ops), last = -1;
@@ -13060,7 +13116,11 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
             bool call_part = (e->kind == IRON_HIR_EXPR_CALL && e->call.callee != ops[i]) ||
                              (e->kind == IRON_HIR_EXPR_METHOD_CALL && e->method_call.method &&
                               e->method_call.method[0] != '$');
-            try_walk_operand(ctx, ops[i], whole || i < last, object, call_part);
+            bool first = i == 0 && i < last && e->kind == IRON_HIR_EXPR_CALL && e->call.callee == ops[0] &&
+                         callee_is_read_first(ops[0]) && iron_hir_expr_is_place(ops[0]);
+            /* (Only the `try`s inside it: the rest runs as it is read.) */
+            try_walk_operand(ctx, ops[i], !first && (whole || i < last), object, call_part);
+            if (first) try_hold_first_callee(ctx, ops[i]);
         }
         if (whole && has && !place && !in_temp && !(behind && as_place) && ctx->current_block &&
             !block_is_terminated(ctx->current_block)) {
@@ -16156,6 +16216,17 @@ static bool value_names_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
     return true;
 }
 
+/* Whether a pointer is made of the `val` `vid`, or of a part of it, and its
+ * address is not the one of an object elsewhere (a handle, a pointer, a value
+ * made with `heap` or in an arena). */
+static bool val_needs_own_slot(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, Iron_Type *type,
+                               IronLIR_ValueId v) {
+    IronLIR_GenSource source = IRON_LIR_GEN_HEAP;
+    return (ptrdiff_t)vid < arrlen(ctx->hir->name_table) && ctx->hir->name_table[vid].is_addressed &&
+           type && !type_is_rc_like(type) && type->kind != IRON_TYPE_PTR &&
+           !fat_handle_value_source(ctx, v, &source);
+}
+
 /* Gives the owned temporaries of the statement being lowered to a scope
  * around its body, so that they are dropped where the body is left, on every
  * way out: the head of a `for` or a `match` may read them for as long as the
@@ -16571,14 +16642,25 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                                       ? copy_type_before_wrap(stmt->let.init, type) : type,
                                                       span);
                     if (wrap_after_copy) init_val = coerce_to_optional(ctx, init_val, type, span);
-                    /* A copy of a place that keeps an array in its bytes
-                     * is stored where nothing else writes: bound to the
-                     * read alone, a view of the binding was a view of the
-                     * place it was copied from, and read what was written
-                     * there later (#3223). (The temporary of a
-                     * destructuring is only taken apart.) */
-                    if (!stmt->let.borrows && !init_is_heap_or_rc && !tuple_moved &&
-                        value_names_place(ctx, init_val) && type_keeps_array_inline(type, NULL) &&
+                    /* A `val` a pointer is made of (or of a part of it)
+                     * is stored where nothing else writes, whatever it is
+                     * made from. Bound to the value alone it had the storage
+                     * of what it was copied from: a pointer to `val b = a`
+                     * equalled one to `a` (#4322), and each read of a field,
+                     * a global or an element was a temporary of its own, so
+                     * two pointers to one `val` were not equal (#4308).
+                     * A copy of a place that keeps an array in its bytes is
+                     * stored with no pointer too: a view of the binding was
+                     * a view of the place, and read what was written there
+                     * later (#3223). (The temporary of a destructuring is
+                     * only taken apart. The payload of a pattern that owns
+                     * something is a view of what its subject owns.) */
+                    bool views_owner = pattern_borrows || enum_borrows ||
+                                       (stmt->let.borrows && type_needs_drop(type, ctx->program));
+                    if (!views_owner && !init_is_heap_or_rc && !tuple_moved &&
+                        (val_needs_own_slot(ctx, vid, type, init_val) ||
+                         (!stmt->let.borrows && value_names_place(ctx, init_val) &&
+                          type_keeps_array_inline(type, NULL))) &&
                         ctx->current_block && !block_is_terminated(ctx->current_block)) {
                         IronLIR_ValueId own = emit_alloca_in_entry(
                             ctx, type, iron_hir_var_name(ctx->hir, vid), span);
@@ -19258,6 +19340,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     hmfree(ctx->payload_aliases);
     ctx->payload_aliases = NULL;
     hmfree(ctx->param_map);
+    hmfree(ctx->val_view_slots);   ctx->val_view_slots = NULL;
     shfree(ctx->global_slot_map);
     ctx->var_alloca_map  = NULL;
     ctx->val_binding_map = NULL;
@@ -20274,6 +20357,7 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
     hmfree(ctx->val_binding_map);  ctx->val_binding_map = NULL;
     hmfree(ctx->payload_aliases);  ctx->payload_aliases = NULL;
     hmfree(ctx->param_map);        ctx->param_map       = NULL;
+    hmfree(ctx->val_view_slots);   ctx->val_view_slots = NULL;
 
     push_defer_scope(ctx);
     Iron_Span span0 = {0};
@@ -20539,6 +20623,7 @@ cleanup:
     hmfree(ctx.val_binding_map);
     hmfree(ctx.payload_aliases);
     hmfree(ctx.param_map);
+    hmfree(ctx.val_view_slots);
     shfree(ctx.global_slot_map);
     if (ctx.defer_stacks) {
         for (int d = 0; d < ctx.defer_depth; d++) {
