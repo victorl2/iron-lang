@@ -12970,8 +12970,8 @@ that is the element, or lies in its bytes, has one owner: replaced by
 code the round runs, its block ran under the round (and a `nocopy`
 element, which has no keep, was read after it was freed). So the keep
 has a guard as well: `$round_guard(element, slot)`, written as
-`iron_lent_guard_round(key, addr, size)` on the element where the list or
-the view keeps it (`Iron_List_<T>_guard` for a list that may be kept in
+`iron_lent_guard_round_live` on the element where the list or
+the view keeps it (`Iron_List_<T>_round_guard` for a list that may be kept in
 columns: member by member, and `_moved` takes the guards to the copy an
 assignment releases the element from), ended by `$round_unguard`
 (`IRON_LENT_UNGUARD`). Both carry the number of the keep, so the guard
@@ -13008,7 +13008,7 @@ A round that holds the places of the enums and interface values in its
 element (`$parts_hold`, `iron_match_hold_round`, #2326) parks what is
 released there until its keep ends, so nothing of it is dropped under
 that round. Its guard is made with the slot of its keep
-(`iron_lent_guard_round_held`; `$round_guard` has the slot as a third
+(`$round_guard` has the slot as a third
 operand), in which the keys of its holds lie, and does not count for an
 enum or an interface value released at a place the round itself holds
 (`guard_round_holds`: the checks `IRON_LENT_HELD_CHECK` at an assigned
@@ -13038,8 +13038,37 @@ where `$parts_hold` of the same slot is written in the function.
 them, a loop over a view has no pin, and the element went to an owner
 that dropped it under the round
 (`borrow_for_element_drops/element_view_pop.iron`, `element_view_remove.iron`).
-Stops the rule still makes where no `drop` block would run under a
-reading round: #2659.
+The guard is on what is in the element, and not on all of its bytes
+(#2659). `$round_guard` is written as `iron_lent_guard_round_live(key,
+addr, size, slot, slot_size, <T>_round_live)`: the walk `<T>_round_live`
+(`emit_round_live_fn`) finds in a value what `emit_type_drop_part` finds in
+its type, every object with a `drop` block that is there when the round
+begins, and each has an entry of its own. So a null optional, an enum in
+an empty variant or an implementor without such an object is replaced
+freely, and so is what was stored there under the round, which the
+variable, a copy of the element's bytes, does not read. An object in the
+cell of a large implementor is guarded by the bytes of the interface value,
+which is what is released or assigned, and in the cell itself where the
+round copied it (`iron_lent_guard_cell_live`; the `hollow` entry only names
+the cell for the round that takes it over).
+An entry of such an object (`own`) answers for a release of all of its
+bytes: an object inside it has an entry too. Where the object has one field,
+the bytes of both are the same, and an assignment of the field moved the
+guard to the copy the old value is released from: the element could then be
+replaced, and its `drop` block ran under the round
+(`borrow_for_element_drops/element_only_field_replaced.iron`). The entry now
+stays and the copy gets one as well (`moved_to_be_released`).
+`round_guard_value_matrix.py` runs random changes of 20 element shapes under
+six kinds of loop against a model of which object is where, and compares what
+each round reads with what its variable was given.
+
+A part of the variable that is lent by address is a part of the variable
+(#2388) where the argument is the keep of a value too (`$lent_pin(slot,
+value)`, a recursive enum): copy propagation leaves that read of the variable
+alone (`lir_keep_load_of_for_variable`), as the promotion of the slot does.
+Forwarded, the callee was given the part of whatever the list held there by
+then, beside fields the round read from the variable. The guard of all bytes
+stopped most such programs before they read it.
 Fixtures: `tests/integration/borrow_for_element_drops/*.iron`,
 `borrow_accept/for_round_drop_parts.iron`,
 `borrow_accept/for_round_parked_*.iron`,
@@ -13068,11 +13097,16 @@ replacement before the pins of the loop are asked. The guard has two parts, lowe
 by `loop_guard_start` and `loop_guard_round` in `hir_to_lir.c`:
 
 - `$loop_guard(array, span)` where the loop took its copy:
-  `iron_lent_guard_span(span, data, size, len)`, one entry of the guard
+  `iron_lent_guard_span_live(span, data, size, len, .., <T>_round_live)`, one entry of the guard
   table for all the elements the copy has (`count` elements of `size`
   bytes, the first with the index `first`), a guard of a round in every
   other respect. `span` is a slot of the loop. Ended on every way out of
-  the loop by `$loop_unguard(span)`.
+  the loop by `$loop_unguard(span)`. The elements are not walked when the
+  loop starts, which may be many: an element is walked at the first change
+  that touches it, before its bytes change (`rounds_settle`, asked by every
+  check of a release and by every move; `IRON_LENT_ROUND_SETTLE` where
+  neither comes first: a bounded vector that gains or shifts elements, an
+  array that is released), or when its round takes it over.
 - `$loop_guard_take(key)` and `$loop_guard_skip(span, index, key)` at the
   start of each round: `IRON_LENT_GUARD_SPAN_NEXT` takes the element of
   the round out of the entry of the loop and guards it under `key`, a
@@ -13146,10 +13180,9 @@ Where the loop also holds the places of the interface values and enums
 in its elements (`LOOP_COPY_HOLDS`, #2728: the keys of those holds are
 the same parts in the loop's copy), the guard carries the slot of the
 copy: `$loop_guard(array, span, copy)` is
-`iron_lent_guard_span_held(span, data, size, len, &copy, sizeof copy)`,
+`iron_lent_guard_span_live(span, data, size, len, &copy, sizeof copy, ..)`,
 and the guard of each round taken out of it keeps the slot. It is then
-what the guard of a round over a list that holds its element is
-(`iron_lent_guard_round_held`): a value released at a place the loop
+what the guard of a round over a list that holds its element is: a value released at a place the loop
 holds is parked for the loop and is not stopped, a value at a place
 whose value was parked is another value, and a value whose objects with
 a `drop` block all lie in held parts ends the guard of the element it is
