@@ -622,7 +622,8 @@ static void given_to_function(Handles *h, const Iron_Node *n, const Call *c) {
     for (ptrdiff_t f = run ? -1 : 0; f < count; f++) {
         const Iron_Node *to = f < 0 ? run : function_param(h, c->args[f].expr);
         /* (`func() -> Void` is given nothing.) */
-        const Iron_Type *ft = type_of(f < 0 ? run : c->args[f].expr);
+        /* (`run` is the parameter, which is no expression: the callee has the type) */
+        const Iron_Type *ft = type_of(f < 0 ? ((const Iron_CallExpr *)n)->callee : c->args[f].expr);
         while (ft && ft->kind == IRON_TYPE_NULLABLE) ft = ft->nullable.inner;
         if (ft && ft->kind == IRON_TYPE_FUNC && ft->func.param_count == 0) continue;
         if (!to || (f >= 0 && c->told && !iron_borrow_summary_param(c->s, c->args[f].slot)->calls)) continue;
