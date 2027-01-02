@@ -8,3 +8,13 @@ if(NOT WIN32)
         LABELS "integration;codegen;borrow" PROCESSORS 4 TIMEOUT 300
         PASS_REGULAR_EXPRESSION "pointer_identity OK")
 endif()
+
+# A `val` has storage of its own, whatever it is a copy of (#4322).
+if(NOT WIN32)
+    add_test(NAME test_val_copies_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/pointer_identity/copies.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/val_copies -j 4)
+    set_tests_properties(test_val_copies_matrix PROPERTIES
+        LABELS "integration;codegen;borrow" PROCESSORS 4 TIMEOUT 300
+        PASS_REGULAR_EXPRESSION "val_copies OK")
+endif()

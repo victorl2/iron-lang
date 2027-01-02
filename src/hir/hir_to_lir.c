@@ -758,6 +758,7 @@ typedef struct {
      * the element while it is lent. NULL for any other function value. */
     const char *stage_callee;
     VarValEntry     *val_binding_map; /* HIR VarId -> LIR ValueId (immutable, no alloca) */
+    VarValEntry     *val_view_slots;  /* HIR VarId -> the slot a pointer to a val of val_binding_map is made of */
     PayloadAliasEntry *payload_aliases; /* FileHandle bindings of match arms */
     ParamEntry      *param_map;       /* HIR VarId -> LIR param ValueId */
 
@@ -12504,10 +12505,16 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             expr->addr_of.gen_source != IRON_HIR_GEN_HEAP) {
             Iron_Type *vt = expr->addr_of.target->type;
             if (vt && vt->kind != IRON_TYPE_RC && vt->kind != IRON_TYPE_PTR) {
-                IronLIR_ValueId slot = emit_alloca_in_entry(ctx, vt, "__val_view", span);
-                /* The view lives as long as the val: its declaring scope. */
-                {
-                    ptrdiff_t si = hmgeti(ctx->var_scope_map, expr->addr_of.target->ident.var_id);
+                /* One for each val, filled again with the same value: two
+                 * pointers to one val are equal (#4322). */
+                IronHIR_VarId vid = expr->addr_of.target->ident.var_id;
+                ptrdiff_t known = hmgeti(ctx->val_view_slots, vid);
+                IronLIR_ValueId slot = known >= 0 ? ctx->val_view_slots[known].value
+                                                  : emit_alloca_in_entry(ctx, vt, "__val_view", span);
+                if (known < 0) {
+                    hmput(ctx->val_view_slots, vid, slot);
+                    /* The view lives as long as the val: its declaring scope. */
+                    ptrdiff_t si = hmgeti(ctx->var_scope_map, vid);
                     IronLIR_Instr *sa = ctx->current_func->value_table[slot];
                     if (sa) sa->alloca.scope_id = si >= 0 ? ctx->var_scope_map[si].value : 0;
                 }
@@ -16156,6 +16163,17 @@ static bool value_names_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
     return true;
 }
 
+/* Whether a pointer is made of the `val` `vid`, or of a part of it, and its
+ * address is not the one of an object elsewhere (a handle, a pointer, a value
+ * made with `heap` or in an arena). */
+static bool val_needs_own_slot(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, Iron_Type *type,
+                               IronLIR_ValueId v) {
+    IronLIR_GenSource source = IRON_LIR_GEN_HEAP;
+    return (ptrdiff_t)vid < arrlen(ctx->hir->name_table) && ctx->hir->name_table[vid].is_addressed &&
+           type && !type_is_rc_like(type) && type->kind != IRON_TYPE_PTR &&
+           !fat_handle_value_source(ctx, v, &source);
+}
+
 /* Gives the owned temporaries of the statement being lowered to a scope
  * around its body, so that they are dropped where the body is left, on every
  * way out: the head of a `for` or a `match` may read them for as long as the
@@ -16571,21 +16589,25 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                                       ? copy_type_before_wrap(stmt->let.init, type) : type,
                                                       span);
                     if (wrap_after_copy) init_val = coerce_to_optional(ctx, init_val, type, span);
-                    /* A copy of a place that keeps an array in its bytes
-                     * is stored where nothing else writes: bound to the
-                     * read alone, a view of the binding was a view of the
-                     * place it was copied from, and read what was written
-                     * there later (#3223). Any other value with such an
-                     * array is stored where a pointer is made of a part of
-                     * the binding: a pointer to an element was the address
-                     * of the temporary of that one read, and two to one
-                     * element were not equal (#4308). (The temporary of a
-                     * destructuring is only taken apart.) */
-                    if (!stmt->let.borrows && !init_is_heap_or_rc && !tuple_moved &&
-                        (value_names_place(ctx, init_val) ||
-                         ((ptrdiff_t)vid < arrlen(ctx->hir->name_table) &&
-                          ctx->hir->name_table[vid].is_addressed)) &&
-                        type_keeps_array_inline(type, NULL) &&
+                    /* A `val` a pointer is made of (or of a part of it)
+                     * is stored where nothing else writes, whatever it is
+                     * made from. Bound to the value alone it had the storage
+                     * of what it was copied from: a pointer to `val b = a`
+                     * equalled one to `a` (#4322), and each read of a field,
+                     * a global or an element was a temporary of its own, so
+                     * two pointers to one `val` were not equal (#4308).
+                     * A copy of a place that keeps an array in its bytes is
+                     * stored with no pointer too: a view of the binding was
+                     * a view of the place, and read what was written there
+                     * later (#3223). (The temporary of a destructuring is
+                     * only taken apart. The payload of a pattern that owns
+                     * something is a view of what its subject owns.) */
+                    bool views_owner = pattern_borrows || enum_borrows ||
+                                       (stmt->let.borrows && type_needs_drop(type, ctx->program));
+                    if (!views_owner && !init_is_heap_or_rc && !tuple_moved &&
+                        (val_needs_own_slot(ctx, vid, type, init_val) ||
+                         (!stmt->let.borrows && value_names_place(ctx, init_val) &&
+                          type_keeps_array_inline(type, NULL))) &&
                         ctx->current_block && !block_is_terminated(ctx->current_block)) {
                         IronLIR_ValueId own = emit_alloca_in_entry(
                             ctx, type, iron_hir_var_name(ctx->hir, vid), span);
@@ -19262,6 +19284,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     ctx->try_carried = NULL;
     hmfree(ctx->take_flags);
     hmfree(ctx->val_binding_map);
+    hmfree(ctx->val_view_slots);   ctx->val_view_slots = NULL;
     hmfree(ctx->payload_aliases);
     ctx->payload_aliases = NULL;
     hmfree(ctx->param_map);
@@ -20279,6 +20302,7 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
     hmfree(ctx->var_alloca_map);   ctx->var_alloca_map  = NULL;
     hmfree(ctx->take_flags);       ctx->take_flags      = NULL;
     hmfree(ctx->val_binding_map);  ctx->val_binding_map = NULL;
+    hmfree(ctx->val_view_slots);   ctx->val_view_slots = NULL;
     hmfree(ctx->payload_aliases);  ctx->payload_aliases = NULL;
     hmfree(ctx->param_map);        ctx->param_map       = NULL;
 
@@ -20544,6 +20568,7 @@ cleanup:
     hmfree(ctx.init_stores);
     shfree(ctx.init_unset_flags);
     hmfree(ctx.val_binding_map);
+    hmfree(ctx.val_view_slots);
     hmfree(ctx.payload_aliases);
     hmfree(ctx.param_map);
     shfree(ctx.global_slot_map);
