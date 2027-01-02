@@ -204,7 +204,7 @@ func fetch_with_retries(svc: shared RateService, metrics: shared Metrics) -> Fet
             Result.Err(e) -> {
                 metrics.upstream_call(2, us)
                 last_outcome = 2
-                last_error = "transport: {http_error_text(e)}"
+                last_error = "transport: {Http.describe(e)}"
             }
             Result.Ok(response) -> {
                 if response.status != 200 {
@@ -277,7 +277,7 @@ pub func refresh_rates(svc: shared RateService, metrics: shared Metrics, db: sha
     if fetched.ok {
         match save_rates(db, svc.base, to_store) {
             Result.Ok(_) -> {}
-            Result.Err(e) -> logger_warn("could not store exchange rates").int("code", mysql_error_code(e)).str("error", mysql_error_text(e)).emit()
+            Result.Err(e) -> logger_warn("could not store exchange rates").int("code", mysql_error_code(e)).str("error", Mysql.describe(e)).emit()
         }
         logger_debug("exchange rates refreshed").int("currencies", to_store.len()).emit()
     } else {

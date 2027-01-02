@@ -5,7 +5,7 @@
 
 The vendored raylib (`src/vendor/raylib/raylib.h`) declares 600 public functions.
 A function counts as bound when a shim of `src/stdlib/iron_raylib.c` calls it;
-the binding (`src/stdlib/raylib.iron`) declares 670 methods, which also cover
+the binding (`src/stdlib/raylib.iron`) declares 671 methods, which also cover
 raymath and helpers that have no single raylib function behind them.
 
 | | functions |

@@ -392,6 +392,11 @@ bool iron_type_stores_interface(const Iron_Type *t);
  * field, a tuple part or an element of a fixed array. Unknown types say
  * yes. */
 bool iron_type_stores_optional(const Iron_Type *t);
+/* Whether the bytes of a value of type `t` are known to include the
+ * elements of an array of fixed size or a bounded vector: the type is one,
+ * or keeps one in a field, a tuple part or an optional. A copy of such a
+ * value reads every element (#2418). Unknown types say no. */
+bool iron_type_stores_inline_array(const Iron_Type *t);
 /* Whether the bytes of a value of type `t` may include a bounded vector or
  * an optional (itself, or in a field, a tuple part, a fixed array, an enum
  * payload or an interface value): a write of such a value ends the

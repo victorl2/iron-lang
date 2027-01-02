@@ -80,6 +80,37 @@ func __tls_error() -> TlsError {
     return TlsError.Context(TlsNative._error_code(), TlsNative._error_text())
 }
 
+//iron:caps none
+object Tls {}
+
+patch object Tls {
+    -- `error` as one line of text, for a log or a message to a person.
+    //iron:caps none
+    static func describe(error: TlsError) -> String {
+        return match error {
+            TlsError.Unavailable -> "built without TLS"
+            TlsError.InvalidArgument(name) -> "invalid TLS argument: {name}"
+            TlsError.Context(_, text) -> "TLS context: {text}"
+            TlsError.TrustStore(file, _, text) -> {
+                if file == "" { return "TLS trust roots of the system: {text}" }
+                "TLS trust roots {file}: {text}"
+            }
+            TlsError.Certificate(file, _, text) -> "TLS certificate {file}: {text}"
+            TlsError.PrivateKey(file, _, text) -> "TLS private key {file}: {text}"
+            TlsError.Handshake(_, text, _) -> "TLS handshake: {text}"
+            TlsError.Verify(name, _, text) -> {
+                if name == "" { return "TLS certificate not accepted: {text}" }
+                "TLS certificate of {name} not accepted: {text}"
+            }
+            TlsError.Read(_, text, _) -> "TLS read: {text}"
+            TlsError.Write(_, text, _) -> "TLS write: {text}"
+            TlsError.ClosedByPeer(phase) -> "the peer closed the TLS connection during the {phase}"
+            TlsError.TimedOut(phase) -> "TLS {phase} timed out"
+            TlsError.OutOfMemory -> "out of memory"
+        }
+    }
+}
+
 -- The thread's last TLS error (iron_tls.c). Not part of the public API.
 //iron:caps none
 object TlsNative {}

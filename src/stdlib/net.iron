@@ -95,6 +95,35 @@ object TcpListener {
 object Net {}
 
 patch object Net {
+    -- `error` as one line of text, for a log or a message to a person.
+    //iron:caps none
+    static func describe(error: NetError) -> String {
+        return match error {
+            NetError.InvalidArgument(name) -> "invalid argument: {name}"
+            NetError.BadAddress(text) -> "'{text}' is not an IP address"
+            NetError.Resolve(host, _, message) -> "cannot resolve {host}: {message}"
+            NetError.Refused(endpoint, _) -> "{endpoint}: connection refused"
+            NetError.Unreachable(endpoint, _) -> "{endpoint}: unreachable"
+            NetError.AddressInUse(endpoint, _) -> "{endpoint}: address already in use"
+            NetError.AddressNotAvailable(endpoint, _) -> "{endpoint}: not an address of this machine"
+            NetError.PermissionDenied(endpoint, _) -> "{endpoint}: permission denied"
+            NetError.Reset(endpoint, _, written) -> "{endpoint}: connection reset after {written} bytes written"
+            NetError.TimedOut(endpoint, timeout, written) -> Net._where(endpoint) + "timed out after {timeout} ms, {written} bytes written"
+            NetError.Cancelled(endpoint, written) -> Net._where(endpoint) + "the task was asked to stop, {written} bytes written"
+            NetError.MessageTooLarge(endpoint, length) -> "{endpoint}: a datagram of {length} bytes is too large"
+            NetError.OutOfMemory -> "out of memory"
+            NetError.Closed -> "the socket is closed"
+            NetError.Other(endpoint, code, message) -> Net._where(endpoint) + "{message} (system error {code})"
+        }
+    }
+
+    -- An endpoint before what happened there; a poller has none.
+    //iron:caps none
+    static func _where(endpoint: String) -> String {
+        if endpoint == "" { return "" }
+        return endpoint + ": "
+    }
+
     -- The NetError for the failure the runtime recorded last on this thread;
     -- the operation that failed calls it at once. `host` is what a Resolve
     -- names, `given` the endpoint when the runtime knows no address, and

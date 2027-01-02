@@ -1,0 +1,23 @@
+plains 11 320 row 10
+louds 5 4
+drop loud 0
+drop loud 1
+drop loud 2
+drop loud 3
+drop loud 4
+tickets 5 7
+drop ticket 0
+drop ticket 1
+drop ticket 2
+drop ticket 3
+drop ticket 4
+holders 5 70 6
+drop cell 70
+results 9 60
+optionals 6 4
+drop loud 0
+drop loud 1
+drop loud 3
+drop loud 4
+pairs 6 row 5 30
+shapes 7 80
