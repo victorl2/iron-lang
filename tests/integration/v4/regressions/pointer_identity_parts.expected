@@ -1,0 +1,19 @@
+opt.t true
+opt.tq true
+opt.whole true
+is.t true
+is.whole true
+is.a true
+int true
+apart false false
+apartvar false
+own true
+param.t true
+paramopt true true
+paramis true true
+paramisa true
+optelem true
+optkept true
+live true false
+after pop false false true
+heap true

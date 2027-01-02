@@ -1,9 +1,8 @@
--- B3 (#2344), not followed: the loop is over a list of the variable of an
--- outer loop, and a method called through an interface adds to the
--- builder of an element of the inner list. Accepted with the checker
--- (#2856). The round pins the buffer of the builder its variable has, so
--- the program stops where the builder would move it (#2539); before, the
--- variable went on with the buffer the builder left.
+-- B3 (#2856, from #2344): the loop is over a list of the variable of an
+-- outer loop, and a method called through an interface adds to the builder
+-- of an element of the inner list. Without the rule the round pins the
+-- buffer of the builder its variable has, and the program stops where the
+-- builder would move it (#2539).
 object Row {
     var sb: StringBuilder
     var n: Int
