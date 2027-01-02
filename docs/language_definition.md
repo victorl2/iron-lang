@@ -1309,7 +1309,8 @@ Functions, objects and enums may take type parameters in square brackets:
 `enum Result[T, E]`. A parameter may carry an interface constraint,
 `[T: Hashable]`, which every type argument must satisfy (`E0206`). The
 constraint names an interface visible at the declaration, or the built-in
-`ThreadSafe`; an undeclared name is an unknown type (`E0202`). Type
+`ThreadSafe`; an undeclared name is an unknown type (`E0202`)<!-- unreleased -->, and
+the name of a type that is no interface is an error (`E0202`)<!-- /unreleased -->. Type
 arguments are inferred from the arguments of a call or construction
 (`Pair(1, "one")`) or written on the type (`Stack[Int]()`,
 `val r: Result[Int, String]`). An argument without a complete type of its
@@ -1557,6 +1558,17 @@ fits:
   unary `-` and conversions) whose result cannot leave the type it is
   computed in: `q % 100`, `c & 255`, `u >> 56` for a `UInt64`, `i * 40`
   for an `i` between 0 and 9.
+
+<!-- unreleased -->
+The same warning covers any other conversion to an integer type that lacks
+some values of the source type: from a signed to an unsigned type of any
+width (`UInt64(n)` of a negative `Int` is a large number), and from an
+unsigned to a signed type of the same width (`Int(u)` of a `UInt64` above
+the largest `Int` is negative). The length of a list, an array, a view, a
+map, a set or a text is known not to be negative. To keep the bits on
+purpose write `n.to_bits()` or `Int.from_bits(u)` (section 9.2), which do
+not warn.
+<!-- /unreleased -->
 
 What is known of a `var` ends at an assignment to it, and at a loop whose
 body assigns it. It is kept only for a local `var` that the function
@@ -2829,7 +2841,12 @@ intentionally never freed; both are described in section 6.2.
 ### 4.12 Expression statements
 
 A call, method call or `spawn` expression may stand as a statement. Any
-other expression on its own is accepted by the parser but has no effect.
+other expression on its own is accepted by the parser but has no effect.<!-- unreleased --> It
+warns (`W0621`): `position == target` on a line of its own compares and does
+not assign. A comparison warns whatever its operands are; any other expression
+warns when nothing in it calls, constructs, allocates or waits. An element, a
+slice, a read through a pointer and a division that stand alone do not warn,
+because each can stop the program.<!-- /unreleased -->
 
 A statement whose value is a `Result` warns (`W0620`): the `Err` it may
 carry would be dropped without a trace. This holds for a call, a method
@@ -3416,7 +3433,9 @@ func invoke(job: threadsafe func() -> Int) -> Int { return job() }
 
 `patch object Name { ... }` adds methods and initializers to an existing
 object declared in the same package or in the standard library. A patch may
-declare `impl Interface` to make the type conform; it may not add fields
+declare `impl Interface` to make the type conform<!-- unreleased -->, unless the type is
+built in (`Int`, `String`: `E0304`; such a type is no object, so an
+interface value cannot hold it)<!-- /unreleased -->; it may not add fields
 (`E0253`), patch an unknown type (`E0254`), redefine an existing method
 (`E0255`) or take type parameters. Methods added by a patch have the same
 tiers and visibility rules as methods declared in the object body, and a
@@ -3476,7 +3495,8 @@ conforms by naming the interface after `impl` and defining every listed
 method without a default body (`E0205`) with a tier at least as strict as
 the interface's (`E0257`; a `pure` method satisfies a `readonly`
 signature). Each name after `impl`, on an object or a patch, is an
-interface visible there; an undeclared name is an unknown type (`E0202`).
+interface visible there; an undeclared name is an unknown type (`E0202`)<!-- unreleased -->, and
+the name of an object, an enum or a built-in type is an error (`E0202`)<!-- /unreleased -->.
 A signature with a body is a default: an implementor that does not define
 the method inherits it, and may override it. Interfaces may not declare
 `init` (`E0256`), and the keyword is `impl`, not `implements`. An
@@ -6998,7 +7018,39 @@ of `books`, so the loop must show that:
 
 A change with an index that is not constant, or with the index the loop
 reads, stays `E0377`. The same holds for lists further down
-(`b.sides[0].px` and `b.sides[1].px`).
+(`b.sides[0].px` and `b.sides[1].px`), and for the maps in a list
+(`ms[0]` and `ms[1]`, of a local list).
+
+A map that lends its values (9.10) is held in the same way by the loop it
+lends to. While a `for` loop runs over what `m.get(k)` lends, or over a part
+of it (`m.get(k).items`), no change of `m` is accepted: `remove`, `clear`,
+`take`, an assignment, and `put`, also of a key that is there or of
+another key. The same goes for each map on the way (`m.get(a).get(b)`), and
+for a `put` into the map the loop itself is over:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+interface Show {
+    readonly func show() -> String
+}
+object Name impl Show {
+    val text: String
+    readonly func show() -> String { return self.text }
+}
+
+func main() {
+    var m: Map[String, [Show]] = Map()
+    m.put("k", [Name("one"), Name("two")])
+    for s in m.get("k") {
+        m.put("k", [Name("three")])   -- E0377: `m` lends what the loop reads
+        println(s.show())
+    }
+}
+```
+
+With the checker off the program stops at the `put`. Loop over
+`m.get("k").copy()`, or make the change after the loop. A map whose `get`
+hands out a copy (`Map[String, [Int]]`) is free to change.
 <!-- /unreleased -->
 
 **An element is not replaced under the loop that reads it.** The variable
@@ -13102,6 +13154,24 @@ failure having been looked at: there is no record with a `data` field next
 to an `error` field. A fallback is asked for by name, `s.to_int_or(0)`,
 `r.value_or(0)`, so that it shows where the program reads.
 
+<!-- unreleased -->
+The module that reports an error also has the text of it:
+`describe(error) -> String` gives one line for a log or a message to a
+person, `IO.describe(e)` for an `IOError` and `Http.describe(e)` for an
+`HttpError`. `"{e}"` prints the name of the variant alone.
+
+| Error | Text |
+|---|---|
+| `IOError`, `ReplaceError` | `IO.describe`, `IO.describe_replace` |
+| `NetError`, `TlsError`, `HttpError`, `WebSocketError` | `Net.describe`, `Tls.describe`, `Http.describe`, `WebSocket.describe` |
+| `UrlError`, `TimeError`, `CryptoError`, `BinaryError`, `DecimalError` | `Url.describe`, `Time.describe`, `Crypto.describe`, `Binary.describe`, `Decimal.describe` |
+| `DecodeError` | `Hex.describe`, `Base64.describe` |
+| `CholeskyError`, `RandomStateError` | `Math.describe_cholesky`, `Math.describe_random_state` |
+| `MysqlError`, `MysqlReadError` | `Mysql.describe`, `Mysql.describe_read` |
+| `JsonError`, `JsonDecodeError` | `Json.describe`, `Json.describe_decode` |
+| `CsvError`, `DbError`, `CompressError`, `RegexError`, `ImageError`, `RaylibError` | `Csv.describe`, `Database.describe`, `Compress.describe`, `Regex.describe`, `Bitmap.describe`, `Raylib.describe` |
+<!-- /unreleased -->
+
 `Result` is declared for every program, without an import:
 
 ```text
@@ -18199,6 +18269,7 @@ codes cited in this manual:
 | E0293 | missing return |
 | E0299, E0301, E0302 | dereferencing a `weak`; `shared` inside an arena block; `shared` applied to an optional value |
 | E0303 | an `init` called on a value that exists: `x.init(args)`, `x.name(args)`, `Name.init(x, args)` (5.3) |
+| <!-- unreleased -->E0304<!-- /unreleased --> |<!-- unreleased --> `impl` in a patch of a built-in type (5.4)<!-- /unreleased --> |
 | E0310, E0311, E0312 | invalid cast; constant does not fit; constant index out of range |
 | E0314 | possibly uninitialized `var` |
 | <!-- unreleased -->E0315, E0316, E0317 | a `JsonStream` that can end without `finish()`; the result of `finish()` not used; the reader used after `finish()`, or finished by code that does not own it (section 9.11.1)<!-- /unreleased --> |
@@ -18263,6 +18334,7 @@ codes cited in this manual:
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
 | W0620 | a `Result` used as a statement<!-- unreleased -->, returned by a task that nothing awaits or held by a name that is never read<!-- /unreleased -->, so that its `Err` is dropped (4.12) |
+| <!-- unreleased -->W0621<!-- /unreleased --> |<!-- unreleased --> a statement that is an expression with no effect, such as `x == y` (4.12)<!-- /unreleased --> |
 | W0625 | `iron.borrow` is out of date, under `iron build`, `run` and `test` (6.9.17) |
 | W0631 | `//iron:inline` cannot be honored because the function is recursive |
 

@@ -1,0 +1,149 @@
+-- IO
+a.txt: no such file
+a.txt: permission denied
+a: is a directory
+a.txt/b: a part of the path is not a directory
+a.txt: already exists
+'': not a usable path
+a.txt: larger than 10 bytes
+a.txt: no space left after 3 bytes
+a.txt: the file was closed
+a.txt: the file changed while it was mapped
+a.txt: the file cannot be mapped
+a.txt: Input/output error (system error 5)
+not replaced: a.txt: no such file
+replaced, but it may not survive a power failure: a: Input/output error (system error 5)
+-- Net
+invalid argument: port
+'1.2.3' is not an IP address
+cannot resolve no.such: Name or service not known
+127.0.0.1:1: connection refused
+10.0.0.1:1: unreachable
+127.0.0.1:80: address already in use
+1.2.3.4:80: not an address of this machine
+0.0.0.0:80: permission denied
+127.0.0.1:1: connection reset after 7 bytes written
+127.0.0.1:1: timed out after 50 ms, 0 bytes written
+timed out after 50 ms, 0 bytes written
+127.0.0.1:1: the task was asked to stop, 4 bytes written
+127.0.0.1:1: a datagram of 70000 bytes is too large
+out of memory
+the socket is closed
+Too many open files (system error 24)
+-- Tls
+built without TLS
+invalid TLS argument: host
+TLS context: no context
+TLS trust roots of the system: no roots
+TLS trust roots ca.pem: no start line
+TLS certificate cert.pem: no start line
+TLS private key key.pem: key values mismatch
+TLS handshake: wrong version number
+TLS certificate not accepted: certificate has expired
+TLS certificate of localhost not accepted: hostname mismatch
+TLS read: bad record mac
+TLS write: Broken pipe
+the peer closed the TLS connection during the handshake
+TLS read timed out
+out of memory
+-- Http
+invalid argument: timeout
+bad URL http:// at byte 7
+unsupported scheme ftp
+cannot resolve no.such: Name or service not known
+no connection on 127.0.0.1:1: Connection refused
+the peer closed the TLS connection during the handshake
+send failed after 12 bytes: Broken pipe
+receive failed: Connection reset by peer
+connect timed out after 50 ms
+the task was asked to stop during receive
+connection closed after 9 bytes of the message
+malformed status line
+unsupported transfer coding
+headers larger than 1024 bytes
+body larger than 10 bytes
+a.txt: No such file or directory (system error 2)
+already closed
+out of memory
+-- WebSocket
+invalid argument: code
+bad URL ws:/ at byte 4
+127.0.0.1:1: connection refused
+built without TLS
+handshake refused: status (status 404)
+handshake refused: key
+the peer broke the protocol: masking (close code 1002)
+a message of 11 bytes or more is over the limit of 10
+text that is not UTF-8
+closed by the peer with code 1000
+closed by the peer with code 1001: going away
+the socket is closed
+connection lost: end of stream
+timed out
+the task was asked to stop
+an earlier operation stopped inside a frame
+out of memory
+-- Mysql
+Duplicate entry (error 1062, SQLSTATE 23000)
+connection refused
+the task was asked to stop
+TLS handshake timed out
+a short packet
+a packet of 20 bytes from the server exceeds max_allowed_packet (10)
+a statement of 20 bytes exceeds the server's max_allowed_packet (10)
+the connection is closed
+the statement is closed
+the plugin is not supported
+the password would travel unprotected
+TLS is required and the server does not offer it
+the statement has 2 placeholders and 1 parameters were given
+max is below min
+no host
+no free connection after 50 ms (all 4 connections of the pool are in use)
+the pool is closed
+the result does not fit in 4 GiB
+the server asked for a local file
+out of memory
+built without OpenSSL
+a VARCHAR column does not convert to Int
+-- Url
+the URL is empty
+the URL has 9000 bytes, more than 8192
+the host is not valid at byte 7
+the address in brackets is not valid at byte 7
+the port is not valid at byte 12
+'%' without two hex digits at byte 9
+-- Time
+not a date or time at byte 4
+a date or time out of range
+'Mars/Base' is not a known time zone
+the local time happens twice, at 1970-01-01T00:00:00Z and at 1970-01-01T01:00:00Z
+the local time never happens: the clocks were set forward at 1970-01-01T00:00:00Z
+-- Crypto
+a key of 5 bytes where 32 are needed
+a nonce of 5 bytes where 12 are needed
+an output of 0 bytes is outside 1 to 8160
+an input of 300 bytes is longer than 190
+the key is empty
+the cost parameter log_n cannot be 99
+SHA3-256 cannot be used here
+not an RSA public key in PEM
+a message of 3 bytes is shorter than 28
+the message does not authenticate
+not a password hash at byte 1
+digest: unsupported (OpenSSL error 5)
+built without OpenSSL 3
+-- Encoding
+a character outside the alphabet at byte 2 true
+the text stops in the middle of a byte, at byte 3 true
+wrong padding at byte 4 true
+-- Binary, Decimal, Math
+4 bytes at offset 6 where there are 2
+the offset -1 is negative
+the result does not fit
+not a finite number
+division by zero
+a matrix of 5 elements where the right-hand side has 2
+the matrix is not positive definite: the pivot of row 1 is -2.5
+the state is of a version this library does not have: v9
+not the state of a random stream

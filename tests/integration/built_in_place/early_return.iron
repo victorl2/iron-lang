@@ -1,0 +1,72 @@
+-- A value that is not finished because the function returns first (#3666):
+-- the list keeps what it had, what was made is dropped once, and nothing
+-- of the unfinished value is seen.
+object Loud {
+    val id: Int
+    val a: Int
+    val b: Int
+    val cells: [Int]
+
+    drop {
+        println("drop loud {self.id}")
+    }
+}
+
+object Two {
+    val first: Loud
+    val second: Loud
+    val name: String
+}
+
+func loud(i: Int) -> Result[Loud, String] {
+    if i == 13 { return Result.Err("loud 13") }
+    return Result.Ok(Loud(i, i, i, [i, i]))
+}
+
+func two(i: Int) -> Result[Two, String] {
+    return Result.Ok(Two(try loud(i), try loud(i + 1), "two {i}"))
+}
+
+func add_three(var out: [Two], from: Int) -> Result[Int, String] {
+    for i in range(3) { out.push(try two(from + i * 2)) }
+    return Result.Ok(out.len())
+}
+
+func keep(from: Int) -> Result[[Loud], String] {
+    var xs: [Loud] = []
+    for i in range(3) {
+        xs.push(try loud(from + i))
+    }
+    return Result.Ok(xs.take())
+}
+
+func first_big(limit: Int) -> Loud? {
+    for i in range(5) {
+        val l = Loud(100 + i, i, i, [i])
+        if i >= limit { return l }
+    }
+    return null
+}
+
+func say(r: Result[Int, String]) {
+    match r {
+        Result.Ok(n) -> { println("ok {n}") }
+        Result.Err(e) -> { println("err {e}") }
+    }
+}
+
+func main() {
+    var xs: [Two] = []
+    say(add_three(xs, 0))
+    println("has {xs.len()}")
+    say(add_three(xs, 10))
+    println("has {xs.len()} last {xs[xs.len() - 1].name}")
+    match keep(12) {
+        Result.Ok(ls) -> { println("kept {ls.len()}") }
+        Result.Err(e) -> { println("err {e}") }
+    }
+    val big = first_big(2)
+    if big != null { println("big {big.id}") }
+    val none = first_big(9)
+    println("none {none == null}")
+}
