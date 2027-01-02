@@ -30,7 +30,7 @@ func accepted() {
     println("format_s: [{Text.format_s("<%s>", "ok")}] [{Text.format_s("%-4s|", "ab")}]")
 }
 
-func main() -> Int32 {
+func main() {
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
     if c == "accepted" { accepted() }
     if c == "format_i" { println(Text.format_i("%ld", Int32(42))) }
@@ -41,5 +41,4 @@ func main() -> Int32 {
     if c == "write" { println(Text.format_i("%n", Int32(1))) }
     if c == "unfinished" { println(Text.format_i("50%", Int32(1))) }
     if c == "too_wide" { println(Text.format_s("%99999999999s", "x")) }
-    return Int32(0)
 }

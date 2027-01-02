@@ -42,7 +42,7 @@ async def test_rename_cross_module_visibility(raw_client, tmp_path, public, from
     use = src / "b.iron"
     definition = ("pub " if public else "") + "func target() -> Int { return 2 }\n"
     decl.write_text(definition)
-    call = "func main() -> Int { return target() }\n"
+    call = "func main() { val _ = target() }\n"
     use.write_text(call)
 
     client = raw_client
