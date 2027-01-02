@@ -6912,6 +6912,14 @@ turn may not capture a pointer at all (`E0379`), so none comes from before the
 loop, and one that is put where others find it ends what is known of the turn
 (`give`). A task whose captures hold one is run where it is started.
 
+`self` and a `nocopy` parameter are names of the function, but what they name
+lies with the caller, and `return self.c` is a pointer that is good after the
+method. So a pointer to them, or to a part, is given the place of the caller
+where that object lies (`leads_to_owner`: a value lies in one place, and where
+none or more than one is found the name stays what it is). `self` that a handle
+was called on is the object in the heap: a field of it is a place there,
+whichever object the handle has later (`is_behind_handle`).
+
 What `p == q` says where a name may be that of a caller's place was measured,
 and is the same for every size (`compare_pointers`, `one_place`): `self` of a
 method that may change it, and a parameter and `self` of a `nocopy` type, lie

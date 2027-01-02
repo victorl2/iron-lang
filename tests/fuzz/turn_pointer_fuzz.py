@@ -41,6 +41,7 @@ object Cell {
     }
     readonly func num() -> Int { return self.n }
     func bump() { self.n = (self.n + 1) % 4 }
+    func my_leg() -> *Leg { return self.leg }
 }
 object Outer {
     var c: Cell
@@ -49,6 +50,12 @@ object Outer {
         self.c = Cell(n)
         self.d = Cell((n + 2) % 4)
     }
+    func cell(n: Int) -> *Cell {
+        if n % 2 == 0 { return self.c }
+        val q: *Cell = self.d
+        return same_cell(q)
+    }
+    func deep() -> *Leg { return self.d.my_leg() }
 }
 func hit(n: Int) -> Int {
     val p = pages[n]
@@ -71,6 +78,11 @@ func one_cell(p: *Cell, q: *Cell, n: Int) -> *Cell {
     return q
 }
 func kept(p: *Cell, q: *Cell) -> Keep { return Keep(q, p) }
+func reads(p: *Cell) -> func() -> Int { return func() -> Int { return p.n } }
+func reads_leg(p: *Cell) -> func() -> Int {
+    val q: *Cell = p
+    return func() -> Int { return q.leg.k }
+}
 func put_in(var k: Keep, p: *Cell) { k.q = p }
 func set_c(var x: Cell, to: Int) -> Int {
     x = Cell(to)
@@ -82,7 +94,7 @@ func set_n(var x: Int, to: Int) -> Int {
 }
 '''
 # `safe`: a name or a pointer that is there as long as the function is.
-KINDS = ('safe', 'ints', 'cells', 'outs', 'pc', 'pl', 'clos', 'fs', 'handles', 'keeps', 'plists', 'pvars')
+KINDS = ('safe', 'ints', 'cells', 'outs', 'pc', 'pl', 'clos', 'fs', 'handles', 'keeps', 'plists', 'pvars', 'readers')
 
 
 def scope(**has):
@@ -110,6 +122,8 @@ class Generator:
     def held(self, e):   # a pointer that has no name
         r = self.r
         all_ = [x + r.choice(('.p', '.q')) for x in e['keeps']] + ['%s[%d]' % (x, r.randrange(2)) for x in e['plists']] + e['pvars']
+        if e['outs'] and r.random() < 0.3:
+            all_.append('%s.cell(%s)' % (r.choice(e['outs']), r.choice(e['ints'] + ['0', '1'])))
         if r.random() < 0.25:
             place = self.cell_place(e)
             known = e['pc'] + all_ + ([place] if place else [])
@@ -118,10 +132,11 @@ class Generator:
         return all_
 
     def leg(self, e):
-        return self.r.choice(e['pl'] * 2 + [self.cell(e) + '.leg'])
+        place = self.cell_place(e)
+        return self.r.choice(e['pl'] * 2 + [self.cell(e) + '.leg'] + ([place + '.my_leg()'] if place else []) + [x + '.deep()' for x in e['outs'][:1]])
 
     def page(self, e):
-        return self.r.choice([self.cell(e) + '.n', self.leg(e) + '.k', self.cell(e) + '.num()'])
+        return self.r.choice([self.cell(e) + '.n', self.leg(e) + '.k', self.cell(e) + '.num()'] + [x + '()' for x in e['readers'][-2:]])
 
     def number(self, e, depth=0):
         k = self.r.randrange(12)
@@ -155,7 +170,7 @@ class Generator:
         e = {k: list(v) for k, v in e.items()}
         inner = indent + '    '
         for _ in range(count):
-            k = r.randrange(23)
+            k = r.randrange(24)
             place = self.cell_place(e)
             if k < 2:
                 x = self.new('q')
@@ -229,6 +244,10 @@ class Generator:
                 x = self.new('w')
                 lines.append('var %s = 0\n%sfor u in %s { %s = u.n }' % (x, indent, r.choice(e['plists']), x))
                 e['ints'].append(x)
+            elif k == 23:
+                x = self.new('rd')
+                lines.append('val %s = %s(%s)' % (x, r.choice(['reads', 'reads_leg']), self.cell(e)))
+                e['readers'].append(x)
             elif k == 13 and e['clos']:
                 lines.append('val %s = %s()' % (self.new('z'), r.choice(e['clos'])))
             else:

@@ -63,6 +63,16 @@ object Cell impl Shown {
         val q: *Cell = self
         return p == q
     }
+    func my_leg() -> *Leg { return self.leg }
+    func my_leg_named() -> *Leg {
+        val q: *Leg = self.leg
+        return through_leg(q)
+    }
+    func my_leg_late(put: func() -> Int) -> *Leg {
+        val q: *Leg = self.leg
+        val u = put()
+        return q
+    }
     readonly func reads_it(p: *Cell) -> Bool {
         val q: *Cell = self
         return p == q
@@ -75,6 +85,10 @@ object Cell impl Shown {
 object Outer {
     var c: Cell
     init(n: Int) { self.c = Cell(n) }
+    func cell() -> *Cell { return self.c }
+    func deep_leg() -> *Leg { return self.c.my_leg() }
+    func keep() -> Keep { return Keep(self.c) }
+    func put_in(var l: Late) { l.p = self.c }
 }
 object Deep {
     var o: Outer
@@ -83,6 +97,7 @@ object Deep {
 nocopy object Only {
     var c: Cell
     init(n: Int) { self.c = Cell(n) }
+    func cell() -> *Cell { return self.c }
     func is_it(p: *Only) -> Bool {
         val q: *Only = self
         return p == q
@@ -119,6 +134,32 @@ object Named {
     val f: func(*Cell, Int) -> Int
     init(f: func(*Cell, Int) -> Int) { self.f = f }
 }
+object Selfish {
+    var c: Cell
+    var p: ?*Cell
+    init(n: Int) {
+        self.c = Cell(n)
+        self.p = null
+    }
+    func aim() { self.p = self.c }
+    func at_it() -> Int {
+        val q = self.p
+        if q == null { return 0 }
+        return q.n
+    }
+}
+func through_leg(p: *Leg) -> *Leg { return p }
+func reads_p(p: *Cell) -> func() -> Int { return func() -> Int { return p.n } }
+func reads_part(p: *Cell) -> func() -> Int { return func() -> Int { return p.leg.k } }
+func reads_named(p: *Cell) -> func() -> Int {
+    val q: *Cell = p
+    return func() -> Int { return q.n }
+}
+func reads_kept(p: *Cell) -> func() -> Int {
+    val w = Keep(p)
+    return func() -> Int { return w.p.n }
+}
+func gives_p(p: *Cell) -> func() -> *Cell { return func() -> *Cell { return p } }
 func hit(n: Int) -> Int {
     val p = pages[n]
     p.n += 1
@@ -183,6 +224,11 @@ func last_of(p: *Link) -> Int {
     return p.p.n
 }
 func keep_n(k: Keep) -> Int { return k.p.n }
+func late_n(l: Late) -> Int {
+    val q = l.p
+    if q == null { return 0 }
+    return q.n
+}
 func in_late(var l: Late, p: *Cell) { l.p = p }
 '''
 # How the page is read through `p`, a `*Cell`: what runs before, and the number.
@@ -335,6 +381,12 @@ def cells():
             yield 'self_late-%s' % change, ['var o = Cell(%s)' % at_first, 'val z = o.late(b_field, set_c(o, %s))' % to]
             yield 'self_named-%s' % change, ['var o = Outer(%s)' % at_first, 'val z = hit(o.c.named(set_c(o.c, %s)))' % to]
             yield 'self_during-%s' % change, ['var o = Cell(%s)' % at_first, 'val put = func() -> Int {\n            o = Cell(%s)\n            return 0\n        }' % to, 'val z = hit(o.during(put))']
+        # A pointer to a part of `self` that leaves the method, and one that a lambda of another function has.
+        for kind, (line, makes, sets_, reads) in LEAVES.items():
+            sets = [sets_ % to] if to else []
+            for when in ('before', 'after') if to else ('never',):
+                name = 'leaves-%s-%s-%s' % (kind, change, when)
+                yield name, [line % at_first] + (sets if when == 'before' else []) + makes + (sets if when == 'after' else []) + ['val fs = [hit]', 'val z = fs[0](%s)' % reads]
         # A task that reads through the pointer after the turn changed what it leads to.
         yield 'waits-%s' % change, ['val f = AtomicInt.new(0)', 'var o = Cell(%s)' % at_first, 'val q: *Cell = o',
                                     'val h = spawn("w") {\n            while f.get() == 0 { }\n            val z = hit(q.n)\n        }',
@@ -355,6 +407,27 @@ def cells():
         yield 'equal-%s-%s' % (kind, 'one' if equal else 'own'), lines + ['var j = %s' % ('i' if equal else '0'), 'if %s { %s }' % (asks, yes), 'val z = hit(j)']
 
 
+LEAVES = {
+    'part': ('var o = Cell(%s)', ['val q = o.my_leg()'], 'o = Cell(%s)', 'q.k'),
+    'named': ('var o = Cell(%s)', ['val q = o.my_leg_named()'], 'o = Cell(%s)', 'q.k'),
+    'part_set': ('var o = Cell(%s)', ['val q = o.my_leg()'], 'o.leg.k = %s', 'q.k'),
+    'field': ('var o = Outer(%s)', ['val q = o.c.my_leg()'], 'o.c = Cell(%s)', 'q.k'),
+    'whole': ('var o = Outer(%s)', ['val q = o.cell()'], 'o = Outer(%s)', 'q.n'),
+    'twice': ('var o = Outer(%s)', ['val q = o.deep_leg()'], 'o = Outer(%s)', 'q.k'),
+    'handle': ('val o = shared Outer(%s)', ['val q = o.cell()'], 'o.c = Cell(%s)', 'q.n'),
+    'handle_twice': ('val o = shared Outer(%s)', ['val q = o.deep_leg()'], 'o.c = Cell(%s)', 'q.k'),
+    'handle_new': ('var o = shared Outer(%s)\n        val keep = o', ['val q = o.cell()'], 'o = shared Outer(%s)', 'q.n'),
+    'nocopy': ('var o = Only(%s)', ['val q = o.cell()'], 'o.c = Cell(%s)', 'q.n'),
+    'array': ('var o: [Cell; 2] = [Cell(9), Cell(%s)]', ['val q = o[1].my_leg()'], 'o[1] = Cell(%s)', 'q.k'),
+    'kept': ('var o = Outer(%s)', ['val w = o.keep()'], 'o.c = Cell(%s)', 'w.p.n'),
+    'put': ('var o = Outer(%s)', ['var w = Late()', 'o.put_in(w)'], 'o.c = Cell(%s)', 'late_n(w)'),
+    'aimed': ('var o = Selfish(%s)', ['o.aim()'], 'o.c = Cell(%s)', 'o.at_it()'),
+    'lambda': ('var o = Cell(%s)', ['val g = reads_p(o)'], 'o = Cell(%s)', 'g()'),
+    'lambda_part': ('var o = Outer(%s)', ['val g = reads_part(o.c)'], 'o = Outer(%s)', 'g()'),
+    'lambda_named': ('var o = Cell(%s)', ['val g = reads_named(o)'], 'o.n = %s', 'g()'),
+    'lambda_kept': ('var o = Cell(%s)', ['val g = reads_kept(o)'], 'o = Cell(%s)', 'g()'),
+    'lambda_gives': ('var o = Cell(%s)', ['val g = gives_p(o)'], 'o = Cell(%s)', 'g().n'),
+}
 EQUAL = {
     'name': (['val o = Cell(1)', 'val p: *Cell = o', 'val q = p'], 'p == q'),
     'two': (['val o = Cell(1)', 'val u = Cell(1)', 'val p: *Cell = o', 'val q: *Cell = u'], 'p != q'),
@@ -367,6 +440,9 @@ EQUAL = {
     'self_part_other': (['var o = Outer(1)', 'var u = Outer(1)'], 'not o.c.is_it(u.c)'),
     'self_handle': (['val o = shared Outer(1)'], 'o.c.is_it(o.c)'),
     'self_read': (['var o = Cell(1)'], 'not o.reads_it(o)'),
+    'self_left': (['var o = Outer(1)'], 'o.cell() == o.cell()'),
+    'self_left_other': (['var o = Outer(1)', 'var u = Outer(1)'], 'o.cell() != u.cell()'),
+    'self_left_named': (['var o = Outer(1)', 'val q: *Cell = o.c'], 'o.cell() == q'),
     'self_only': (['var o = Only(1)'], 'o.is_it(o)'),
     'self_only_read': (['var o = Only(1)'], 'o.reads_it(o)'),
     'nocopy': (['val o = Only(1)'], 'only_is(o, o)'),
@@ -531,7 +607,7 @@ def main():
                 bad.append('a correct loop is refused')
             if said[0] - {'E0379', 'E0380'}:
                 bad.append('another error')
-            if race and not said[1]:
+            if race and not said[1] & {'E0379', 'E0380'}:
                 bad.append('a race is accepted with the checker')
             gap = False
             if race and is_gap(name):
