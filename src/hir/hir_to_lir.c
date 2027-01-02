@@ -758,9 +758,9 @@ typedef struct {
      * the element while it is lent. NULL for any other function value. */
     const char *stage_callee;
     VarValEntry     *val_binding_map; /* HIR VarId -> LIR ValueId (immutable, no alloca) */
-    VarValEntry     *val_view_slots;  /* HIR VarId -> the slot a pointer to a val of val_binding_map is made of */
     PayloadAliasEntry *payload_aliases; /* FileHandle bindings of match arms */
     ParamEntry      *param_map;       /* HIR VarId -> LIR param ValueId */
+    VarValEntry     *val_view_slots;  /* HIR VarId -> the slot a pointer to a val of val_binding_map is made of */
 
     /* Module globals (2026-07 remediation): per-function global-slot cache,
      * surface name -> tagged ALLOCA ValueId (see get_global_slot). Reset at
@@ -19284,10 +19284,10 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     ctx->try_carried = NULL;
     hmfree(ctx->take_flags);
     hmfree(ctx->val_binding_map);
-    hmfree(ctx->val_view_slots);   ctx->val_view_slots = NULL;
     hmfree(ctx->payload_aliases);
     ctx->payload_aliases = NULL;
     hmfree(ctx->param_map);
+    hmfree(ctx->val_view_slots);   ctx->val_view_slots = NULL;
     shfree(ctx->global_slot_map);
     ctx->var_alloca_map  = NULL;
     ctx->val_binding_map = NULL;
@@ -20302,9 +20302,9 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
     hmfree(ctx->var_alloca_map);   ctx->var_alloca_map  = NULL;
     hmfree(ctx->take_flags);       ctx->take_flags      = NULL;
     hmfree(ctx->val_binding_map);  ctx->val_binding_map = NULL;
-    hmfree(ctx->val_view_slots);   ctx->val_view_slots = NULL;
     hmfree(ctx->payload_aliases);  ctx->payload_aliases = NULL;
     hmfree(ctx->param_map);        ctx->param_map       = NULL;
+    hmfree(ctx->val_view_slots);   ctx->val_view_slots = NULL;
 
     push_defer_scope(ctx);
     Iron_Span span0 = {0};
@@ -20568,9 +20568,9 @@ cleanup:
     hmfree(ctx.init_stores);
     shfree(ctx.init_unset_flags);
     hmfree(ctx.val_binding_map);
-    hmfree(ctx.val_view_slots);
     hmfree(ctx.payload_aliases);
     hmfree(ctx.param_map);
+    hmfree(ctx.val_view_slots);
     shfree(ctx.global_slot_map);
     if (ctx.defer_stacks) {
         for (int d = 0; d < ctx.defer_depth; d++) {
