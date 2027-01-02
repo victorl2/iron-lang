@@ -34,9 +34,14 @@ A package of two files and a vendored library goes through the same with
 
 At the end the table is damaged (cut short, a byte changed, emptied): the
 check is then a full one. The test fails if it left out no function.
+
+A file added to the corpus leaves the programs of a seed as they are, unless it
+is drawn itself (Corpus), so that a failure is seldom met first by a change that
+only adds a fixture (#4272).
 """
 import argparse
 import concurrent.futures
+import hashlib
 import os
 import random
 import re
@@ -70,6 +75,32 @@ def run(cmd, cwd, **extra):
     except subprocess.TimeoutExpired:
         return None, b"", b"timeout"
     return p.returncode, p.stdout, p.stderr
+
+
+# ── Programs of the corpus ─────────────────────────────────────────────────
+
+def place_of(path, salt):
+    """A number for `path` that no other file of the corpus changes."""
+    return int.from_bytes(hashlib.blake2b(path.encode(), digest_size=8,
+                                          key=salt.to_bytes(8, "little")).digest(), "little")
+
+
+class Corpus:
+    """The programs of the repository, by path. A draw takes the path with the
+    highest hash beside a number of the generator: with one file more, one draw
+    in as many as there are files takes another program, and the generator goes
+    on as it did. An index into the list moved every draw with every new file."""
+
+    def __init__(self, texts):
+        self.texts = texts
+
+    def draw(self, salt):
+        return self.texts[max(self.texts, key=lambda path: place_of(path, salt))]
+
+
+class Draws(random.Random):
+    def choice(self, seq):
+        return seq.draw(self.getrandbits(64)) if isinstance(seq, Corpus) else super().choice(seq)
 
 
 # ── Edits of a text ────────────────────────────────────────────────────────
@@ -362,7 +393,7 @@ def compare(res, what, full_cmd, cmd, cwd, verify, forget=None):
 
 
 def one_program(ironc, texts, seed, edits):
-    rng, res = random.Random(seed), Result()
+    rng, res = Draws(seed), Result()
     lines, flags, name = [], FLAGS[1], "prog.iron"
     done, history = [], []
     with tempfile.TemporaryDirectory(prefix="iron-reuse-") as cwd:
@@ -501,7 +532,7 @@ def one_turn(ironc, path, seed):
 
 
 def one_package(iron, texts, seed, edits, project):
-    rng, res = random.Random(seed), Result()
+    rng, res = Draws(seed), Result()
     done, history = [], []
     with tempfile.TemporaryDirectory(prefix="iron-reuse-") as top:
         root = os.path.join(top, "app")
@@ -601,23 +632,24 @@ def main():
     LEAVE_OUT.extend([a.leave_out] if a.leave_out else [])
     ironc = os.path.abspath(a.ironc)
     iron = os.path.abspath(a.iron or os.path.join(os.path.dirname(ironc), "iron"))
-    texts, files = [], corpus(a.src)
+    texts, files = {}, corpus(a.src)
     refused = [f for f in files if "fail" in f or "error" in f or "reject" in f]
-    random.Random(a.seed).shuffle(refused)
+    refused.sort(key=lambda f: place_of(f, a.seed))
     if a.turns:
         refused = refused[:a.turns]
     for rel in files:
         with open(os.path.join(a.src, rel), encoding="utf-8", errors="replace") as f:
             text = f.read()
         if 3 <= text.count("func ") and len(text) < 60000:
-            texts.append(text.split("\n"))
+            texts[rel] = text.split("\n")
+    texts = Corpus(texts)
     total = Result()
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.j) as ex:
         work = [ex.submit(one_program, ironc, texts, a.seed + i, a.edits) for i in range(a.programs)]
         work += [ex.submit(one_package, iron, texts, a.seed + i, a.edits, a.project)
                  for i in range(a.packages)]
-        work += [ex.submit(one_turn, ironc, os.path.join(os.path.abspath(a.src), rel), a.seed + i)
-                 for i, rel in enumerate(refused)]
+        work += [ex.submit(one_turn, ironc, os.path.join(os.path.abspath(a.src), rel), place_of(rel, a.seed + 1))
+                 for rel in refused]
         for f in concurrent.futures.as_completed(work):
             r = f.result()
             for p in r.problems:

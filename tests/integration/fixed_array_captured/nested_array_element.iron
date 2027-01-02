@@ -1,0 +1,35 @@
+// A closure assigns an element of an array of fixed size inside an element
+// of a captured array of fixed size (#1768).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+object Row {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+    }
+}
+
+object Crate {
+    var inner: [Row; 2]
+    init(i: Int) { self.inner = [Row(i), Row(i)] }
+}
+
+func setr(m: ViewMut[Row]) -> Void {
+    m[0] = Row(8)
+    m[1] = Row(9)
+}
+
+func apply(f: func() -> Void) { f() }
+
+func main() {
+    var ys: [Crate; 2] = [Crate(1), Crate(3)]
+    apply(func() { ys[1].inner[0] = Row(5) })
+    println(ys[1].inner[0].label)
+    apply(func() { ys[1].inner[1].n = 6 })
+    println("{ys[1].inner[1].n}")
+    val f = func() { setr(ys[0].inner.view_mut()) }
+    f()
+    println("{ys[0].inner[0].n} {ys[0].inner[1].n}")
+}
