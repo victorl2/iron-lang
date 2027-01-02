@@ -11,5 +11,5 @@ func drain(var xs: [String]) -> Int {
 func main() {
     var xs = [name(1), name(2)]
     val f = drain // E0395
-    println("{width(xs[0], f(xs))}")
+    println("{width(xs[0], f(xs))}") // E0377
 }

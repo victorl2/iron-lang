@@ -1,6 +1,7 @@
 /* check_ifaces.c: see check_ifaces.h. */
 #include "analyzer/check_ifaces.h"
 #include "analyzer/borrow_cache.h"
+#include "analyzer/borrow_handles.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/check_reuse.h"
 #include "analyzer/effects.h"
@@ -26,13 +27,15 @@
 
 #define IFACES_FORMAT 1u
 #define IFACES_FILE   "ifaces-v1.bin"
-static const char k_magic[8] = { 'I', 'R', 'I', 'F', 'A', 'C', 'E', '3' };
+static const char k_magic[8] = { 'I', 'R', 'I', 'F', 'A', 'C', 'E', '4' };
 
 /* What an entry or a file is. */
 enum {
     UNNAMED = 1,   /* applies to code that does not name it */
     INIT    = 16,  /* of a file: the initializer of a global runs or reads it */
-    CLOSURE = 32   /* of a file: a closure in it owns a value with a block */
+    CLOSURE = 32,  /* of a file: a closure in it owns a value with a block */
+    MAIN    = 64,  /* of a file: `main` is in it */
+    HANDLES = 128  /* of a file: what is in it makes the facts about handles matter */
 };
 
 /* The kept file, in memory as it is on disk. */
@@ -41,6 +44,7 @@ typedef struct {
     uint64_t    sum;            /* of all that follows */
     Iron_Digest compiler, config;
     uint32_t    files, entries, words, bytes;
+    uint32_t    handles, unused;      /* were the facts about handles inferred? */
 } Header;
 typedef struct {
     Iron_Digest text;
@@ -99,6 +103,8 @@ static _Thread_local struct {
     NameAt      *dirty;               /* stb_ds: names whose meaning changed */
     char        *slice;               /* stb_ds */
     int          rounds, wrong, errors;
+    unsigned     library_handles;     /* iron_borrow_handles_of, of the library */
+    bool         handles;             /* the answer for the program of `made` */
 } S;
 
 /* What a slice stands on by name, for `ironc_reuse_mutant`, a compiler only
@@ -307,6 +313,7 @@ static void store_save(const Maker *m) {
     h.entries = (uint32_t)arrlen(m->entries);
     h.words = (uint32_t)arrlen(m->words);
     h.bytes = (uint32_t)arrlen(m->bytes);
+    h.handles = S.handles ? 1 : 0;
     size_t sizes[4] = { h.files * sizeof(File), h.words * sizeof(uint64_t),
                         h.entries * sizeof(Entry), h.bytes };
     const void *parts[4] = { m->files, m->words, m->entries, m->bytes };
@@ -439,6 +446,40 @@ static bool write_iface(FILE *out, const Iron_StubBorrow *hints, const Iron_Decl
     }
     fputs("\n\n", out);
     return true;
+}
+
+/* What the files in `program` add to the question whether the facts about
+ * handles are inferred (borrow_handles.h), which a slice cannot ask of itself:
+ * a global or `main` may be in a file it does not have. A slice with another
+ * answer than the program gave its functions other summaries (#4272). */
+static void note_handles(const Iron_Node *d, unsigned bits, int *last) {
+    if (!bits) return;
+    const char *file = d->span.filename;
+    const Now *now = !file || iron_origin_is_standard(file) ? NULL : file_of(file, last);
+    if (!now) {
+        /* (The text of an interface counts with the file it is of.) */
+        if (!file || !iron_origin_is_library_stub(file)) S.library_handles |= bits;
+    } else if (now->made >= 0) {
+        S.made.files[now->made].flags |= (bits & IRON_HANDLES_MAIN ? MAIN : 0u) |
+                                         (bits & IRON_HANDLES_MATTER ? HANDLES : 0u);
+    }
+}
+
+static void ask_handles(const Iron_Program *program) {
+    int last = 0;
+    S.library_handles = 0;
+    for (int i = 0; i < program->decl_count + program->prelude_decl_count; i++)
+        note_handles(program->decls[i], iron_borrow_handles_of(program->decls[i]), &last);
+    for (int i = 0; i < program->generic_template_count; i++)
+        note_handles(program->generic_templates[i],
+                     iron_borrow_handles_of(program->generic_templates[i]) & IRON_HANDLES_MATTER, &last);
+    unsigned bits = S.library_handles;
+    for (ptrdiff_t i = 0; i < arrlen(S.now); i++) {
+        const Now *now = &S.now[i];
+        uint32_t flags = now->made >= 0 ? S.made.files[now->made].flags : S.old.files[now->old].flags;
+        bits |= (flags & MAIN ? IRON_HANDLES_MAIN : 0u) | (flags & HANDLES ? IRON_HANDLES_MATTER : 0u);
+    }
+    S.handles = iron_borrow_handles_joined(bits);
 }
 
 /* The interfaces of the files of `program` that `wanted` says, into
@@ -612,6 +653,7 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
         const Now *now = file_of(held[i], &last);
         if (now && now->made >= 0) S.made.files[now->made].flags |= ON("closures") ? CLOSURE : 0;
     }
+    if (!why) ask_handles(program);
     return why;
 }
 
@@ -1101,6 +1143,8 @@ bool iron_check_ifaces_begin(const char *source, size_t len, size_t library_len)
 
 const char *iron_check_ifaces_slice(size_t *len) {
     *len = (size_t)arrlen(S.slice) - 1;
+    /* Until the next call below. */
+    iron_borrow_handles_say(ON("handles"), S.old.h->handles != 0);
     return S.slice;
 }
 
@@ -1159,6 +1203,7 @@ IronIfacesNext iron_check_ifaces_next(Iron_Program *program, const Iron_BorrowRe
                                       const Iron_DiagList *diags) {
     const char *why = NULL;
     S.rounds++;
+    iron_borrow_handles_say(false, false);
     if (!reports_hold(diags) && ON("reported")) why = "the slice has something to report";
     else if (iron_check_reuse_any_task() && ON("tasks")) why = "a changed function leads to a task";
     else why = make_ifaces(program, borrow, false);
@@ -1168,6 +1213,8 @@ IronIfacesNext iron_check_ifaces_next(Iron_Program *program, const Iron_BorrowRe
             why = compare_file(now->old >= 0 ? &S.old.files[now->old] : NULL,
                                &S.made.files[now->made]);
     }
+    if (!why && S.handles != (S.old.h->handles != 0) && ON("handles"))
+        why = "the facts about handles matter now, or do not any more";
     if (!why && join_dirty()) {
         if (S.rounds >= 6) why = "it goes on and on";
         else if (make_slice()) return IRON_IFACES_AGAIN;

@@ -156,6 +156,15 @@ object Decimal impl Hashable {
     val places: Int32
     val negative: Bool
 
+    -- `error` as one line of text, for a log or a message to a person.
+    static func describe(error: DecimalError) -> String {
+        return match error {
+            DecimalError.Overflow -> "the result does not fit"
+            DecimalError.NotFinite -> "not a finite number"
+            DecimalError.DivisionByZero -> "division by zero"
+        }
+    }
+
     -- The whole number `n`, with no digits after the point.
     static func from_int(n: Int) -> Decimal {
         if n < 0 { return Decimal(UInt(0).wrapping_sub(n.to_bits()), 0, true) }
