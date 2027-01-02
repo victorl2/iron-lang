@@ -6886,7 +6886,7 @@ is, and what is read through them is what lies there at the time
 to `o.c` leads to the new object's `c`, while one through a handle stays with
 the old object. `p == null` and `p == q` compare the places. A pointer that is returned, or lies in a
 field, a list or a closure that outlives its function, still ends what is
-known of the turn.
+known of the turn (#4364).
 `tests/integration/turn_pointer_matrix.py` has the ways to read through a
 pointer by what it leads to, how the function is called and when the place is
 changed, with the same oracle; `tests/fuzz/turn_pointer_fuzz.py` makes random

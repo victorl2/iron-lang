@@ -15,8 +15,8 @@ a pointer:
 The oracle is the program itself: all loops are built once without `parallel`, and each turn
 prints the pages it writes. Two turns that write one page are a race, which is refused with
 E0380 or E0379 with the checker off and on; the other loops are correct, and accepted with it
-off. A pointer that is returned or lies in a field or a list is not followed (UNFOLLOWED): such
-a race is accepted with the checker off.
+off. A pointer that is returned or lies in a field or a list is not followed (UNFOLLOWED,
+#4364): such a race is accepted with the checker off.
 
   turn_pointer_matrix.py IRONC [--only TEXT] [--part K/N] [--verdicts]
 """
