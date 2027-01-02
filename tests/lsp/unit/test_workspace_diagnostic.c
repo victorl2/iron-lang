@@ -39,7 +39,21 @@
 #include <sys/types.h>
 #include "support/posix_test.h"
 
-void setUp(void)    {}
+/* Cache tests need both files even if analysis takes longer than a real
+ * request. Advance only the diagnostic budget clock, only on request. */
+static int64_t sample_ms;
+static int64_t step_ms;
+
+int64_t ilsp_ws_diag_test_ms(void) {
+    int64_t now = sample_ms;
+    sample_ms += step_ms;
+    return now;
+}
+
+void setUp(void) {
+    sample_ms = 0;
+    step_ms = 0;
+}
 void tearDown(void) {}
 
 /* ── Harness ─────────────────────────────────────────────────────── */
@@ -184,6 +198,36 @@ static void build_workspace_ab(void) {
     write_file(p, "func a() -> Int { return 1 }\n");
     snprintf(p, sizeof(p), "%s/b.iron", g_tmpdir);
     write_file(p, "func b() -> Int { return 2 }\n");
+}
+
+static void test_deadline_omits_only_unexamined_files(void) {
+    TEST_ASSERT_EQUAL_INT(0, make_tmpdir());
+    build_workspace_ab();
+    fx_t f; fx_init(&f);
+    f.server.workspace_index = ilsp_workspace_index_create(g_tmpdir);
+    TEST_ASSERT_NOT_NULL(f.server.workspace_index);
+    ilsp_workspace_index_warm_seed(f.server.workspace_index, NULL);
+    TEST_ASSERT_EQUAL_size_t(2, ilsp_workspace_index_entry_count(f.server.workspace_index));
+
+    /* Sample once at the start and once per file. The second miss hits
+     * the deadline exactly. A later request may still use the first hit
+     * even if its entire budget has elapsed before the first lookup. */
+    int64_t budget = ILSP_WS_DIAG_BUDGET_MS - ILSP_WS_DIAG_SERIALIZE_MS;
+    for (int request = 0; request < 2; request++) {
+        step_ms = request == 0 ? (budget + 1) / 2 : budget;
+        Iron_Arena arena = iron_arena_create(64 * 1024);
+        yyjson_alc alc = ilsp_json_alc(&arena);
+        yyjson_mut_doc *doc = yyjson_mut_doc_new(&alc);
+        IronLsp_WsDiagFileReport *reports = NULL;
+        size_t n = 0;
+        ilsp_facade_workspace_diagnostic(&f.server, NULL, NULL, doc, &arena, &reports, &n);
+        TEST_ASSERT_EQUAL_size_t(1, n);
+        TEST_ASSERT_EQUAL_size_t(1, ilsp_ws_diag_cache_size(f.server.ws_diag_cache));
+        yyjson_mut_doc_free(doc);
+        iron_arena_free(&arena);
+    }
+    fx_destroy(&f);
+    rm_rf();
 }
 
 /* ── Test 04: cache-hit invariant on second call ─────────────────── */
@@ -360,6 +404,7 @@ int main(void) {
     RUN_TEST(test_cache_size_and_version);
     RUN_TEST(test_refresh_emits_method);
     RUN_TEST(test_facade_null_wi_graceful);
+    RUN_TEST(test_deadline_omits_only_unexamined_files);
     RUN_TEST(test_cache_hit_on_second_call);
     RUN_TEST(test_evict_forces_refresh);
     RUN_TEST(test_cancel_flag_respected);

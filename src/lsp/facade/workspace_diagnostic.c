@@ -67,11 +67,16 @@ static void free_slot(IronLsp_WsDiagCacheSlot *slot) {
     free(slot);
 }
 
+#ifdef ILSP_WS_DIAG_TEST_CLOCK
+int64_t ilsp_ws_diag_test_ms(void);
+#define monotonic_ms ilsp_ws_diag_test_ms
+#else
 static int64_t monotonic_ms(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
     return (int64_t)ts.tv_sec * 1000 + (int64_t)ts.tv_nsec / 1000000;
 }
+#endif
 
 static void format_result_id(char out[32],
                               uint64_t ws_version,
