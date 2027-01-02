@@ -280,6 +280,7 @@ typedef struct {
     Place            place;
     bool             pointer;    /* a checked pointer: `is_place`, and it leads to `part` of what lies there; else it is `null` */
     const Part      *part;       /* arena; NULL: to all of it */
+    bool             own_copy;   /* ... of the copy that a lambda or a task has of it */
     int              depth;      /* the block that it is a name of (0: not told) */
     bool             over;       /* that block is done (names_end) */
     int              born;       /* Run.born when it was declared the last time; 0: not told */
@@ -3021,6 +3022,7 @@ static void bind(Run *r, const Iron_Node *decl, const char *name, Val v) {
             r->bindings[i].v = r->bound = v;
             r->bindings[i].is_place = r->bindings[i].pointer = false;
             r->bindings[i].part = NULL;
+            r->bindings[i].own_copy = false;
             r->bindings[i].over = false;
             r->bindings[i].born = ++r->born;
             r->bound_at = (int)i;
@@ -3448,6 +3450,7 @@ static const char *field_name(Run *r, const char *field) {
     return element_name(r, atoi(field));   /* a part of a tuple */
 }
 
+static bool looked_up(const Iron_Node *e);
 static Val read_pointer(Run *r, const Iron_Node *e);
 
 /* The place `e` names; false when it is not followed (the turn is left). */
@@ -3543,12 +3546,6 @@ static bool part_now(Run *r, const Binding *b, const Part *part, Place *p) {
     return !r->left && in.kind == V_OBJ;
 }
 
-static bool is_path(const Iron_Node *e) {
-    e = without_address(e);
-    while (e && e->kind == IRON_NODE_FIELD_ACCESS) e = without_address(((const Iron_FieldAccess *)e)->object);
-    return e && e->kind == IRON_NODE_IDENT;
-}
-
 /* The pointer that `e` gives: what it says of a name for it. False: where it
  * leads is not followed (the turn is left). */
 static bool pointer_to(Run *r, const Iron_Node *e, Binding *to) {
@@ -3574,6 +3571,7 @@ static bool pointer_to(Run *r, const Iron_Node *e, Binding *to) {
         to->is_place = of->is_place;
         to->place = of->place;
         to->part = of->part;
+        to->own_copy = of->own_copy;
         to->v = of->v;
         return true;
     }
@@ -3583,13 +3581,19 @@ static bool pointer_to(Run *r, const Iron_Node *e, Binding *to) {
         return pointer_to(r, f->object, to) && to->is_place && part_of(r, to, in, field_name(r, f->field));
     to->is_place = place_of(r, e, &to->place);
     const Iron_Node *list = e->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)e)->object : NULL;
-    if (to->is_place && list && is_path(list) && bare(type_of(list)) && bare(type_of(list))->kind == IRON_TYPE_ARRAY) {
+    if (to->is_place && list && looked_up(list) && bare(type_of(list)) && bare(type_of(list))->kind == IRON_TYPE_ARRAY) {
         /* (another list may be put where this one is) */
         const char *name = to->place.name;
         return pointer_to(r, list, to) && to->is_place && part_of(r, to, type_of(list), name);
     }
-    /* (and it is not seen that one is put where a list of lists has it) */
+    /* (and it is not seen that one is put where another way leads to it) */
     if (to->is_place && !to->place.local) r->objs[to->place.at].in_call = true;
+    /* A lambda and a task have a `val` and a parameter of the function around them as their own. */
+    const Iron_Symbol *name = e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
+    if (to->is_place && name && name->decl_node && !is_global(name->decl_node) && name->decl_node->kind != IRON_NODE_VAR_DECL) {
+        const int at = binding_of(r, name);
+        to->own_copy = at >= IN_ENV || at < arrlast(r->frames).first;
+    }
     return to->is_place;
 }
 
@@ -3613,15 +3617,31 @@ static Val read_pointer(Run *r, const Iron_Node *e) {
     return v;
 }
 
+static bool same_part(const Part *a, const Part *b) {
+    for (; a && b; a = a->from, b = b->from)
+        if (strcmp(a->name, b->name) != 0) return false;
+    return a == b;
+}
+
+/* Does the name have a place of its own? That of `self` and that of a
+ * parameter may be the one the caller has. */
+static bool has_own_place(Run *r, Place p) {
+    const Iron_Node *d = p.local ? binding_at(r, p.at)->decl : NULL;
+    return d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL);
+}
+
 /* `p == null`, `p == q`: where they lead is compared, and not what is there. */
 static Val compare_pointers(Run *r, const Iron_BinaryExpr *b) {
     Binding x = { .decl = NULL }, y = { .decl = NULL };
     if (!pointer_to(r, b->left, &x) || !pointer_to(r, b->right, &y)) return stop(r);
-    Place a = { .at = 0 }, c = { .at = 0 };
-    if ((x.is_place && !place_behind(r, &x, &a)) || (y.is_place && !place_behind(r, &y, &c))) return stop(r);
-    const bool same = x.is_place == y.is_place && (!x.is_place || (a.local == c.local && a.at == c.at && (a.local || strcmp(a.name, c.name) == 0)));
-    /* (two ways to what the turns share may lead to one place) */
-    if (!same && x.is_place && y.is_place && !(a.local && c.local)) return stop(r);
+    bool same = x.is_place == y.is_place;
+    if (x.is_place && y.is_place) {
+        if (x.own_copy || y.own_copy) return stop(r);
+        const Place a = x.place, c = y.place;
+        const bool one = a.local == c.local && a.at == c.at && (a.local || strcmp(a.name, c.name) == 0);
+        if (!one && !(has_own_place(r, a) && has_own_place(r, c))) return stop(r);
+        same = one && same_part(x.part, y.part);
+    }
     return truth_of(same == (b->op == (Iron_OpKind)IRON_TOK_EQUALS));
 }
 
@@ -3868,7 +3888,6 @@ static Val compute_of(Run *r, int op, Val a, Val b, const Iron_Type *type) {
 
 static Val run_task(Run *r, const Iron_SpawnStmt *t);
 static void forget(Run *r);
-static bool looked_up(const Iron_Node *e);
 static void bind_own(Run *r, const Iron_CaptureEntry *in, int count, int own);
 static Go run_block(Run *r, const Iron_Node *body);
 static Go run_statement(Run *r, const Iron_Node *s);
@@ -3960,7 +3979,7 @@ static Val run_given(Run *r, const Iron_Node *call, Val f, const Val *recv, Give
             (p->is_var && (in.made || orders(p->resolved_type))) || (in.types && !lent_alike(p->resolved_type, in.types[i]))) {
             (void)stop(r);
         } else if (is_pointer(p->resolved_type) && !p->is_var && (in.pointers || !in.made)) {
-            if (in.pointers) b.is_place = in.pointers[i].is_place, b.place = in.pointers[i].place, b.part = in.pointers[i].part, b.v = in.pointers[i].v, b.pointer = true;
+            if (in.pointers) b.is_place = in.pointers[i].is_place, b.place = in.pointers[i].place, b.part = in.pointers[i].part, b.own_copy = in.pointers[i].own_copy, b.v = in.pointers[i].v, b.pointer = true;
             else (void)pointer_to(r, in.args[i], &b);
         } else if (in.made) {
             b.v = in.types ? in.made[i] : passed(r, in.made[i], true);
@@ -5721,7 +5740,13 @@ static Val eval_method(Run *r, const Iron_Node *e) {
         recv = lent_copy(r, (Val){ .kind = V_OBJ, .obj = of }, false);
         r->objs[of].renews = r->objs[recv.obj].renews = renews;
     }
-    return run_function(r, e, (Val){ .kind = V_FUNC, .func = decl, .frame = -1 }, &recv, args, argc);
+    /* `o.go(set(o, 1))`: `self` is the place, and here the object that lay there.
+     * When another one is put there, what it holds is not known. */
+    const int lent = recv.kind == V_OBJ && !r->objs[recv.obj].shared && !r->objs[recv.obj].in_call ? recv.obj : -1;
+    if (lent >= 0) r->objs[lent].in_call = true;
+    const Val gives = run_function(r, e, (Val){ .kind = V_FUNC, .func = decl, .frame = -1 }, &recv, args, argc);
+    if (lent >= 0) r->objs[lent].in_call = false;
+    return gives;
 }
 
 /* `for x in xs parallel` is `for i in range(len(xs)) parallel { val x = xs[i]`
@@ -6110,6 +6135,7 @@ static bool takes_along(Run *r, const Iron_SpawnStmt *t, int obj) {
         if (!is_taken_along(r, c)) continue;
         const Iron_Symbol *of = c->sym;
         const int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
+        if (at >= 0 && at < IN_ENV && binding_at(r, at)->pointer) continue;   /* (the pointer is never changed, and the task reads what is there then) */
         if (at != OUTSIDE && (at < 0 || binding_at(r, at)->is_place)) return false;
         const bool block = iron_borrow_copy_block_in(c->type);
         if (at == OUTSIDE && !block) continue;   /* (it is there for as long as the turn) */
@@ -6129,8 +6155,9 @@ static bool handle_outlives(const Run *r, const Iron_SpawnStmt *t, int depth) {
     for (int i = 0; i < t->capture_count; i++) {
         const Iron_Symbol *of = t->captures[i].sym;
         const int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
-        if (at < 0 || (binding_at((Run *)r, at)->is_place && !binding_at((Run *)r, at)->pointer) || binding_at((Run *)r, at)->depth <= depth || is_taken_along(r, &t->captures[i])) continue;
-        if (of->decl_node->kind == IRON_NODE_VAR_DECL || binding_at((Run *)r, at)->pointer || !goes_along(binding_at((Run *)r, at)->v)) return true;
+        if (at >= 0 && binding_at((Run *)r, at)->pointer && binding_at((Run *)r, at)->depth > depth) return true;   /* (what it leads to may end, too) */
+        if (at < 0 || binding_at((Run *)r, at)->is_place || binding_at((Run *)r, at)->depth <= depth || is_taken_along(r, &t->captures[i])) continue;
+        if (of->decl_node->kind == IRON_NODE_VAR_DECL || !goes_along(binding_at((Run *)r, at)->v)) return true;
     }
     return false;
 }
@@ -10586,7 +10613,7 @@ static Go run_one(Run *r, const Iron_Node *s) {
                     if (!pointer_to(r, d->init, &b)) return GO_ON;
                     bind(r, s, d->name, b.v);
                     Binding *to = &r->bindings[r->bound_at];
-                    to->is_place = b.is_place, to->place = b.place, to->part = b.part, to->pointer = true;
+                    to->is_place = b.is_place, to->place = b.place, to->part = b.part, to->own_copy = b.own_copy, to->pointer = true;
                     return GO_ON;
                 }
                 const Iron_Node *loop = (const Iron_Node *)r->round_of;   /* (a `copy` block that runs here may have loops too) */

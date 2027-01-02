@@ -29,7 +29,8 @@ import subprocess
 import sys
 import tempfile
 
-HEAD = '''object Page {
+HEAD = '''import atomic
+object Page {
     var n: Int
     init(n: Int) { self.n = n }
 }
@@ -48,6 +49,19 @@ object Cell impl Shown {
     }
     readonly func num() -> Int { return self.n }
     func run(f: func(*Cell, Int) -> Int) -> Int { return f(self, 0) }
+    func late(f: func(*Cell, Int) -> Int, u: Int) -> Int { return f(self, 0) }
+    func named(u: Int) -> Int {
+        val q: *Cell = self
+        return q.n
+    }
+    func during(put: func() -> Int) -> Int {
+        val u = put()
+        return self.n
+    }
+    func is_it(p: *Cell) -> Bool {
+        val q: *Cell = self
+        return p == q
+    }
 }
 object Outer {
     var c: Cell
@@ -213,6 +227,16 @@ def cells():
         at_first, to = CHANGES[change]
         sets = ['val s = set_c(o, %s)' % to] if to else []
         yield 'self-%s' % change, ['var o = Cell(%s)' % at_first] + sets + ['val z = o.run(b_field)']
+        if to:
+            yield 'self_late-%s' % change, ['var o = Cell(%s)' % at_first, 'val z = o.late(b_field, set_c(o, %s))' % to]
+            yield 'self_named-%s' % change, ['var o = Outer(%s)' % at_first, 'val z = hit(o.c.named(set_c(o.c, %s)))' % to]
+            yield 'self_during-%s' % change, ['var o = Cell(%s)' % at_first, 'val put = func() -> Int {\n            o = Cell(%s)\n            return 0\n        }' % to, 'val z = hit(o.during(put))']
+        # A task that reads through the pointer after the turn changed what it leads to.
+        yield 'waits-%s' % change, ['val f = AtomicInt.new(0)', 'var o = Cell(%s)' % at_first, 'val q: *Cell = o',
+                                    'val h = spawn("w") {\n            while f.get() == 0 { }\n            val z = hit(q.n)\n        }',
+                                    'o.n = %s' % (to or at_first), 'f.set(1)', 'await h']
+        yield 'nested-%s' % change, ['var o: [[Cell; 2]; 2] = [[Cell(0), Cell(0)], [Cell(0), Cell(%s)]]' % at_first, 'val fs = [b_field]', 'val q: *Cell = o[1][1]'] + (
+            ['o[1] = [Cell(0), Cell(%s)]' % to] if to else []) + ['val z = fs[0](q, 0)']
         yield 'two-%s' % change, ['var o = Cell(%s)' % at_first, 'var u = Cell(1)'] + sets + ['val z = if_two(o, u)']
         yield 'null-%s' % change, ['var o = Cell(%s)' % at_first, 'val fs: [func(?*Cell, Int) -> Int] = [b_null]'] + sets + ['val z = fs[0](null, o.n)']
         yield 'shown-%s' % change, ['var o: Shown = Cell(%s)' % at_first, 'val fs = [b_shown]'] + (['o = Cell(%s)' % to] if to else []) + ['val z = fs[0](o)']
@@ -221,7 +245,28 @@ def cells():
         yield 'counted_in_loop-%s' % change, ['var o = Cell(%s)' % at_first, 'val q: *Cell = o', 'var t = 0', 'for k in range(200) {\n            o.n = k\n            if q.n == 150 { val z = hit(%s) }\n        }' % (to or at_first)]
 
 
-HEAD += '''func if_two(p: *Cell, q: *Cell) -> Int {
+    # Are two pointers equal? What says so is where the value lies, which may be a copy or the same.
+    for (kind, (lines, asks)), equal in itertools.product(EQUAL.items(), (False, True)):
+        yes = ('j = 0' if equal else 'j = i')
+        yield 'equal-%s-%s' % (kind, 'one' if equal else 'own'), lines + ['var j = %s' % ('i' if equal else '0'), 'if %s { %s }' % (asks, yes), 'val z = hit(j)']
+
+
+EQUAL = {
+    'name': (['val o = Cell(1)', 'val p: *Cell = o', 'val q = p'], 'p == q'),
+    'two': (['val o = Cell(1)', 'val u = Cell(1)', 'val p: *Cell = o', 'val q: *Cell = u'], 'p != q'),
+    'part': (['val o = Outer(1)', 'val p: *Cell = o.c', 'val q: *Cell = o.c'], 'p == q'),
+    'captured': (['val o = Cell(1)', 'val q: *Cell = o', 'val g = func() -> Bool {\n            val p: *Cell = o\n            return p != q\n        }'], 'g()'),
+    'task': (['val o = Cell(1)', 'val q: *Cell = o', 'val h = spawn("t") {\n            val p: *Cell = o\n            return p != q\n        }', 'val g = await h'], 'g'),
+    'self': (['var o = Cell(1)'], 'o.is_it(o)'),
+    'nocopy': (['val o = Only(1)'], 'only_is(o, o)'),
+}
+
+
+HEAD += '''func only_is(x: Only, p: *Only) -> Bool {
+    val q: *Only = x
+    return p == q
+}
+func if_two(p: *Cell, q: *Cell) -> Int {
     if p == q { return 0 }
     return hit(p.n)
 }
@@ -233,8 +278,13 @@ func b_shown(p: *Shown) -> Int { return hit(p.num()) }
 '''
 
 
+# `self` is bound to the object that lay there, and not to its place; a copy and a parameter may
+# lie where another name does.
+GAPS = {'self_late-to_one', 'self_named-to_one', 'self_during-to_one', 'equal-captured-one', 'equal-self-one', 'equal-nocopy-one'}
+
+
 def is_gap(name):   # (called by its name, its summary says that all turns write one page)
-    return any('-%s-' % u in name for u in UNFOLLOWED) and not name.endswith('-direct-one-never') and not is_over(name)
+    return name in GAPS or any('-%s-' % u in name for u in UNFOLLOWED) and not name.endswith('-direct-one-never') and not is_over(name)
 
 
 def is_over(name):

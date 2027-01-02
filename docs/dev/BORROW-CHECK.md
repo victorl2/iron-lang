@@ -6884,9 +6884,14 @@ is, and what is read through them is what lies there at the time
 (`read_pointer`). One that leads to a field of a value keeps the way to it
 (`Binding.part`), which is walked at each read: after `o = Outer(1)` a pointer
 to `o.c` leads to the new object's `c`, while one through a handle stays with
-the old object. `p == null` and `p == q` compare the places. A pointer that is returned, or lies in a
-field, a list or a closure that outlives its function, still ends what is
-known of the turn (#4364).
+the old object. `p == null` and `p == q` compare the places, where the names
+they lead to have a place of their own: a parameter and `self` may lie where
+the caller's value does, and a lambda has a copy of a `val`. `self` is still
+bound to the object that lay there and not to its place, so when another one
+is put there while the method runs, what it holds is not known
+(`o.go(set(o, 1))`). A pointer that is returned, or lies in a field, a list or
+a closure that outlives its function, still ends what is known of the turn
+(#4364).
 `tests/integration/turn_pointer_matrix.py` has the ways to read through a
 pointer by what it leads to, how the function is called and when the place is
 changed, with the same oracle; `tests/fuzz/turn_pointer_fuzz.py` makes random
