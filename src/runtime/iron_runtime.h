@@ -110,6 +110,12 @@ void  *iron_mem_alloc(size_t size);
 void  *iron_mem_calloc(size_t count, size_t size);
 void  *iron_mem_realloc(void *ptr, size_t size);
 void   iron_mem_free(void *ptr);
+/* A cell: a small block whose size is known where it is made and where it
+ * is freed (iron_cells_impl.h). The cell a payload of an enum's own type is
+ * kept in is one. Aligned to 16 bytes at most; freed only by
+ * iron_small_free, with the size it was made with, by any thread. */
+void  *iron_small_alloc(size_t size);
+void   iron_small_free(void *cell, size_t size);
 /* The counters of `iron test --allocations` (#3270): nothing in any other
  * build. */
 #include "runtime/iron_alloc_count.h"
@@ -297,6 +303,9 @@ void     iron_view_unpin(int64_t *slot);
 void     iron_view_repin(int64_t *slot, const void *ptr, int64_t len, size_t size);
 bool     iron_view_is_pinned(const void *buf);    /* a pinned view starts at `buf` */
 void     iron_view_free_check(const void *block); /* `block`: what malloc returned */
+/* The same of a cell of iron_small_alloc, whose size the C library does not
+ * know. */
+void     iron_view_cell_check(const void *cell, size_t size);
 void     iron_view_range_check(const void *from, size_t bytes);
 void     iron_view_pinned_panic(void);
 /* A short text lies in the bytes of the String itself, so replacing the
@@ -645,8 +654,8 @@ static inline const void *iron_lent_plain(const void *place) {
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
 /* The same for an operation on a list kept in columns (`layout: soa`) that
- * moves elements in their columns: what notes where an element is goes on
- * (iron_lent_track_moved, #3042), where the check above ends it. */
+ * gives its elements to C in rows and takes them back: what notes where an
+ * element is goes on (#3042), where the check above ends it. */
 #define IRON_LIST_COLUMNS_CHECK(p)                                                  \
     do {                                                                            \
         const void *_pc = (const void *)(p);                                        \
@@ -826,6 +835,12 @@ void   iron_match_hold_round(const void *place, const void *key, size_t size);
  * is kept by the pins of the round wherever the value goes. */
 void   iron_match_hold_round_view(const void *place, const void *key, size_t size,
                                   bool (*same)(const void *place, const void *key));
+/* The hold of a round for a list stage over an array of fixed size or a
+ * bounded vector (#2670). The stage keeps what each element owns by its
+ * pins and counts wherever the value goes, so this hold parks what is
+ * released at the place and stops no `take()`, `pop()` or `remove()`: it
+ * lets go of a value that is handed out, and of the place with it. */
+void   iron_match_hold_stage(const void *place, const void *key, size_t size);
 void  *iron_match_unhold(const void *key);
 /* The same hold for a round of a `for` loop over a list of interface
  * values (#2218). `place` is the element's entry in the order of the list.
@@ -1381,6 +1396,38 @@ void   iron_lent_guard_span(const void *span, const void *addr, size_t size, siz
 void   iron_lent_guard_span_held(const void *span, const void *addr, size_t size, size_t count,
                                  const void *slot, size_t slot_size);
 void   iron_lent_guard_span_next(const void *span, size_t index, const void *key);
+/* The same three for a value that may hold no object with a `drop` block,
+ * or several (#2659): an optional that is null, an enum in a variant
+ * without one, an interface value with another implementor. Replacing
+ * what holds none runs no block under the round, and what is stored there
+ * after the round has begun is no value it reads. So only the objects that
+ * are in the value when the round begins are guarded, each where it lies:
+ * `live`, written for the type (`<T>_round_live`), names them. `own`: the
+ * bytes are such an object, and not the interface value it lies in a cell
+ * of. A loop over an array is asked for its elements at the first change
+ * that touches one. iron_lent_round_settle is that question for a change
+ * no other check comes before: elements of a bounded vector that is, or
+ * lies in, such an element are about to move, or a slot to be filled, or
+ * an array to be released with all that is in it. */
+typedef void (*IronLentLivePart)(void *to, const void *at, size_t size, bool own);
+typedef void (*IronLentLive)(const void *value, IronLentLivePart part, void *to);
+void   iron_lent_guard_round_live(const void *key, const void *addr, size_t size,
+                                  const void *slot, size_t slot_size, IronLentLive live);
+/* One member of an element that has a `drop` block itself and is kept in
+ * columns: the member is released with the element, or assigned alone,
+ * which runs no block of the element. */
+void   iron_lent_guard_round_own(const void *key, const void *addr, size_t size,
+                                 const void *slot, size_t slot_size);
+void   iron_lent_guard_span_live(const void *span, const void *addr, size_t size, size_t count,
+                                 const void *slot, size_t slot_size, IronLentLive live);
+void   iron_lent_guard_cell_live(const void *key, const void *addr, size_t size, int how,
+                                 const void *owner, IronLentLive live);
+void   iron_lent_round_settle(const void *place, size_t size);
+#define IRON_LENT_ROUND_SETTLE(place, size)                                         \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS())                                                     \
+            iron_lent_round_settle((const void *)(place), (size_t)(size));          \
+    } while (0)
 #define IRON_LENT_GUARD_SPAN_NEXT(span, index, key)                                 \
     do {                                                                            \
         if (IRON_LENT_GUARDS())                                                     \
@@ -1519,21 +1566,28 @@ void   iron_lent_object_gone(const void *object, size_t size);
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
             iron_lent_object_gone((const void *)(object), (size_t)(size));          \
     } while (0)
-/* A list kept in columns moves the `size` bytes at `from` in one of them to
- * `to`, or hands them out (`to` is NULL): the notes follow, or end. Its
- * block at `from` is replaced by the one at `to` (iron_lent_track_home).
- * Nothing else is in force there: such a list stops as under any pin. */
-void   iron_lent_track_moved(const void *from, const void *to, size_t size);
-void   iron_lent_track_home(const void *from, const void *to);
-#define IRON_LENT_TRACK_MOVED(from, to, size)                                       \
+/* The `size` bytes at `from` in a column of a list leave it, and nothing
+ * else is in force there: what notes where they are ends. */
+void   iron_lent_track_left(const void *from, size_t size);
+#define IRON_LENT_TRACK_LEFT(from, size)                                            \
     do {                                                                            \
         if (IRON_LENT_GUARDS())                                                     \
-            iron_lent_track_moved((const void *)(from), (const void *)(to), (size_t)(size)); \
+            iron_lent_track_left((const void *)(from), (size_t)(size));             \
     } while (0)
-#define IRON_LENT_TRACK_HOME(from, to)                                              \
+/* A list kept in columns grew (#2917). The `size` bytes at `from` in a
+ * column of its old block are at `to` in the new one: whatever holds,
+ * guards or notes a value in them goes along. Then the block itself: the
+ * pin of an element lent by value follows it. */
+void   iron_list_columns_grown(const void *from, const void *to);
+#define IRON_LIST_COLUMN_GROWN(from, to, size)                                      \
     do {                                                                            \
-        if (IRON_LENT_GUARDS())                                                     \
-            iron_lent_track_home((const void *)(from), (const void *)(to));         \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
+            iron_match_shifted_slow((const void *)(from), (const void *)(to), (size_t)(size)); \
+    } while (0)
+#define IRON_LIST_COLUMNS_GROWN(from, to)                                           \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed))       \
+            iron_list_columns_grown((const void *)(from), (const void *)(to));      \
     } while (0)
 #define IRON_LENT_HOME_GONE(home)                                                   \
     do {                                                                            \
@@ -2090,6 +2144,14 @@ extern _Atomic(iron_atomic_u64 *) iron_gen_chunks[IRON_GEN_CHUNKS];
 /* A fresh live generation (a new slot, or a recycled one with the next
  * sequence number). arena: the arena bit of the result. */
 uint64_t iron_gen_new(bool arena);
+/* The storage behind an interface descriptor made for one call (#2125): a
+ * concrete object given to a `var` parameter of an interface type is lent by
+ * a descriptor (IRON_IFACE_REF) whose generation `gen` ends with the call,
+ * while the object lives on. iron_gen_source answers the generation of the
+ * object, for a pointer made into it, and `gen` itself when no source was set
+ * for it. */
+void     iron_gen_set_source(uint64_t gen, uint64_t source);
+uint64_t iron_gen_source(uint64_t gen);
 /* End a generation: every pointer carrying it goes stale. Returns false
  * when gen was not live (already ended: a double free). */
 bool     iron_gen_end(uint64_t gen);
@@ -4429,16 +4491,20 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         } \
         return l; \
     } \
+    /* The growth is apart so that a push is small enough to go into its \
+     * caller, where the element is written in its place from where it was \
+     * made, without a copy for the call (#3666). */ \
+    static __attribute__((noinline)) void Iron_List_##suffix##_push_grow(Iron_List_##suffix *self) { \
+        int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
+            "Iron_List_" #suffix "_push: capacity overflow"); \
+        T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
+        if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
+        self->items = new_items; \
+        self->capacity = new_cap; \
+    } \
     void Iron_List_##suffix##_push(Iron_List_##suffix *self, T item) { \
         IRON_LIST_CANCEL_SPARE(self); \
-        if (self->count >= self->capacity) { \
-            int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
-                "Iron_List_" #suffix "_push: capacity overflow"); \
-            T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
-            if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
-            self->items = new_items; \
-            self->capacity = new_cap; \
-        } \
+        if (self->count >= self->capacity) Iron_List_##suffix##_push_grow(self); \
         self->items[self->count++] = item; \
     } \
     T Iron_List_##suffix##_get(const Iron_List_##suffix *self, int64_t index) { \
@@ -4574,16 +4640,18 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         } \
         return dst; \
     } \
+    /* (as in IRON_LIST_IMPL_CORE) */ \
+    static __attribute__((noinline)) void Iron_List_##suffix##_push_grow(Iron_List_##suffix *self) { \
+        int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
+            "Iron_List_" #suffix "_push: capacity overflow"); \
+        T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
+        if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
+        self->items = new_items; \
+        self->capacity = new_cap; \
+    } \
     void Iron_List_##suffix##_push(Iron_List_##suffix *self, T item) { \
         IRON_LIST_CANCEL_SPARE(self); \
-        if (self->count >= self->capacity) { \
-            int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
-                "Iron_List_" #suffix "_push: capacity overflow"); \
-            T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
-            if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
-            self->items = new_items; \
-            self->capacity = new_cap; \
-        } \
+        if (self->count >= self->capacity) Iron_List_##suffix##_push_grow(self); \
         self->items[self->count++] = item; \
     } \
     T Iron_List_##suffix##_get(const Iron_List_##suffix *self, int64_t index) { \

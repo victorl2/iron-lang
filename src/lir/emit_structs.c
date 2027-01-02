@@ -596,6 +596,42 @@ static void soa_template(Iron_StrBuf *sb, const char *text, const char *elem) {
     }
 }
 
+/* The element at index i is read by the variable of a `for` loop and is
+ * guarded for the round (iron_lent_guard_round_live, #2382, #2659): member
+ * by member in a list kept in columns, where the guards follow the members
+ * to the copy an assignment releases the element from (`_moved`). An
+ * element that runs a `drop` block itself is guarded by every member as
+ * well, each of which stands for the whole (iron_lent_guard_round_own). */
+const char *emit_columns_round_guard_fn(EmitCtx *ctx, const Iron_Type *elem) {
+    const char *m = emit_type_to_c((Iron_Type *)elem, ctx);
+    size_t cap = strlen(m) + 32;
+    char *fn = (char *)iron_arena_alloc(ctx->arena, cap, 1);
+    if (!fn) iron_oom_abort("emit_structs.c:emit_columns_round_guard_fn");
+    snprintf(fn, cap, "Iron_List_%s_round_guard", m);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], fn) == 0) return fn;
+    arrput(ctx->emitted_lent, fn);
+    const char *live = emit_round_live_fn(ctx, elem);
+    SoaMember *ms = soa_members(ctx, elem->object.decl, elem->object.decl->name);
+    bool own = od_has_drop_lir(ctx, elem->object.decl);
+    Iron_StrBuf body = iron_strbuf_create(256);
+    for (int f = 0; f < (int)arrlen(ms); f++) {
+        const char *part = ms[f].type ? emit_round_live_fn(ctx, ms[f].type) : NULL;
+        for (int k = part ? 0 : 1; k < (own ? 2 : 1); k++)
+            iron_strbuf_appendf(&body,
+                "  iron_lent_guard_round_%s(key, Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s), slot, slot_size%s%s);\n",
+                k ? "own" : "live", m, ms[f].name, m, ms[f].name, k ? "" : ", ", k ? "" : part);
+    }
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static void %s(Iron_List_%s self, int64_t i, const void *key, const void *slot, size_t slot_size) {\n"
+        "  if (!self.soa) { iron_lent_guard_round_live(key, &self.items[i], sizeof(%s), slot, slot_size, %s); return; }\n"
+        "%s}\n\n",
+        fn, m, m, live, iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
+    arrfree(ms);
+    return fn;
+}
+
 static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *od,
                                  const char *bare, bool drop, bool copy, bool copy_runs) {
     Iron_StrBuf *sb = &ctx->struct_bodies;
@@ -728,18 +764,6 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     EACH iron_strbuf_appendf(sb,
         "  IRON_MATCH_MOVED(Iron_List_%s_field_%s(self, i), &to->%s, sizeof to->%s);\n",
         m, ms[f].name, ms[f].name, ms[f].name);
-    SOA("}\n");
-
-    /* The element at index i is read by the variable of a `for` loop and
-     * is guarded for the round (iron_lent_guard_round, #2382): member by
-     * member in a list kept in columns, where the guards follow the
-     * members to the copy an assignment releases the element from
-     * (@_moved). */
-    SOA("static inline void @_guard(@ self, int64_t i, const void *key, const void *slot, size_t slot_size) {\n"
-        "  if (!self.soa) { iron_lent_guard_round_held(key, &self.items[i], sizeof($), slot, slot_size); return; }\n");
-    EACH iron_strbuf_appendf(sb,
-        "  iron_lent_guard_round_held(key, Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s), slot, slot_size);\n",
-        m, ms[f].name, m, ms[f].name);
     SOA("}\n");
 
     /* The element at index i is lent to an operation by value and its
@@ -927,13 +951,23 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         m, ms[f].name, m, ms[f].name, m, m, ms[f].name, m, ms[f].name);
 
     /* Moves count elements from index src to index dst inside the list's
-     * storage (the ranges may overlap): one memmove per column. What notes
-     * where an element is follows it, and ends for the one that leaves the
-     * list (`_left`, #3042). */
-    SOA("static void @_left(@ *self, int64_t i) {\n");
+     * storage (the ranges may overlap): one memmove per column. What holds,
+     * guards or notes an element, or a part of one, goes by an address in
+     * the column of that member and follows it there, as it follows an
+     * element in rows (IRON_MATCH_SHIFTED, #2917). It ends for the one that
+     * leaves the list (`_left`, #3042), which `pop()` and `remove(i)` ask
+     * about first (`_leaving`): under the pin of an element lent by value
+     * every other element may go (IRON_LIST_HANDOUT_CHECK). */
+    SOA("static void @_leaving(@ *self, int64_t i, const char *op) {\n  (void)i; (void)op;\n");
+    EACH iron_strbuf_appendf(sb,
+        "  IRON_LIST_HANDOUT_CHECK(self->items, &Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d, op);\n"
+        "  IRON_LENT_HANDOUT_CHECK(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d, op);\n",
+        m, f, m, f, m, f, m, f);
+    SOA("}\n");
+    SOA("static inline void @_left(@ *self, int64_t i) {\n");
     EACH iron_strbuf_appendf(sb,
         "  IRON_VIEW_RANGE_CHECK(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d);\n"
-        "  IRON_LENT_TRACK_MOVED(&Iron_List_%s_col%d(self)[i], NULL, Iron_List_%s_S%d);\n",
+        "  IRON_LENT_TRACK_LEFT(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d);\n",
         m, f, m, f, m, f, m, f);
     SOA("}\n");
     SOA("static void @_move(@ *self, int64_t dst, int64_t src, int64_t count) {\n"
@@ -942,16 +976,17 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "    iron_mem_move(&self->items[dst], &self->items[src], (size_t)count * sizeof($));\n"
         "    return;\n  }\n");
     EACH iron_strbuf_appendf(sb,
-        "  IRON_VIEW_SHIFT_CHECK(&Iron_List_%s_col%d(self)[src], &Iron_List_%s_col%d(self)[dst],"
-        " (size_t)count * Iron_List_%s_S%d);\n"
-        "  IRON_LENT_TRACK_MOVED(&Iron_List_%s_col%d(self)[src], &Iron_List_%s_col%d(self)[dst],"
+        "  IRON_MATCH_SHIFTED(&Iron_List_%s_col%d(self)[src], &Iron_List_%s_col%d(self)[dst],"
         " (size_t)count * Iron_List_%s_S%d);\n"
         "  iron_mem_move(&Iron_List_%s_col%d(self)[dst], &Iron_List_%s_col%d(self)[src],"
-        " (size_t)count * Iron_List_%s_S%d);\n", m, f, m, f, m, f, m, f, m, f, m, f, m, f, m, f, m, f);
+        " (size_t)count * Iron_List_%s_S%d);\n", m, f, m, f, m, f, m, f, m, f, m, f);
     SOA("}\n");
 
     /* Construction and capacity. Growing a soa list moves every column to
-     * its place in a block of the new capacity. */
+     * its place in a block of the new capacity, and what goes by an address
+     * in it (IRON_LIST_COLUMN_GROWN). The old block is freed last, when the
+     * pin of an element lent by value is on the new one: until then no other
+     * thread can be given its address (iron_list_grow_slow). */
     SOA("@ @_create(void) {\n"
         "  @ out;\n  out.items = NULL; out.count = 0; out.capacity = 0; out.soa = false; out.storage_align = 0;\n"
         "  return out;\n}\n"
@@ -969,6 +1004,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "    self->items = items;\n"
         "    self->capacity = cap;\n"
         "    return;\n  }\n"
+        "  IRON_LIST_GROW_CHECK(self->items);\n"
         "  @ grown = *self;\n"
         "  grown.capacity = cap;\n"
         "  grown.items = ($ *)IRON_LIST_ALLOC($, self->storage_align, (size_t)cap * (@_ROW ? @_ROW : 1));\n"
@@ -977,20 +1013,19 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     EACH iron_strbuf_appendf(sb,
         "    iron_mem_copy(Iron_List_%s_col%d(&grown), Iron_List_%s_col%d(self),"
         " (size_t)self->count * Iron_List_%s_S%d);\n"
-        "    IRON_LENT_TRACK_MOVED(Iron_List_%s_col%d(self), Iron_List_%s_col%d(&grown),"
+        "    IRON_LIST_COLUMN_GROWN(Iron_List_%s_col%d(self), Iron_List_%s_col%d(&grown),"
         " (size_t)self->count * Iron_List_%s_S%d);\n", m, f, m, f, m, f, m, f, m, f, m, f);
     SOA("  }\n"
-        "  IRON_LENT_TRACK_HOME(self->items, grown.items);\n"
+        "  IRON_LIST_COLUMNS_GROWN(self->items, grown.items);\n"
         "  IRON_LIST_FREE($, self->storage_align, self->items);\n"
         "  *self = grown;\n}\n"
         "@ @_create_with_capacity(int64_t cap) {\n"
         "  @ out = @_create();\n  if (cap > 0) @_reserve_impl(&out, cap);\n  return out;\n}\n");
 
     /* Mutation. Under the pin of an element lent by value (#2310,
-     * iron_list_grow_pin) a list kept in rows grows and has other elements
-     * inserted and removed, and the holds follow the values. A list kept
-     * in columns stops as under any pin: each member has its own address
-     * there, and growing it frees the block (IRON_LIST_FREE). */
+     * iron_list_grow_pin) a list grows and has other elements inserted and
+     * removed, and the holds follow the values, in columns member by member
+     * (@_move, #2917). */
     SOA("void @_push(@ *self, $ v) {\n"
         "  if (self->count >= self->capacity) {\n"
         "    int64_t cap = self->capacity ? self->capacity * 2 : 8;\n"
@@ -1008,23 +1043,21 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  @_store(self, i, v);\n}\n"
         "$ @_pop(@ *self) {\n"
         "  if (self->count <= 0) iron_panic_index_oob(\"Iron_List_$_pop\", 0, -1, self->count);\n"
-        "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
+        "  if (self->soa) @_leaving(self, self->count - 1, \"pop\");\n"
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof($), \"pop\");\n"
         "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof($), \"pop\");\n"
         "  else IRON_LENT_VALUE_OUT(NULL, 0);\n"
         "  $ out = @_read(*self, --self->count);\n"
-        "  if (self->soa) @_left(self, self->count);\n"
         "  if (!self->soa) IRON_SLOT_LEFT(&self->items[self->count], sizeof($));\n"
         "  return out;\n}\n"
         "$ @_remove(@ *self, int64_t i) {\n"
         "  if ((uint64_t)i >= (uint64_t)self->count)\n"
         "    iron_panic_index_oob(\"Iron_List_$_remove\", 0, i, self->count);\n"
-        "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
+        "  if (self->soa) @_leaving(self, i, \"remove\");\n"
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[i], sizeof($), \"remove\");\n"
         "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[i], sizeof($), \"remove\");\n"
         "  else IRON_LENT_VALUE_OUT(NULL, 0);\n"
         "  $ out = @_read(*self, i);\n"
-        "  if (self->soa) @_left(self, i);\n"
         "  if (!self->soa) IRON_MATCH_SHIFTED(&self->items[i + 1], &self->items[i], (size_t)(self->count - i - 1) * sizeof($));\n"
         "  @_move(self, i, i + 1, self->count - i - 1);\n"
         "  self->count--;\n"
@@ -1033,8 +1066,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "void @_insert(@ *self, int64_t i, $ v) {\n"
         "  if ((uint64_t)i > (uint64_t)self->count)\n"
         "    iron_panic_index_oob(\"Iron_List_$_insert\", 0, i, self->count + 1);\n"
-        "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
-        "  else IRON_LIST_GROW_CHECK(self->items);\n"
+        "  IRON_LIST_GROW_CHECK(self->items);\n"
         "  @_push(self, v);\n"
         "  if (!self->soa) IRON_MATCH_SHIFTED(&self->items[i], &self->items[i + 1], (size_t)(self->count - 1 - i) * sizeof($));\n"
         "  @_move(self, i + 1, i, self->count - 1 - i);\n"
@@ -2274,7 +2306,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                     "    default: break;\n    }\n",
                     iron_strbuf_get(&units), mangled, mangled);
             iron_strbuf_appendf(&ctx->struct_bodies,
-                "    %s *cell = (%s *)iron_mem_alloc(sizeof(%s));\n"
+                "    %s *cell = (%s *)iron_small_alloc(sizeof(%s));\n"
                 "    if (!cell) iron_oom_abort(\"enum payload\");\n"
                 "    *cell = v;\n    return cell;\n}\n\n",
                 mangled, mangled, mangled);
@@ -2402,7 +2434,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                         emit_enum_tag(ctx, td->type, "(*v)"), iron_strbuf_get(&cell_body));
                 else
                     iron_strbuf_appendf(&ctx->struct_bodies, "    %s_free(v);\n", mangled);
-                iron_strbuf_appendf(&ctx->struct_bodies, "    iron_mem_free(v);\n}\n");
+                iron_strbuf_appendf(&ctx->struct_bodies, "    iron_small_free(v, sizeof(*v));\n}\n");
             }
             if (drop) {
                 bool noted = iron_lir_drop_runs_code(ctx->module, td->type);

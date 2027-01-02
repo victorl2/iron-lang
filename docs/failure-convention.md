@@ -62,6 +62,17 @@ program handles every library the same way.
 8. A function that receives an error it cannot handle returns it, wrapped
    in a variant of its own enum when its error type is another:
    `Result.Err(e) -> return Result.Err(LoadError.Unreadable(e))`.
+9. The module turns its error into text with one function,
+   `static func describe(error: E) -> String`: `IO.describe(e)`,
+   `Http.describe(e)`. The text is one line for a log or a message to a
+   person, without a line ending; it holds what the variant carries, leaves
+   out a number that only repeats it, and is not read by programs, which
+   `match` the error. `"{e}"` is the name of the variant alone. A second
+   error of the module has a function named after it
+   (`Json.describe_decode`, `IO.describe_replace`). `ParseError` and
+   `RangeError` belong to no module and have none.
+   `tests/integration/describe_errors` fails for an error enum of
+   `src/stdlib` without one.
 
 `string.iron` (`to_int`, `ParseError`), `int.iron` (`to_int32`,
 `RangeError`), `io.iron` and `filehandle.iron` (`IOError`) are the model, and `examples/config_loader` is a program that
@@ -122,7 +133,7 @@ Most of the ml operations are the generated operators of `ml_ops.iron`, and almo
 
 The borderline rows stay as they are (`Bytes.to_string`, float to integer conversion, `abs`, `print`, `println`). A missing key of a `Map` was decided on #1874: `get` is the accessor of a key the program knows is there and panics, and `find(key) -> V?` was added for an ordinary absence. The positions, ranges and counts of `String` and `View.index_of` were converted by #1874: `char_at`, `substring`, `byte_slice`, `byte_at`, `String.from_byte` and `repeat` panic, `index_of` and `rindex_of` return `Int?`, and `byte_at_or` is the fallback asked for by name. Two more rows are "not determined".
 
-Two conditions hold for the whole runtime and have no rows: an allocation that fails stops the program with `iron: out of memory at <where>` (`iron_oom_abort`, `src/runtime/iron_oom.c`), and a `String` of 4 GiB - 1 bytes or more, however it is made (`+`, `repeat`, `join`, interpolation, a `StringBuilder`), stops it through the same function with `string longer than 4 GiB` (`src/runtime/iron_string.c:32`, `:274`, `:1373`).
+Two conditions hold for the whole runtime and have no rows: an allocation that fails stops the program with `iron: out of memory at <where>` (`iron_oom_abort`, `src/runtime/iron_oom.c`; inside raylib's own code too, where it says `at raylib's <C function>`, and a damaged file that claims more than it holds is refused before memory is asked for it), and a `String` of 4 GiB - 1 bytes or more, however it is made (`+`, `repeat`, `join`, interpolation, a `StringBuilder`), stops it through the same function with `string longer than 4 GiB` (`src/runtime/iron_string.c:32`, `:274`, `:1373`).
 
 #### String (`src/stdlib/string.iron`, `src/runtime/iron_string.c`)
 

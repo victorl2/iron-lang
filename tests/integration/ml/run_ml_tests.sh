@@ -276,6 +276,32 @@ tied_checks() {
     fi
 }
 
+# to_dtype DEVICE: what MlModule.to_dtype converts on DEVICE (#4159). The
+# scenarios of to_dtype_pytorch.py print what PyTorch printed, and the rest
+# prints to_dtype.out.
+to_dtype_checks() {
+    build to_dtype "$HERE/to_dtype.iron" || return
+    mkdir -p "$WORK/to_dtype-$1"
+    for part in pytorch rules; do
+        expected="$HERE/to_dtype.out"
+        dir="$WORK/to_dtype-$1"
+        if [ $part = pytorch ]; then
+            expected="$HERE/to_dtype_pytorch.out"
+            dir=
+        fi
+        (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$WORK/elsewhere/to_dtype" $part "$1" $dir) \
+            >"$WORK/to_dtype.actual" 2>"$WORK/to_dtype.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "$expected" "$WORK/to_dtype.actual"; then
+            echo "ok to_dtype $part $1"
+        else
+            echo "FAIL to_dtype $part $1: exit $rc"
+            cat "$WORK/to_dtype.stderr"
+            fails=$((fails + 1))
+        fi
+    done
+}
+
 # fault LIB ARGS RC WANT...: the faults program, run with ARGS under the
 # fault LIB of faults/fault_inject.c (NONE: as built), exits RC and prints every WANT (on
 # standard output or standard error); a line "NOT text" is text that must
@@ -594,6 +620,32 @@ node_hooks_cuda() {
     fi
 }
 
+# jit_cudnn_check [SUFFIX]: TorchScript graphs that reach cuDNN whatever its
+# switch says (#2927), with cuDNN (no suffix) and in a package without all of
+# its libraries, where the error names the one that is missing.
+jit_cudnn_check() {
+    sfx=${1:-}
+    expected="$HERE/gpu/jit_cudnn.out"
+    if [ "$sfx" = _onepart ]; then
+        sed 's/libcudnn_graph\.so\.9 is missing/libcudnn_engines_precompiled.so.9 is missing/' \
+            "$HERE/gpu/jit_cudnn_nocudnn.out" >"$WORK/jit_cudnn_onepart.out"
+        expected="$WORK/jit_cudnn_onepart.out"
+    elif [ -n "$sfx" ]; then
+        expected="$HERE/gpu/jit_cudnn$sfx.out"
+    fi
+    build "jit_cudnn$sfx" "$HERE/gpu/jit_cudnn.iron" || return
+    (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$WORK/elsewhere/jit_cudnn$sfx" "$HERE/fixtures") \
+        >"$WORK/jit_cudnn$sfx.actual" 2>"$WORK/jit_cudnn$sfx.stderr"
+    rc=$?
+    if [ $rc -eq 0 ] && diff -u "$expected" "$WORK/jit_cudnn$sfx.actual"; then
+        echo "ok jit_cudnn$sfx"
+    else
+        echo "FAIL jit_cudnn$sfx: exit $rc"
+        cat "$WORK/jit_cudnn$sfx.stderr"
+        fails=$((fails + 1))
+    fi
+}
+
 # cpu_lines FILE: the lines a CPU run is compared with. The CPU programs also
 # run against a CUDA package (the backend-asan step of scripts/ml/gpu_run.sh),
 # where what FILE says of the CPU package does not hold.
@@ -702,6 +754,7 @@ cpu)
     checkpoint_match cpu
     param_groups cpu
     tied_checks cpu
+    to_dtype_checks cpu
     fault_checks
     # Switches round-trip and fail where LibTorch fails.
     build switches "$HERE/switches.iron" && check switches
@@ -838,6 +891,7 @@ cpu)
     checkpoint_match cpu
     param_groups cpu
     tied_checks cpu
+    to_dtype_checks cpu
     amp_checks cpu
     jit_checks cpu
     pickle_checks cpu
@@ -945,6 +999,7 @@ cpu)
     checkpoint_match cuda
     param_groups cuda
     tied_checks cuda
+    to_dtype_checks cuda
     # Hooks and custom functions on LibTorch's device thread, which the
     # Iron runtime did not start.
     if build gpu_hooks "$HERE/gpu/gpu_hooks.iron"; then
@@ -1020,6 +1075,7 @@ cpu)
     fi
     amp_checks cuda
     jit_checks cuda
+    jit_cudnn_check
     pickle_checks cuda
     node_hooks_cuda
     # Which CUDA operations raise or repeat under deterministic
@@ -1095,6 +1151,11 @@ cpu)
         if build cudnn_absent "$HERE/gpu/cudnn_absent.iron"; then
             expected_check cudnn_absent "$HERE/gpu/cudnn_absent.out"
         fi
+        # TorchScript graphs that reach cuDNN past its switch (#2927), and
+        # every other check of TorchScript, whose traced module has a
+        # convolution.
+        jit_cudnn_check _nocudnn
+        jit_checks cuda
         switches_gpu_check _nocudnn
         determinism_check _nocudnn
         gpu_train_check gpu_train_nocudnn
@@ -1117,6 +1178,7 @@ cpu)
         if build cudnn_one_part_absent "$HERE/gpu/cudnn_absent.iron"; then
             expected_check cudnn_one_part_absent "$HERE/gpu/cudnn_absent.out"
         fi
+        jit_cudnn_check _onepart
         IRON_ML_BACKEND=$full_package
         if [ -n "$GPU_SAN" ]; then
             LD_LIBRARY_PATH="$IRON_ML_BACKEND/libtorch/lib${gpu_ld_path:+:$gpu_ld_path}"

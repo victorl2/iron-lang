@@ -148,6 +148,7 @@ typedef struct {
     struct { char *key; bool value; } *lent_range_types;
     bool          lent_ranges_all;
     bool          parts_hold_view;      /* emit_parts_holds writes the holds of a round over a view (#2759) */
+    bool          parts_hold_stage;     /* ... or those of a list stage over an array (#2670) */
     char        **emitted_rc_lists;     /* Iron_List_rc_<T> types already emitted */
     /* Phase 26 POL-06 (Plan 26-03): per-type rc-drop trampoline synthesis dedup.
      * Parallel to emitted_drops; same arrput/arrlen/strcmp shape. The trampoline
@@ -577,6 +578,14 @@ bool emit_type_drop_part(EmitCtx *ctx, const Iron_Type *t);
  * such objects only there, which a round that holds those places parks
  * (IRON_LENT_HELD_PARTS_CHECK). */
 bool emit_type_drop_part_unheld(EmitCtx *ctx, const Iron_Type *t);
+/* `<T>_round_live`, the walk over the objects with a `drop` block that are
+ * in a value of type `t` when a round begins to read it, for the guard of
+ * the round (iron_lent_guard_round_live, #2659). Written on first use.
+ * NULL for a type without such an object. */
+const char *emit_round_live_fn(EmitCtx *ctx, const Iron_Type *t);
+/* `Iron_List_<T>_round_guard`, which guards the element at an index of a
+ * list that may be kept in columns for a round, member by member. */
+const char *emit_columns_round_guard_fn(EmitCtx *ctx, const Iron_Type *elem);
 bool emit_impl_lent_unkept(EmitCtx *ctx, const Iron_IfaceImpl *im);
 bool emit_type_lent_code(EmitCtx *ctx, const Iron_Type *t);
 bool emit_impl_lent_code(EmitCtx *ctx, const Iron_IfaceImpl *im);

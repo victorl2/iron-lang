@@ -6,6 +6,7 @@
 
 #include "iron_ml_bridge_internal.h"
 
+#include <cctype>
 #include <mutex>
 
 #if defined(__linux__) || defined(__APPLE__)
@@ -13,9 +14,15 @@
 #include <unistd.h>
 #endif
 #if defined(__linux__) && defined(IRON_ML_CUDA_BUILD)
+#include <ATen/ExpandUtils.h>
+#include <ATen/native/ConvUtils.h>
 #include <ATen/native/transformers/attention.h>
 #include <ATen/native/transformers/cuda/sdp_utils.h>
 #include <ATen/native/transformers/sdp_utils_cpp.h>
+#include <ATen/ops/_convolution_native.h>
+#include <ATen/ops/cudnn_convolution_add_relu_cuda_dispatch.h>
+#include <ATen/ops/cudnn_convolution_relu_cuda_dispatch.h>
+#include <torch/library.h>
 #endif
 
 namespace iron_ml {
@@ -69,7 +76,8 @@ bool defined(const IronMlTensor *t) { return t && t->tensor.defined(); }
 // loaded but they cannot be found (a package installed without them, or
 // with some removed), cuDNN is turned off: the operators that ask
 // LibTorch's switch use LibTorch's own CUDA kernels instead, and those
-// that call cuDNN directly fail (require_cudnn).
+// that call cuDNN directly fail (require_cudnn, and for a TorchScript graph
+// that names one, install_kernels_without_cudnn).
 #if defined(IRON_ML_CUDA_BUILD)
 // Scaled dot-product attention on CUDA picks its kernel in
 // sdp::select_sdp_backend, which asks cuDNN for its version before it
@@ -111,6 +119,210 @@ const char *const k_cudnn_parts[] = {
 // package); otherwise the library found missing, and cuDNN is off.
 std::string g_cudnn_missing;
 
+// What every refusal says after the operator's name.
+const char *const k_cudnn_refusal = " runs on cuDNN, which is not installed: ";
+
+std::string cudnn_refusal(const std::string &op) {
+    return op + k_cudnn_refusal + g_cudnn_missing +
+           " is missing beside libcudnn.so.9; reinstall the CUDA package with "
+           "`iron ml install --force`, which installs cuDNN with it";
+}
+
+#if defined(IRON_ML_CUDA_BUILD)
+// The operators of a TorchScript graph reach LibTorch's dispatcher without
+// passing the bridge's own entries, and four kinds of them reach cuDNN with
+// its switch off (#2927):
+//   - aten::_convolution, which torch.jit.trace records for every
+//     convolution, takes the switch as an argument, true in the graph;
+//   - cudnn_convolution_relu and cudnn_convolution_add_relu, which
+//     LibTorch's own optimize_for_inference puts in place of a convolution
+//     and a ReLU without asking the switch;
+//   - a cuDNN operator the graph names itself;
+//   - the operators of quantized tensors on CUDA (quantized::conv2d and the
+//     others, and quantized_max_pool2d), which have no other kernel.
+// With cuDNN missing these kernels take the place of LibTorch's on CUDA. The
+// first two kinds compute the same with LibTorch's own convolution; the
+// others fail, as the bridge's entries of the cudnn_* operators do.
+at::Tensor convolution_without_cudnn(const at::Tensor &input, const at::Tensor &weight,
+                                     const std::optional<at::Tensor> &bias, at::IntArrayRef stride,
+                                     at::IntArrayRef padding, at::IntArrayRef dilation, bool transposed,
+                                     at::IntArrayRef output_padding, int64_t groups, bool benchmark,
+                                     bool deterministic, bool /*cudnn_enabled*/, bool allow_tf32) {
+    return at::native::_convolution(input, weight, bias, stride, padding, dilation, transposed, output_padding,
+                                    groups, benchmark, deterministic, /*cudnn_enabled=*/false, allow_tf32);
+}
+
+// What cudnn_convolution_relu and cudnn_convolution_add_relu stand for, in
+// LibTorch's plain operators: relu(conv(self) + alpha * z + bias), without z
+// for the first. conv2d and conv3d and not convolution, for an input without
+// a batch dimension.
+at::Tensor plain_convolution_relu(const at::Tensor &self, const at::Tensor &weight, const at::Tensor *z,
+                                  const std::optional<at::Scalar> &alpha, const std::optional<at::Tensor> &bias,
+                                  at::IntArrayRef stride, at::IntArrayRef padding, at::IntArrayRef dilation,
+                                  int64_t groups) {
+    at::Tensor out;
+    switch (weight.dim()) {
+        case 3: out = at::conv1d(self, weight, bias, stride, padding, dilation, groups); break;
+        case 5: out = at::conv3d(self, weight, bias, stride, padding, dilation, groups); break;
+        default: out = at::conv2d(self, weight, bias, stride, padding, dilation, groups); break;
+    }
+    if (z) out = out.add(*z, alpha.value_or(at::Scalar(1)));
+    return out.relu_();
+}
+
+at::Tensor convolution_relu_without_cudnn(const at::Tensor &self, const at::Tensor &weight,
+                                          const std::optional<at::Tensor> &bias, at::IntArrayRef stride,
+                                          at::IntArrayRef padding, at::IntArrayRef dilation, int64_t groups) {
+    return plain_convolution_relu(self, weight, nullptr, std::nullopt, bias, stride, padding, dilation, groups);
+}
+
+at::Tensor convolution_add_relu_without_cudnn(const at::Tensor &self, const at::Tensor &weight, const at::Tensor &z,
+                                              const std::optional<at::Scalar> &alpha,
+                                              const std::optional<at::Tensor> &bias, at::IntArrayRef stride,
+                                              at::IntArrayRef padding, at::IntArrayRef dilation, int64_t groups) {
+    return plain_convolution_relu(self, weight, &z, alpha, bias, stride, padding, dilation, groups);
+}
+
+// With cuDNN there, the same two operators have a fault of LibTorch's own
+// (#4174). Their kernels keep a compiled plan under a key (CacheKeyFused in
+// ATen/native/cudnn/Conv_v8.cpp) that holds the element type and sizes of
+// the input and the sizes of the weight, and nothing of the summand z, of
+// the bias or of the weight's element type. A plan is so run on operands it
+// was not made for: one made for a z of the output's size reads past a z
+// that has to be broadcast, and one made for a packed bias reads the wrong
+// elements of a bias with a stride. The result is wrong numbers and no
+// error. Nor do these kernels check what a convolution checks (one element
+// type, the channels against the groups): optimize_for_inference puts them
+// in place of a convolution whatever it is then called with.
+//
+// So LibTorch's kernels get only operands the key describes in full: one
+// element type, z expanded to the output's size, a packed bias. Everything
+// else is computed by the plain operators, which broadcast, promote or
+// refuse as they do in the graph before it was optimized.
+
+// Whether these kernels may compute the convolution; the output's sizes in
+// *sizes, and the bias as they may read it in *packed.
+bool fused_kernel_fits(const at::Tensor &self, const at::Tensor &weight, const std::optional<at::Tensor> &bias,
+                       at::IntArrayRef stride, at::IntArrayRef padding, at::IntArrayRef dilation, int64_t groups,
+                       std::vector<int64_t> *sizes, std::optional<at::Tensor> *packed) {
+    int64_t dims = weight.dim();
+    size_t spatial = static_cast<size_t>(dims - 2);
+    if ((dims != 4 && dims != 5) || self.dim() != dims || stride.size() != spatial || padding.size() != spatial ||
+        dilation.size() != spatial)
+        return false;
+    for (size_t i = 0; i < spatial; i++)
+        if (stride[i] <= 0 || padding[i] < 0 || dilation[i] <= 0) return false;
+    auto beside_self = [&](const at::Tensor &t) {
+        return t.scalar_type() == self.scalar_type() && t.device() == self.device() && t.layout() == at::kStrided;
+    };
+    // The plan computes in Float32 whatever the operands are.
+    if (self.scalar_type() != at::kFloat && self.scalar_type() != at::kHalf && self.scalar_type() != at::kBFloat16)
+        return false;
+    if (!beside_self(self) || !beside_self(weight)) return false;
+    if (groups <= 0 || weight.size(0) % groups != 0 || self.size(1) != weight.size(1) * groups) return false;
+    *packed = std::nullopt;
+    if (bias.has_value() && bias->defined()) {
+        if (!beside_self(*bias) || bias->dim() != 1 || bias->size(0) != weight.size(0)) return false;
+        *packed = bias->contiguous();
+    }
+    *sizes = at::native::conv_output_size(self.sizes(), weight.sizes(), padding, stride, dilation);
+    for (int64_t n : *sizes)
+        if (n <= 0) return false;
+    return true;
+}
+
+at::Tensor checked_cudnn_convolution_relu(const at::Tensor &self, const at::Tensor &weight,
+                                          const std::optional<at::Tensor> &bias, at::IntArrayRef stride,
+                                          at::IntArrayRef padding, at::IntArrayRef dilation, int64_t groups) {
+    std::vector<int64_t> sizes;
+    std::optional<at::Tensor> packed;
+    if (!fused_kernel_fits(self, weight, bias, stride, padding, dilation, groups, &sizes, &packed))
+        return plain_convolution_relu(self, weight, nullptr, std::nullopt, bias, stride, padding, dilation, groups);
+    return at::cuda::cudnn_convolution_relu(self, weight, packed, stride, padding, dilation, groups);
+}
+
+at::Tensor checked_cudnn_convolution_add_relu(const at::Tensor &self, const at::Tensor &weight, const at::Tensor &z,
+                                              const std::optional<at::Scalar> &alpha,
+                                              const std::optional<at::Tensor> &bias, at::IntArrayRef stride,
+                                              at::IntArrayRef padding, at::IntArrayRef dilation, int64_t groups) {
+    std::vector<int64_t> sizes;
+    std::optional<at::Tensor> packed;
+    if (!fused_kernel_fits(self, weight, bias, stride, padding, dilation, groups, &sizes, &packed) ||
+        z.scalar_type() != self.scalar_type() || z.device() != self.device() || z.layout() != at::kStrided ||
+        !at::is_expandable_to(z.sizes(), sizes))
+        return plain_convolution_relu(self, weight, &z, alpha, bias, stride, padding, dilation, groups);
+    // LibTorch's kernel makes the expanded z contiguous.
+    return at::cuda::cudnn_convolution_add_relu(self, weight, z.expand(sizes), alpha, packed, stride, padding,
+                                                dilation, groups);
+}
+
+// LibTorch warns when a kernel is replaced, which is what is meant here.
+struct QuietWarnings : c10::WarningHandler {
+    void process(const c10::Warning & /*warning*/) override {}
+};
+
+void install_checked_cudnn_kernels() {
+    QuietWarnings quiet;
+    c10::WarningUtils::WarningHandlerGuard no_warning(&quiet);
+    // Never freed: the kernels stay for as long as the process runs.
+    static auto *lib =
+        new torch::Library(torch::Library::IMPL, "aten", c10::DispatchKey::CUDA, __FILE__, __LINE__);
+    lib->impl("cudnn_convolution_relu", TORCH_FN(checked_cudnn_convolution_relu));
+    lib->impl("cudnn_convolution_add_relu", TORCH_FN(checked_cudnn_convolution_add_relu));
+}
+
+// A c10::Error, not the bridge's DeviceError: TorchScript's interpreter and
+// its threads carry only standard exceptions. `guarded` finds the text
+// again (cudnn_refusal_in).
+void refuse_without_cudnn(const c10::OperatorHandle &op, torch::jit::Stack * /*stack*/) {
+    std::string name = op.operator_name().name;
+    // As the bridge's entries name it; quantized::add is not aten::add.
+    if (name.rfind("aten::", 0) == 0) name = name.substr(6);
+    TORCH_CHECK(false, cudnn_refusal(name));
+}
+
+void install_kernels_without_cudnn() {
+    QuietWarnings quiet;
+    c10::WarningUtils::WarningHandlerGuard no_warning(&quiet);
+    // Never freed: the kernels stay for as long as the process runs.
+    static auto *lib =
+        new torch::Library(torch::Library::IMPL, "aten", c10::DispatchKey::CUDA, __FILE__, __LINE__);
+    lib->impl("_convolution", TORCH_FN(convolution_without_cudnn));
+    lib->impl("cudnn_convolution_relu", TORCH_FN(convolution_relu_without_cudnn));
+    lib->impl("cudnn_convolution_add_relu", TORCH_FN(convolution_add_relu_without_cudnn));
+    auto refuse = [](torch::Library *in, const c10::OperatorName &n) {
+        std::string name = n.name.substr(n.name.find("::") + 2);
+        if (!n.overload_name.empty()) name += "." + n.overload_name;
+        in->impl(name.c_str(), torch::CppFunction::makeFromBoxedFunction<&refuse_without_cudnn>());
+    };
+    static auto *aten_quantized =
+        new torch::Library(torch::Library::IMPL, "aten", c10::DispatchKey::QuantizedCUDA, __FILE__, __LINE__);
+    static auto *quantized =
+        new torch::Library(torch::Library::IMPL, "quantized", c10::DispatchKey::QuantizedCUDA, __FILE__, __LINE__);
+    auto &dispatcher = c10::Dispatcher::singleton();
+    for (const c10::OperatorName &n : dispatcher.getAllOpNames()) {
+        auto op = dispatcher.findOp(n);
+        if (!op) continue;
+        // An operator without a kernel of its own for the key calls one that
+        // has. Every quantized:: kernel LibTorch has for CUDA is cuDNN's.
+        if (n.name.rfind("quantized::", 0) == 0) {
+            if (op->hasKernelForDispatchKey(c10::DispatchKey::QuantizedCUDA)) refuse(quantized, n);
+            continue;
+        }
+        if (n.name == "aten::quantized_max_pool2d") {
+            if (op->hasKernelForDispatchKey(c10::DispatchKey::QuantizedCUDA)) refuse(aten_quantized, n);
+            continue;
+        }
+        if (n.name.rfind("aten::", 0) != 0 || n.name.find("cudnn") == std::string::npos) continue;
+        // These only ask whether cuDNN would be used, and look at the switch.
+        if (n.name.rfind("aten::_use_cudnn", 0) == 0 || n.name == "aten::cudnn_is_acceptable") continue;
+        // The two computed above; their out forms call them.
+        if (n.name == "aten::cudnn_convolution_relu" || n.name == "aten::cudnn_convolution_add_relu") continue;
+        if (op->hasKernelForDispatchKey(c10::DispatchKey::CUDA)) refuse(lib, n);
+    }
+}
+#endif
+
 struct CudnnCheck {
     CudnnCheck() {
         void *front = dlopen("libcudnn.so.9", RTLD_LAZY | RTLD_NOLOAD);
@@ -139,6 +351,9 @@ struct CudnnCheck {
             at::globalContext().setSDPUseCuDNN(false);
 #if defined(IRON_ML_CUDA_BUILD)
             at::native::_fused_sdp_choice_stub.set_cuda_dispatch_ptr(&sdp_choice_without_cudnn);
+            install_kernels_without_cudnn();
+        } else {
+            install_checked_cudnn_kernels();
 #endif
         }
         dlclose(front);
@@ -194,12 +409,25 @@ void check_ctc_labels(const char *what, const at::Tensor &log_probs, const at::T
 
 void require_cudnn(const char *op) {
 #if defined(__linux__)
-    if (!g_cudnn_missing.empty())
-        throw DeviceError{std::string(op) + " runs on cuDNN, which is not installed: " + g_cudnn_missing +
-                          " is missing beside libcudnn.so.9; reinstall the CUDA package with "
-                          "`iron ml install --force`, which installs cuDNN with it"};
+    if (!g_cudnn_missing.empty()) throw DeviceError{cudnn_refusal(op)};
 #else
     (void)op;
+#endif
+}
+
+std::string cudnn_refusal_in(const char *what) {
+#if defined(__linux__)
+    if (g_cudnn_missing.empty() || !what) return "";
+    std::string text(what);
+    size_t at = text.find(k_cudnn_refusal);
+    if (at == std::string::npos) return "";
+    size_t start = at;
+    auto in_name = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == ':'; };
+    while (start > 0 && in_name(text[start - 1])) start--;
+    return cudnn_refusal(text.substr(start, at - start));
+#else
+    (void)what;
+    return "";
 #endif
 }
 
