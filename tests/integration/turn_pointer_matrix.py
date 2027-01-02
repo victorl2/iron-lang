@@ -278,9 +278,8 @@ func b_shown(p: *Shown) -> Int { return hit(p.num()) }
 '''
 
 
-# `self` is bound to the object that lay there, and not to its place; a copy and a parameter may
-# lie where another name does.
-GAPS = {'self_late-to_one', 'self_named-to_one', 'self_during-to_one', 'equal-captured-one', 'equal-self-one', 'equal-nocopy-one'}
+# A copy and a parameter may lie where another name does.
+GAPS = {'equal-captured-one', 'equal-self-one', 'equal-nocopy-one'}
 
 
 def is_gap(name):   # (called by its name, its summary says that all turns write one page)
