@@ -1,0 +1,23 @@
+-- #2148: `run` gives `after` the function it was given out of a field of an object it was put in.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+}
+//iron:borrow
+func main() {
+    val h = shared Bag()
+    println("{run(h, func() { h.items = [name(7)] })}")
+}
+object Holder {
+    var cb: func() -> Void
+    init(f: func() -> Void) { self.cb = f }
+}
+func run(b: shared Bag, f: func() -> Void) -> Int {
+    val k = Holder(f)
+    return after(b.items, k.cb)
+}

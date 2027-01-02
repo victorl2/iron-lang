@@ -1,9 +1,8 @@
 // @expect-panic: stale pointer dereference
 // #2338 (found with #2124): the closure is made before the pointer is
-// stored in the `var` it captures, so what the closure reads when it runs
-// is not what it held where it was written. The same program with an
-// object on the heap that is freed is accepted too. The borrow checker
-// accepts the program; the run-time check of #2105 stops it.
+// stored in the `var` it captures. What it reads is what the `var` holds
+// when it runs, so the borrow checker rejects the program (E0376) at the
+// call. Without it the run-time check of #2105 stops the program.
 interface Shape {
     func cell() -> *Cell
     func grow(n: Int)

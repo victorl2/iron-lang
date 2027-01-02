@@ -209,6 +209,15 @@ const Iron_Node *iron_flow_exiting_scope(const Iron_Flow *f);
  * left; IRON_FLOW_EXIT_FALL at any other time. */
 Iron_FlowExitKind iron_flow_exiting_kind(const Iron_Flow *f);
 
+/* Is the callee of this call evaluated after its arguments? One that is an
+ * expression is (`pick()(x)`, `fs[next()](x)`, `o.pick()(x)`): what it runs
+ * comes after every argument was read and before the call (#2807). A
+ * function read out of a field (`o.f`, `make().f.copy()`) is not: what the
+ * field is reached through runs first, as a receiver does. A name runs
+ * nothing. The lowering decides the order (the CALL arm of
+ * hir_to_lir.c); this is the one place the checker states it. */
+bool iron_flow_callee_last(const Iron_CallExpr *call);
+
 /* Analyze one body: a function, a method, a lambda, a spawn, a parallel
  * `for`, or a top-level `val` / `var`. Returns false when the analysis was
  * cancelled or a loop did not reach a fixed point within the engine's

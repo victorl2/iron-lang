@@ -1,0 +1,29 @@
+-- A task and the function that started it add to one tensor, through a
+-- `shared` object that holds it: updates are lost (#4184).
+import ml
+
+object Weights {
+    val v: Tensor
+}
+
+func bump(m: shared Weights, n: Int) -> Int {
+    for i in range(n) {
+        val _ = m.v.add_scalar_(MlScalar.int(1))
+    }
+    return n
+}
+
+//iron:borrow
+func run(t: Tensor) {
+    val m = shared Weights(t)
+    val w = spawn("w") { return bump(m, 100000) }
+    val here = bump(m, 100000)
+    println("{here + await w}")
+}
+
+func main() {
+    match Ml.zeros([1]) {
+        MlResult.Ok(t) -> run(t)
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}

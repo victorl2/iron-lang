@@ -40,7 +40,7 @@ def stubs(source):
     while i < len(lines):
         line = lines[i]
         i += 1
-        m = re.match(r"^(?:patch |nocopy )*object (\w+)", line)
+        m = re.match(r"^(?:patch |threadsafe |nocopy )*object (\w+)", line)
         if m:
             obj = m.group(1)
             continue
