@@ -4,8 +4,7 @@
 # program of lent_guard_threads/ is run in every kind of build, with the
 # borrow checker off and on: a stopped_* one ends with the panic in its
 # .expected after "before", with nothing released under the call, and a
-# kept_* one prints its .expected. Those of REFUSED are E0377 with the
-# checker on (#2581). Then with the checker off under valgrind, and built
+# kept_* one prints its .expected. Then with the checker off under valgrind, and built
 # with the address and with the thread sanitizer (the runtime as well).
 # Usage: lent_guard_threads.sh IRONC TESTS_DIR
 set -u
@@ -43,17 +42,10 @@ build() {
     "${IRONC}" build "$@" -o prog > out 2> err || fail "build $*"
 }
 
-REFUSED=" stopped_after_release stopped_task "
-
 under=()
 for f in "${cases}"/*.iron; do
     name=$(basename "${f}" .iron)
     for mode in --borrow-check=off --borrow-check=on; do
-        if [ "${mode}" = --borrow-check=on ] && [ "${REFUSED#* "${name}" }" != "${REFUSED}" ]; then
-            "${IRONC}" check "${mode}" "${f}" > out 2> err && fail "${name}: accepted with the checker on"
-            grep -hq 'error\[E0377\]' out err || fail "${name}: refused for another reason"
-            continue
-        fi
         for kind in "" --no-optimize --debug --release "--release --elide-checks"; do
             # shellcheck disable=SC2086
             build ${mode} ${kind} "${f}"

@@ -2021,9 +2021,7 @@ def operand_parts(g, b):
     given a function that replaces the list or the element, a callee that
     runs its function parameter as a later operand of its own call. Near
     misses: the change is of a value that cannot hold the part (an object
-    of numbers), of another list, of another string. A string that may be a part
-    of what is replaced is kept by a retain for the operation, so those two
-    are correct programs as well (#1540)."""
+    of numbers), of another list, of another string."""
     g.tag('parts')
     kind = g.pick('var_part', 'self_global', 'drop', 'foreach', 'foreach_elem', 'callee_operand')
     near = g.chance(0.4)
@@ -2077,8 +2075,8 @@ def operand_parts(g, b):
         target = 't' if near else 's'
         b.line(f'val total = o_use(s, func() -> Int {{\n    {target} = oname(7)\n    return 1\n}})')
         b.line('println("{total} {t.len()}")')
-    g.safe = near or kind in ('var_part', 'self_global')
-    g.must = not g.safe
+    g.safe = near
+    g.must = not near
     return b
 
 
@@ -6891,7 +6889,7 @@ def area_elemunpinned(g):
     `g.expect` as in area_elemwrite. Near misses, which are exact: `push`
     and `insert` (the vector is added to: nothing in it is released),
     `outer_push` (the list on the way grows), `after`, `leave` (the variable
-    is read, then the change, then `break`). `late` is no near miss: the
+    is read, then the change, then `break`; not by `fnfield`). `late` is no near miss: the
     variable is read before the change only, and the next round reads its
     element as the loop copied it when it started."""
     g.family = 'elemwrite'
@@ -6905,7 +6903,11 @@ def area_elemunpinned(g):
     if in_list:
         changes += ['outer_clear', 'outer_pop', 'outer_elem']
     change = g.pick(*changes)
-    nears = [None, None, None, None, 'after', 'leave']
+    nears = [None, None, None, None, 'after']
+    # What a function does to the list is an error wherever the loop is left
+    # afterwards, and a function value is read as its name is (#4330).
+    if route != 'fnfield':
+        nears += ['leave']
     # a function value may change anything a reference reaches
     if bounded and route != 'fnfield':
         nears += ['push', 'push', 'insert']
