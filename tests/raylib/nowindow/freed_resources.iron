@@ -20,7 +20,7 @@ func load() -> Wave {
     return Wave.load("tests/assets/bounce.wav").expect("Wave.load")
 }
 
-func main() -> Int32 {
+func main() {
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
     if c == "live" {
         -- What a program does with resources it unloads once.
@@ -107,5 +107,4 @@ func main() -> Int32 {
         println("{clip.wave.copy().frameCount}")
     }
     println("returned")
-    return Int32(0)
 }

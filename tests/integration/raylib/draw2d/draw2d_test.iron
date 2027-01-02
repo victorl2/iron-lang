@@ -5,7 +5,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     Window.init(Int32(320), Int32(240), "draw2d_test").expect("Window.init")
 
     Draw.begin()
@@ -45,5 +45,4 @@ func main() -> Int32 {
 
     Draw.end()
     Window.close()
-    return Int32(0)
 }

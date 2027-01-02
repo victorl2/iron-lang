@@ -10,7 +10,7 @@ func frame() {
     println("wheel {Mouse.get_wheel_move()} {Mouse.get_wheel_move_v().y}")
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.WARNING)
     Window.set_config_flags([ConfigFlags.WINDOW_HIDDEN])
     Window.init(Int32(320), Int32(240), "wheel").expect("Window.init")
@@ -21,5 +21,4 @@ func main() -> Int32 {
     frame()
     frame()
     Window.close()
-    return Int32(0)
 }

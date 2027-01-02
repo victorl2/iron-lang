@@ -5,7 +5,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     -- Filesystem queries (no side effects on missing paths)
     val is_file = Files.is_file("iron.toml")
     val is_ext = Files.is_extension("foo.png", ".png")
@@ -39,6 +39,4 @@ func main() -> Int32 {
     val _k8 = md5.copy()
     val _k9 = sha1.copy()
     val _k10 = rn
-
-    return Int32(0)
 }

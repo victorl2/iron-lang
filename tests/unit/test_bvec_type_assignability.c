@@ -75,10 +75,9 @@ void test_bvec_strict_not_equal(void) {
  * §3.3: [T; <=N] and [T; N] are disjoint types. */
 void test_bvec_bounded_to_fixed_emits_e0283(void) {
     analyze_src(
-        "func main() -> Int {\n"
+        "func main() {\n"
         "    val a: [Int; <=3] = [1]\n"
         "    val b: [Int; 3] = a\n"
-        "    return 0\n"
         "}\n");
     TEST_ASSERT_GREATER_THAN_INT(0, count_code(IRON_ERR_VEC_BOUNDED_TO_FIXED_FORBIDDEN));
     TEST_ASSERT_TRUE(hint_contains(IRON_ERR_VEC_BOUNDED_TO_FIXED_FORBIDDEN, "different types"));

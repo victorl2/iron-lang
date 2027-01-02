@@ -26,6 +26,6 @@ patch object Foo {
 -- not nested inside a function body.
 val f: Foo = Foo(42)
 
-func main() -> Int {
-    return f.native_method()
+func main() {
+    val _ = f.native_method()
 }

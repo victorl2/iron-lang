@@ -38,7 +38,7 @@ func voice() -> Voice {
     return voice
 }
 
-func main() -> Int32 {
+func main() {
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
     Audio.init().expect("Audio.init")
     if c == "source_first" {
@@ -120,5 +120,4 @@ func main() -> Int32 {
     }
     Audio.close()
     println("returned")
-    return Int32(0)
 }

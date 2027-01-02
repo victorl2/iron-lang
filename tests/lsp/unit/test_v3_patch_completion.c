@@ -246,8 +246,8 @@ static void test_no_patch_decls_emits_no_patch_candidates(void) {
         "    readonly func only_native() -> Int { return self.v }\n"
         "}\n"
         "val b: Bar = Bar(7)\n"
-        "func main() -> Int {\n"
-        "    return b.only_native()\n"
+        "func main() {\n"
+        "    val _ = b.only_native()\n"
         "}\n";
 
     Iron_Arena arena = iron_arena_create(64 * 1024);

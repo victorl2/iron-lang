@@ -1,0 +1,79 @@
+// big_archive.iron -- an archive with a record over 4 GiB (#2815): the
+// sizes, and the offsets of what follows it, do not fit the 32 bits of a
+// zip entry and go to its zip64 fields.
+//
+//   big_archive write PATH   save a tensor of 4.6 GB between two small ones
+//   big_archive read PATH    load the file and compare every element with
+//                            the values written
+//
+// Run by hand: run_ml_tests.sh IRON SRC --big (10 GB of memory, 5 GB of
+// disk).
+import ml
+import os
+
+object T {
+    static func ok(r: MlResult[Tensor]) -> Tensor {
+        match r {
+            MlResult.Ok(t) -> return t
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        return T.ok(r)
+    }
+
+    static func error(label: String, e: MlError?) {
+        if e == null {
+            println("{label}: no error")
+            return
+        }
+        println("{label}: {e.to_string()}")
+    }
+
+    // 0, 1, 2, ...: no two places of the record hold the same bytes.
+    static func counted(n: Int) -> Tensor {
+        var options = MlTensorOptions.defaults()
+        options.dtype = MlDtype.Int32
+        return T.ok(Ml.arange_with(MlScalar.int(n), options))
+    }
+
+    static func same(label: String, a: Tensor, b: Tensor) {
+        match a.equal(b) {
+            MlResult.Ok(yes) -> println("{label}: {a.sizes()[0]} elements, equal {yes}")
+            MlResult.Err(e) -> println("{label}: {e.to_string()}")
+        }
+    }
+}
+
+func write(path: String) {
+    val a = MlOutputArchive.new()
+    T.error("before", a.write_tensor("before", T.counted(3)))
+    T.error("big", a.write_tensor("big", T.counted(1150000000)))
+    T.error("after", a.write_tensor("after", T.counted(5)))
+    T.error("saved", a.save_to(path))
+}
+
+func read(path: String) {
+    match MlInputArchive.load_from(path) {
+        MlResult.Ok(a) -> {
+            T.same("before", T.ok(a.read_tensor("before")), T.counted(3))
+            T.same("after", T.ok(a.read_tensor("after")), T.counted(5))
+            T.same("big", T.ok(a.read_tensor("big")), T.counted(1150000000))
+        }
+        MlResult.Err(e) -> println("not loaded: {e.message.replace(path, "PATH")}")
+    }
+}
+
+func main(args: [String]) {
+    if args.len() == 2 and args[0] == "write" {
+        write(args[1])
+        return
+    }
+    if args.len() == 2 and args[0] == "read" {
+        read(args[1])
+        return
+    }
+    println("usage: big_archive write|read PATH")
+    OS.exit(2)
+}
