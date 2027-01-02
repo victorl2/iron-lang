@@ -3,6 +3,11 @@
 
 #include <stdint.h>
 #include <string.h>
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#include <sanitizer/asan_interface.h>
+#endif
+#endif
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -80,6 +85,30 @@ static void test_unrepresentable_chunk_preserves_the_arena(void) {
     iron_arena_free(&a);
 }
 
+/* A read past the end of an allocation is reported wherever the allocation
+ * lies, not only at the end of a chunk. */
+static void test_arena_gap_is_poisoned(void) {
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    Iron_Arena a = iron_arena_create(256);
+    char *first = iron_arena_alloc(&a, 24, 8);
+    char *next = iron_arena_alloc(&a, 24, 8);
+    char *grown = iron_arena_alloc(&a, IRON_ARENA_CHUNK_SIZE, 8);
+    TEST_ASSERT_TRUE(next >= first + 24 + 16);
+    for (int i = 0; i < 24; i++) {
+        TEST_ASSERT_FALSE(__asan_address_is_poisoned(first + i));
+        TEST_ASSERT_FALSE(__asan_address_is_poisoned(next + i));
+    }
+    for (int i = 0; i < 16; i++) TEST_ASSERT_TRUE(__asan_address_is_poisoned(first + 24 + i));
+    TEST_ASSERT_TRUE(__asan_address_is_poisoned(next + 24));
+    TEST_ASSERT_FALSE(__asan_address_is_poisoned(grown + IRON_ARENA_CHUNK_SIZE - 1));
+    iron_arena_free(&a);
+    return;
+#endif
+#endif
+    TEST_IGNORE_MESSAGE("needs AddressSanitizer");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unrepresentable_chunk_preserves_the_arena);
@@ -88,5 +117,6 @@ int main(void) {
     RUN_TEST(test_arena_strdup_copies_string);
     RUN_TEST(test_arena_grows_on_overflow);
     RUN_TEST(test_arena_alloc_macro);
+    RUN_TEST(test_arena_gap_is_poisoned);
     return UNITY_END();
 }
