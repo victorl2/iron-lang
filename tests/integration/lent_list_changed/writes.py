@@ -24,9 +24,9 @@ a C compiler (--cc; left out without one).
 
 The third (UNASKED) writes inside an element of a list of interface values
 where no method that changes the element is called: by a `var` parameter that
-was given the list before the call, and by a readonly method through the
-pointer of a `Box`. The hold of such an element recorded nothing, and the
-callee read a mix.
+was given the list before the call, by a file that is read into a view taken
+before the call, and by a readonly method through the pointer of a `Box`. The
+hold of such an element recorded nothing, and the callee read a mix.
 
   writes.py IRONC WORKDIR [-j N] [--cc CLANG] [--valgrind]
 """
@@ -169,6 +169,13 @@ WRITES = [
     ('sink(vsum(self.xs))', 'run'),
     ('maybe(self.xs, 1)', 'run'),
     ('maybe(self.xs, 10)', 'stop'),
+    # A native that changes its receiver in place.
+    ('self.ts[0].update(2.0)', 'stop'),
+    ('up(self.ts[0])', 'stop'),
+    ('self.bt.unwrap().update(2.0)', 'stop'),
+    ('self.tt.update(2.0)', 'run'),
+    ('var c = self.ts.copy()\nc[0].update(2.0)', 'run'),
+    ('sink(self.ts[0].elapsed_ms)\nif self.ts[0].done() { sink(1) }', 'run'),
 ]
 WIDE = "\n".join("    var w%d: Int" % i for i in range(1, 14))
 WI = "\n".join("        self.w%d = 0" % i for i in range(1, 14))
@@ -194,7 +201,7 @@ def program(large, place):
     T = {"global": "g", "element": "shapes[1]", "field": "h.s", "array": "arr[0]"}[place]
     D = {"global": "var g: Shape = Circle(3)","element": "var shapes: [Shape] = [Dot(4), Circle(3)]",
          "field": "var h = Holder()","array": "var arr: [Shape; 2] = [Circle(3), Dot(4)]"}[place]
-    return f"""
+    return f"""import time
 interface Shape {{
     readonly func total() -> String
     func tally(n: Int)
@@ -245,6 +252,9 @@ object Circle impl Shape {{
     var on: Int?
     var em: Mark
     var tu: (Int, Int)
+    var ts: [Timer]
+    var bt: Box[Timer]
+    var tt: Timer
     var f: func() -> Void
 {WIDE if large else ''}
     init(r: Int) {{
@@ -276,6 +286,9 @@ object Circle impl Shape {{
         self.on = r
         self.em = Mark.On(r)
         self.tu = (r, r)
+        self.ts = [Time.Timer(5.0)]
+        self.bt = Box[Timer](Time.Timer(5.0))
+        self.tt = Time.Timer(5.0)
 {WI if large else ''}
     }}
     readonly func total() -> String {{
@@ -312,6 +325,7 @@ object Circle impl Shape {{
             Mark.On(n) -> {{ t = "{{t}} em{{n}}" }}
         }}
         val (ta, tb) = self.tu
+        t = "{{t}} ts{{self.ts[0].elapsed_ms}},{{self.bt.unwrap().elapsed_ms}},{{self.tt.elapsed_ms}}"
         return "{{t}} tu{{ta}},{{tb}}"
     }}
     readonly func sneak() {{ self.b.unwrap().n = 70 }}
@@ -359,6 +373,7 @@ func cpp(p: Part) -> Part {{ return p.copy() }}
 func inco(var o: Int?) {{ o = 70 }}
 func ince(var o: Mark) {{ o = Mark.On(70) }}
 func inct(var o: (Int, Int)) {{ o = (70, 70) }}
+func up(var t: Timer) {{ t.update(2.0) }}
 func vsum(v: View[Int]) -> Int {{ return v[0] + v.len() }}
 func maybe(var l: [Int], n: Int) {{ if n > 9 {{ l[0] = 70 }} }}
 func through(s: Shape, f: func() -> Void) -> String {{
@@ -388,6 +403,17 @@ OUTSIDE = [
     ("val v = self.xs.view()\ncsetp(Ptr.of(v[0]))", "stop"),
     ("down(self.xs, 3)", "stop"),
     ("keep(self.xs)\ncsetp(gp)", "stop"),
+    # A pointer that is put away first, and read out of where it was put.
+    ("var l: [*unchecked Int] = []\nl.push(Ptr.of(self.xs[0]))\ncsetp(l[0])", "stop"),
+    ("var l: [*unchecked Int] = [Ptr.of(gz)]\nl.insert(0, Ptr.of(self.xs[0]))\ncsetp(l[0])", "stop"),
+    ("var l: [*unchecked Int] = [Ptr.of(gz)]\nl.set(0, Ptr.of(self.xs[0]))\ncsetp(l[0])", "stop"),
+    ("var l: [*unchecked Int; <= 2] = []\nl.push(Ptr.of(self.xs[0]))\ncsetp(l[0])", "stop"),
+    ("var m = Map[Int, *unchecked Int]()\nm.put(0, Ptr.of(self.xs[0]))\ncsetp(m.get(0))", "stop"),
+    ("val ch = Channel[*unchecked Int](2)\nch.send(Ptr.of(self.xs[0]))\nval q = ch.recv()\nif q != null { csetp(q) }", "stop"),
+    ("var l: [*unchecked Int] = []\naddp(l, Ptr.of(self.xs[0]))\ncsetp(l[0])", "stop"),
+    ("gl.push(Ptr.of(self.xs[0]))\ncsetp(gl[gl.len() - 1])", "stop"),
+    ("var t = Put()\nt.l.push(Ptr.of(self.xs[0]))\ncsetp(t.l[0])", "stop"),
+    ("var t = Put()\nt.add(Ptr.of(self.xs[0]))\nt.go()", "stop"),
     ("self.p.hand()", "stop"),
     ("self.ps[0].hand()", "stop"),
     ("self.h.hand()", "stop"),
@@ -397,6 +423,9 @@ OUTSIDE = [
     ("var c = self.xs.copy()\ncsetp(Ptr.of(c[0]))", "run"),
     ("csetp(Ptr.of(self.r))", "run"),
     ("csetp(Ptr.of(gz))", "run"),
+    ("var l: [*unchecked Int] = []\nl.push(Ptr.of(gz))\ncsetp(l[0])", "run"),
+    ("var l: [Int] = []\nl.push(self.xs[0])\ncsetp(Ptr.of(l[0]))", "run"),
+    ("var l: [Int] = []\nfor x in self.xs { l.push(x) }\ncsetp(Ptr.of(l[0]))", "run"),
     ("self.p.k = 70\nset_k(self.p)", "run"),
     ("var c = self.xs.map(twice)\nc[0] = 70", "run"),
     ("self.rr.forEach(func(a: [Int]) { sink(a[0]) })", "run"),
@@ -426,7 +455,8 @@ def target_of(place):
 
 def outside_program(writes, values, large, place):
     decl, target = target_of(place)
-    return f"""interface Shape {{
+    return f"""import channel
+interface Shape {{
     readonly func total() -> Int
     func tally(n: Int)
 }}
@@ -492,6 +522,14 @@ object Dot impl Shape {{
 }}
 var gz = 0
 var gp: *unchecked Int = Ptr.of(gz)
+var gl: [*unchecked Int] = []
+object Put {{
+    var l: [*unchecked Int]
+    init() {{ self.l = [] }}
+    func add(q: *unchecked Int) {{ self.l.push(q) }}
+    func go() {{ csetp(self.l[0]) }}
+}}
+func addp(var l: [*unchecked Int], q: *unchecked Int) {{ l.push(q) }}
 var other = [1, 2]
 var seen = 0
 func sink(n: Int) {{ seen += n }}
@@ -534,6 +572,7 @@ func main(args: [String]) {{
 # No method that changes the element is called: (the operation, want).
 UNASKED = [
     ("given_before(%s)", "stop"),
+    ("read_before(%s, args[1])", "stop"),
     ("through(%s, func() { %s.sneak() })", "stop"),
     ("through(%s, func() { %s.look() })", "run"),
 ]
@@ -546,6 +585,7 @@ def unasked_program(large, place):
     return f"""interface Shape {{
     readonly func total() -> Int
     func outer() -> Int
+    func outer_view(f: shared FileHandle) -> Int
     readonly func sneak()
     readonly func look()
 }}
@@ -556,18 +596,25 @@ object Cell {{
 object Circle impl Shape {{
     var r: Int
     var xs: [Int]
+    var u8: [UInt8]
     var b: Box[Cell]
 {WIDE if large else ''}
     init(r: Int) {{
         self.r = r
         self.xs = [r, r + 1]
+        self.u8 = [UInt8(3), UInt8(4)]
         self.b = Box[Cell](Cell(r))
 {WI if large else ''}
     }}
-    readonly func total() -> Int {{ return self.xs[0] + self.b.unwrap().n * 1000 + self.r }}
+    readonly func total() -> Int {{ return self.xs[0] + Int(self.u8[0]) * 7 + self.b.unwrap().n * 1000 + self.r }}
     func outer() -> Int {{
         self.r += 0
         return lend(self.xs)
+    }}
+    func outer_view(f: shared FileHandle) -> Int {{
+        self.r += 0
+        val v = self.u8.view_mut()
+        return lend_view(f, v)
     }}
     readonly func sneak() {{ self.b.unwrap().n = 70 }}
     readonly func look() {{ seen += self.b.unwrap().n }}
@@ -577,6 +624,7 @@ object Dot impl Shape {{
     init(n: Int) {{ self.n = n }}
     readonly func total() -> Int {{ return self.n }}
     func outer() -> Int {{ return 0 }}
+    func outer_view(f: shared FileHandle) -> Int {{ return 0 }}
     readonly func sneak() {{}}
     readonly func look() {{}}
 }}
@@ -588,6 +636,15 @@ func put(var l: [Int]) -> Int {{
 func with_number(s: Shape, n: Int) -> Int {{ return s.total() + n }}
 {decl}
 func lend(var l: [Int]) -> Int {{ return with_number({target}, put(l)) }}
+func read_in(f: shared FileHandle, v: ViewMut[UInt8]) -> Int {{
+    val n = f.read_into(v)
+    return 0
+}}
+func lend_view(f: shared FileHandle, v: ViewMut[UInt8]) -> Int {{ return with_number({target}, read_in(f, v)) }}
+func read_before(s: Shape, path: String) -> Int {{
+    val f = FileHandle.open(path, OpenMode.Read).expect("open")
+    return {target}.outer_view(f)
+}}
 func given_before(s: Shape) -> Int {{ return {target}.outer() }}
 func through(s: Shape, f: func() -> Void) -> Int {{
     f()
@@ -653,7 +710,7 @@ def main():
     def run(cell):
         name, n, text, want = cell
         cmd = (["valgrind", "-q", "--error-exitcode=77"] if valgrind else []) + [
-            os.path.join(work, name + ".bin"), str(n)]
+            os.path.join(work, name + ".bin"), str(n), os.path.join(work, name + ".iron")]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
         out = r.stdout.splitlines()
         if want == "run":

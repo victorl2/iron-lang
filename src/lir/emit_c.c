@@ -4238,6 +4238,7 @@ static const Iron_Type *emit_value_type(IronLIR_Func *fn, IronLIR_ValueId v) {
 }
 
 typedef struct { IronLIR_ValueId key; bool value; } EmitValueSet;
+typedef struct { IronLIR_Instr *key; bool value; } EmitInstrSet;
 
 /* A method of a list, a map or a set that reads it (the C names
  * hir_to_lir.c gives the calls: `Iron_List_<elem>_<method>`,
@@ -4495,6 +4496,39 @@ static IronLIR_ValueId emit_read_from(IronLIR_Func *fn, IronLIR_ValueId v) {
          : def->kind == IRON_LIR_LOAD ? def->load.ptr : IRON_LIR_VALUE_INVALID;
 }
 
+/* What the call `in` may put another argument in: the receiver of a native
+ * that changes it (`push` of a list, `put` of a map, `send` of a channel).
+ * IRON_LIR_VALUE_INVALID when the call puts nothing away. */
+static IronLIR_ValueId emit_native_keeper(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL || in->call.arg_count < 2) return IRON_LIR_VALUE_INVALID;
+    const char *name = emit_direct_callee_name(fn, in);
+    if (!name || name[0] == '$' || emit_name_reads_collection(name)) return IRON_LIR_VALUE_INVALID;
+    IronLIR_Func *callee = emit_find_lir_func_by_name(ctx, name);
+    if (callee && !(callee->is_extern && callee->is_runtime_stub)) return IRON_LIR_VALUE_INVALID;
+    const Iron_Type *t = emit_value_type(fn, in->call.args[0]);
+    if (t && t->kind == IRON_TYPE_INTERFACE) return IRON_LIR_VALUE_INVALID;
+    return emit_type_shares_nothing(t) ? IRON_LIR_VALUE_INVALID : in->call.args[0];
+}
+
+/* Is the value `v` of this function alone: a variable of its own, or a part
+ * that lies in one? Each place on the way is put into `seen`. */
+static bool emit_keeper_local(IronLIR_Func *fn, IronLIR_ValueId v, EmitValueSet **seen,
+                              bool *grew) {
+    for (int depth = 0; depth < 64 && v != IRON_LIR_VALUE_INVALID; depth++) {
+        if (hmgeti(*seen, v) < 0) {
+            hmput(*seen, v, true);
+            *grew = true;
+        }
+        IronLIR_Instr *def = emit_def_instr(fn, v);
+        if (!def) return false;
+        if (def->kind == IRON_LIR_ALLOCA)
+            return def->alloca.reference_param == 0 && !emit_vid_global_slot(fn, v) &&
+                   !iron_lir_slot_capture(fn, def);
+        v = emit_read_from(fn, v);
+    }
+    return false;
+}
+
 /* `collect`: the method itself, `root` its receiver (the sites are
  * collected). Otherwise a function a derived value is given to, `root` that
  * parameter: 1 when a statement of it may hand the value on, else 0, and no
@@ -4505,6 +4539,7 @@ static IronLIR_ValueId emit_read_from(IronLIR_Func *fn, IronLIR_ValueId v) {
 #define LENT_SHARES(v) (hmgeti(derived, (v)) >= 0 && !emit_type_shares_nothing(emit_value_type(fn, (v))))
 static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId root, bool collect) {
     EmitValueSet *derived = NULL, *path = NULL;
+    EmitInstrSet *kept_out = NULL; /* calls that put a derived value where it outlives the function */
     bool head = false, any = false;
     if (collect) {
         hmfree(ctx->lent_change_sites);
@@ -4553,6 +4588,14 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
                         grew = true;
                     }
                     continue;
+                }
+                /* A derived value that is put into a list, a map or a
+                 * channel is read out of it again. */
+                IronLIR_ValueId keeper = emit_native_keeper(ctx, fn, in);
+                if (keeper != IRON_LIR_VALUE_INVALID && hmgeti(derived, keeper) < 0) {
+                    bool put = false;
+                    for (int k = 1; !put && k < in->call.arg_count; k++) put = LENT_SHARES(in->call.args[k]);
+                    if (put && !emit_keeper_local(fn, keeper, &derived, &grew)) hmput(kept_out, in, true);
                 }
                 if (in->id == IRON_LIR_VALUE_INVALID || hmgeti(derived, in->id) >= 0) continue;
                 if (emit_type_names_no_place(in->type)) continue;
@@ -4662,9 +4705,11 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
             case IRON_LIR_STORE: {
                 /* (A global is named by a slot of its own in each
                  * function: what is stored there outlives the method, a
-                 * pointer `unwrap()` gave among them.) */
+                 * pointer `unwrap()` gave among them. So does what a
+                 * closure stores in a variable it captured.) */
                 IronLIR_Instr *slot = emit_def_instr(fn, in->store.ptr);
                 bool local = slot && slot->kind == IRON_LIR_ALLOCA && !emit_vid_global_slot(fn, in->store.ptr) &&
+                             !iron_lir_slot_capture(fn, slot) &&
                              (slot->alloca.reference_param == 0 ||
                               slot->alloca.reference_param == in->store.value);
                 may = !local && LENT_SHARES(in->store.value);
@@ -4690,6 +4735,7 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
                  * is code of the program. */
                 bool native = name && !body && !outside && !iface;
                 bool runs = !native;
+                may = hmgeti(kept_out, in) >= 0;
                 for (int k = 0; native && !runs && name[0] != '$' && k < in->call.arg_count; k++) {
                     const Iron_Type *ft = emit_value_type(fn, in->call.args[k]);
                     if (ft && ft->kind == IRON_TYPE_NULLABLE) ft = ft->nullable.inner;
@@ -4765,6 +4811,7 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
     }
     hmfree(derived);
     hmfree(path);
+    hmfree(kept_out);
     if (!collect) return any ? 1 : 0;
     if (head && !ctx->lent_change_cached) {
         /* The head is passed before a lend the method starts itself
@@ -9687,8 +9734,10 @@ static void emit_lent_write_checks(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLI
             return;
         }
         /* A native given a writable view writes the elements it names
-         * (`store` of a `Simd` value). */
-        if (strncmp(name, "iron_", 5) == 0) {
+         * (`store` of a `Simd` value, `read_into` of a file). */
+        IronLIR_Func *callee = emit_find_lir_func_by_name(ctx, name);
+        bool stub = callee && callee->is_extern && callee->is_runtime_stub;
+        if (stub || strncmp(name, "iron_", 5) == 0) {
             bool any = false;
             for (int a = 0; a < instr->call.arg_count; a++) {
                 Iron_Type *at = emit_get_value_type(fn, instr->call.args[a]);
@@ -9702,6 +9751,14 @@ static void emit_lent_write_checks(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLI
                 any = true;
             }
             if (any) return;
+        }
+        /* A native that is given a place by its address changes it there:
+         * a `Timer` that is updated or reset, a `var` parameter. */
+        if (stub) {
+            for (int a = 0; a < instr->call.arg_count; a++)
+                if ((a == 0 && instr->call.self_by_addr) ||
+                    (instr->call.args_by_addr && instr->call.args_by_addr[a]))
+                    emit_lent_check_place(sb, fn, ctx, instr->call.args[a], ind, 0);
         }
         /* A `StringBuilder` changed where it lies, and `spare` and
          * `commit` of a list: the header written may lie in an element or
@@ -13825,8 +13882,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * where the list keeps them: the walk records them
                      * under the key (#2876), as for a value in a place of
                      * its own below. The subject of a type match records
-                     * nothing, and a copy what it leaves shared. */
-                    bool ranges = !instr->call.subject_hold && (!copies || shares);
+                     * nothing, a copy what it leaves shared, and an element
+                     * that can own none has nothing to record. */
+                    bool ranges = !instr->call.subject_hold &&
+                                  (copies ? shares : emit_type_lent_listed(ctx, kit));
                     emit_indent(sb, ind);
                     if (ranges && hold) {
                         iron_strbuf_appendf(sb, "iron_lent_walk_key = (const void *)");
