@@ -1,0 +1,11 @@
+-- #2807: the function called is the result of a call, which is evaluated
+-- after the arguments: it may not change the list an argument is a view of.
+func sum(v: View[Int], n: Int) { println("{v[0] + v[1] + n}") }
+func pick(var xs: [Int]) -> func(View[Int], Int) -> Void {
+    for i in range(40) { xs.push(i) }
+    return sum
+}
+func main() {
+    var xs = [1, 2, 3]
+    pick(xs)(xs.view(), 1)
+}

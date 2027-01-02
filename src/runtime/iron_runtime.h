@@ -1876,8 +1876,20 @@ _Static_assert(sizeof(Iron_FatPtr) == 16,
                "silent perf regression on every pointer pass. "
                "See docs/dev/POINTER-LAYOUT.md for the public ABI commitment.");
 
+/* Equal pointers refer to the same storage. A place has more than one
+ * generation: a pointer kept to an element of a fixed array or a bounded
+ * vector carries the one of the element (iron_bvec_elem_gen), one lent to a
+ * call that of the storage the array is in, and the value of a narrowed
+ * optional or interface value is the same (iron_opt_value_gen,
+ * iron_payload_gen). So two generations at one address are the same storage
+ * when both are live (#4308). One that has ended is a pointer to what was
+ * there before, and equals only its own copies (#707). */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((cold, noinline))
+#endif
+bool iron_fatptr_gens_live(uint64_t a, uint64_t b);
 static inline bool iron_fatptr_equal(Iron_FatPtr a, Iron_FatPtr b) {
-    return a.addr == b.addr && a.gen == b.gen;
+    return a.addr == b.addr && (a.gen == b.gen || iron_fatptr_gens_live(a.gen, b.gen));
 }
 
 /* IronAllocHdr is the header prepended to every iron_heap_alloc'd block.
