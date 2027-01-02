@@ -1852,7 +1852,9 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
  *     gets with its hold (#2032, emit_lent_value). Nothing is copied and
  *     no block of the program runs. A change that only releases counted
  *     parts goes on; one that frees or moves a buffer the operation may
- *     read stops the program with the pin's panic, as for a list.
+ *     read stops the program with the pin's panic, as for a list. (The
+ *     places of its enums and interface values are held as well, so they
+ *     may be assigned: note_lent_parts, #2974.)
  * A value with a part that is never copied in its own bytes
  * (iron_type_lent_part: a `Box`, a `nocopy` object, a lock, a channel, a
  * file) is not kept: its parameter borrows it and it is lent where it
