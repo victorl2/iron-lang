@@ -264,6 +264,15 @@ bool     iron_list_row_leaves(const void *buf, size_t count, const size_t *from)
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
+/* An operation was given the address `addr`, which a `*unchecked` pointer
+ * holds, and its later operands are still running (#4363). The address may be
+ * that of a `Box` cell or of any part of it: `unwrap()` and `Ptr.of` give
+ * both, and nothing else says which. A `Box` that is freed asks whether such
+ * an address lies in its cell of `size` bytes. */
+void     iron_cell_use_pin(const void *addr);
+void     iron_cell_use_unpin(const void *addr);
+bool     iron_cell_in_use(const void *cell, size_t size);
+IRON_NORETURN void iron_cell_in_use_panic(void);
 void     iron_list_lent_panic(void);              /* an element is lent by value (#2310) */
 void     iron_sb_pinned_panic(void);              /* a builder in the element of a for loop (#2539) */
 bool     iron_list_is_pinned(const void *buf);
@@ -652,6 +661,14 @@ static inline const void *iron_lent_plain(const void *place) {
         if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
             iron_list_is_pinned(_pc))                                               \
             iron_list_pinned_panic(_pc);                                            \
+    } while (0)
+/* The cell of a `Box` is about to be freed, before what it holds is dropped. */
+#define IRON_CELL_USE_CHECK(cell, size)                                             \
+    do {                                                                            \
+        const void *_cu = (const void *)(cell);                                     \
+        if (_cu && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
+            iron_cell_in_use(_cu, (size)))                                          \
+            iron_cell_in_use_panic();                                               \
     } while (0)
 /* The same for an operation on a list kept in columns (`layout: soa`) that
  * gives its elements to C in rows and takes them back: what notes where an
@@ -1221,10 +1238,11 @@ bool   iron_lent_copy_holds_of(const void *place, size_t size, const char *type)
  * that is copied for the operation), and a method that changes its
  * receiver, of an implementor of an interface or of an object one holds
  * by value that is or holds such a part, asks before each statement that
- * may write inside one (emit_fn_change_sites in emit_c.c), or at its head
- * where that statement cannot be told. A method that only replaces parts
- * of its receiver is not asked: what it releases is kept for the
- * operation, which goes on reading the whole value as it was (#2088). */
+ * hands one to code the build does not write (a function of C, one of a
+ * library: emit_fn_change_sites in emit_c.c), or at its head where that
+ * statement cannot be told. A statement of Iron that writes there asks by
+ * the address it writes to (IRON_LENT_WRITE_CHECK, #2876) and by nothing
+ * else (#2878). */
 IRON_NORETURN void iron_lent_list_changed_panic(void);
 #define IRON_LENT_LIST_CHANGE_CHECK(place, size)                                    \
     do {                                                                            \
@@ -1233,7 +1251,7 @@ IRON_NORETURN void iron_lent_list_changed_panic(void);
             iron_lent_list_changed_panic();                                         \
     } while (0)
 /* The same question asked once, at the head of a method, for the
- * statements of the method that may write inside such a part (#2384):
+ * statements of the method that may hand such a part on (#2384):
  * each of them tests the answer. Whatever is lent while a statement of
  * the method runs was lent when the method was entered, since a call that
  * was lent the value after that has returned before the method goes on;

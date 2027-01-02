@@ -1693,7 +1693,11 @@ static void ca_evaluate_index(IronHIR_LowerCtx *ctx, Iron_Node *node, bool later
 
 static void ca_evaluate_object(IronHIR_LowerCtx *ctx, Iron_Node *node, bool later) {
     if (!node) return;
-    if (later && ca_refers(expr_type(node)) && ast_expr_is_pure(node) && ca_may_change(node)) {
+    const Iron_Type *t = expr_type(node);
+    /* (a `*unchecked` pointer also where nothing assigns it: the memory it
+     * leads to is held from here on, #4363) */
+    bool held = t && t->kind == IRON_TYPE_PTR && t->ptr.is_unchecked;
+    if (later && ca_refers(t) && ast_expr_is_pure(node) && (held || ca_may_change(node))) {
         ca_evaluate(ctx, node);
         return;
     }
@@ -2162,7 +2166,12 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_Stmt *s = iron_hir_stmt_assign(mod, target, binop, span);
             bool owns = false;
             for (int i = 0; i < ca_blk->stmt_count; i++) {
-                const IronHIR_Stmt *l = ca_blk->stmts[i];
+                IronHIR_Stmt *l = ca_blk->stmts[i];
+                if (l->kind == IRON_HIR_STMT_LET && l->let.type && l->let.type->kind == IRON_TYPE_PTR &&
+                    l->let.type->ptr.is_unchecked) {
+                    l->let.holds_target = true;
+                    s->assign.held_pointers++;
+                }
                 if (l->kind != IRON_HIR_STMT_LET || !l->let.type ||
                     !(iron_type_is_numeric(l->let.type) || l->let.type->kind == IRON_TYPE_BOOL))
                     owns = true;
