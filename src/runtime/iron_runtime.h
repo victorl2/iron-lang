@@ -531,12 +531,10 @@ void     iron_narrow_unpin(const void *addr);
  * stop there; the task that pinned looks again when an `await` or a
  * `parallel` loop returns (the first point at which it can see what
  * another task wrote without a race). The thread rule rejects such a
- * write without a lock where it runs (E0380). */
-#ifdef IRON_TASKS_VIRTUAL
-#define iron_opt_pin_count (iron_tl()->opt_pin_count)
-#else
-extern _Thread_local uint32_t iron_opt_pin_count;
-#endif
+ * write without a lock where it runs (E0380). A `Box` that another task
+ * frees takes the places in its cell with it: that task marks the pins that
+ * lie there before it gives the memory back, and the check reads a marked
+ * one no more (#4373, iron_opt_pin_all). */
 void     iron_opt_pin(const void *flag);
 bool     iron_opt_pinned_null(void);
 /* An element of a bounded vector that a call is using where it is (#2483):
@@ -560,30 +558,48 @@ bool     iron_opt_pinned_null(void);
  * bounded vector (the element is there while the length is at least
  * `need`). The first IRON_OPT_PINS_INLINE entries of a thread are kept in
  * place and are written here, without a call: a call that pins is often
- * a short one. A deeper nest of calls goes out of line. */
+ * a short one. A deeper nest of calls goes out of line.
+ *
+ * Another thread reads the addresses and the count, and marks an address,
+ * when it frees a `Box`; the rest is the thread's own. A thread has no
+ * entries (`limit` is 0) until it pins for the first time. */
 typedef struct IronOptPin {
-    const void *flag;
+    _Atomic uintptr_t flag;
     uint32_t need;
     uint32_t id;    /* of a shared one (iron_elem_pins_share): its entry in the table */
 } IronOptPin;
 #define IRON_OPT_PINS_INLINE 32
+typedef struct IronOptPins {
+    _Atomic uint32_t count;
+    uint32_t limit;             /* IRON_OPT_PINS_INLINE, or 0 */
+    IronOptPin first[IRON_OPT_PINS_INLINE];
+} IronOptPins;
+extern IronOptPins iron_opt_pins_none;
 #ifdef IRON_TASKS_VIRTUAL
-#define iron_opt_pins_first ((IronOptPin *)(void *)iron_tl()->opt_pins_first)
-_Static_assert(sizeof(IronOptPin) * IRON_OPT_PINS_INLINE <= sizeof(((IronTaskLocals *)0)->opt_pins_first), "pins fit");
+static inline IronOptPins *iron_opt_pins_mine(void) {
+    IronOptPins *t = (IronOptPins *)iron_tl()->opt_pins;
+    return t ? t : &iron_opt_pins_none;
+}
+#define iron_opt_pins (iron_opt_pins_mine())
 #else
-extern _Thread_local IronOptPin iron_opt_pins_first[IRON_OPT_PINS_INLINE];
+extern _Thread_local IronOptPins *iron_opt_pins;
 #endif
+#define iron_opt_pin_count (atomic_load_explicit(&iron_opt_pins->count, memory_order_relaxed))
+/* The entries of every thread that has pinned something, in a list that only
+ * grows. NULL: nobody has. */
+extern _Atomic(struct IronOptPinsOf *) iron_opt_pin_all;
 void     iron_opt_pin_slow(const void *flag, uint32_t need);
 void     iron_opt_unpin_slow(const void *flag);
 bool     iron_opt_pinned_was_element(void);
 bool     iron_opt_pinned_was_moved(void);
 /* `index` is one the caller has checked against the length. */
 static inline void iron_bvec_pin(const void *len, int64_t index) {
-    uint32_t n = iron_opt_pin_count;
-    if (n < IRON_OPT_PINS_INLINE) {
-        iron_opt_pins_first[n].flag = len;
-        iron_opt_pins_first[n].need = (uint32_t)index + 1;
-        iron_opt_pin_count = n + 1;
+    IronOptPins *t = iron_opt_pins;
+    uint32_t n = atomic_load_explicit(&t->count, memory_order_relaxed);
+    if (n < t->limit) {
+        atomic_store_explicit(&t->first[n].flag, (uintptr_t)len, memory_order_relaxed);
+        t->first[n].need = (uint32_t)index + 1;
+        atomic_store_explicit(&t->count, n + 1, memory_order_release);
     } else {
         iron_opt_pin_slow(len, (uint32_t)index + 1);
     }
@@ -592,9 +608,11 @@ static inline void iron_bvec_pin(const void *len, int64_t index) {
  * order, so of two elements of one vector the one pinned last goes first,
  * and the entry is nearly always the last one. */
 static inline void iron_opt_unpin(const void *flag) {
-    uint32_t n = iron_opt_pin_count;
-    if (n - 1 < IRON_OPT_PINS_INLINE && iron_opt_pins_first[n - 1].flag == flag)
-        iron_opt_pin_count = n - 1;
+    IronOptPins *t = iron_opt_pins;
+    uint32_t n = atomic_load_explicit(&t->count, memory_order_relaxed);
+    if (n - 1 < t->limit &&
+        atomic_load_explicit(&t->first[n - 1].flag, memory_order_relaxed) == (uintptr_t)flag)
+        atomic_store_explicit(&t->count, n - 1, memory_order_release);
     else
         iron_opt_unpin_slow(flag);
 }
@@ -700,8 +718,7 @@ static inline const void *iron_lent_plain(const void *place) {
         if (_cu && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
             iron_cell_in_use(_cu, (size)))                                          \
             iron_cell_in_use_panic();                                               \
-        if (_cu && (iron_opt_pin_count ||                                           \
-                    atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed) || \
+        if (_cu && (atomic_load_explicit(&iron_opt_pin_all, memory_order_relaxed) || \
                     atomic_load_explicit(&iron_cell_watch_count, memory_order_relaxed))) \
             iron_cell_gone(_cu, (size));                                            \
     } while (0)

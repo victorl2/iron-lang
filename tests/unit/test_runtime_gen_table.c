@@ -568,9 +568,9 @@ void test_array_reorder_finds_pinned_element(void) {
     iron_elem_pins_share();
     TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, true));
     uint32_t mine = iron_opt_pin_count;
-    iron_opt_pin_count = 0;             /* what another thread sees */
+    atomic_store(&iron_opt_pins->count, 0);     /* what another thread sees */
     TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, true));
-    iron_opt_pin_count = mine;
+    atomic_store(&iron_opt_pins->count, mine);
     iron_opt_unpin(&a.len);
     TEST_ASSERT_FALSE(iron_elems_reordered_hit(&a.len, a.data, size, false));
     TEST_ASSERT_EQUAL_UINT32(0, iron_opt_pin_count);

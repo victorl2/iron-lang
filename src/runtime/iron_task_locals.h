@@ -51,7 +51,7 @@ typedef struct IronTaskLocals {
     uint32_t    foreign;            /* calls into C libraries on the stack */
     _Atomic uintptr_t *in_call;     /* of the carrier that runs the task: an IronBlockSite, + 1: iron_block_begin */
 
-    uint32_t    opt_pin_count;
+    void       *opt_pins;           /* IronOptPins, or NULL */
     bool        ending_on;
     bool        in_destructor;
     bool        lent_task_awaited;
@@ -76,7 +76,6 @@ typedef struct IronTaskLocals {
     IronTlPanic     panic;
     IronTlThreads   threads;
     IronTlHeapTrack heap;
-    _Alignas(16) unsigned char opt_pins_first[32 * 16];
     IronTlArena     arena;
     IronTlGens      gens;           /* of the OS thread's own block only */
     /* Last: most of it is never touched. */

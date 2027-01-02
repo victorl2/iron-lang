@@ -7131,7 +7131,8 @@ which that walk already goes through, is held to the same.
   lets go. The entry of the thread is marked in the low bit of its
   address, so the inline `iron_opt_unpin` takes the slow way for it
   and pays nothing otherwise. A task started before the call was given the
-  element is not told of it.
+  element is not told of it (#4377), except where it frees the `Box` the
+  vector lies in, which asks the pins of every thread (#4373).
 
 The element assigned and a vector at least as long assigned go on as
 before: the slot holds the same element with another value, the callee
@@ -11333,6 +11334,26 @@ the `drop` block ran twice, before an arm of a match had read the object.
   such a pin, or the note of a callee, taken after the task that frees the
   `Box` started (#4373).
   Test: `tests/integration/box_freed_in_call/matrix.py`.
+- **Pins of another thread in a `Box` that is freed (#4373).** The pins of an
+  optional place are entries of the thread that took them, and a thread tells
+  others of its pins only where it starts work on them
+  (`iron_elem_pins_share`, elements only). A task that was running already may
+  free the `Box` too, in an order that a channel, a lock, an atomic, a handle
+  that ends or a file gives. Telling others at each of those would miss the
+  ones that are not the library's. So the entries of every thread that ever
+  pinned are in one list (`iron_opt_pin_all`, `IronOptPinsOf`), and the `_free`
+  of a `Box` looks through all of them. The pin was taken before the free in
+  the order of the program, so its entry is visible to who frees. A mark is set
+  under the lock of the entries, and `iron_opt_pinned_null` reads the flags
+  under the same lock: a function may be done with its place and let the other
+  task free the `Box` at any moment, also while a check of its own runs. The
+  look reads without the lock first, from the last entry to the first, because
+  an entry only moves towards the first. Cost: taking and ending a pin is what
+  it was; the check after a write takes a lock nobody else wants; a free of a
+  `Box` reads one count for each thread that pins.
+  Tests: `tests/integration/pin_in_freed_box/matrix.py` (what is pinned by what
+  gives the order by what frees), `stress.sh` beside it (address and thread
+  sanitizer), `tests/unit/test_runtime_opt_pin.c`.
 - `try_walk_operand` lets the temporary wait for a later `try`, not the
   part, where the part is a receiver, an indexed list or the object of a
   field read, or cannot be copied. The temporary has no other name, so the
