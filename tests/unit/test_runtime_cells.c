@@ -59,6 +59,13 @@ static long resident_kb(void) {
 #endif
 }
 static void assert_grew_less(long before, long kb) {
+    /* (AddressSanitizer keeps what is freed for a while, 256 MiB of it.) */
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    (void)before; (void)kb;
+    return;
+#endif
+#endif
     long after = resident_kb();
     if (before < 0 || after < 0) return;
     char text[96];
