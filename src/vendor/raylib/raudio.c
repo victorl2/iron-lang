@@ -1157,9 +1157,12 @@ void UpdateSound(Sound sound, const void *data, int frameCount)
 {
     if (sound.stream.buffer != NULL)
     {
-        StopAudioBuffer(sound.stream.buffer);
+        // Iron: under one lock with the stop, another thread may play the sound or update it (#4177)
+        ma_mutex_lock(&AUDIO.System.lock);
+        StopAudioBufferInLockedState(sound.stream.buffer);
 
         memcpy(sound.stream.buffer->data, data, frameCount*ma_get_bytes_per_frame(sound.stream.buffer->converter.formatIn, sound.stream.buffer->converter.channelsIn));
+        ma_mutex_unlock(&AUDIO.System.lock);
     }
 }
 
@@ -2028,9 +2031,14 @@ static bool StartAgainFails(int frameCountRead, bool *startAgain)
 void UpdateMusicStream(Music music)
 {
     if (music.stream.buffer == NULL) return;
-    if (!music.stream.buffer->playing) return;
 
+    // Iron: `playing` is read under the lock, another thread may stop the music (#4177)
     ma_mutex_lock(&AUDIO.System.lock);
+    if (!music.stream.buffer->playing)
+    {
+        ma_mutex_unlock(&AUDIO.System.lock);
+        return;
+    }
 
     unsigned int subBufferSizeInFrames = music.stream.buffer->sizeInFrames/2;
 

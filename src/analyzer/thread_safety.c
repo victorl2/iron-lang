@@ -15,6 +15,7 @@ typedef struct {
     DeclMemo *sendable_locked;
     int in_lock;
     const char *writable_field;
+    const char *native;       /* the type native_state answered yes for */
     bool allow_ro_ptr, proof;
     /* The first pass of a question looks only for what no ordering of the
      * threads makes safe (a pointer, a view, hidden state): a handle is
@@ -115,19 +116,26 @@ static void frozen_free(Ctx *c) {
 }
 
 /* A type of the standard library whose fields say nothing of what its
- * methods write: the state is behind a number, in C. Two are known to race
- * when two threads use one, and are never shared without a lock. The others
- * (a socket, a statement, a tensor) are taken for written only inside a
- * list, a map or a set: whether each may be shared by itself is #4177. */
+ * methods write: they hold a number, and the state it stands for is in C.
+ * It counts as written, like an object with a `var` field, unless its
+ * declaration says `threadsafe object`: there the C code locks its own
+ * state, and any thread may use it (#4177). tests/integration/
+ * native_state_matrix.py names every such type and its answer.
+ *
+ * A tensor and a module are written by some of their methods only (#4184), and
+ * tasks that compute with one model are ordinary code, so for these two the
+ * type is not the answer; they count only inside a list, a map or a set. */
 static bool native_state(const Ctx *c, const Iron_ObjectDecl *od) {
-    if (!od->name || !iron_origin_is_standard(od->span.filename)) return false;
-    if (strcmp(od->name, "Hasher") == 0 || strcmp(od->name, "JsonBuffer") == 0) return true;
-    if (!c->in_table) return false;
-    if (od->is_nocopy) return true;
+    if (!od->name || od->is_threadsafe || !iron_origin_is_standard(od->span.filename)) return false;
+    if (c->in_table && od->is_nocopy) return true;
+    if (strcmp(od->name, "MlTensorOwner") == 0 || strcmp(od->name, "MlModuleOwner") == 0) return false;
+    static const char *const names[] = { "handle", "fd", "raw", "map", NULL };
     for (int i = 0; i < od->field_count; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
-        if (f && f->name && (f->name[0] == '_' || strcmp(f->name, "handle") == 0 || strcmp(f->name, "fd") == 0))
-            return true;
+        if (!f || !f->name || !f->resolved_type || f->resolved_type->kind != IRON_TYPE_INT) continue;
+        if (f->name[0] == '_') return true;
+        for (int k = 0; names[k]; k++)
+            if (strcmp(f->name, names[k]) == 0) return true;
     }
     return false;
 }
@@ -211,7 +219,11 @@ static bool frozen(Ctx *c, const Iron_Type *t, int depth) {
             c->in_table = was_table;
             if (!held) return false;
             if (is_table(t)) return true;
-            if (is_shared_list(od) || native_state(c, od)) return false;
+            if (is_shared_list(od)) return false;
+            if (native_state(c, od)) {
+                c->native = od->name;
+                return false;
+            }
             DeclMemo **met = &c->frozen[c->own_kept][c->in_table];
             if (hmgeti(*met, od) >= 0) return true;
             hmput(*met, od, 1);
@@ -725,6 +737,7 @@ bool iron_thread_unsafe_type(const Iron_Type *t, bool allow_ro_ptr, bool require
      * is then let through) and, inside a cycle, on where the walk came in:
      * neither holds for the next question. */
     out->writable_field = c->writable_field;
+    out->native = c->native;
     frozen_free(c);
     hmfree(c->sendable);
     hmfree(c->sendable_locked);
@@ -774,6 +787,11 @@ void iron_describe_thread_part(Iron_Arena *arena, const Iron_ThreadPart *p, char
                      : p->kind == IRON_THREAD_PART_VIEW    ? "a view"
                      : p->kind == IRON_THREAD_PART_RC      ? "a `shared` handle to a value both can write"
                                                : "a `weak` handle to a value both can write";
+    if (p->native && (p->kind == IRON_THREAD_PART_RC || p->kind == IRON_THREAD_PART_WEAK)) {
+        snprintf(buf, n, "%s is %s (`%s`): the methods of `%s` change state that no field shows", where, what,
+                 type ? type : "?", p->native);
+        return;
+    }
     snprintf(buf, n, "%s is %s (`%s`)", where, what, type ? type : "?");
 }
 

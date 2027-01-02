@@ -258,7 +258,7 @@ patch object IO {
 -- was cut meanwhile stops the program with a message that names the file.
 -- To have text, copy it: `String.from_utf8(file.bytes().slice(a, b))`.
 //iron:caps io
-nocopy object MappedFile {
+threadsafe nocopy object MappedFile {
     -- The runtime's record of the mapping (iron_io_map.h).
     val map: Int
 

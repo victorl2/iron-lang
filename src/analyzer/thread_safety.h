@@ -25,6 +25,8 @@ typedef struct {
     int              depth;
     /* IRON_THREAD_PART_HIDDEN: what a value of the type may hide. */
     const char      *hidden;
+    /* The library type in it that keeps what its methods write in C. */
+    const char      *native;
 } Iron_ThreadPart;
 
 /* What a function value or an interface value may hide (#1467). Its type
