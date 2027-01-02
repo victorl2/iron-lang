@@ -18890,11 +18890,12 @@ called where it is written (#4122). Three more routes of this rule
 gives no change; `_view_unbound`), a `defer` of the callee that assigns
 its `var` parameter after the result was made (`_callee_defer`), and the
 initializer of a global, on which the loan rules do not run
-(`_global_initializer`). Two that are not of this rule and are open for
-every pointer: a closure made before the pointer is stored in the `var`
-it captures (#2338, `_closure_stored_later`) and a task that reads the
-pointer after the function freed what it points into (#2339; a place
-assigned beside the task is `E0379` since #3494, `_task_reads`). And one of B3: a loop over a list behind the pointer
+(`_global_initializer`). One that is not of this rule
+is open for every pointer: a task that reads the pointer after the
+function freed what it points into (#2339; a place assigned beside the
+task is `E0379` since #3494, `_task_reads`). A closure made before the
+pointer is stored in the `var` it captures is followed since #2338
+(`_closure_stored_later`). And one of B3: a loop over a list behind the pointer
 whose body calls a method of the value that replaces the object the list
 is in (#2341, `for_list_behind_iface_pointer_replaced_inside`). A receiver replaced while its own method
 runs is the B3 gap of the table below (the four `receiver_*` programs of
@@ -22766,6 +22767,87 @@ behaviour. `tests/integration/borrow_fix_behaviour.py`
 trap with a `keeps-behaviour` fix before and after the fix with the check
 off, runs both, and requires the same output (the output up to the stop,
 when the program before the fix stops at the check the error is about).
+
+## What a closure reads of a `var` it captured (#2338)
+
+    var p: *World = keep
+    val f = func() -> Int { return p.seed }
+    p = world
+    free world
+    f()                 -- E0376: reads what `p` holds now
+
+A closure copies a `val` it captures and shares a `var`. Its value used to
+take the loans of both where it was written, so a pointer stored in the
+`var` later was not seen by a call (accepted, stopped at run time), and what
+the `var` held at first was held against a call that no longer read it
+(`free keep` after `p = world`: a correct program refused).
+
+**Model** (`borrow_loans.c`, "Closures and the `var`s they share"). A `var`
+that a closure captures and that can hold a borrow has two columns: a
+closure that reads it carries the one (`cell_rd`; one more per field with a
+row of its own), a closure that assigns it the other (`cell_wr`). The
+columns go where a borrow goes: another name, a field, a list, a map, a
+closure that captured the closure, the result of a callee. They never end.
+The question is asked of the row of the `var` where the closure
+
+- is called. A lambda that is known (held by a `val`, or a `val` that names
+  it) is read in place from the state of the call, at most four deep, so
+  what it assigns before it reads is assigned then, and what it stored is
+  there after the call. Of any other function value each `var` its columns
+  name is read, and may hold afterwards what any closure of the function
+  stores in it. A lambda whose body assigns the `var` in a statement of its
+  own before it mentions it does not read it;
+- is given to a callee: one that calls it (`calls(f)`), or one that neither
+  calls it nor keeps it, since a summary does not name every way to run it.
+  A callee that only keeps it does not run it. An object that holds such a
+  closure is taken to run it in every call it is given to or is the receiver
+  of, as an object that holds a stale pointer is;
+- is returned, kept in a global, a `shared` object or storage of the caller,
+  or can be called by the `drop` block of a value that ends (only for what
+  the end of a block took away, as for a pointer the value holds). What the
+  `var` holds goes with it;
+- is still in such a place, in a `var` parameter or in the result when the
+  function returns (`cells_at_return`): a pointer to a local that was stored
+  in the `var` after the closure left is `E0376`, and one that was replaced
+  before the return is not. A row of its own (`out_row`) remembers which
+  closures left;
+- runs in a callee after another closure given to it (`then_uses`) that made
+  the `var` stale.
+
+A field with a row of its own is asked there; when the object came whole
+from an `init` or a call no field row says anything, and the object's row is
+asked (`stale_row`; a read in place does not do that, #4210).
+A store into one field makes the object's row what the fields hold between
+them, so each field row has a rest row beside it, which keeps what the object
+was given whole and no field row names (`plan_rest_rows`, `keep_rest`). Only
+the cells read it. Which argument an `init` puts in which field is not known,
+so a closure that reads `x.b` is refused also when the stale pointer is the
+one in `x.a`; an object without an `init` is followed field by field.
+
+The next round of a loop has a new `var`: the closures of earlier rounds
+take over what theirs held (`fresh_cell`). A `val` that is stale already
+where the closure is written is reported there, for every kind of end
+(before: only for the value of an interface place, #2124).
+
+**Not followed** (accepted, stopped at run time): a pointer that a function
+value returns (#4208); a closure given to another method of the same `self`
+(#4207); a closure in a list or in an assigned `var` that stores a pointer to
+a local of its own, or its parameter, in the `var`, what a second run by the
+same callee reads, and the other routes of #4213; what a closure ends through
+another closure it calls (#4212).
+
+**Refused though correct**, as the same read written in place is: a `var`
+that a closure run by a callee, out of a list or out of a field gave a good
+pointer again; a read under a `var` flag; and as for a pointer in the same
+holder: another element of the list, a method of the holder that does not
+run the closure, a closure in a field of `self` that was replaced again.
+
+**Tests.** `closure_shared_var_matrix.py`: every way a pointer goes stale by
+every way the closure is held and run, each with two correct twins, and the
+paths, loops, fields and stores above; the wrong programs must stop and the
+correct ones must print their numbers with the checker off.
+`compile_fail/borrow/closure_var_*`,
+`borrow_accept/closure_shared_var_near_misses`.
 
 ## A place that is too deep (#1738)
 
