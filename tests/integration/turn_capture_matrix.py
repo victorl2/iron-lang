@@ -16,6 +16,7 @@ Usage: turn_capture_matrix.py IRONC WORKDIR [-jN]
 """
 import concurrent.futures
 import os
+import re
 import sys
 
 import turn_end_matrix
@@ -118,6 +119,52 @@ USES = {
 # By the kind of capture, by the use, or `capture / use`.
 LEFT = {
 }
+# What a closure that is only lent to a call borrows, beside what it ends.
+LENT = {
+    "a list": ("val z = [D(c, 4), D(c, 5)]", "z.len() + a.k"), "a list, second": ("val z = [D(c, 4), D(c, 5)]", "a.k + z.len()"),
+    "an interface value": ("val z: Sh = S1(c, 4)", "z.id() + a.k"), "a map": ("var z: Map[Int, D] = Map()|z.put(1, D(c, 4))", "a.k + z.len()"),
+}
+# A lambda that `map` runs, or a task, writes a closure over a name that the next round of the
+# loop gives another value.
+ROUNDS = "|".join([
+    "var fs: [func() -> Int] = []", "for k in range(3) { %s",
+    "val x = [1].map(func(q: Int) -> func() -> Int { return func() -> Int { return q + %s } })", "fs.push(x[0])", "}",
+    "c.add(fs[0]())", "c.add(fs[2]())", "fs.clear()", "c.add(716)"])
+TASKS = "|".join([
+    "val m: Mutex[func() -> Int] = Mutex(func() -> Int { return 0 })", "var fs: [func() -> Int] = []", "for k in range(3) { %s",
+    "val h = spawn(\"t\") { m.lock().set(func() -> Int { return %s }) }", "await h", "fs.push(m.lock().get())", "}",
+    "c.add(fs[0]())", "c.add(fs[2]())", "fs.clear()", "c.add(716)"])
+NAMES = {
+    "a number": ("val n = k * 5", "n"), "a var": ("var n = k * 5|n += 1", "n"), "the variable of the loop": ("val z = 1", "k"),
+    "a String": ('val n = "a".repeat(k + 1)', "n.len()"), "an object": ("val n = C1(k)", "n.k"), "a handle": ("val n = shared C1(k)", "n.k"),
+    "a value that ends": ("val n = D(c, k)", "n.k"), "a var that ends": ("var n = D(c, k)", "n.k"),
+    "two that end": ("val n = D(c, k)|val o = D(c, k + 10)", "n.k + o.k"),
+}
+SHAPES = {"lent / " + name: "%s|val a = D(c, 1)|val n = run2(c, %s) + num(c, 3)|c.add(715 + n)" % (made, F % body) for name, (made, body) in LENT.items()}
+SHAPES |= {"%s / %s" % (way, name): text % at for way, text in (("lambda in map, rounds", ROUNDS), ("lambda in a task, rounds", TASKS)) for name, at in NAMES.items()}
+# The closure of an earlier round has the value from then, and the turn is left where that is read,
+# unless it is a copy that ends with the closure.
+SHAPES_LEFT = {k for k in SHAPES if not k.startswith("lent") and not k.endswith(("a value that ends", "two that end"))}
+
+# A closure of a turn that captured what is there for longer than the turns: where `D` ends says
+# whether they race.
+OUTER = """func main() {
+    val pages: [shared Log] = [shared Log(), shared Log()]
+%s
+    for i in range(2) parallel {
+        val a = D(pages[%s], 1)
+        val f = func() -> Int { return %s }
+        val n = f()
+    }
+}
+"""
+OUTSIDE = {
+    "a var": ("    var b = D(shared Log(), 2)", "a.k + b.k"),
+    "a closure": ("    val g = adder(D(shared Log(), 2))", "a.k + g()"),
+    "a var, first": ("    var b = D(shared Log(), 2)", "b.k + a.k"),
+    "a handle": ("    val s = shared D(shared Log(), 2)", "a.k + s.k"),
+    "a number": ("    val n2 = 4", "a.k + n2"),
+}
 GROUP = 60
 
 
@@ -125,10 +172,24 @@ def cells():
     for capture, (d, body) in CAPTURES.items():
         for use, text in USES.items():
             yield "%s / %s" % (capture, use), text % {"d": d, "f": F % body, "b": body}
+    yield from SHAPES.items()
+
+
+def outside(ironc, workdir):
+    """What is wrong with the loops over what lies outside them."""
+    for name, (made, body) in OUTSIDE.items():
+        for race in (True, False):
+            path = os.path.join(workdir, "outside.iron")
+            with open(path, "w") as f:
+                f.write(HEAD + OUTER % (made, "i / 4" if race else "i", body))
+            r = turn_end_matrix.run([ironc, "check", "--no-cache", "--borrow-check=off", path])
+            codes = set(re.findall(r"error\[(E\d+)\]", r.stdout + r.stderr))
+            if codes != ({"E0379"} if race else set()):
+                yield "%s, %s: %s" % (name, "a race" if race else "right", sorted(codes))
 
 
 def is_left(name):
-    return name in LEFT or any(part in LEFT for part in name.split(" / "))
+    return name in LEFT or name in SHAPES_LEFT or any(part in LEFT for part in name.split(" / "))
 
 
 def main():
@@ -144,7 +205,7 @@ def main():
         return turn_end_matrix.judge(ironc, workdir, "capture%d" % k, HEAD,
                                      [t for n, t in here if not is_left(n)], [t for n, t in here if is_left(n)])
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        bad = [b for x in pool.map(judge, range(len(groups))) for b in x]
+        bad = [b for x in pool.map(judge, range(len(groups))) for b in x] + list(outside(ironc, workdir))
     for b in bad:
         what, _, text = b.partition(": ")
         print("%s: %s" % (what, names.get(text, "") and names[text] + ": " + text or text))

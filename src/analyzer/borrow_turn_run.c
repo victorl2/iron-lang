@@ -296,7 +296,7 @@ typedef struct {
 typedef struct { int first, id, below; bool kept; int temps, depth; } Frame;
 
 /* The bindings of a function that is done, which a lambda still has. */
-typedef struct { int id, below; Binding *bindings; } Env;
+typedef struct { int id, below, born; Binding *bindings; } Env;   /* `born`: Run.born when the function was done */
 
 /* A value with a `drop` block, and where it ends: with the block `depth`,
  * when the guards taken after the first `held` have ended. It is what the
@@ -3058,7 +3058,8 @@ static void bind(Run *r, const Iron_Node *decl, const char *name, Val v) {
     /* A `val` in a loop is another one in each round. */
     for (ptrdiff_t i = arrlen(r->bindings) - 1; i >= arrlast(r->frames).first; i--)
         if (r->bindings[i].decl == decl && strcmp(r->bindings[i].name, name) == 0) {
-            if (is_captured(r, decl, name)) (void)stop(r);
+            const int cell = var_cell_of(r, (int)i);
+            if (is_captured(r, decl, name) || (cell >= 0 && r->objs[cell].name_over)) (void)stop(r);
             r->bindings[i].v = r->bound = v;
             r->bindings[i].is_place = r->bindings[i].pointer = false;
             r->bindings[i].part = NULL;
@@ -3078,13 +3079,17 @@ static void bind(Run *r, const Iron_Node *decl, const char *name, Val v) {
 enum { OUTSIDE = -1, NOT_KNOWN = -2 };
 
 static int binding_of(const Run *r, const Iron_Symbol *sym) {
-    int frame = (int)arrlen(r->frames) - 1, end = (int)arrlen(r->bindings), env = -1, below;
+    int frame = (int)arrlen(r->frames) - 1, end = (int)arrlen(r->bindings), env = -1, below, born = INT_MAX;
     if (!sym->name) return OUTSIDE;
     for (;;) {
         const Binding *all = env < 0 ? r->bindings : r->envs[env].bindings;
         int first = env < 0 ? r->frames[frame].first : 0;
         for (int i = end - 1; i >= first; i--)
-            if (all[i].decl == sym->decl_node && strcmp(all[i].name, sym->name) == 0) return env < 0 ? i : (env + 1) * IN_ENV + i;
+            if (all[i].decl == sym->decl_node && strcmp(all[i].name, sym->name) == 0) {
+                if (env < 0 && all[i].born > born) return NOT_KNOWN;   /* (another round has given it a new value: the lambda has the one before) */
+                return env < 0 ? i : (env + 1) * IN_ENV + i;
+            }
+        if (env >= 0 && r->envs[env].born < born) born = r->envs[env].born;
         below = env < 0 ? r->frames[frame].below : r->envs[env].below;
         if (below < 0) return env < 0 && frame == 0 ? OUTSIDE : NOT_KNOWN;
         int at = -1, kept = -1;
@@ -3108,7 +3113,7 @@ static int binding_of(const Run *r, const Iron_Symbol *sym) {
 /* Keeps the bindings of the frame, for a lambda that is there after it. */
 static void keep_frame(Run *r, int frame) {
     const Frame *f = &r->frames[frame];
-    Env e = { .id = f->id, .below = f->below };
+    Env e = { .id = f->id, .below = f->below, .born = r->born };
     int end = frame + 1 < (int)arrlen(r->frames) ? r->frames[frame + 1].first : (int)arrlen(r->bindings);
     for (int i = f->first; i < end; i++) {
         arrput(e.bindings, r->bindings[i]);
@@ -7444,6 +7449,11 @@ static bool shares_cell(Run *r, int at, int i, int *own) {
     return true;
 }
 
+/* Is it a name from outside the loop, also where `main` was followed to it? */
+static bool before_loop(const Run *r, int at) {
+    return at == OUTSIDE || (r->start.known && at >= IN_ENV && at / IN_ENV - 1 < arrlen(r->start.envs));
+}
+
 /* The value of the lambda, with a copy of each `val` and parameter that it
  * captured and that has a `drop` block. It shares a `var` with its name, and
  * what it only borrows ends elsewhere. All of it ends with the last one that
@@ -7466,6 +7476,9 @@ static Val captured(Run *r, const Iron_LambdaExpr *e) {
         if ((name || outer) && copies_capture(c)) copy_made(r, (const Iron_Node *)e, v, t);
         if (iron_borrow_copy_block_in(t) && !captured_own(r, c, i, v, name || outer, &f.own)) return stop(r);
         if (!ends_out(r, t) || is_dynamic_list(t) || c->is_borrowed) continue;
+        /* A `var` from outside the loop, and what a handle or a function from there leads to,
+         * is there for longer than the turn. */
+        if (before_loop(r, at) && (c->is_mutable || t->kind == IRON_TYPE_FUNC || t->kind == IRON_TYPE_RC)) continue;
         if (c->is_mutable ? !shares_cell(r, at, i, &f.count) : !copies_capture(c) || v.kind == V_UNKNOWN) {
             made_one(r, unknown(0), t);   /* (how it ends is not followed) */
             continue;
@@ -8112,7 +8125,7 @@ static void end_val(Run *r, const Iron_Node *call, Val v, const Iron_Type *t, in
         arrput(r->temps, ((Temp){ .v = v, .guard = true }));   /* (what it still has is there until its turn comes) */
         for (int after = 0; after < 2; after++)
             for (int i = 0; i < of->capture_count; i++)
-                if (ends_after_handles(&of->captures[i]) == after) end_slot(r, call, v.count - 1, element_name(r, i), of->captures[i].type, depth);
+                if (ends_after_handles(&of->captures[i]) == after && slot_in(r, v.count - 1, element_name(r, i))) end_slot(r, call, v.count - 1, element_name(r, i), of->captures[i].type, depth);
         if (!r->left) (void)arrpop(r->temps);
         return;
     }
@@ -8140,6 +8153,7 @@ static void end_val(Run *r, const Iron_Node *call, Val v, const Iron_Type *t, in
         }
         const Val last = in->v;
         in->v = unknown(0);
+        r->objs[v.obj].name_over = false;
         end_val(r, call, last, t, depth);
         return;
     }
@@ -10033,7 +10047,7 @@ static Slot *copy_slots(const Slot *from) {
 }
 
 static Env copy_env(const Env *from) {
-    Env to = { .id = from->id, .below = from->below };
+    Env to = { .id = from->id, .below = from->below, .born = from->born };
     for (ptrdiff_t i = 0; i < arrlen(from->bindings); i++) arrput(to.bindings, from->bindings[i]);
     return to;
 }
