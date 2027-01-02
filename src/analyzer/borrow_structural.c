@@ -313,6 +313,11 @@ typedef struct {
      * running when the callee fills it (PendingRun.loops, #2130). */
     bool             behind;
     bool             shown;   /* HOLD_FOR: Effect.shown */
+    /* HOLD_FOR: held for element_change() alone, against what a method
+     * called through an interface changes. The list itself is left to the
+     * pin of the loop. In a clash, and in the copy of a hold such a change
+     * is compared with (round_element, #2856). */
+    bool             round;
     /* HOLD_FOR: the loop, when it is over a list or an array written as a
      * place: see element_apart() (#3283). */
     const Iron_ForStmt *loop;
@@ -320,6 +325,11 @@ typedef struct {
      * table is pinned until it ends: a change stops the program, whatever
      * the elements are, so it is no error of every build (#1627). */
     bool             pinned;
+    /* HOLD_FOR: the loop, also when it is over a view: round_element(). */
+    const Iron_ForStmt *over;
+    /* HOLD_FOR of a callee (`iterator`): its loop is done with its variable
+     * when it runs the function it is given (UnderLoop.unread). */
+    bool             unread;
     /* HOLD_VIEW: what the view reads is kept where it was taken: it is a
      * part of the variable of a `for` loop, read in the round it was taken
      * in (view_in_round), or of the copy of a parameter that a lambda
@@ -473,10 +483,11 @@ typedef struct {
      * is reported or listed, `probe_hit` is the answer. */
     bool             probing;
     bool             probe_hit;
-    /* note_clashes() is given a change that only a view minds (one made
-     * through an interface, #2376): the other holds are passed over, but
-     * for a loop over a view parameter whose variable is read after the
-     * call `routed_at` (round_held, #2726). */
+    /* note_clashes() is given a change that only a view minds: the other
+     * holds are passed over. With `routed_at`, the change is one that call
+     * (or block) makes through an interface, and a pointer to an element
+     * and a loop over a view parameter whose variable is read after it mind
+     * that as well (routed_held, #2376, #2726, #2788). */
     bool             views_only;
     const Iron_Node *routed_at;
     bool             change_routed; /* value_change_met() is given a change made through an interface */
@@ -6650,6 +6661,10 @@ typedef struct {
     bool             copy, first;
     bool             shown;     /* Effect.shown */
     bool             maybe;     /* a call of the callee may not get to it (Effect.maybe) */
+    /* Nothing reads the variable of the loop in the round after the call
+     * of the function, and it is not lent to that call (#2856). False when
+     * it cannot be told. */
+    bool             unread;
     const Iron_Type *elem;
 } GlobalLoop;
 
@@ -6668,6 +6683,7 @@ typedef struct {
     bool             fixed;     /* Hold.fixed */
     bool             view;      /* GlobalLoop.view */
     bool             shown;     /* Effect.shown */
+    bool             unread;    /* GlobalLoop.unread */
     const Iron_Type *elem;
 } UnderLoop;
 
@@ -6681,7 +6697,8 @@ struct Loops {
      * type has k + k*k + ... paths, and looking for each among all of them
      * was most of the time of a check. */
     UnderSeen  *seen;     /* stb_ds */
-    int         told;     /* how often an entry of `under` was said to be over a view as well */
+    int         told;     /* how often an entry of `under` was said to be over a view as well,
+                           * or to read its variable after the call as well */
 };
 
 
@@ -6868,6 +6885,7 @@ typedef struct {
     bool       has_under;
     UnderLoop  under;
     GlobalLoop global;     /* no root: not a global */
+    const Iron_Node *loop; /* the loop, in the walk of a function (LoopWalk.active) */
 } LoopSite;
 
 static void loop_site(const Iron_Node *decl, const Iron_Node *e, LoopSite *out) {
@@ -6933,28 +6951,27 @@ static uint64_t under_hash(const UnderLoop *s) {
     return h;
 }
 
+/* One entry for a place: is what `s` says of it news? */
+static bool under_add_to(Loops *l, UnderLoop *first, const UnderLoop *s) {
+    bool news = (s->view && !first->view) || (first->unread && !s->unread) ||
+                (first->shown && !s->shown);
+    if (news) l->told++;
+    first->view = first->view || s->view;
+    first->unread = first->unread && s->unread;
+    first->shown = first->shown && s->shown;
+    return news;
+}
+
 static bool loops_add_under(Loops *l, const UnderLoop *s) {
     uint64_t h = under_hash(s);
     ptrdiff_t at = hmgeti(l->seen, h);
     if (at >= 0) {
         /* (One entry for a place: a loop over a view of it is news once.) */
         UnderLoop *first = &l->under[l->seen[at].value];
-        if (under_same(first, s)) {
-            bool news = (s->view && !first->view) || (!s->shown && first->shown);
-            if (news) l->told++;
-            first->view = first->view || s->view;
-            first->shown = first->shown && s->shown;
-            return news;
-        }
+        if (under_same(first, s)) return under_add_to(l, first, s);
         /* Two entries with one hash: look at them all. */
         for (int i = 0; i < (int)arrlen(l->under); i++)
-            if (under_same(&l->under[i], s)) {
-                bool news = (s->view && !l->under[i].view) || (!s->shown && l->under[i].shown);
-                if (news) l->told++;
-                l->under[i].view = l->under[i].view || s->view;
-                l->under[i].shown = l->under[i].shown && s->shown;
-                return news;
-            }
+            if (under_same(&l->under[i], s)) return under_add_to(l, &l->under[i], s);
     } else {
         hmput(l->seen, h, (int)arrlen(l->under));
     }
@@ -6972,13 +6989,15 @@ static bool loops_add_global(Loops *l, const GlobalLoop *g) {
                         (l->globals[i].copy && !g->copy) ||
                         (l->globals[i].copy && g->first && !l->globals[i].first) ||
                         (l->globals[i].maybe && !g->maybe) ||
-                        (l->globals[i].shown && !g->shown);
+                        (l->globals[i].shown && !g->shown) ||
+                        (l->globals[i].unread && !g->unread);
             l->globals[i].shown = l->globals[i].shown && g->shown;
             l->globals[i].view = l->globals[i].view || g->view;
             l->globals[i].given = l->globals[i].given && g->given;
             l->globals[i].copy = l->globals[i].copy && g->copy;
             l->globals[i].first = l->globals[i].first || g->first;
             l->globals[i].maybe = l->globals[i].maybe && g->maybe;
+            l->globals[i].unread = l->globals[i].unread && g->unread;
             return news;
         }
     arrput(l->globals, *g);
@@ -7092,15 +7111,21 @@ static bool loop_copy_holds(GlobalLoop *g, const Iron_Node *decl, const Iron_Nod
     return holds[1];
 }
 
-/* The function the walk is about is called here: the loops around this
- * place are running, and so are those of the callees that run the lambdas
- * this place is in. */
-static void loops_called(LoopWalk *x, const Iron_Node *at) {
+/* The function the walk is about is called by `call`, or given to it: the
+ * loops around this place are running, and so are those of the callees that
+ * run the lambdas this place is in. */
+static void loops_called(LoopWalk *x, const Iron_Node *call) {
     for (int i = 0; i < (int)arrlen(x->active); i++) {
         LoopSite s = x->active[i];
-        if (s.global.copy && !loop_copy_holds(&s.global, x->decl, at))
+        if (s.global.copy && !loop_copy_holds(&s.global, x->decl, call))
             memset(&s.global, 0, sizeof(s.global));
-        s.global.maybe = handle_globals() && !runs_surely(x->decl, at);
+        s.global.maybe = handle_globals() && !runs_surely(x->decl, call);
+        if (!s.has_under && !s.global.place.root) continue;
+        /* (In a lambda that a callee runs, the variable may be lent to the
+         * call that runs it.) */
+        s.under.unread = s.global.unread =
+            s.loop && arrlen(x->frames) == 0 &&
+            !iron_borrow_operand_round_reads_after(x->table, x->decl, s.loop, call);
         loops_add_site(x->found, &s);
     }
     for (int f = 0; f < (int)arrlen(x->frames); f++) {
@@ -7177,6 +7202,7 @@ static void loop_for_site(void *ctx, Iron_Node *n) {
     const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
     LoopSite s;
     loop_site(x->decl, fs->is_parallel || fs->is_comptime ? NULL : fs->iterable, &s);
+    s.loop = n;
     if (!x->again) {
         arrput(x->active, s);
         arrput(x->pushed, 1);
@@ -7311,6 +7337,7 @@ static bool loop_relay(LoopRelay *r) {
             if (own->view && s.has_under) s.under.view = true;
             if (own->view && s.global.place.root) s.global.view = true;
             s.under.shown = s.global.shown = own->shown || r->shown;
+            s.under.unread = s.global.unread = own->unread;
             if (loops_add_site(r->into, &s)) grew = true;
             continue;
         }
@@ -7336,6 +7363,7 @@ static bool loop_relay(LoopRelay *r) {
             g.given = behind;
             g.shown = own->shown || r->shown;
             g.maybe = handle_globals() && !runs_surely(r->decl, r->call);
+            g.unread = own->unread;
             if (loops_add_global(r->into, &g)) grew = true;
         }
     }
@@ -7452,6 +7480,7 @@ uint64_t iron_borrow_param_loops_hash(const Iron_BorrowSummaries *table, const I
             const UnderLoop *s = &l->under[i];
             h = (h ^ (uint64_t)(s->root + 2)) * 0x100000001b3ull;
             h = (h ^ (s->is_table ? 0x7461u : s->fixed ? 0x6669u : 0x6c69u)) * 0x100000001b3ull;
+            h = (h ^ (s->unread ? 0x756eu : 0x7265u)) * 0x100000001b3ull;
             h = (h ^ (uint64_t)s->stored) * 0x100000001b3ull;
             if (s->shown) h = (h ^ 0x7368u) * 0x100000001b3ull;
             for (int k = 0; k < s->depth; k++) {
@@ -7466,6 +7495,7 @@ uint64_t iron_borrow_param_loops_hash(const Iron_BorrowSummaries *table, const I
             if (g->given) h = (h ^ 0x6769u) * 0x100000001b3ull;
             if (g->shown) h = (h ^ 0x7368u) * 0x100000001b3ull;
             if (g->copy) h = (h ^ (g->first ? 0x6371u : 0x6370u)) * 0x100000001b3ull;
+            h = (h ^ (g->unread ? 0x756eu : 0x7265u)) * 0x100000001b3ull;
             for (const char *c = g->place.root_name; c && *c; c++) h = (h ^ (unsigned char)*c) * 0x100000001b3ull;
             for (int k = 0; k < g->place.depth; k++) {
                 for (const char *c = g->place.path[k]; *c; c++) h = (h ^ (unsigned char)*c) * 0x100000001b3ull;
@@ -7558,6 +7588,7 @@ typedef struct {
     /* Hold.copied: a default build reads what it needs before the change,
      * so the report at the caller stays with the checker (#3001). */
     bool             copied;
+    bool             round;    /* HOLD_FOR: Hold.round */
     Turned           turned;   /* HOLD_VIEW: Hold.turned */
     /* HOLD_VIEW, not 0: the view is read after the function ran the
      * function it was given for params[runs - 1] (the receiver counted).
@@ -8214,7 +8245,8 @@ static ptrdiff_t clash_scan(const Iron_Node *decl) {
 
 static bool same_clash(const Clash *a, const Clash *b) {
     return a->kind == b->kind && a->view_of == b->view_of && a->owns == b->owns &&
-           a->under == b->under && a->copied == b->copied && a->turned == b->turned &&
+           a->under == b->under && a->copied == b->copied && a->round == b->round &&
+           a->turned == b->turned &&
            a->runs == b->runs && a->gives == b->gives && a->given == b->given &&
            a->given_at == b->given_at && a->given_param == b->given_param &&
            a->given_fn == b->given_fn && a->given_lambda == b->given_lambda &&
@@ -8245,7 +8277,8 @@ static uint64_t clash_key(const Clash *k) {
            (k->run_with ? k->run_with->hash * 31u : 0) ^
            (k->given_with ? k->given_with->hash * 257u : 0) ^
            (k->held ? k->held->hash * 131u : 0) ^ (k->changed ? 0x5bd1e995u : 0) ^
-           (k->hold.kept ? 0x2c1b3c6du : 0) ^ (k->turned ? 0x7a3f9d21u : 0);
+           (k->hold.kept ? 0x2c1b3c6du : 0) ^ (k->turned ? 0x7a3f9d21u : 0) ^
+           (k->round ? 0x1b56c4e9u : 0);
 }
 
 static void clash_put(ClashSet *set, const Clash *k) {
@@ -8528,6 +8561,7 @@ static void clash_add(Structural *c, const Effect *hold, const Hold *held, Iron_
     k.owns = held->owns;
     k.under = held->under;
     k.copied = held->copied;
+    k.round = held->round;
     k.turned = held->turned;
     if (handle_globals()) {
         k.change.maybe = k.change.maybe || !runs_surely(c->decl, c->site);
@@ -8554,12 +8588,20 @@ static bool behind_pointer(const Place *p) {
     return p->pointee || (p->root_is_handle && !p->root_is_rc && is_pointer(t));
 }
 
+static bool round_reads(Structural *c, const Hold *h, const Iron_Node *loop, const Iron_Node *at);
+
 static bool round_held(Structural *c, const Hold *h, const Iron_Node *at) {
     /* A list behind a pointer: its object is most often one an interface
      * value holds, which only the methods of the interface change. */
     if (h->kind != HOLD_VIEW && behind_pointer(&h->place)) return true;
     if (h->kind == HOLD_FOR && h->view_run) return true;
     if (h->kind != HOLD_FOR || !h->view_loop || !at) return false;
+    return round_reads(c, h, h->view_loop, at);
+}
+
+/* Is the variable of the loop `loop`, which the hold `h` is of, used after
+ * the call `at` in the same round, lent to it or read by a task? */
+static bool round_reads(Structural *c, const Hold *h, const Iron_Node *loop, const Iron_Node *at) {
     /* A change made in a lambda that a call of the loop runs: the call is
      * the one the round is asked about, when no lambda between names the
      * variable (it then reads the element only through what the call is
@@ -8568,13 +8610,89 @@ static bool round_held(Structural *c, const Hold *h, const Iron_Node *at) {
         if (c->sites[i].depth < h->lambda_depth) continue;
         if (!c->sites[i].call) return true;
         for (int k = i; k < (int)arrlen(c->sites); k++)
-            if (iron_borrow_operand_round_named_in(c->summaries, c->decl, h->view_loop,
-                                                   c->sites[k].lambda))
+            if (iron_borrow_operand_round_named_in(c->summaries, c->decl, loop, c->sites[k].lambda))
                 return true;
         at = c->sites[i].call;
         break;
     }
-    return iron_borrow_operand_round_reads_after(c->summaries, c->decl, h->view_loop, at);
+    return iron_borrow_operand_round_reads_after(c->summaries, c->decl, loop, at);
+}
+
+/* Is the loop over something in the variable of an outer one
+ * (`for r in d.items`)? True when it cannot be told. Not for a loop over
+ * a view of it, which the rule for the variable of a loop answers. */
+static bool inner_loop(const Iron_ForStmt *loop) {
+    const Iron_Node *e = loop->iterable;
+    if (is_view(expr_type(e))) return false;
+    for (int guard = 0; e && guard < 256; guard++) {
+        switch ((int)e->kind) {
+            case IRON_NODE_FIELD_ACCESS: e = ((const Iron_FieldAccess *)e)->object; break;
+            case IRON_NODE_INDEX: e = ((const Iron_IndexExpr *)e)->object; break;
+            /* (What a map lends, `d.rows.get(k)`.) */
+            case IRON_NODE_METHOD_CALL: e = ((const Iron_MethodCallExpr *)e)->object; break;
+            case IRON_NODE_IDENT: {
+                const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+                return !sym || (sym->decl_node && sym->decl_node->kind == IRON_NODE_FOR);
+            }
+            default: return true;
+        }
+    }
+    return true;
+}
+
+/* Is the place rooted at a parameter given by value? */
+static bool by_value_root(const Place *p) {
+    const Iron_Node *d = p->root ? p->root->decl_node : NULL;
+    return d && d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var && !p->root_is_handle;
+}
+
+/* A loop over a list written as a place (`for r in self.rows`), for a call
+ * that changes it through an interface under another name (`g.rows[0].sb`,
+ * with `g` the receiver): the rule for the variable of a loop
+ * (borrow_operands.c) compares what has one root in this function, and only
+ * a caller knows that two roots are one. So the element is held in a clash,
+ * on the terms of that rule: the variable is read after the call in the same
+ * round, lent to it or read by a task, and the change reaches the element.
+ *
+ * A loop of a callee around its call of a function this call gives it
+ * (callee_loop_holds) is held in the same way against what that function
+ * changes through an interface, unless that loop is done with its variable
+ * when it runs the function (Hold.unread).
+ *
+ * True: `*element` is the hold, for the element alone (Hold.round). */
+static bool round_element(Structural *c, const Hold *h, bool one_root, const Iron_Node *at,
+                          Hold *element) {
+    if (h->kind != HOLD_FOR || h->view_loop || h->view_run || h->is_table || h->elements_only ||
+        h->round || !at || !gives_back(h->elem, 0))
+        return false;
+    if (h->iterator) {
+        if (h->unread) return false;
+    } else {
+        if (one_root || !h->over) return false;
+        /* (The method called here: that rule reads each implementation, and
+         * leaves it to this one for the inner loop of a nest and for a loop
+         * over what a parameter lends.) */
+        const Iron_Node *callee = target_of(c->summaries, at);
+        if (callee && iron_borrow_operand_is_signature(callee) && !inner_loop(h->over) &&
+            !by_value_root(&h->place))
+            return false;
+        if (!round_reads(c, h, (const Iron_Node *)h->over, at)) return false;
+    }
+    *element = *h;
+    element->round = true;
+    return true;
+}
+
+/* Is the hold `h` compared with what the call (or the block) at `at`
+ * changes through a method called through an interface (EffectSlot.routed)?
+ * A view is, and so is a pointer to an element that a call holds: the call
+ * has the address whatever it reads later, and the change is the one that
+ * is an error when the code names the function (#2788). The pin stops the
+ * program there, which is no reason to accept it. A loop over a list is
+ * held by its pin alone (manual 6.9.7), but for those round_held() names,
+ * and for its element (round_element). */
+static bool routed_held(Structural *c, const Hold *h, const Iron_Node *at) {
+    return h->kind == HOLD_VIEW || h->kind == HOLD_ELEMENT || round_held(c, h, at);
 }
 
 /* A change of `place` was reached while the function is listed: a clash
@@ -8602,7 +8720,12 @@ static void note_clashes(Structural *c, const Place *place, const Effect *how, b
         bool mine = k >= (int)arrlen(c->holds);
         if (!mine && k < c->barrier) break;
         const Hold *h = mine ? &own[k - (int)arrlen(c->holds)] : &c->holds[k];
-        if (c->views_only && h->kind != HOLD_VIEW && !round_held(c, h, c->routed_at)) continue;
+        Hold element;
+        if (c->views_only && h->kind != HOLD_VIEW &&
+            (c->routed_at ? !routed_held(c, h, c->routed_at) : !round_held(c, h, NULL))) {
+            if (!round_element(c, h, same_root(&h->place, place), c->routed_at, &element)) continue;
+            h = &element;
+        }
         if (h->turned && !how->reorders) continue;
         if (same_root(&h->place, place)) continue;
         /* One object, as far as anyone can tell: compared here. */
@@ -8675,6 +8798,7 @@ static void clash_hold_as(const Clash *k, Hold *h) {
     h->iterator = k->holder;
     h->under = k->under;
     h->copied = k->copied;
+    h->round = k->round;
     h->turned = k->turned;
 }
 
@@ -13209,7 +13333,7 @@ static bool same_view_hold(const Hold *a, const Hold *b) {
            a->elements_only == b->elements_only && a->view_of == b->view_of &&
            a->whole == b->whole && a->owns == b->owns && a->origin == b->origin &&
            a->lent == b->lent && a->under == b->under && a->view_loop == b->view_loop &&
-           a->view_run == b->view_run && a->kept == b->kept;
+           a->view_run == b->view_run && a->round == b->round && a->kept == b->kept;
 }
 
 /* The hold `h`, when the root of its place is the view parameter of a
@@ -14881,6 +15005,7 @@ static void start_for_read(Structural *c, Iron_ForStmt *fs) {
          * them: the rule for the variable of a loop does not hold it.) */
         if (view_param_root(&h.place) || picked != g_pick_uses)
             h.view_loop = (const Iron_Node *)fs;
+        h.over = fs;
         /* Not `plain`: E0346 does not look at a loop over a view. */
         for_hold_put(c, (const Iron_Node *)fs->body, &h);
         return;
@@ -14919,7 +15044,7 @@ static void start_for_read(Structural *c, Iron_ForStmt *fs) {
     h.is_table = table;
     h.elem = table ? NULL : reached(t)->array.elem;
     h.plain = h.place.depth == 0 && !fixed;
-    h.loop = fs;
+    h.loop = h.over = fs;
     /* A list or an array in an element of a view parameter; an array of
      * fixed size or a bounded vector that is the caller's (under `self`
      * or a `var` parameter), which has no pin and no name here either. */
@@ -17389,6 +17514,7 @@ static bool effect_hits_at(const Effect *e, const Place *place, bool table, cons
     /* A loop over a list of a value the function was given pins it. */
     if (h->place.lent != 0) return false;
     if (!e->shown && element_change(place, e->replaced, e->owned, h)) return true;
+    if (h->round) return false;
     if (e->handle || e->inside) return false;    /* no list changes */
     if (e->replaced) return may_be_prefix(place, &h->place);
     if (h->fixed)
@@ -17400,8 +17526,9 @@ static bool effect_hits_at(const Effect *e, const Place *place, bool table, cons
 
 /* What `callee` changes through a method called through an interface
  * (routed_of), as the call `call` makes it here, compared with the views
- * that are held and with those in `own`. A loop or a pointer to an element
- * is not asked: a list that changes under one stops the program at its pin,
+ * and the pointers to elements that are held and with those in `own`
+ * (routed_held). A loop is not asked: a list that changes under one stops
+ * the program at its pin,
  * and what an implementation does to a place the call gives it by address
  * the rule of the loop variable reads, one implementation at a time
  * (borrow_operands.c). That rule sees no change made through a view: one
@@ -17424,6 +17551,13 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
                behind_pointer(&c->holds[k].place);
     const Effect *routed = routed_of(callee);
     for (int i = 0; !view && i < (int)arrlen(routed); i++) view = routed[i].viewed;
+    /* A pointer to an element (routed_held). */
+    for (int k = 0; !view && k < own_count; k++) view = own[k].kind == HOLD_ELEMENT;
+    for (int k = held - 1; !view && k >= c->barrier; k--) view = c->holds[k].kind == HOLD_ELEMENT;
+    /* The element of a loop (round_element). */
+    for (int k = 0; !view && k < own_count; k++) view = own[k].iterator != NULL;
+    for (int k = held - 1; !view && k >= c->barrier; k--)
+        view = c->holds[k].iterator || (c->collect && c->holds[k].over);
     if (!view) return false;
     bool met = false;
     for (int i = 0; i < (int)arrlen(routed); i++) {
@@ -17451,7 +17585,7 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
                 bool mine = k >= held;
                 if (!mine && k < c->barrier) break;
                 const Hold *h = mine ? &own[k - held] : &c->holds[k];
-                if (h->kind != HOLD_VIEW || !h->elem || !shared_held(h) ||
+                if (h->kind == HOLD_FOR || !h->elem || !shared_held(h) ||
                     !iron_type_equals(h->elem, e->elem))
                     continue;
                 report_call(c, call, callee, e, h, NULL);
@@ -17471,8 +17605,17 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
             bool mine = k >= held;
             if (!mine && k < c->barrier) break;
             const Hold *h = mine ? &own[k - held] : &c->holds[k];
+            Hold element;
+            if (h->iterator && round_element(c, h, true, call, &element)) {
+                if (e->root == ROOT_BEHIND || !effect_hits(e, &place, table, &element)) continue;
+                report_call(c, call, callee, e, h, &place);
+                if (report_ends(c, call, true, &met)) return true;
+                continue;
+            }
+            /* (Behind a handle that has no name: a view alone.) */
             if (h->kind == HOLD_VIEW ? !view_hit(e, &place, table, h)
-                                     : !round_held(c, h, call) || !effect_hits(e, &place, table, h))
+                                     : e->root == ROOT_BEHIND || !routed_held(c, h, call) ||
+                                           !effect_hits(e, &place, table, h))
                 continue;
             report_call(c, call, callee, e, h, &place);
             if (report_ends(c, call, true, &met)) return true;
@@ -17649,7 +17792,12 @@ static void block_list_changes(Structural *c, const Iron_Node *n, const Iron_Nod
             }
             for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--) {
                 const Hold *h = &c->holds[k];
-                if (views && h->kind != HOLD_VIEW && !e->viewed && !round_held(c, h, n)) continue;
+                Hold element;
+                if (views && !e->viewed && !routed_held(c, h, n)) {
+                    /* (A lambda that the loop of a callee runs.) */
+                    if (!h->iterator || !round_element(c, h, true, n, &element)) continue;
+                    h = &element;
+                }
                 bool hit;
                 if (e->root == ROOT_SHARED) {
                     hit = !h->is_table && h->elem && shared_held(h) &&
@@ -17819,6 +17967,7 @@ static void callee_loop_holds(Structural *c, const Iron_Node *call, const Iron_N
                          * a view of and loops over, or an array it loops over
                          * by the parameter's name. */
                         if (own->view || it.fixed) it.view_run = true;
+                        it.unread = own->unread;
                     } else {
                         memset(&it, 0, sizeof(it));
                         bool behind;
@@ -17839,6 +17988,7 @@ static void callee_loop_holds(Structural *c, const Iron_Node *call, const Iron_N
                         it.elem = own->elem;
                         it.fixed = own->fixed;
                         it.view_run = own->view || own->fixed;
+                        it.unread = own->unread;
                         it.lambda_depth = c->lambda_depth;
                     }
                     it.shown = own->shown;
@@ -17877,6 +18027,7 @@ static void callee_loop_holds(Structural *c, const Iron_Node *call, const Iron_N
                 it.fixed = l->globals[k].fixed;
                 it.view_run = l->globals[k].view || l->globals[k].fixed;
                 it.shown = l->globals[k].shown;
+                it.unread = l->globals[k].unread;
                 it.elem = l->globals[k].elem;
                 it.lambda_depth = c->lambda_depth;
                 if (l->globals[k].given && handle_may_move(c, call, &it.place)) continue;
@@ -20128,6 +20279,7 @@ static void st_clash(StubText *t, const Clash *k) {
     if (k->under) st_put(t, "under,");
     if (k->turned) st_put(t, k->turned == TURNED_ARGUMENT ? "turned," : "element,");
     if (k->later) st_put(t, "later,");
+    if (k->round) st_put(t, "round,");
     if (k->changed) st_put(t, "changed,");
     if (k->kind == HOLD_VIEW) st_put(t, k_view_of[k->view_of]);
     st_put(t, ")");
@@ -20171,6 +20323,7 @@ static void st_loop(StubText *t, int param, const UnderLoop *u, const GlobalLoop
     Effect e;
     memset(&e, 0, sizeof(e));
     bool fixed = u ? u->fixed : g->fixed, view = u ? u->view : g->view;
+    bool unread = u ? u->unread : g->unread;
     if (u) {
         e.root = u->root == UNDER_SELF ? ROOT_SELF : u->root;
         e.depth = u->depth;
@@ -20188,8 +20341,8 @@ static void st_loop(StubText *t, int param, const UnderLoop *u, const GlobalLoop
         e.is_table = g->is_table;
     }
     e.shown = u ? u->shown : g->shown;
-    iron_strbuf_appendf(&t->sb, "loop(%d%s%s%s)", param, fixed ? ",fixed" : "",
-                        view ? ",view" : "", !u && g->given ? ",given" : "");
+    iron_strbuf_appendf(&t->sb, "loop(%d%s%s%s%s)", param, fixed ? ",fixed" : "", view ? ",view" : "",
+                        !u && g->given ? ",given" : "", unread ? ",unread" : "");
     st_effect(t, &e);
 }
 
@@ -20739,6 +20892,7 @@ static bool sr_clash(StubRead *r, Clash *k) {
     k->turned = sr_take(r, "turned,") ? TURNED_ARGUMENT
               : sr_take(r, "element,") ? TURNED_ELEMENT : TURNED_NOT;
     k->later = sr_take(r, "later,");
+    k->round = sr_take(r, "round,");
     k->changed = sr_take(r, "changed,");
     if (k->kind == HOLD_VIEW && !sr_view_of(r, &k->view_of)) r->ok = false;
     sr_need(r, ")");
@@ -20803,6 +20957,7 @@ static bool sr_loop(StubRead *r, int param, Loops *l) {
     int at = sr_param(r);
     bool fixed = sr_take(r, ",fixed"), view = sr_take(r, ",view");
     bool given = sr_take(r, ",given");
+    bool unread = sr_take(r, ",unread");
     sr_need(r, ")");
     Effect e;
     sr_effect(r, &e);
@@ -20822,6 +20977,7 @@ static bool sr_loop(StubRead *r, int param, Loops *l) {
         g.view = view;
         g.given = given;
         g.shown = e.shown;
+        g.unread = unread;
         g.elem = e.elem;
         loops_add_global(l, &g);
     } else if (e.root == ROOT_SELF || e.root >= 0) {
@@ -20835,6 +20991,7 @@ static bool sr_loop(StubRead *r, int param, Loops *l) {
         u.fixed = fixed;
         u.view = view;
         u.shown = e.shown;
+        u.unread = unread;
         u.elem = e.elem;
         loops_add_under(l, &u);
     } else {
