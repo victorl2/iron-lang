@@ -69,6 +69,21 @@ LIST = """var xs: [Holder] = [Holder(1), Holder(2)]
 func grow() { for i in range(40) { xs.push(Holder(i)) } }
 """
 
+COUNT = """func count(items: [Int], f: func(Int) -> Bool) -> Int {
+    var n = 0
+    for x in items { if f(x) { n += 1 } }
+    return n
+}
+func big(n: Int) -> Bool { return n > 5 }
+"""
+EACH = """func each(f: func(*Holder) -> Void) {
+    for h in xs {
+        f(h)
+        println(h.note.upper())
+    }
+}
+"""
+
 # name: (the code, or None for a good program; the globals; the body of `main`)
 PROGRAMS = {
     "a later operand": ("E0376", "val X: Int = pick(G.cell(), bump(G, 3))", "println(\"{X}\")"),
@@ -89,6 +104,9 @@ PROGRAMS = {
     "a pointer into an interface value": (None, "val P: *Cell = G.cell()", "println(\"{P.v}\")"),
     "an element read after the call": ("E0376", LIST + "val N: Int = first(xs[0]).note.len()", "println(\"{N}\")"),
     "an element lent": (None, LIST + "func size(p: *Holder) -> Int { return p.note.len() }\nval N: Int = size(xs[0])", "grow()\n    println(\"{N}\")"),
+    "a function that loops, called by its name": (None, COUNT + "val f: func() -> Int = func() -> Int { return count([1, 7], big) }", "println(\"{f()}\")"),
+    "a function that loops, in a local val": (None, COUNT + "val f: func() -> Int = func() -> Int {\n    val c = count\n    return c([1, 7], big)\n}", "println(\"{f()}\")"),
+    "a function that loops, and a change": ("E0377", LIST + EACH + "val f: func() -> Void = func() { each(func(h: *Holder) { grow() }) }", "f()"),
     "a lambda that makes it again": (None, "val f: func() -> Int = func() -> Int {\n    var p = G.cell()\n    G = mk(3)\n    p = G.cell()\n    return p.v\n}", "println(\"{f()}\")"),
     "a lambda that frees last": (None, "val f: func() -> Int = func() -> Int {\n    val h = heap Cell(1, [2])\n    val n = h.v\n    free h\n    return n\n}", "println(\"{f()}\")"),
 }

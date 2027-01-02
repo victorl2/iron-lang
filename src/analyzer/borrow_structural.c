@@ -20336,22 +20336,33 @@ static const Clash *handle_clash(const Iron_Node *fn) {
     return NULL;
 }
 
+static bool kept_use(const Iron_BorrowSummaries *table, const Iron_Node *n, const Iron_Node *parent);
+
 typedef struct {
-    const Iron_Node *found;
+    const Iron_Node  *found;
+    const Iron_Node **stack;   /* the nodes around the one visited (stb_ds) */
 } KeptScan;
 
 static bool kept_scan_visit(Iron_Visitor *v, Iron_Node *n) {
     KeptScan *s = (KeptScan *)v->ctx;
-    if (s->found) return false;
-    if (n->kind == IRON_NODE_IDENT) {
+    if (!s->found && n->kind == IRON_NODE_IDENT) {
         const Iron_Node *fn = iron_borrow_function_value(n);
-        if (fn && handle_clash(fn)) s->found = fn;
+        const Iron_Node *parent = arrlen(s->stack) > 0 ? s->stack[arrlen(s->stack) - 1] : NULL;
+        if (fn && handle_clash(fn) && kept_use(g_effect_summaries, n, parent)) s->found = fn;
     }
+    arrput(s->stack, (const Iron_Node *)n);
     return true;
 }
 
+static void kept_scan_leave(Iron_Visitor *v, Iron_Node *n) {
+    (void)n;
+    KeptScan *s = (KeptScan *)v->ctx;
+    if (arrlen(s->stack) > 0) (void)arrpop(s->stack);
+}
+
 /* The function with such a clash that the initializer of the global `d`
- * names, or NULL. Asked once per global (g_global_keeps). */
+ * keeps, or NULL. One that a lambda in it calls by its name is not kept: the
+ * initializer is read as a body is, and the call with it. Asked once per global (g_global_keeps). */
 static const Iron_Node *global_keeps(const Iron_Node *d) {
     const Iron_Node *init = NULL;
     if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global)
@@ -20361,9 +20372,10 @@ static const Iron_Node *global_keeps(const Iron_Node *d) {
     if (!init) return NULL;
     ptrdiff_t at = hmgeti(g_global_keeps, d);
     if (at >= 0) return g_global_keeps[at].value;
-    KeptScan s = { NULL };
-    Iron_Visitor v = { &s, kept_scan_visit, NULL };
+    KeptScan s = { NULL, NULL };
+    Iron_Visitor v = { &s, kept_scan_visit, kept_scan_leave };
     iron_ast_walk((Iron_Node *)init, &v);
+    arrfree(s.stack);
     hmput(g_global_keeps, d, s.found);
     return s.found;
 }
@@ -20696,6 +20708,20 @@ static void report_kept(Structural *c, const Iron_Node *at, const Iron_Node *fn,
                                   k ? "the view is held here" : "", hint);
 }
 
+/* Is the function that `n` names kept where `n` stands under `parent`? */
+static bool kept_use(const Iron_BorrowSummaries *table, const Iron_Node *n, const Iron_Node *parent) {
+    if (!parent) return true;
+    if (parent->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)parent)->callee == n)
+        return false;   /* called */
+    if (parent->kind == IRON_NODE_CALL || parent->kind == IRON_NODE_METHOD_CALL)
+        /* given to a parameter that does not keep it */
+        return !given_not_kept(table, parent, n) && !given_to_calling_lambda(parent, n);
+    /* a second name, whose uses are read the same way */
+    return !(parent->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)parent)->is_global &&
+             ((const Iron_ValDecl *)parent)->binding_count == 0 &&
+             ((const Iron_ValDecl *)parent)->init == n);
+}
+
 static bool kept_visit(Iron_Visitor *v, Iron_Node *n) {
     KeptWalk *w = (KeptWalk *)v->ctx;
     if (n->kind == IRON_NODE_IDENT) {
@@ -20704,21 +20730,7 @@ static bool kept_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_Node *d = sym ? sym->decl_node : NULL;
         const Iron_Node *fn = iron_borrow_function_value(n);
         if (fn && fn->kind == IRON_NODE_FUNC_DECL && handle_clash(fn)) {
-            bool allowed = false;
-            if (parent && parent->kind == IRON_NODE_CALL &&
-                ((const Iron_CallExpr *)parent)->callee == n)
-                allowed = true;   /* called */
-            else if (parent && (parent->kind == IRON_NODE_CALL ||
-                                parent->kind == IRON_NODE_METHOD_CALL) &&
-                     (given_not_kept(w->c->summaries, parent, n) ||
-                      given_to_calling_lambda(parent, n)))
-                allowed = true;   /* given to a parameter that does not keep it */
-            else if (parent && parent->kind == IRON_NODE_VAL_DECL &&
-                     !((const Iron_ValDecl *)parent)->is_global &&
-                     ((const Iron_ValDecl *)parent)->binding_count == 0 &&
-                     ((const Iron_ValDecl *)parent)->init == n)
-                allowed = true;   /* a second name, whose uses are read the same way */
-            if (!allowed) report_kept(w->c, n, fn, NULL);
+            if (kept_use(w->c->summaries, n, parent)) report_kept(w->c, n, fn, NULL);
         } else if (d && d != n) {
             const Iron_Node *held = global_keeps(d);
             if (held) report_kept(w->c, n, held, d);
