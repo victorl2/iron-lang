@@ -598,10 +598,10 @@ val f = CL(c, adder(D(c, 1)))|c.add(715)
 var f = CL(c, adder(D(c, 1)))|f.f = adder(D(c, 2))|c.add(715)
 var f = CL(c, adder(D(c, 1)))|f = CL(c, f.f)|c.add(715)
 var fs = [adder(D(c, 1)), adder(D(c, 2))]|for f in fs { c.add(f()) }|c.add(715)
-''',
-     r'''
 val f = comp(adder(D(c, 1)), adder(D(c, 2)))|c.add(f())
 val n = comp(adder(D(c, 1)), adder(D(c, 2)))() + num(c, 3)|c.add(n)
+''',
+     r'''
 val n = [D(c, 1), D(c, 2)].reduce(0, func(a: Int, d: D) -> Int { return a + d.k }) + num(c, 3)|c.add(n)
 var xs = [1, 2]|xs[D(c, 1).k] *= see(D(c, 3))|c.add(xs[1])
 val n = su(mkl(c, 1).view()) + num(c, 3)|c.add(n)

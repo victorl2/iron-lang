@@ -3955,9 +3955,19 @@ does. The order below was measured on compiled programs, and
   are what an arm of a `match` binds and the value in `for (k, v) in m`: they
   end with the use, the arm and the round. `get` of a list reads the element
   where it is, as `xs[i]` does, and only what keeps it makes a copy.
-- A lambda has a copy of a `val` that it captured, which ends with the lambda.
-  So has a task, but a `var` and a value of an interface it reads where they
-  are.
+- A lambda has a copy of each `val` and parameter that it captured, as their
+  `copy` blocks left it, and they end with the last one that has the lambda
+  (`captured`, `keeps_copy`; #4362). It shares a `var` with its name: the value
+  lies in a cell (`Obj.of_frame`), and ends with the block of the name or with
+  the last lambda that has the cell, whichever is later (`var_cell_of`).
+  Handles, functions and cells go first, and then the values, each in the order
+  they were captured in (`ends_after_handles`, as the environment of the
+  compiled program does). Where the lambda runs its copies have the names
+  (`bind_own`). What it only borrows, a list or a value of an interface, does
+  not end with it. A task has copies in the same way, but reads a `var` and a
+  value of an interface where they are. `turn_capture_matrix.py` holds 27 kinds
+  of capture in 34 uses against the program, and `turn_capture_fuzz.py` random
+  ones.
   What a task returns ends with its handle, or belongs to who awaits it.
 
 - `D(1).copy()` hands on the value it was called on, and one end is left. What

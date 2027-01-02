@@ -4060,6 +4060,12 @@ static Val run_given(Run *r, const Iron_Node *call, Val f, const Val *recv, Give
         Go go = run_block(r, body);
         result = go == GO_RETURN ? r->result : unknown(0);
         for (ptrdiff_t i = names - bound_own; i < names; i++) r->bindings[i].v = unknown(0);   /* (a lambda written there has its own) */
+        /* A parameter that it was lent is gone: what a lambda captured of it is a copy, too. */
+        for (int i = 0; i < argc && arrlast(r->frames).kept && !r->left && !arrlen(r->waiting); i++) {
+            const Iron_Param *p = (const Iron_Param *)params[first + i];
+            Binding *b = &r->bindings[arrlast(r->frames).first + (recv ? 1 : 0) + i];
+            if (!p->is_var && !b->is_place && !b->pointer && ends_out(r, p->resolved_type)) b->v = unknown(0);
+        }
         if (arrlast(r->frames).kept) keep_frame(r, (int)arrlen(r->frames) - 1);
         arrsetlen(r->bindings, arrlast(r->frames).first);
         (void)arrpop(r->frames);
