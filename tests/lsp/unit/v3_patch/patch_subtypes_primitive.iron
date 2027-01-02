@@ -15,7 +15,7 @@ patch object Int {
     }
 }
 
-func main() -> Int {
+func main() {
     val n: Int = 21
-    return n
+    val _ = n
 }

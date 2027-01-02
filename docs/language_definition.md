@@ -1319,7 +1319,8 @@ Functions, objects and enums may take type parameters in square brackets:
 `enum Result[T, E]`. A parameter may carry an interface constraint,
 `[T: Hashable]`, which every type argument must satisfy (`E0206`). The
 constraint names an interface visible at the declaration, or the built-in
-`ThreadSafe`; an undeclared name is an unknown type (`E0202`). Type
+`ThreadSafe`; an undeclared name is an unknown type (`E0202`)<!-- unreleased -->, and
+the name of a type that is no interface is an error (`E0202`)<!-- /unreleased -->. Type
 arguments are inferred from the arguments of a call or construction
 (`Pair(1, "one")`) or written on the type (`Stack[Int]()`,
 `val r: Result[Int, String]`). An argument without a complete type of its
@@ -1567,6 +1568,17 @@ fits:
   unary `-` and conversions) whose result cannot leave the type it is
   computed in: `q % 100`, `c & 255`, `u >> 56` for a `UInt64`, `i * 40`
   for an `i` between 0 and 9.
+
+<!-- unreleased -->
+The same warning covers any other conversion to an integer type that lacks
+some values of the source type: from a signed to an unsigned type of any
+width (`UInt64(n)` of a negative `Int` is a large number), and from an
+unsigned to a signed type of the same width (`Int(u)` of a `UInt64` above
+the largest `Int` is negative). The length of a list, an array, a view, a
+map, a set or a text is known not to be negative. To keep the bits on
+purpose write `n.to_bits()` or `Int.from_bits(u)` (section 9.2), which do
+not warn.
+<!-- /unreleased -->
 
 What is known of a `var` ends at an assignment to it, and at a loop whose
 body assigns it. It is kept only for a local `var` that the function
@@ -2839,7 +2851,12 @@ intentionally never freed; both are described in section 6.2.
 ### 4.12 Expression statements
 
 A call, method call or `spawn` expression may stand as a statement. Any
-other expression on its own is accepted by the parser but has no effect.
+other expression on its own is accepted by the parser but has no effect.<!-- unreleased --> It
+warns (`W0621`): `position == target` on a line of its own compares and does
+not assign. A comparison warns whatever its operands are; any other expression
+warns when nothing in it calls, constructs, allocates or waits. An element, a
+slice, a read through a pointer and a division that stand alone do not warn,
+because each can stop the program.<!-- /unreleased -->
 
 A statement whose value is a `Result` warns (`W0620`): the `Err` it may
 carry would be dropped without a trace. This holds for a call, a method
@@ -2942,9 +2959,9 @@ A binary program has exactly one `main`, with no result type, written
 either `func main()` or `func main(args: [String])` to receive the
 command-line arguments after the program name (UTF-8, `iron run file.iron
 -- a b` passes `a` and `b`); any other parameter list is an error
-(`E0202`).
+(`E0202`)<!-- unreleased -->, and so is a result type (`E0318`)<!-- /unreleased -->.
 Execution starts there and the process exits with status 0 when `main`
-returns. A run-time failure (index out of range, division by
+returns<!-- unreleased -->; `OS.exit(code)` (section 9.6.1) ends it with another<!-- /unreleased -->. A run-time failure (index out of range, division by
 zero, failed `assert`, stale pointer) prints a message to standard error and
 aborts.
 
@@ -3426,7 +3443,9 @@ func invoke(job: threadsafe func() -> Int) -> Int { return job() }
 
 `patch object Name { ... }` adds methods and initializers to an existing
 object declared in the same package or in the standard library. A patch may
-declare `impl Interface` to make the type conform; it may not add fields
+declare `impl Interface` to make the type conform<!-- unreleased -->, unless the type is
+built in (`Int`, `String`: `E0304`; such a type is no object, so an
+interface value cannot hold it)<!-- /unreleased -->; it may not add fields
 (`E0253`), patch an unknown type (`E0254`), redefine an existing method
 (`E0255`) or take type parameters. Methods added by a patch have the same
 tiers and visibility rules as methods declared in the object body, and a
@@ -3486,7 +3505,8 @@ conforms by naming the interface after `impl` and defining every listed
 method without a default body (`E0205`) with a tier at least as strict as
 the interface's (`E0257`; a `pure` method satisfies a `readonly`
 signature). Each name after `impl`, on an object or a patch, is an
-interface visible there; an undeclared name is an unknown type (`E0202`).
+interface visible there; an undeclared name is an unknown type (`E0202`)<!-- unreleased -->, and
+the name of an object, an enum or a built-in type is an error (`E0202`)<!-- /unreleased -->.
 A signature with a body is a default: an implementor that does not define
 the method inherits it, and may override it. Interfaces may not declare
 `init` (`E0256`), and the keyword is `impl`, not `implements`. An
@@ -7512,7 +7532,11 @@ compiled code", below):
   round does not hold the value, replacing it stops the program in the
   same way. The element of another round may be replaced: its `drop`
   block runs then, and its round reads the element the list has then. A
-  part of the element without a `drop` block may change under the round.
+  part of the element without a `drop` block may change under the round,
+  and so may one that holds no such object when the round starts: an
+  optional that is `null`, an enum in a variant without one, an interface
+  value with another implementor. What is stored there is not read by the
+  round and may be replaced again.
 - A loop over an array of fixed size or a bounded vector reads every
   element out of the copy of the array it took when it started, so the
   same holds there for every element the loop has not finished reading:
@@ -7524,7 +7548,8 @@ compiled code", below):
   described below) is released with that value when the round of its
   element ends, and the round reads the value as it was; where the loop
   does not hold the value, replacing it stops the program in the same
-  way. An element whose round is over
+  way. An element, or a part of one, that held no such object when the
+  loop started may be given one. An element whose round is over
   may be replaced, and so may the element of the round under way once its
   variable is no longer read. A bounded vector may gain elements, at its
   end or in between. A list the array is an element of may grow, and may
@@ -18577,9 +18602,11 @@ codes cited in this manual:
 | E0293 | missing return |
 | E0299, E0301, E0302 | dereferencing a `weak`; `shared` inside an arena block; `shared` applied to an optional value |
 | E0303 | an `init` called on a value that exists: `x.init(args)`, `x.name(args)`, `Name.init(x, args)` (5.3) |
+| <!-- unreleased -->E0304<!-- /unreleased --> |<!-- unreleased --> `impl` in a patch of a built-in type (5.4)<!-- /unreleased --> |
 | E0310, E0311, E0312 | invalid cast; constant does not fit; constant index out of range |
 | E0314 | possibly uninitialized `var` |
 | <!-- unreleased -->E0315, E0316, E0317 | a `JsonStream` that can end without `finish()`; the result of `finish()` not used; the reader used after `finish()`, or finished by code that does not own it (section 9.11.1)<!-- /unreleased --> |
+| <!-- unreleased -->E0318<!-- /unreleased --> |<!-- unreleased --> `main` with a result type (5.1)<!-- /unreleased --> |
 | E0320, E0321 | private declaration used from another file, or a name private to the standard library used in a program; standalone `func Type.method` form |
 | E0322, E0323, E0324, E0325, E0326 | unsupported `is`; unsupported match subject; lambda parameter type; awaited twice; thread pools |
 | E0328, E0329, E0330 | implicit copy or capture of a list or an interface value; using an unordered list by position; address of a growable list element or of a field inside one |
@@ -18641,6 +18668,7 @@ codes cited in this manual:
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
 | W0620 | a `Result` used as a statement<!-- unreleased -->, returned by a task that nothing awaits or held by a name that is never read<!-- /unreleased -->, so that its `Err` is dropped (4.12) |
+| <!-- unreleased -->W0621<!-- /unreleased --> |<!-- unreleased --> a statement that is an expression with no effect, such as `x == y` (4.12)<!-- /unreleased --> |
 | W0625 | `iron.borrow` is out of date, under `iron build`, `run` and `test` (6.9.17) |
 | W0631 | `//iron:inline` cannot be honored because the function is recursive |
 

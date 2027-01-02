@@ -9,11 +9,7 @@
 -- A Phase 99 doc-test pass should regenerate this fixture from the
 -- spec block; for v3.2 it is hand-mirrored.
 
-interface Describable {
-  readonly func describe() -> String
-}
-
-patch object Int impl Describable {
+patch object Int {
   pub readonly func describe() -> String {
     return "Int(" + self.to_string() + ")"
   }

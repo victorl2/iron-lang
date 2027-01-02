@@ -103,7 +103,7 @@ func resident_kb() -> Int {
     return fields[1].to_int_or(0) * 4
 }
 
-func main() -> Int32 {
+func main() {
     Window.init(Int32(SCREEN_W), Int32(SCREEN_H), "Trading UI: Iron + raylib").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
@@ -390,5 +390,4 @@ func main() -> Int32 {
     }
 
     Window.close()
-    return Int32(0)
 }

@@ -6320,6 +6320,11 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
          * element, so it stops the program (#3000). */
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, _bi, 1);\n");
+        if (emit_type_drop_part(ctx, bt->array.elem)) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "IRON_LENT_ROUND_SETTLE(&_bv->data[_bi], "
+                                    "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c);
+        }
         /* A view of the elements, or of bytes in one, would go on with
          * those of the next (#3081), and past the last one (#3167). */
         if (viewed || bvec_needs_glue(ctx, bt, false)) {
@@ -6375,6 +6380,11 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         /* (As for `remove`: the elements from the index on move up.) */
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, _bi, 0);\n");
+        if (emit_type_drop_part(ctx, bt->array.elem)) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "IRON_LENT_ROUND_SETTLE(&_bv->data[_bi], "
+                                    "(size_t)(_bv->len - _bi + 1) * sizeof(%s));\n", elem_c);
+        }
         emit_view_rows_check(sb, ind + 1, ctx, "&_bv->data[_bi]", "_bv->len - _bi", bt->array.elem,
                              "_bv->data[_bi]", 0, 0);
         emit_indent(sb, ind + 1);
@@ -13199,9 +13209,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (emit_list_has_columns(ctx, lt) &&
                     get_stack_array_origin(ctx, el->index.array) == IRON_LIR_VALUE_INVALID) {
                     /* An element of a list that may be kept in columns
-                     * has no one address: member by member
-                     * (`Iron_List_<T>_guard`, emit_structs.c). */
-                    iron_strbuf_appendf(sb, "%s_guard(", emit_type_to_c(lt, ctx));
+                     * has no one address: member by member. */
+                    iron_strbuf_appendf(sb, "%s(", emit_columns_round_guard_fn(ctx, lt->array.elem));
                     emit_expr_to_buf(sb, el->index.array, fn, ctx, ctx->current_block_id, 0);
                     iron_strbuf_appendf(sb, ", ");
                     emit_column_index(sb, fn, ctx, el, ctx->current_block_id, NULL);
@@ -13216,8 +13225,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     }
                     break;
                 }
-                iron_strbuf_appendf(sb, "%s((const void *)",
-                                    st ? "iron_lent_guard_round_held" : "iron_lent_guard_round");
+                /* (The value says which objects with a `drop` block are
+                 * in the element: what is stored in it later is not read
+                 * by the round, #2659.) */
+                const char *live = emit_round_live_fn(ctx, el->type);
+                iron_strbuf_appendf(sb, "iron_lent_guard_round_live((const void *)");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", (const void *)");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
@@ -13226,8 +13238,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ", (const void *)");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
                     iron_strbuf_appendf(sb, ", sizeof(%s)", emit_type_to_c(st, ctx));
+                } else {
+                    iron_strbuf_appendf(sb, ", NULL, 0");
                 }
-                iron_strbuf_appendf(sb, ");\n");
+                iron_strbuf_appendf(sb, ", %s);\n", live);
                 break;
             }
             if (gname && strcmp(gname, "$round_unguard") == 0 && instr->call.arg_count == 1) {
@@ -13478,8 +13492,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 bool held = ht && emit_vid_is_storage_path(fn, instr->call.args[0]);
                 iron_strbuf_appendf(sb, "{ %s *_lg = (%s *)", ltc, ltc);
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
-                iron_strbuf_appendf(sb, "; %s((const void *)", held ? "iron_lent_guard_span_held"
-                                                                     : "iron_lent_guard_span");
+                const char *live = emit_round_live_fn(ctx, lt->array.elem);
+                iron_strbuf_appendf(sb, "; iron_lent_guard_span_live((const void *)");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", (const void *)_lg->data, sizeof(_lg->data[0]), "
                                         "(size_t)_lg->len");
@@ -13487,8 +13501,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ", (const void *)");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
                     iron_strbuf_appendf(sb, ", sizeof(%s)", emit_type_to_c(ht, ctx));
+                } else {
+                    iron_strbuf_appendf(sb, ", NULL, 0");
                 }
-                iron_strbuf_appendf(sb, "); }\n");
+                iron_strbuf_appendf(sb, ", %s); }\n", live);
                 break;
             }
             if (gname && strcmp(gname, "$loop_unguard") == 0 && instr->call.arg_count == 1) {
@@ -15586,6 +15602,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 "if (_bv->len >= %d) iron_panic_bvec_oob(IRON_SITE,"
                                 " (int64_t)_bv->len, (int64_t)%d);\n", N, N);
                             emit_indent(sb, ind + 1);
+                            /* (The slot is filled: what a round reads of
+                             * the value the vector lies in is asked
+                             * before.) */
+                            if (emit_type_drop_part(ctx, recv_t->array.elem)) {
+                                iron_strbuf_appendf(sb, "IRON_LENT_ROUND_SETTLE(&_bv->data[_bv->len], "
+                                                        "sizeof(_bv->data[0]));\n");
+                                emit_indent(sb, ind + 1);
+                            }
                             iron_strbuf_appendf(sb, "_bv->data[_bv->len] = ");
                             emit_inline_elem_value(sb, recv_t->array.elem, instr->call.args[1],
                                                    fn, ctx, ctx->current_block_id);
@@ -24132,6 +24156,7 @@ static void emit_pin_questions(EmitCtx *ctx) {
     static const char *const guard[] = {
         "iron_lent_guard(", "iron_lent_guard_object(", "iron_lent_guard_cell(", "iron_lent_guard_round(",
         "iron_lent_guard_round_held(", "iron_lent_guard_span(", "iron_lent_guard_span_held(",
+        "iron_lent_guard_round_live(", "iron_lent_guard_round_own(", "iron_lent_guard_span_live(", "iron_lent_guard_cell_live(",
         "iron_lent_guard_to_round(", "iron_lent_guard_to_element(", "iron_lent_copy_guard(", "iron_lent_copy_guard_in(",
         "iron_lent_copy_guard_object(", "iron_lent_copy_guard_place(", "iron_lent_copy_guard_view(", NULL};
     /* What a call reads through a copy of the value that owns it

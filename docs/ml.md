@@ -49,12 +49,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 32); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 34); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi32 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi34 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -235,7 +235,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 32, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi32; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 34, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi34; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -903,6 +903,9 @@ LibTorch does not make this check itself, and would load the damaged
 tensor as other numbers. A record written with checksums turned off (its
 entry holds 0) is not checked.
 <!-- unreleased -->
+A record may be larger than 4 GiB, and what follows it is read and checked
+as well.
+
 ### Files torch.save wrote
 
 A model trained in Python usually leaves its weights as `torch.save` of a
@@ -1171,6 +1174,18 @@ each name back into the one tensor, which stays shared. A program that
 needs LibTorch's list with every name builds it from those names.
 `named_children()` and `named_modules()` are not changed: a submodule
 registered under two parents is listed under each.
+
+`to_dtype(dtype)` converts what PyTorch's `Module.to(dtype)` converts: the
+floating point and complex parameters, their gradients, and the floating
+point and complex buffers, of the module and of every submodule. An integer
+or Bool buffer (the count of a batch normalization, an index, a mask) keeps
+its type and its values. This is a deliberate difference from LibTorch's C++
+`Module::to(dtype)`, which converts every tensor and leaves the gradients.
+`dtype` is a floating point or complex type; another is an
+`InvalidArgument` error and changes nothing. A converted parameter stays the
+tensor an optimizer holds; what the optimizer itself has kept for it (a
+momentum) is not converted, as in PyTorch. `to(device)` moves the gradients
+with their parameters.
 
 `load` and `load_from` compare the archive with the module before they
 change anything, and then copy the archive's values into the module's own
@@ -1957,7 +1972,7 @@ The consequences:
 
 **Repeatability.** With `Ml.set_cudnn_deterministic(true)` and benchmark mode off, a convolution and its gradients, an `MlLSTM` forward and backward and batch norm give the same bits twice. `repro.iron` (an embedding, a convolution, batch norm and an LSTM, trained under `Ml.enable_full_determinism`) repeats its 20 training steps and a restart bit for bit on `cuda:0` with cuDNN on. Benchmark mode (`Ml.set_cudnn_benchmark(true)`) lets cuDNN time its algorithms and keep the fastest, which may differ between runs: leave it off where bits must repeat.
 
-**cuDNN's own operators** (`Ml.cudnn_convolution`, `cudnn_convolution_transpose`, `cudnn_convolution_relu`, `cudnn_convolution_add_relu`, `cudnn_batch_norm` and its backward, `cudnn_affine_grid_generator` and `cudnn_grid_sampler` with their backwards and out forms) call cuDNN directly and have no other kernel; each is compared bit for bit with native C++ on `cuda:0` by the parity test. `Ml.cudnn_is_acceptable(t)` says whether LibTorch would give `t` to cuDNN: true for a Float32, Float64 or Float16 tensor on a GPU with cuDNN on.
+**cuDNN's own operators** (`Ml.cudnn_convolution`, `cudnn_convolution_transpose`, `cudnn_convolution_relu`, `cudnn_convolution_add_relu`, `cudnn_batch_norm` and its backward, `cudnn_affine_grid_generator` and `cudnn_grid_sampler` with their backwards and out forms) call cuDNN directly; each is compared bit for bit with native C++ on `cuda:0` by the parity test. `cudnn_convolution_relu` and `cudnn_convolution_add_relu` reach cuDNN only with operands LibTorch's kernels handle: one element type (Float32, Float16 or BFloat16), an input with a batch dimension, and a summand `z` that broadcasts to the output. Any other call is computed as `relu(conv(x) + alpha * z)` with LibTorch's plain operators, or refused as they refuse it. LibTorch itself keeps a compiled plan without noting the shape of `z` or the stride of the bias, and with a `z` that has to be broadcast it gives wrong numbers after a call with one of the output's size; so did Iron before bridge ABI 33, also in a module after `optimize_for_inference()`. `Ml.cudnn_is_acceptable(t)` says whether LibTorch would give `t` to cuDNN: true for a Float32, Float64 or Float16 tensor on a GPU with cuDNN on.
 
 **Without cuDNN.** A package whose cuDNN libraries are missing (installed by an older compiler, or with files removed) has cuDNN off: the bridge checks for every library cuDNN loads beside `libcudnn.so.9` when it starts, and `iron ml status` says whether the selected package holds cuDNN. Then:
 - `Ml.cudnn_is_available()` is false, `Ml.cudnn_version()` is null and `Ml.cudnn_is_acceptable` is false;
@@ -2230,6 +2245,13 @@ the package's `libtorch/lib` is on `LD_LIBRARY_PATH`.
   tasks and the channels between them; hooks and custom functions run by
   two threads at once and released on another thread than the one that
   made them); LibTorch is not;
+<!-- unreleased -->
+- `run_ml_tests.sh IRON SRC_DIR --big`, by hand only: `big_archive.iron`
+  saves a tensor of 4.6 GB between two small ones and loads all three in
+  another process, and one changed byte past 4 GiB, in the large record or
+  in the one after it, is an error. It takes 10 GB of memory and 5 GB of
+  `TMPDIR`;
+<!-- /unreleased -->
 - `test_ml_gpu`: the CUDA package on a GPU (device name, autograd on
   `cuda:0`, CPU and GPU results within tolerance, GPU faster than CPU on a
   4096 x 4096 matmul, a host copy outliving its GPU owner, a missing device

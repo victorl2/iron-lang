@@ -1,0 +1,25 @@
+slot 0
+slot 1
+drop name number 5 long enough for the heap
+pay null
+drop name number 6 long enough for the heap
+pay null
+eaten
+drop name number 7 long enough for the heap
+pay name number 1 long enough for the heap
+drop name number 1 long enough for the heap
+discarded
+drop name number 8 long enough for the heap
+bag name number 2 long enough for the heap empty 2
+discarded
+drop name number 9 long enough for the heap
+bag name number 3 long enough for the heap empty 2
+drop name number 10 long enough for the heap
+bench name number 4 long enough for the heap
+bench null
+bench null
+end
+drop name number 4 long enough for the heap
+drop name number 11 long enough for the heap
+drop name number 2 long enough for the heap
+drop name number 3 long enough for the heap

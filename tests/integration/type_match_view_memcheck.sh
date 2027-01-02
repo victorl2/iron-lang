@@ -82,7 +82,7 @@ done
     { cat "${work}/private.log"; fail "does not build: ${private}"; }
 grep -q 'iron_match_hold_view(' "${work}/.iron-build/private.c" &&
     fail "an arm takes a view of a subject nothing else can reach: ${private}"
-grep -q 'iron_match_park(' "${work}/.iron-build/private.c" ||
+grep -q 'iron_match_park_as(' "${work}/.iron-build/private.c" ||
     fail "the release of an interface value does not look for a hold: ${private}"
 (cd "${work}" && "${IRONC}" build private.iron -o private.bin > private.log 2>&1) ||
     { cat "${work}/private.log"; fail "does not build: ${private}"; }

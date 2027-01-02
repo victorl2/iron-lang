@@ -8,4 +8,4 @@ object Point {
     val y: Int
 }
 func process(var shared p: Point) -> Int { return 0 }
-func main() -> Int { return 0 }
+func main() {}

@@ -5,7 +5,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     Window.init(Int32(320), Int32(240), "input_test").expect("Window.init")
 
     -- Keyboard
@@ -42,6 +42,4 @@ func main() -> Int32 {
     val _k9 = gaxis
     val _k10 = tcount
     val _k11 = gesture
-
-    return Int32(0)
 }

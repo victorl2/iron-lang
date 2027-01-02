@@ -2403,7 +2403,7 @@ void emit_ensure_iface_glue(EmitCtx *ctx, const Iron_Type *it, bool drop) {
          * goes on reading it: it is parked for the arm (#2019). So does an
          * operation that was lent the value: it is parked until the
          * operation ends (#2023). */
-        "    if (iron_match_park(self, sizeof(*self), _Alignof(__typeof__(*self)))) return;\n");
+        "    if (iron_match_park_as(self, sizeof(*self), _Alignof(__typeof__(*self)), \"%s\")) return;\n", ic);
     bool noted = drop && iron_lir_drop_runs_code(ctx->module, it);
     if (noted) iron_strbuf_appendf(sb, "    IRON_ENDING_ENTER(self, \"%s\");\n", ic);
     iron_strbuf_appendf(sb, "    switch (self->tag) {\n");
@@ -2989,9 +2989,12 @@ void emit_ensure_bvec_glue(EmitCtx *ctx, const Iron_Type *t, bool drop) {
          * zero bytes. */
         bool fixed = t->array.was_fixed;
         if (fixed) emit_part_left(ctx, &body, t->array.elem, "self->data[_i]");
+        /* (A loop that guards the elements reads what is in them before
+         * the array ends, and with it perhaps the memory it lies in.) */
         iron_strbuf_appendf(&ctx->lifted_funcs,
-            "static void %s_drop(%s *self) {\n"
-            "    IRON_ENDING_ENTER(self, \"%s\");\n", bc, bc, bc);
+            "static void %s_drop(%s *self) {\n%s"
+            "    IRON_ENDING_ENTER(self, \"%s\");\n", bc, bc,
+            emit_type_drop_part(ctx, t) ? "    IRON_LENT_ROUND_SETTLE(self, sizeof(*self));\n" : "", bc);
         if (!fixed)
             iron_strbuf_appendf(&ctx->lifted_funcs,
                 "    %s _walk, *_place = self;\n"
@@ -4220,6 +4223,7 @@ static void emit_lent_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDe
  * one that parks. hir_to_lir.c (round_parts_held_by_place) asks for the
  * holds by the same walk. */
 static const char *emit_round_same_fn(EmitCtx *ctx, const Iron_Type *t);
+static const char *emit_round_pins_fn(EmitCtx *ctx, const Iron_Type *t);
 static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
                                  const char *at, const char *key, bool hold,
                                  const char *columns, int depth) {
@@ -4255,7 +4259,8 @@ static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
         const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
         if (hold && ctx->parts_hold_view)
             iron_strbuf_appendf(sb, "        iron_match_hold_round_view((const void *)&%s, (const void *)&%s, "
-                                    "sizeof(%s), %s);\n", at, key, tc, emit_round_same_fn(ctx, t));
+                                    "sizeof(%s), %s, \"%s\", %s);\n", at, key, tc,
+                                emit_round_same_fn(ctx, t), tc, emit_round_pins_fn(ctx, t));
         else if (hold)
             iron_strbuf_appendf(sb, "        iron_match_hold_%s((const void *)&%s, (const void *)&%s, "
                                     "sizeof(%s));\n", ctx->parts_hold_stage ? "stage" : "round", at, key, tc);
@@ -4581,6 +4586,181 @@ static void ensure_iface_same_glue(EmitCtx *ctx, const Iron_Type *it) {
         "    if (a->tag != b->tag) return false;\n"
         "    switch (b->tag) {\n%s    default:\n        return false;\n    }\n}\n\n",
         ic, ic, ic, iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
+}
+
+/* ── What a value owns that a round pins (#2774) ─────────────────────────
+ * `<T>_round_pins(v, seen, arg)` asks `seen(part, arg)` of every part of
+ * the value that the keep of a round pins and does not count (the buffer
+ * of a list, the table of a map or a set, a cell), and answers true at the
+ * first one that does. It reads what is behind the cell of a large
+ * implementor, so it is asked only of a value known to be of the type. The runtime walks two values with it, the one that
+ * is released and the round's copy, to ask whether they have such a part
+ * in common (round_shares_pin). A part that is counted needs no question:
+ * the round has a count of its own, and the release gives back another. */
+static void ensure_iface_pins_glue(EmitCtx *ctx, const Iron_Type *it);
+
+static void emit_pins_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od,
+                             const char *a, int depth);
+
+static void emit_pin_seen(Iron_StrBuf *sb, const char *a, const char *part) {
+    iron_strbuf_appendf(sb, "        if (%s%s && seen((const void *)%s%s, arg)) return true;\n",
+                        a, part, a, part);
+}
+
+static void emit_pins_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *a,
+                           int depth) {
+    if (!t) return;
+    size_t cap = strlen(a) + 320;
+    if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || emit_type_is_rc_like(t) ||
+        t->kind == IRON_TYPE_STRING || emit_type_is_string_like(t) || t->kind == IRON_TYPE_FUNC)
+        return;
+    if (emit_field_is_owned_list(t)) {
+        bool split = t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE &&
+                     t->array.elem->interface.decl;
+        emit_pin_seen(sb, a, split ? "._tracked" : ".items");
+    } else if (emit_type_is_bvec(t)) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        char *ea = (char *)malloc(cap);
+        if (!ea) iron_oom_abort("emit_helpers.c:emit_pins_stmt");
+        snprintf(ea, cap, "%s.data[_i%d]", a, depth);
+        emit_pins_stmt(ctx, &body, t->array.elem, ea, depth + 1);
+        free(ea);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        for (int64_t _i%d = 0; _i%d < %s.len; _i%d++) {\n%s        }\n",
+                                depth, depth, a, depth, iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_NULLABLE) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        char *va = (char *)malloc(cap);
+        if (!va) iron_oom_abort("emit_helpers.c:emit_pins_stmt");
+        snprintf(va, cap, "%s.value", a);
+        emit_pins_stmt(ctx, &body, t->nullable.inner, va, depth + 1);
+        free(va);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        if (%s.has_value) {\n%s        }\n", a,
+                                iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        char *ea = (char *)malloc(cap);
+        if (!ea) iron_oom_abort("emit_helpers.c:emit_pins_stmt");
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            snprintf(ea, cap, "%s.v%d", a, i);
+            emit_pins_stmt(ctx, sb, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, ea,
+                           depth + 1);
+        }
+        free(ea);
+    } else if (t->kind == IRON_TYPE_ENUM) {
+        Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed || !ed->has_payloads) return;
+        const char *mangled = emit_type_to_c((Iron_Type *)t, ctx);
+        Iron_StrBuf arms = iron_strbuf_create(128);
+        char *pa = (char *)malloc(cap + 256);
+        if (!pa) iron_oom_abort("emit_helpers.c:emit_pins_stmt");
+        for (int j = 0; j < ed->variant_count; j++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            const char *variant_c = emit_c_user_identifier(ev->name, ctx->arena);
+            Iron_StrBuf arm = iron_strbuf_create(64);
+            for (int k = 0; k < ev->payload_count; k++) {
+                snprintf(pa, cap + 256, "%s.data.%s._%d", a, variant_c, k);
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
+                    t->enu.payload_is_boxed[j][k]) {
+                    iron_strbuf_appendf(&arm, "        if (%s && !iron_is_unit_cell(%s) && "
+                                              "seen((const void *)%s, arg)) return true;\n", pa, pa, pa);
+                    continue;
+                }
+                Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
+                                ? t->enu.variant_payload_types[j][k] : NULL;
+                if (pt && pt->kind != IRON_TYPE_VOID) emit_pins_stmt(ctx, &arm, pt, pa, depth + 1);
+            }
+            if (arm.len > 0)
+                iron_strbuf_appendf(&arms, "        case %s_TAG_%s:\n%s            break;\n",
+                                    mangled, variant_c, iron_strbuf_get(&arm));
+            iron_strbuf_free(&arm);
+        }
+        free(pa);
+        if (arms.len > 0)
+            iron_strbuf_appendf(sb, "        switch (%s) {\n%s        default: break;\n        }\n",
+                                emit_enum_tag(ctx, t, a), iron_strbuf_get(&arms));
+        iron_strbuf_free(&arms);
+    } else if (t->kind == IRON_TYPE_INTERFACE) {
+        if (!t->interface.decl || !iface_entry_of(ctx, t)) return;
+        ensure_iface_pins_glue(ctx, t);
+        iron_strbuf_appendf(sb, "        if (%s_round_pins(&%s, seen, arg)) return true;\n",
+                            emit_type_to_c((Iron_Type *)t, ctx), a);
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
+        struct Iron_ObjectDecl *od = t->object.decl;
+        if (od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0)) {
+            if (!t->object.elem) return;
+            emit_pin_seen(sb, a, ".st");
+            emit_pin_seen(sb, a, strcmp(od->name, "Map") == 0 ? ".keys" : ".items");
+            return;
+        }
+        if (emit_field_is_box(t)) {
+            emit_pin_seen(sb, a, ".inner.addr");
+            return;
+        }
+        if (emit_resource_field_kind(t) || (od->name && strcmp(od->name, "FileHandle") == 0))
+            return;
+        emit_pins_fields(ctx, sb, od, a, depth + 1);
+    }
+}
+
+static void emit_pins_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od,
+                             const char *a, int depth) {
+    if (!od) return;
+    size_t cap = strlen(a) + 320;
+    char *fa = (char *)malloc(cap);
+    if (!fa) iron_oom_abort("emit_helpers.c:emit_pins_fields");
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        Iron_Type *ft = emit_field_type(f);
+        if (!ft || !f->name) continue;
+        snprintf(fa, cap, "%s.%s", a, emit_c_user_identifier(f->name, ctx->arena));
+        emit_pins_stmt(ctx, sb, ft, fa, depth);
+    }
+    free(fa);
+}
+
+static void ensure_iface_pins_glue(EmitCtx *ctx, const Iron_Type *it) {
+    Iron_IfaceEntry *e = iface_entry_of(ctx, it);
+    if (!e) return;
+    const char *ic = emit_mangle_name(e->iface_name, ctx->arena);
+    char done[600];
+    snprintf(done, sizeof(done), "%s#pins", ic);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], done) == 0) return;
+    char *name_copy = iron_arena_strdup(ctx->arena, done, strlen(done));
+    if (!name_copy) iron_oom_abort("emit_helpers.c:ensure_iface_pins_glue");
+    arrput(ctx->emitted_lent, name_copy);
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static bool %s_round_pins(const %s *a, IronPartSeen seen, const void *arg);\n", ic, ic);
+    Iron_StrBuf body = iron_strbuf_create(256);
+    for (int j = 0; j < e->impl_count; j++) {
+        Iron_IfaceImpl *im = &e->impls[j];
+        if (!im->is_alive || !im->decl) continue;
+        const char *impl_c = emit_c_user_identifier(im->type_name, ctx->arena);
+        Iron_StrBuf arm = iron_strbuf_create(64);
+        char la[300];
+        /* A large implementor is read by the round out of a copy of its
+         * cell (`<Iface>_lent_take`), so the cell is not pinned: what lies
+         * in it is. */
+        bool cell = iface_variant_indirect(ctx, ic, im->type_name);
+        snprintf(la, sizeof(la), cell ? "(*a->data.%s)" : "a->data.%s", impl_c);
+        emit_pins_fields(ctx, &arm, im->decl, la, 0);
+        if (arm.len > 0 && cell)
+            iron_strbuf_appendf(&body, "    case %s_TAG_%s:\n        if (a->data.%s) {\n%s        }\n        break;\n",
+                                ic, impl_c, impl_c, iron_strbuf_get(&arm));
+        else if (arm.len > 0)
+            iron_strbuf_appendf(&body, "    case %s_TAG_%s:\n%s        break;\n", ic, impl_c,
+                                iron_strbuf_get(&arm));
+        iron_strbuf_free(&arm);
+    }
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static bool %s_round_pins(const %s *a, IronPartSeen seen, const void *arg) {\n"
+        "    (void)seen; (void)arg;\n"
+        "    switch (a->tag) {\n%s    default: break;\n    }\n    return false;\n}\n\n",
+        ic, ic, iron_strbuf_get(&body));
     iron_strbuf_free(&body);
 }
 
@@ -5230,6 +5410,29 @@ static const char *emit_round_same_fn(EmitCtx *ctx, const Iron_Type *t) {
     return fn;
 }
 
+/* The name of `<T>_round_pins` for such a part, over an untyped address,
+ * written on first use; "NULL" for any other type. */
+static const char *emit_round_pins_fn(EmitCtx *ctx, const Iron_Type *t) {
+    const char *tc = t ? emit_type_to_c((Iron_Type *)t, ctx) : NULL;
+    if (!tc || (t->kind != IRON_TYPE_INTERFACE && t->kind != IRON_TYPE_ENUM)) return "NULL";
+    size_t n = strlen(tc) + 32;
+    char *fn = (char *)iron_arena_alloc(ctx->arena, n, 1);
+    if (!fn) iron_oom_abort("emit_helpers.c:emit_round_pins_fn");
+    snprintf(fn, n, "%s_round_pins_at", tc);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], fn) == 0) return fn;
+    arrput(ctx->emitted_lent, fn);
+    Iron_StrBuf body = iron_strbuf_create(256);
+    emit_pins_stmt(ctx, &body, t, "(*a)", 0);
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static bool %s(const void *pa, IronPartSeen seen, const void *arg) {\n"
+        "    const %s *a = (const %s *)pa;\n"
+        "    (void)a; (void)seen; (void)arg;\n%s    return false;\n}\n\n",
+        fn, tc, tc, iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
+    return fn;
+}
+
 void emit_parts_holds(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *at,
                       const char *key, bool hold, const char *columns) {
     emit_parts_hold_stmt(ctx, sb, t, at, key, hold, columns, 0);
@@ -5735,6 +5938,7 @@ bool emit_type_lent_change_listed(EmitCtx *ctx, const Iron_Type *t) {
  * ordinary code (call.subject_hold). */
 static void emit_copy_guard_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
                                  const char *key, const char *how, int depth);
+static const char *emit_impl_round_live_fn(EmitCtx *ctx, const Iron_IfaceImpl *im);
 bool emit_ensure_iface_lent_cells(EmitCtx *ctx, const Iron_Type *it) {
     Iron_IfaceEntry *e = iface_entry_of(ctx, it);
     if (!e) return false;
@@ -5775,10 +5979,11 @@ bool emit_ensure_iface_lent_cells(EmitCtx *ctx, const Iron_Type *it) {
                 "        if (self->data.%s) {\n"
                 "            if (how != IRON_LENT_CELL_SUBJECT) iron_lent_copy_guard(key, (const void *)self->data.%s, sizeof(*self->data.%s));\n",
                 ic, impl_c, impl_c, impl_c, impl_c);
+            const char *live = single ? emit_impl_round_live_fn(ctx, im) : NULL;
             if (single)
                 iron_strbuf_appendf(&body,
-                    "            iron_lent_guard_cell(key, (const void *)self->data.%s, sizeof(*self->data.%s), how, NULL);\n",
-                    impl_c, impl_c);
+                    "            iron_lent_guard_cell_live(key, (const void *)self->data.%s, sizeof(*self->data.%s), how, NULL, %s);\n",
+                    impl_c, impl_c, live ? live : "NULL");
             iron_strbuf_appendf(&body, "%s        }\n        break;\n", iron_strbuf_get(&inner));
         } else if (inner.len > 0) {
             iron_strbuf_appendf(&body, "    case %s_TAG_%s:\n%s        break;\n", ic, impl_c,
@@ -5934,6 +6139,136 @@ bool emit_type_round_held(EmitCtx *ctx, const Iron_Type *t) {
 
 bool emit_type_drop_part(EmitCtx *ctx, const Iron_Type *t) {
     return lent_type_unkept(ctx, t, NULL, LENT_DROPS);
+}
+
+/* The statements that name each object with a `drop` block that is in the
+ * value `lv` of type `t` now: what lent_type_unkept(LENT_DROPS) finds in
+ * the type, asked of the value (#2659). `cell`: `lv` lies in the cell of a
+ * large implementor, and the interface value `cell`, which is what is
+ * released or assigned, stands for all that is in it. */
+static void emit_round_live_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
+                                 const char *cell, int depth) {
+    if (!t || !lent_type_unkept(ctx, t, NULL, LENT_DROPS)) return;
+    size_t cap = strlen(lv) + 352;
+    char *plv = (char *)malloc(cap);
+    if (!plv) iron_oom_abort("emit_helpers.c:emit_round_live_stmt");
+    Iron_StrBuf body = iron_strbuf_create(64);
+    const char *at = cell ? cell : lv;
+    if (depth > 24) {
+        iron_strbuf_appendf(sb, "        _part(_to, (const void *)&%s, sizeof(%s), false);\n", at, at);
+    } else if (emit_type_is_bvec(t)) {
+        snprintf(plv, cap, "%s.data[_g%d]", lv, depth);
+        emit_round_live_stmt(ctx, &body, t->array.elem, plv, cell, depth + 1);
+        iron_strbuf_appendf(sb, "        for (int64_t _g%d = 0; _g%d < %s.len; _g%d++) {\n%s        }\n",
+                            depth, depth, lv, depth, iron_strbuf_get(&body));
+    } else if (t->kind == IRON_TYPE_NULLABLE) {
+        snprintf(plv, cap, "%s.value", lv);
+        emit_round_live_stmt(ctx, &body, t->nullable.inner, plv, cell, depth + 1);
+        iron_strbuf_appendf(sb, "        if (%s.has_value) {\n%s        }\n", lv, iron_strbuf_get(&body));
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            snprintf(plv, cap, "%s.v%d", lv, i);
+            emit_round_live_stmt(ctx, sb, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, plv, cell,
+                                 depth + 1);
+        }
+    } else if (t->kind == IRON_TYPE_ENUM) {
+        Iron_EnumDecl *ed = t->enu.decl;
+        const char *mangled = emit_type_to_c((Iron_Type *)t, ctx);
+        for (int j = 0; j < ed->variant_count; j++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            const char *variant_c = emit_c_user_identifier(ev->name, ctx->arena);
+            Iron_StrBuf arm = iron_strbuf_create(64);
+            for (int k = 0; k < ev->payload_count; k++) {
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] && t->enu.payload_is_boxed[j][k])
+                    continue;
+                Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
+                                ? t->enu.variant_payload_types[j][k] : NULL;
+                if (!pt || pt->kind == IRON_TYPE_VOID) continue;
+                snprintf(plv, cap, "%s.data.%s._%d", lv, variant_c, k);
+                emit_round_live_stmt(ctx, &arm, pt, plv, cell, depth + 1);
+            }
+            if (arm.len > 0)
+                iron_strbuf_appendf(&body, "        case %s_TAG_%s:\n%s            break;\n",
+                                    mangled, variant_c, iron_strbuf_get(&arm));
+            iron_strbuf_free(&arm);
+        }
+        iron_strbuf_appendf(sb, "        switch (%s) {\n%s        default: break;\n        }\n",
+                            emit_enum_tag(ctx, t, lv), iron_strbuf_get(&body));
+    } else if (t->kind == IRON_TYPE_INTERFACE) {
+        Iron_IfaceEntry *e = iface_entry_of(ctx, t);
+        const char *ic = emit_mangle_name(e->iface_name, ctx->arena);
+        for (int j = 0; j < e->impl_count; j++) {
+            Iron_IfaceImpl *im = &e->impls[j];
+            if (!im->is_alive || !im->decl) continue;
+            bool indirect = iface_variant_indirect(ctx, ic, im->type_name);
+            const char *impl_c = emit_c_user_identifier(im->type_name, ctx->arena);
+            Iron_Type impl;
+            memset(&impl, 0, sizeof(impl));
+            impl.kind = IRON_TYPE_OBJECT;
+            impl.object.decl = im->decl;
+            Iron_StrBuf arm = iron_strbuf_create(64);
+            snprintf(plv, cap, indirect ? "(*%s.data.%s)" : "%s.data.%s", lv, impl_c);
+            emit_round_live_stmt(ctx, &arm, &impl, plv, indirect ? at : cell, depth + 1);
+            if (arm.len > 0 && indirect)
+                iron_strbuf_appendf(&body, "        case %s_TAG_%s:\n        if (%s.data.%s) {\n%s        }\n"
+                                           "            break;\n",
+                                    ic, impl_c, lv, impl_c, iron_strbuf_get(&arm));
+            else if (arm.len > 0)
+                iron_strbuf_appendf(&body, "        case %s_TAG_%s:\n%s            break;\n", ic, impl_c,
+                                    iron_strbuf_get(&arm));
+            iron_strbuf_free(&arm);
+        }
+        /* (A library and the program that links it are two builds, and
+         * neither sees the implementors of the other.) */
+        iron_strbuf_appendf(sb, "        switch (%s.tag) {\n%s        default:\n", lv, iron_strbuf_get(&body));
+        if (e->library_abi)
+            iron_strbuf_appendf(sb, "            _part(_to, (const void *)&%s, sizeof(%s), false);\n", at, at);
+        iron_strbuf_appendf(sb, "            break;\n        }\n");
+    } else if (t->kind == IRON_TYPE_OBJECT && !t->object.elem && !t->object.elem2) {
+        struct Iron_ObjectDecl *od = t->object.decl;
+        if (od_has_block(ctx, od, false, NULL, 0))
+            iron_strbuf_appendf(sb, "        _part(_to, (const void *)&%s, sizeof(%s), %s);\n", at, at,
+                                cell ? "false" : "true");
+        for (int i = 0; i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            if (!f || !f->name) continue;
+            snprintf(plv, cap, "%s.%s", lv, emit_c_user_identifier(f->name, ctx->arena));
+            emit_round_live_stmt(ctx, sb, emit_field_type(f), plv, cell, depth + 1);
+        }
+    } else {
+        iron_strbuf_appendf(sb, "        _part(_to, (const void *)&%s, sizeof(%s), false);\n", at, at);
+    }
+    iron_strbuf_free(&body);
+    free(plv);
+}
+
+const char *emit_round_live_fn(EmitCtx *ctx, const Iron_Type *t) {
+    if (!emit_type_drop_part(ctx, t)) return NULL;
+    const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
+    size_t n = strlen(tc) + 32;
+    char *fn = (char *)iron_arena_alloc(ctx->arena, n, 1);
+    if (!fn) iron_oom_abort("emit_helpers.c:emit_round_live_fn");
+    snprintf(fn, n, "%s_round_live", tc);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], fn) == 0) return fn;
+    arrput(ctx->emitted_lent, fn);
+    Iron_StrBuf body = iron_strbuf_create(256);
+    emit_round_live_stmt(ctx, &body, t, "(*_e)", NULL, 0);
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static void %s(const void *_p, IronLentLivePart _part, void *_to) {\n"
+        "    const %s *_e = (const %s *)_p;\n%s}\n\n",
+        fn, tc, tc, iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
+    return fn;
+}
+
+/* The same for an implementor kept in a cell. */
+static const char *emit_impl_round_live_fn(EmitCtx *ctx, const Iron_IfaceImpl *im) {
+    Iron_Type impl;
+    memset(&impl, 0, sizeof(impl));
+    impl.kind = IRON_TYPE_OBJECT;
+    impl.object.decl = im->decl;
+    return emit_round_live_fn(ctx, &impl);
 }
 
 bool emit_type_drop_part_unheld(EmitCtx *ctx, const Iron_Type *t) {
@@ -6473,19 +6808,22 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
                  * parks the interface value, stops the program before
                  * anything of it is released (#2891). */
                 bool guarded = emit_impl_lent_unkept(ctx, im);
+                const char *live = guarded && pin ? emit_impl_round_live_fn(ctx, im) : NULL;
                 if (pin)
                     iron_strbuf_appendf(&arm,
                         "        if (self->data.%s) {\n"
                         "            %s *_cell = (%s *)iron_mem_alloc(sizeof(%s));\n"
                         "            *_cell = *self->data.%s;\n"
-                        "%s%s%s%s%s"
+                        "%s%s%s%s%s%s%s"
                         "            self->data.%s = _cell;\n%s        }\n",
                         impl_c, impl_t, impl_t, impl_t, impl_c,
-                        guarded ? "            iron_lent_guard_cell((const void *)_cell, (const void *)self->data." : "",
+                        guarded ? "            iron_lent_guard_cell_live((const void *)_cell, (const void *)self->data." : "",
                         guarded ? impl_c : "",
                         guarded ? ", sizeof(" : "",
                         guarded ? impl_t : "",
-                        guarded ? "), how, (const void *)self);\n" : "",
+                        guarded ? "), how, (const void *)self, " : "",
+                        !guarded ? "" : live ? live : "NULL",
+                        guarded ? ");\n" : "",
                         impl_c, iron_strbuf_get(&parts));
                 else
                     iron_strbuf_appendf(&arm,

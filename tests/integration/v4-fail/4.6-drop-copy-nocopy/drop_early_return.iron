@@ -15,7 +15,6 @@ object Resource {
     }
 }
 
-func main() -> Int {
+func main() {
     val r = Resource(0)
-    return 0
 }

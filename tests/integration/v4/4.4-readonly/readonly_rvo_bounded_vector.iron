@@ -24,8 +24,8 @@ object BVec {
     }
 }
 
-func main() -> Int {
+func main() {
     val bv = BVec(1, 2, 3)
     val result = bv.make_bvec()
-    return result[0]
+    println("{result[0]}")
 }
