@@ -11963,8 +11963,7 @@ More keeps stay than before, and with them the record that stops a method
 which writes inside a list of a lent value (#2384). A `var` parameter
 given the receiver counted as such a write whatever the function did, so
 `add(xs[i], self)` with `func add(s: Shape, var q: Square) { q.s += ... }`
-stopped for a number. `emit_fn_change_scan` now looks at that function with
-the parameter for its receiver, as it did for a parameter given by value.
+stopped for a number. Only the statement that writes asks now (#2878).
 
 **Across a library boundary (#2546).** A library and the program that
 links it are two builds, and each emits the struct and the helpers of a
@@ -12968,9 +12967,9 @@ it was and the row as it is now: `73` for a value that was `6` and is
   known gaps until #2876 and the groups below. Each prints a direct read
   before the call and what the callee read. `writes.py` beside it
   (`test_lent_list_writes`) holds every statement in one program and runs
-  the one its argument names: 129 statements by 8 places, what is given to
+  the one its argument names: 135 statements by 8 places, what is given to
   C, and the writes of an element that no method of it makes (#4333),
-  1,144 runs; with the compiler before #2878 434 of them fail. With the
+  1,248 runs; with the compiler before #2878 450 of them fail. With the
   compiler before #2384 432 of the 540
   must-stop programs of the first group read a mix. Run the whole matrix
   after a change to the hold of an interface value, to
