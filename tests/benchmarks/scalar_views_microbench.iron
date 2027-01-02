@@ -17,7 +17,7 @@ func scalar_kernel(x: UInt64) -> UInt64 {
 
 //iron:noinline
 func list_sum(values: [UInt64], salt: Int) -> UInt64 {
-    var total = UInt64(salt)
+    var total = UInt64(salt.to_bits())
     var i = 0
     while i < values.len() {
         total = total + values[i]
@@ -28,7 +28,7 @@ func list_sum(values: [UInt64], salt: Int) -> UInt64 {
 
 //iron:noinline
 func view_sum(values: View[UInt64], salt: Int) -> UInt64 {
-    var total = UInt64(salt)
+    var total = UInt64(salt.to_bits())
     var i = 0
     while i < values.len() {
         total = total + values[i]

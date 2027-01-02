@@ -12,8 +12,9 @@
  * also those of an object that a number picks out of a list (#3996), their
  * assignment, the methods of a list of numbers, and calls of functions and
  * methods that are made of the same and return a number, a handle or nothing.
- * What is no whole number or `Bool` (a `Float`, a string) is not known, and
- * what is calculated from it is neither. What such a value is made of is run
+ * A `Float` in a variable or a field is calculated as the program does (#4263).
+ * What is no number or `Bool` (a string), or a `Float` in a list, is not known,
+ * and what is calculated from it is neither. What such a value is made of is run
  * all the same, for what it writes: `"{bump()}"`. A loop may also make objects,
  * lists and tuples, change maps and sets of numbers, and read a list through a
  * view (#4012). When a condition asks one, or
@@ -40,7 +41,9 @@
 #include "vendor/stb_ds.h"
 
 #include <errno.h>
+#include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,6 +137,31 @@ bool iron_turn_calculated(int op, long long x, long long y, const Iron_Type *typ
     }
 }
 
+/* The same for a number with a point, which the program calculates as it is done here. Each
+ * step of a `Float32` is rounded. One that is no number is left unknown. */
+bool iron_turn_calculated_real(int op, double x, double y, const Iron_Type *type, double *is) {
+    const bool small = type && type->kind == IRON_TYPE_FLOAT32;
+    if (!small && !(type && type->kind == IRON_TYPE_FLOAT)) return false;
+    if (small) x = (double)(float)x, y = (double)(float)y;
+    *is = op == IRON_TOK_PLUS ? x + y : op == IRON_TOK_MINUS ? x - y : op == IRON_TOK_STAR ? x * y : op == IRON_TOK_SLASH && y != 0 ? x / y : HUGE_VAL;
+    if (small && *is > -(double)FLT_MAX && *is < (double)FLT_MAX) *is = (double)(float)*is;
+    return small ? *is > -(double)FLT_MAX && *is < (double)FLT_MAX : *is > -DBL_MAX && *is < DBL_MAX;
+}
+
+/* `Int(x)`: towards zero. */
+bool iron_turn_cut_off(double x, const Iron_Type *type, long long *n) {
+    if (!(fabs(x) < 9e18) || !iron_turn_fits(type, (long long)x)) return false;
+    *n = (long long)x;
+    return true;
+}
+
+/* A number with a point as it is written. */
+bool iron_turn_real_literal(const char *s, double *d) {
+    char *end = NULL;
+    *d = s ? strtod(s, &end) : 0;
+    return s && end != s && !*end && *d <= (double)FLT_MAX;
+}
+
 bool iron_turn_changed_sign(long long x, const Iron_Type *type, long long *n) { return wrapped(type, 0 - (unsigned long long)x, n); }
 bool iron_turn_complement(long long x, const Iron_Type *type, long long *n) { return wrapped(type, ~(unsigned long long)x, n); }
 
@@ -159,7 +187,10 @@ int iron_turn_plain_operator(int op) {
 
 typedef enum {
     OP_CONST,      /* n */
+    OP_REAL,       /* n: the bits of a number with a point */
+    OP_ELSE,       /* something else than to calculate is done (Iron_TurnNumbers.in_part) */
     OP_UNKNOWN,    /* b: the first of what is calculated for it, and may do something (Op.next) */
+    OP_ASK,        /* n: of Iron_TurnNumbers.asks */
     OP_LOCAL,      /* a: the slot in the frame of the function */
     OP_ROOT,       /* a: of Iron_TurnNumbers.roots; the cell */
     OP_FIELD,      /* a: the object, n: of Iron_TurnNumbers.names; the cell */
@@ -186,6 +217,7 @@ typedef enum {
     OP_REPLACE,    /* a: an object or a list of nothing but numbers, b: the one whose numbers it gets */
     OP_DO,         /* a: its value is not used */
     OP_IF,         /* a, b, c: the first statement of each way */
+    OP_DEFER,      /* a: the first of the statements after it, in its block; b: what is run when they are done */
     OP_WHILE,      /* a, b */
     OP_FOR,        /* a: the slot of the variable, b: from, c: to, n: the body */
     OP_EACH,       /* a: the slot of the variable, b: the list, c: each round has a copy (1), n: the body */
@@ -235,7 +267,7 @@ typedef struct { const Iron_Node *decl; const char *name; bool leads, own; Path 
 typedef struct { const Iron_Node *decl; int body, slots, params; bool read, writes, writes_list, outer, outer_list, gives_way, taken_as_own; Local *given; Path gives; } Function;
 
 /* A number, a node (`n`) or a cell: the part `n` of the node `of`. */
-typedef enum { IS_UNKNOWN, IS_NUMBER, IS_NODE, IS_CELL } Is;
+typedef enum { IS_UNKNOWN, IS_NUMBER, IS_REAL, IS_NODE, IS_CELL } Is;   /* IS_REAL: `n` has the bits of a number with a point */
 typedef struct { long long n; int of; Is is; } Number;
 
 /* An object (or a tuple), a list, a map or a set, or a view of a list. One of
@@ -269,6 +301,9 @@ enum { VARIABLES };   /* the first node: variables that lie in no object */
 
 typedef struct { const Iron_Symbol *sym; const Iron_Type *type; bool found; Number cell; } Root;
 
+/* What is asked of an atomic or a lock: the same in each round. */
+typedef struct { const Iron_Node *call; bool asked; Number is; } Ask;
+
 struct Iron_TurnNumbers {
     const Iron_BorrowSummaries *table;
     Op              *ops;         /* stb_ds, and the rest */
@@ -281,6 +316,9 @@ struct Iron_TurnNumbers {
     bool             from_start;  /* a loop over a list that can only be run from its first round on */
     bool             writes_lists;   /* one that writes lists, maybe that one */
     bool             untold;      /* it may write what no path leads to (Path.anywhere) */
+    bool             in_part;     /* what is not read is where the rounds end that are run (iron_turn_numbers_part) */
+    bool             alone;       /* ... and nobody else does anything: what is asked of an atomic stays as it is */
+    Ask             *asks;
     bool             failed;      /* an expression in it is none that is read */
     bool             endless;     /* it has a `while`, or a function that calls itself */
     /* While it is read. */
@@ -743,10 +781,12 @@ static int call_of(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Node *dec
 
 /* A call of a function that is written in the loop and has a name there. Its
  * body is read where it is called: it finds what it captured, a `var` as it is
- * now and a `val` as it always was. */
+ * now and a `val` as it always was. (So does one that the function of the loop
+ * named before it: both are names of that function, and its `val` is the same
+ * one for as long as the closure has its name: #4263.) */
 static const Iron_LambdaExpr *written_here(const Iron_TurnNumbers *t, const Iron_Symbol *sym) {
     const Iron_ValDecl *v = sym && sym->decl_node && sym->decl_node->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)sym->decl_node : NULL;
-    return v && !v->is_global && !v->binding_count && v->init && v->init->kind == IRON_NODE_LAMBDA && local_of(t, sym) >= 0 ? (const Iron_LambdaExpr *)v->init : NULL;
+    return v && !v->is_global && !v->binding_count && v->init && v->init->kind == IRON_NODE_LAMBDA && (local_of(t, sym) >= 0 || !t->function) ? (const Iron_LambdaExpr *)v->init : NULL;
 }
 
 /* The body, read where the function stands; its parameters have the names from
@@ -1094,6 +1134,117 @@ static int made_of(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Type *wan
 }
 
 /* A call of a method. */
+static bool is_of_library(const Iron_Type *t, const char *const *names) {
+    if (is_handle(t)) t = t->rc.inner;
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return false;
+    for (; *names; names++)
+        if (strcmp(t->object.decl->name, *names) == 0) return true;
+    return false;
+}
+
+static const char *const LOCKS[] = { "Mutex", "RWLock", NULL };
+
+static bool has_sync(const Iron_Type *t, int depth) {
+    static const char *const all[] = { "AtomicInt", "AtomicBool", "Mutex", "RWLock", NULL };
+    if (is_of_library(t, all)) return true;
+    if (is_handle(t)) t = t->rc.inner;
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT && depth < 4 ? t->object.decl : NULL;
+    for (int i = 0; od && i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (has_sync(f->resolved_type ? f->resolved_type : f->field_type_cached, depth + 1)) return true;
+    }
+    return false;
+}
+
+typedef struct { const Iron_Node *of; bool found; } FindNode;
+
+static bool find_visit(Iron_Visitor *v, Iron_Node *n) {
+    FindNode *f = v->ctx;
+    f->found |= n == f->of;
+    return !f->found;
+}
+
+static bool is_in(const Iron_Node *loop, const Iron_Node *decl) {
+    FindNode f = { decl, false };
+    Iron_Visitor v = { &f, find_visit, NULL };
+    iron_ast_walk((Iron_Node *)loop, &v);
+    return f.found;
+}
+
+typedef struct { const Iron_Node *loop; bool sync, other; } AskScan;
+
+static bool ask_visit(Iron_Visitor *v, Iron_Node *n) {
+    AskScan *s = v->ctx;
+    s->other |= n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_AWAIT || n->kind == IRON_NODE_INDEX;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    if (n->kind != IRON_NODE_IDENT || s->other) return !s->other;
+    if (!sym) {
+        s->other = true;
+        return false;
+    }
+    if (sym->sym_kind == IRON_SYM_TYPE || sym->sym_kind == IRON_SYM_FUNCTION) return true;
+    const Iron_Node *d = sym->decl_node;
+    const Iron_Type *t = type_of(n);
+    const bool fixed = d && (d->kind == IRON_NODE_VAL_DECL || (d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var));
+    s->other |= !d || !t || t->kind == IRON_TYPE_FUNC || t->kind == IRON_TYPE_INTERFACE || (is_scalar(t) && !fixed) || is_in(s->loop, d);
+    s->sync |= has_sync(t, 0);
+    return !s->other;
+}
+
+bool iron_turn_takes_lock(const Iron_Node *loop, const Iron_Node *call) {
+    const Iron_MethodCallExpr *m = call && call->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)call : NULL;
+    if (!m || !m->method || m->arg_count || !is_of_library(type_of(without_address(m->object)), LOCKS) ||
+        (strcmp(m->method, "lock") != 0 && strcmp(m->method, "read") != 0 && strcmp(m->method, "write") != 0)) return false;
+    AskScan s = { loop, false, false };
+    Iron_Visitor v = { &s, ask_visit, NULL };
+    iron_ast_walk(m->object, &v);
+    return s.sync && !s.other;
+}
+
+const Iron_Node *iron_turn_guard_of(const Iron_Node *of) {
+    of = without_address(of);
+    const Iron_Symbol *sym = of && of->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)of)->resolved_sym : NULL;
+    const Iron_ValDecl *d = sym && sym->decl_node && sym->decl_node->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)sym->decl_node : NULL;
+    const Iron_Node *init = d && !d->binding_count ? without_address(d->init) : NULL;
+    const Iron_MethodCallExpr *m = init && init->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)init : NULL;
+    return m && m->object && is_of_library(type_of(without_address(m->object)), LOCKS) ? init : NULL;
+}
+
+bool iron_turn_asks_sync(const Iron_Node *loop, const Iron_Node *call) {
+    if (!call || (call->kind != IRON_NODE_METHOD_CALL && call->kind != IRON_NODE_CALL) || !is_scalar(type_of(call))) return false;
+    const Iron_MethodCallExpr *m = call->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)call : NULL;
+    const Iron_Node *lock = m ? iron_turn_guard_of(m->object) : NULL;
+    if (lock) return m->method && strcmp(m->method, "get") == 0 && !m->arg_count && iron_turn_takes_lock(loop, lock);
+    AskScan s = { loop, false, false };
+    Iron_Visitor v = { &s, ask_visit, NULL };
+    iron_ast_walk((Iron_Node *)call, &v);
+    return s.sync && !s.other;
+}
+
+bool iron_turn_sleeps(const Iron_Node *call, const Iron_Node *decl) {
+    const Iron_MethodCallExpr *m = call && call->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)call : NULL;
+    const Iron_Node *of = m ? without_address(m->object) : NULL;
+    return of && of->kind == IRON_NODE_IDENT && strcmp(((const Iron_Ident *)of)->name, "Time") == 0 && m->method && m->arg_count == 1 &&
+           (strcmp(m->method, "sleep") == 0 || strcmp(m->method, "sleep_ns") == 0) && decl && iron_stdlib_origin_classify(decl->span.filename) == 1;
+}
+
+/* What a call gives while nobody else does anything (iron_turn_numbers_part). -1: it is none of these. */
+static int asked(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
+    if (!t->alone) return -1;
+    const Iron_Node *decl = iron_borrow_call_target(t->table, e);
+    if (!t->function && !t->in_stage && iron_turn_asks_sync(t->functions[0].decl, e)) {
+        arrput(t->asks, ((Ask){ .call = e }));
+        return add(t, (Op){ .kind = OP_ASK, .a = -1, .b = -1, .c = -1, .n = arrlen(t->asks) - 1, .type = type_of(e) });
+    }
+    if (iron_turn_sleeps(e, decl)) {
+        const int by = expression(t, ((const Iron_MethodCallExpr *)e)->args[0], depth + 1);
+        return by < 0 ? -1 : op_of(t, OP_UNKNOWN, -1, by, NULL);
+    }
+    /* (a clock: the round that asks for it is followed) */
+    const Iron_BorrowSummary *s = decl && iron_borrow_decl_is_foreign(decl) ? iron_borrow_summary_of(t->table, decl) : NULL;
+    return s && s->passes && e->kind == IRON_NODE_METHOD_CALL && !((const Iron_MethodCallExpr *)e)->arg_count ? op_of(t, OP_UNKNOWN, -1, -1, NULL) : -1;
+}
+
 static int method(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
     const Iron_MethodCallExpr *m = (const Iron_MethodCallExpr *)e;
     const Iron_Node *decl = iron_borrow_call_target(t->table, e);
@@ -1155,6 +1306,19 @@ static int method(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
 
 static int operation(Iron_TurnNumbers *t, const Iron_Node *e, int depth);
 
+static Number with_point(double d, const Iron_Type *type) {
+    Number v = { .is = IS_REAL };
+    if (type && type->kind == IRON_TYPE_FLOAT32) d = (double)(float)d;
+    memcpy(&v.n, &d, sizeof(d));
+    return v;
+}
+
+static double real_of(Number v) {
+    double d;
+    memcpy(&d, &v.n, sizeof(d));
+    return d;
+}
+
 /* The operation; -1 when it is none of these. The loop is not read then, so
  * nothing else in it is: an index is tried in two ways (only_read), and what
  * is in it would be in twice as many at each step in. */
@@ -1166,14 +1330,21 @@ static int expression(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
 
 static int operation(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
     const Iron_Type *type = type_of(e);
+    const int given = e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL ? asked(t, e, depth) : -1;
+    if (given >= 0) return given;
     switch ((int)e->kind) {
         case IRON_NODE_INT_LIT: {
             long long n;
-            if (!iron_turn_literal(((const Iron_IntLit *)e)->value, &n) || !iron_turn_fits(type, n)) return op_of(t, OP_UNKNOWN, -1, -1, NULL);
+            if (!iron_turn_literal(((const Iron_IntLit *)e)->value, &n) || !iron_turn_fits(type, n)) return op_of(t, OP_UNKNOWN, -1, -1, NULL);   /* (also a `1` that is a `Float`) */
             return add(t, (Op){ .kind = OP_CONST, .n = n });
         }
         case IRON_NODE_BOOL_LIT: return add(t, (Op){ .kind = OP_CONST, .n = ((const Iron_BoolLit *)e)->value });
-        case IRON_NODE_FLOAT_LIT: case IRON_NODE_STRING_LIT: return op_of(t, OP_UNKNOWN, -1, -1, NULL);
+        case IRON_NODE_FLOAT_LIT: {
+            double d;
+            if (!iron_turn_real_literal(((const Iron_FloatLit *)e)->value, &d)) return op_of(t, OP_UNKNOWN, -1, -1, NULL);
+            return add(t, (Op){ .kind = OP_REAL, .n = with_point(d, type).n });
+        }
+        case IRON_NODE_STRING_LIT: return op_of(t, OP_UNKNOWN, -1, -1, NULL);
         case IRON_NODE_INTERP_STRING: {
             const Iron_InterpString *s = (const Iron_InterpString *)e;
             Parts parts = NO_PARTS;
@@ -1435,6 +1606,10 @@ static bool statement(Iron_TurnNumbers *t, const Iron_Node *s, int *op, int dept
             const Iron_Type *type = val ? val->declared_type : var->declared_type;
             if (val && val->binding_count) return init && taken_apart(t, val, op, depth);
             if (!name || !init) return false;
+            if (val && t->alone && !t->function && !t->in_stage && iron_turn_takes_lock(t->functions[0].decl, without_address(init))) {   /* (iron_turn_guard_of) */
+                (void)new_local(t, s, name);
+                return true;
+            }
             if (val && init->kind == IRON_NODE_LAMBDA) {   /* (written_here) */
                 (void)new_local(t, s, name);
                 return true;
@@ -1609,18 +1784,52 @@ static bool statement(Iron_TurnNumbers *t, const Iron_Node *s, int *op, int dept
     }
 }
 
+static int statements_from(Iron_TurnNumbers *t, const Iron_Node *body, int from, int depth);
+
+/* `defer x`: what comes after it in the block, and then `x`, which finds the names as they
+ * are then. `x` does not leave the block. */
+static bool deferred(Iron_TurnNumbers *t, const Iron_Block *b, int i, int *op, int depth) {
+    const Iron_Node *later = ((const Iron_DeferStmt *)b->stmts[i])->expr;
+    const ptrdiff_t names = arrlen(t->locals);
+    if (!later || depth > NESTED_MAX || (later->kind != IRON_NODE_ASSIGN && later->kind != IRON_NODE_CALL && later->kind != IRON_NODE_METHOD_CALL)) return false;
+    int is;
+    if (!statement(t, later, &is, depth + 1) || is < 0 || arrlen(t->locals) != names) return false;
+    const int rest = statements_from(t, (const Iron_Node *)b, i + 1, depth + 1);
+    if (rest == -2) return false;
+    *op = op_of(t, OP_DEFER, rest, is, NULL);
+    return true;
+}
+
 /* The first statement of the block, -1 when it has none, -2 when one is not
  * read. */
-static int statements(Iron_TurnNumbers *t, const Iron_Node *body, int depth) {
+static int statements(Iron_TurnNumbers *t, const Iron_Node *body, int depth) { return statements_from(t, body, 0, depth); }
+
+static int statements_from(Iron_TurnNumbers *t, const Iron_Node *body, int from, int depth) {
     const Iron_Block *b = body && body->kind == IRON_NODE_BLOCK ? (const Iron_Block *)body : NULL;
     int first = -1, last = -1;
-    for (int i = 0; i < (b ? b->stmt_count : body ? 1 : 0); i++) {
+    for (int i = from; i < (b ? b->stmt_count : body ? 1 : 0); i++) {
         int op;
-        if (!statement(t, b ? b->stmts[i] : body, &op, depth)) return -2;
+        const Iron_Node *s = b ? b->stmts[i] : body;
+        const bool own = t->in_part && !t->function && !t->in_stage;   /* (of the loop itself, and of no function) */
+        const int around = t->around;
+        bool last_one = false;
+        const bool defers = s && s->kind == IRON_NODE_DEFER;
+        if (own && around == 1 && s && s->kind == IRON_NODE_BREAK) last_one = true;
+        else if (defers && (!b || !deferred(t, b, i, &op, depth))) last_one = true;
+        else if (defers) (void)0;
+        else if (!statement(t, s, &op, depth)) last_one = true;
+        if (last_one) {
+            if (!own) return -2;
+            /* (nothing that comes after it is run) */
+            t->failed = false;
+            t->around = around;
+            op = op_of(t, OP_ELSE, -1, -1, NULL);
+        }
         if (op < 0) continue;
         if (last >= 0) t->ops[last].next = op;
         else first = op;
         last = op;
+        if (last_one || defers) break;   /* (the rest of the block is in it) */
     }
     return first;
 }
@@ -1636,6 +1845,19 @@ Iron_TurnNumbers *iron_turn_numbers(const Iron_BorrowSummaries *table, const Iro
     return NULL;
 }
 
+Iron_TurnNumbers *iron_turn_numbers_part(const Iron_BorrowSummaries *table, const Iron_Node *loop, bool alone) {
+    if (!loop || (loop->kind != IRON_NODE_FOR && loop->kind != IRON_NODE_WHILE)) return NULL;
+    Iron_TurnNumbers *t = calloc(1, sizeof(*t));
+    if (!t) return NULL;
+    t->table = table;
+    t->in_part = true;
+    t->alone = alone;
+    arrput(t->functions, ((Function){ .decl = loop, .body = -1 }));
+    if (statement(t, loop, &t->loop, 0) && t->loop >= 0 && !t->failed && (t->ops[t->loop].kind == OP_FOR || t->ops[t->loop].kind == OP_WHILE)) return t;
+    iron_turn_numbers_free(t);
+    return NULL;
+}
+
 static void free_node(Node *n) {
     hmfree(n->entries);
     hmfree(n->changed);
@@ -1647,6 +1869,7 @@ static void free_node(Node *n) {
 
 void iron_turn_numbers_free(Iron_TurnNumbers *t) {
     if (!t) return;
+    arrfree(t->asks);
     arrfree(t->ops);
     for (ptrdiff_t i = 0; i < arrlen(t->functions); i++) arrfree(t->functions[i].given);
     arrfree(t->functions);
@@ -1697,8 +1920,8 @@ Iron_TurnNumbers *iron_turn_numbers_stage(const Iron_BorrowSummaries *table, con
 static const Number NOTHING = { 0, 0, IS_UNKNOWN };
 
 static Number known(long long n) { return (Number){ .n = n, .is = IS_NUMBER }; }
-static Number of_list(Iron_ListNumber v) { return v.known ? known(v.n) : NOTHING; }
-static Iron_ListNumber to_list(Number v) { return (Iron_ListNumber){ v.is == IS_NUMBER ? v.n : 0, v.is == IS_NUMBER }; }
+static Number of_list(Iron_ListNumber v) { return v.known ? known(v.n) : v.real ? (Number){ .n = v.n, .is = IS_REAL } : NOTHING; }
+static Iron_ListNumber to_list(Number v) { return (Iron_ListNumber){ v.is == IS_NUMBER || v.is == IS_REAL ? v.n : 0, v.is == IS_NUMBER, v.is == IS_REAL }; }
 
 /* (It may lie elsewhere when another one is made.) */
 static Node *node(const Iron_TurnNumbers *t, long long n) { return n >= 0 ? &t->nodes[n] : &t->copies[-n - 1]; }
@@ -1757,6 +1980,7 @@ static Number found(Iron_TurnNumbers *t, bool there, Iron_NumberValue v, const I
         return (Number){ .n = arrlen(t->nodes) - 1, .is = IS_NODE };
     }
     if (v.kind == IRON_NUMBER_OBJECT) return there && is_thing(type) && v.count < 0 ? node_of(t, v.obj, type) : NOTHING;
+    if (v.kind == IRON_NUMBER_REAL) return type && iron_type_is_float(type) ? (Number){ .n = v.n, .is = IS_REAL } : NOTHING;
     return v.kind == IRON_NUMBER_KNOWN && is_scalar(type) ? known(v.n) : NOTHING;
 }
 
@@ -1983,15 +2207,55 @@ static int by_number(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
+static double point_of(const Iron_ListNumber *v) {
+    double d;
+    memcpy(&d, &v->n, sizeof(d));
+    return d;
+}
+
+static int by_point(const void *a, const void *b) {
+    const double x = point_of(a), y = point_of(b);
+    return (x > y) - (x < y);
+}
+
+static bool has_point(const Iron_Type *t) { return t && (t->kind == IRON_TYPE_FLOAT || t->kind == IRON_TYPE_FLOAT32); }
+
+/* `sum()` and `sort()` of numbers with a point (#4306), which are added up from the first one on.
+ * False: not all are told, or 0.0 and -0.0 are both there, of which either may come first. */
+static bool points_run(Iron_ListMethod is, Iron_ListNumber *in, const Iron_Type *elem, Iron_ListNumber *gives) {
+    const ptrdiff_t len = arrlen(in);
+    double sum = 0;
+    bool zero[2] = { false, false };
+    for (ptrdiff_t k = 0; k < len; k++) {
+        if (!in[k].real) return false;
+        const double d = point_of(&in[k]);
+        if (d != d) return false;
+        if (d == 0) zero[signbit(d) != 0] = true;
+        if (is == IRON_LIST_SUM && !iron_turn_calculated_real(IRON_TOK_PLUS, sum, d, elem, &sum)) return false;
+    }
+    if (is == IRON_LIST_SUM) {
+        gives->real = true;
+        memcpy(&gives->n, &sum, sizeof(sum));
+        return true;
+    }
+    if (zero[0] && zero[1]) return false;
+    if (len > 1) qsort(in, (size_t)len, sizeof(*in), by_point);
+    return true;
+}
+
 /* What the method does to the list. False when it stops the program. */
 bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const Iron_Type *elem, const Iron_ListNumber *args, Iron_ListNumber *gives, long long *left) {
     long long len = (long long)arrlen(*in);
-    *gives = (Iron_ListNumber){ 0, false };
+    *gives = (Iron_ListNumber){ 0, false, false };
     switch (is) {
-        case IRON_LIST_LEN: *gives = (Iron_ListNumber){ len, true }; return true;
+        case IRON_LIST_LEN: *gives = (Iron_ListNumber){ len, true, false }; return true;
         case IRON_LIST_SUM: {
-            Iron_ListNumber sum = { 0, iron_turn_fits(elem, 0) };
+            Iron_ListNumber sum = { 0, iron_turn_fits(elem, 0), false };
             *left -= len / 2;
+            if (has_point(elem)) {
+                if (!points_run(is, *in, elem, gives)) *gives = (Iron_ListNumber){ 0, false, false };
+                return true;
+            }
             for (long long k = 0; k < len && sum.known; k++) sum.known = (*in)[k].known && iron_turn_calculated(IRON_TOK_PLUS, sum.n, (*in)[k].n, elem, &sum.n);
             if (sum.known) *gives = sum;
             return true;
@@ -2002,11 +2266,11 @@ bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const Iron_Typ
             for (long long k = 0; k < len && args[0].known; k++) {
                 sure &= (*in)[k].known;
                 if ((*in)[k].known && (*in)[k].n == args[0].n) {
-                    *gives = (Iron_ListNumber){ 1, true };
+                    *gives = (Iron_ListNumber){ 1, true, false };
                     return true;
                 }
             }
-            *gives = (Iron_ListNumber){ 0, sure };
+            *gives = (Iron_ListNumber){ 0, sure, false };
             return true;
         }
         case IRON_LIST_PUSH: arrput(*in, args[0]); return true;
@@ -2021,7 +2285,7 @@ bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const Iron_Typ
                 *left -= len / 2;
                 if (insert) arrput(*in, args[1]);
                 else (void)arrpop(*in);
-                for (ptrdiff_t k = 0; k < arrlen(*in); k++) (*in)[k].known = false;
+                for (ptrdiff_t k = 0; k < arrlen(*in); k++) (*in)[k].known = (*in)[k].real = false;
                 return true;
             }
             if (args[0].n < 0 || args[0].n > (insert ? len : len - 1)) return false;
@@ -2047,7 +2311,8 @@ bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const Iron_Typ
             bool sure = true;
             for (long long k = 0; k < len; k++) sure &= (*in)[k].known;
             *left -= len * 4;
-            for (long long k = 0; k < len && !sure; k++) (*in)[k].known = false;
+            if (has_point(elem) && points_run(is, *in, elem, gives)) return true;
+            for (long long k = 0; k < len && !sure; k++) (*in)[k].known = (*in)[k].real = false;
             if (sure && len > 1) qsort(*in, (size_t)len, sizeof(**in), by_number);
             return true;
         }
@@ -2064,6 +2329,23 @@ static bool over(Iron_TurnNumbers *t) {
     if (--*t->left < 0) t->lost = true;
     return t->lost || t->stops;
 }
+
+/* `x op y` of two with a point. */
+static Number of_reals(int op, double x, double y, const Iron_Type *type) {
+    double is;
+    switch (op) {
+        case IRON_TOK_EQUALS:     return known(x == y);
+        case IRON_TOK_NOT_EQUALS: return known(x != y);
+        case IRON_TOK_LESS:       return known(x < y);
+        case IRON_TOK_LESS_EQ:    return known(x <= y);
+        case IRON_TOK_GREATER:    return known(x > y);
+        case IRON_TOK_GREATER_EQ: return known(x >= y);
+        default: return iron_turn_calculated_real(op, x, y, type, &is) ? with_point(is, type) : NOTHING;
+    }
+}
+
+/* `Float(n)`, which rounds once. */
+static Number of_whole(long long n, const Iron_Type *type) { return with_point(type->kind == IRON_TYPE_FLOAT32 ? (double)(float)n : (double)n, NULL); }
 
 static Way run(Iron_TurnNumbers *t, int op, int frame);
 static Number value(Iron_TurnNumbers *t, int at, int frame);
@@ -2217,6 +2499,15 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
     if (over(t)) return NOTHING;
     switch (op.kind) {
         case OP_CONST: return known(op.n);
+        case OP_REAL:  return (Number){ .n = op.n, .is = IS_REAL };
+        case OP_ASK: {
+            Ask *ask = &t->asks[op.n];
+            Iron_NumberValue v;
+            if (!ask->asked && t->from->waits && t->from->waits(t->from->run, ask->call, &v) && v.kind == IRON_NUMBER_KNOWN) ask->is = known(v.n);
+            ask->asked = true;
+            if (ask->is.is != IS_NUMBER) t->lost = true;   /* (the round with it is followed) */
+            return ask->is;
+        }
         case OP_LOCAL: return t->slots[frame + op.a];
         case OP_LOAD: return in_cell(t, way_to(t, op.a, frame));
         case OP_ROOT: case OP_FIELD: case OP_AT: return way_to(t, at, frame);
@@ -2283,6 +2574,7 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
         case OP_BINARY: {
             Number a = value(t, op.a, frame), b = value(t, op.b, frame);
             if ((op.n == IRON_TOK_SLASH || op.n == IRON_TOK_PERCENT) && b.is == IS_NUMBER && b.n == 0) t->stops = true;
+            if (a.is == IS_REAL && b.is == IS_REAL) return of_reals((int)op.n, real_of(a), real_of(b), op.type);
             if (a.is != IS_NUMBER || b.is != IS_NUMBER) return NOTHING;
             switch ((int)op.n) {
                 case IRON_TOK_EQUALS:     return known(a.n == b.n);
@@ -2299,6 +2591,7 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
         case OP_MINUS: {
             Number a = value(t, op.a, frame);
             long long n;
+            if (a.is == IS_REAL) return with_point(-real_of(a), op.type);
             return a.is == IS_NUMBER && iron_turn_changed_sign(a.n, op.type, &n) ? known(n) : NOTHING;
         }
         case OP_NOT: {
@@ -2313,6 +2606,9 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
         case OP_CAST: {
             Number a = value(t, op.a, frame);
             long long n;
+            const bool point = op.type && iron_type_is_float(op.type);
+            if (point) return a.is == IS_REAL ? with_point(real_of(a), op.type) : a.is == IS_NUMBER ? of_whole(a.n, op.type) : NOTHING;
+            if (a.is == IS_REAL) return iron_turn_cut_off(real_of(a), op.type, &n) ? known(n) : NOTHING;
             return a.is == IS_NUMBER && iron_turn_converted(a.n, op.type, &n) ? known(n) : NOTHING;
         }
         case OP_LEAST: case OP_MOST: {
@@ -2322,7 +2618,7 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
         }
         case OP_LIST: {
             const Iron_ListMethod is = (Iron_ListMethod)op.n;
-            Iron_ListNumber args[2] = { { 0, false }, { 0, false } }, gives;
+            Iron_ListNumber args[2] = { { 0, false, false }, { 0, false, false } }, gives;
             if (op.b >= 0) args[0] = to_list(value(t, op.b, frame));
             if (op.c >= 0) args[1] = to_list(value(t, op.c, frame));
             Number of = way_to(t, op.a, frame);
@@ -2393,7 +2689,7 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
         case OP_UNKNOWN:
             for (int a = op.b; a >= 0; a = t->ops[a].next) (void)value(t, a, frame);
             return NOTHING;
-        case OP_SET: case OP_STORE: case OP_ADD: case OP_LINK: case OP_REPLACE: case OP_DO: case OP_IF: case OP_WHILE: case OP_FOR: case OP_EACH: case OP_ENTRIES: case OP_BREAK: case OP_CONTINUE: case OP_RETURN:
+        case OP_ELSE: case OP_SET: case OP_STORE: case OP_ADD: case OP_LINK: case OP_REPLACE: case OP_DO: case OP_IF: case OP_DEFER: case OP_WHILE: case OP_FOR: case OP_EACH: case OP_ENTRIES: case OP_BREAK: case OP_CONTINUE: case OP_RETURN:
             return NOTHING;
     }
     return NOTHING;
@@ -2498,6 +2794,10 @@ static Way run(Iron_TurnNumbers *t, int at, int frame) {
                     return ON;
                 }
                 long long n;
+                if (old.is == IS_REAL && v.is == IS_REAL) {
+                    store(t, cell, of_reals((int)op.n, real_of(old), real_of(v), op.type));
+                    break;
+                }
                 const bool sure = old.is == IS_NUMBER && v.is == IS_NUMBER && iron_turn_calculated((int)op.n, old.n, v.n, op.type, &n);
                 if ((op.n == IRON_TOK_SLASH || op.n == IRON_TOK_PERCENT) && v.is == IS_NUMBER && v.n == 0) t->stops = true;
                 store(t, cell, sure ? known(n) : NOTHING);
@@ -2541,6 +2841,14 @@ static Way run(Iron_TurnNumbers *t, int at, int frame) {
                 way = run(t, yes ? op.b : op.c, frame);
                 break;
             }
+            case OP_DEFER: {
+                way = run(t, op.a, frame);
+                if (over(t)) return ON;
+                const Number gives = t->result;   /* (calculated before) */
+                (void)run(t, op.b, frame);
+                t->result = gives;
+                break;
+            }
             case OP_WHILE:
                 while (holds(t, op.a, frame) && !over(t)) {
                     ptrdiff_t copies = arrlen(t->copies);
@@ -2573,7 +2881,8 @@ static Way run(Iron_TurnNumbers *t, int at, int frame) {
                 t->result = way_to(t, op.a, frame);
                 return RETURNED;
             case OP_DO: (void)value(t, op.a, frame); break;
-            case OP_CONST: case OP_UNKNOWN: case OP_LOCAL: case OP_ROOT: case OP_FIELD: case OP_AT: case OP_LOAD: case OP_LEND: case OP_BINARY: case OP_MINUS:
+            case OP_ELSE: t->stops = true; return ON;
+            case OP_CONST: case OP_REAL: case OP_ASK: case OP_UNKNOWN: case OP_LOCAL: case OP_ROOT: case OP_FIELD: case OP_AT: case OP_LOAD: case OP_LEND: case OP_BINARY: case OP_MINUS:
             case OP_NOT: case OP_TILDE: case OP_CAST: case OP_AND: case OP_OR: case OP_LEAST: case OP_MOST: case OP_LIST: case OP_CALL: case OP_STAGE: case OP_INLINE:
             case OP_MAKE: case OP_LISTED: case OP_VIEW: case OP_SLICE: case OP_TABLE:
                 break;
@@ -2660,6 +2969,25 @@ Iron_NumbersEnd iron_turn_numbers_run(Iron_TurnNumbers *t, const Iron_NumberSour
     return ended(t);
 }
 
+long long iron_turn_numbers_until(Iron_TurnNumbers *t, const Iron_NumberSource *from_, long long from, long long to, long long *left) {
+    begin(t, from_, left);
+    const Op op = t->ops[t->loop];
+    long long k = from;
+    for (; k < to; k++) {
+        const ptrdiff_t copies = arrlen(t->copies);
+        if (op.kind == OP_FOR) t->slots[op.a] = known(k);
+        else if (!holds(t, op.a, 0) || over(t)) break;
+        const Way way = run(t, op.kind == OP_FOR ? (int)op.n : op.b, 0);
+        drop_copies(t, copies);
+        if (over(t) || way == BROKE || way == RETURNED) break;
+    }
+    t->result = NOTHING;
+    drop_copies(t, 0);
+    return k;
+}
+
+bool iron_turn_numbers_sure(const Iron_TurnNumbers *t) { return !t->lost && !t->stops; }
+
 Iron_NumbersEnd iron_turn_numbers_each(Iron_TurnNumbers *t, const Iron_NumberSource *from, int obj, const Iron_Type *list, Iron_ListNumber *so_far,
                                        Iron_ListNumber **in, Iron_ListNumber **gives, long long *left) {
     begin(t, from, left);
@@ -2712,7 +3040,7 @@ void iron_turn_numbers_left(const Iron_TurnNumbers *t, Iron_NumberLeft **numbers
             if (f.fixed) continue;
             Iron_NumberPlace at = { .local = i == VARIABLES, .at = i == VARIABLES ? f.at : n->obj, .name = f.name };
             arrput(*numbers, ((Iron_NumberLeft){ .at = at, .truth = f.type && f.type->kind == IRON_TYPE_BOOL, .written = f.written,
-                                                 .known = f.v.is == IS_NUMBER, .n = f.v.n }));
+                                                 .real = f.v.is == IS_REAL, .known = f.v.is == IS_NUMBER || f.v.is == IS_REAL, .n = f.v.n }));
         }
         if (!n->list && !n->table) continue;
         Iron_ListLeft left = { .obj = n->obj, .type = n->type, .table = n->table, .written = n->written, .replaced = n->replaced, .known = n->known, .in = n->in };

@@ -14,10 +14,14 @@
 #include <unistd.h>
 #endif
 #if defined(__linux__) && defined(IRON_ML_CUDA_BUILD)
+#include <ATen/ExpandUtils.h>
+#include <ATen/native/ConvUtils.h>
 #include <ATen/native/transformers/attention.h>
 #include <ATen/native/transformers/cuda/sdp_utils.h>
 #include <ATen/native/transformers/sdp_utils_cpp.h>
 #include <ATen/ops/_convolution_native.h>
+#include <ATen/ops/cudnn_convolution_add_relu_cuda_dispatch.h>
+#include <ATen/ops/cudnn_convolution_relu_cuda_dispatch.h>
 #include <torch/library.h>
 #endif
 
@@ -148,24 +152,123 @@ at::Tensor convolution_without_cudnn(const at::Tensor &input, const at::Tensor &
                                     groups, benchmark, deterministic, /*cudnn_enabled=*/false, allow_tf32);
 }
 
+// What cudnn_convolution_relu and cudnn_convolution_add_relu stand for, in
+// LibTorch's plain operators: relu(conv(self) + alpha * z + bias), without z
+// for the first. conv2d and conv3d and not convolution, for an input without
+// a batch dimension.
+at::Tensor plain_convolution_relu(const at::Tensor &self, const at::Tensor &weight, const at::Tensor *z,
+                                  const std::optional<at::Scalar> &alpha, const std::optional<at::Tensor> &bias,
+                                  at::IntArrayRef stride, at::IntArrayRef padding, at::IntArrayRef dilation,
+                                  int64_t groups) {
+    at::Tensor out;
+    switch (weight.dim()) {
+        case 3: out = at::conv1d(self, weight, bias, stride, padding, dilation, groups); break;
+        case 5: out = at::conv3d(self, weight, bias, stride, padding, dilation, groups); break;
+        default: out = at::conv2d(self, weight, bias, stride, padding, dilation, groups); break;
+    }
+    if (z) out = out.add(*z, alpha.value_or(at::Scalar(1)));
+    return out.relu_();
+}
+
 at::Tensor convolution_relu_without_cudnn(const at::Tensor &self, const at::Tensor &weight,
                                           const std::optional<at::Tensor> &bias, at::IntArrayRef stride,
                                           at::IntArrayRef padding, at::IntArrayRef dilation, int64_t groups) {
-    std::vector<int64_t> no_output_padding(stride.size(), 0);
-    return at::convolution(self, weight, bias, stride, padding, dilation, /*transposed=*/false, no_output_padding,
-                           groups)
-        .relu_();
+    return plain_convolution_relu(self, weight, nullptr, std::nullopt, bias, stride, padding, dilation, groups);
 }
 
 at::Tensor convolution_add_relu_without_cudnn(const at::Tensor &self, const at::Tensor &weight, const at::Tensor &z,
                                               const std::optional<at::Scalar> &alpha,
                                               const std::optional<at::Tensor> &bias, at::IntArrayRef stride,
                                               at::IntArrayRef padding, at::IntArrayRef dilation, int64_t groups) {
-    std::vector<int64_t> no_output_padding(stride.size(), 0);
-    return at::convolution(self, weight, bias, stride, padding, dilation, /*transposed=*/false, no_output_padding,
-                           groups)
-        .add(z, alpha.value_or(at::Scalar(1)))
-        .relu_();
+    return plain_convolution_relu(self, weight, &z, alpha, bias, stride, padding, dilation, groups);
+}
+
+// With cuDNN there, the same two operators have a fault of LibTorch's own
+// (#4174). Their kernels keep a compiled plan under a key (CacheKeyFused in
+// ATen/native/cudnn/Conv_v8.cpp) that holds the element type and sizes of
+// the input and the sizes of the weight, and nothing of the summand z, of
+// the bias or of the weight's element type. A plan is so run on operands it
+// was not made for: one made for a z of the output's size reads past a z
+// that has to be broadcast, and one made for a packed bias reads the wrong
+// elements of a bias with a stride. The result is wrong numbers and no
+// error. Nor do these kernels check what a convolution checks (one element
+// type, the channels against the groups): optimize_for_inference puts them
+// in place of a convolution whatever it is then called with.
+//
+// So LibTorch's kernels get only operands the key describes in full: one
+// element type, z expanded to the output's size, a packed bias. Everything
+// else is computed by the plain operators, which broadcast, promote or
+// refuse as they do in the graph before it was optimized.
+
+// Whether these kernels may compute the convolution; the output's sizes in
+// *sizes, and the bias as they may read it in *packed.
+bool fused_kernel_fits(const at::Tensor &self, const at::Tensor &weight, const std::optional<at::Tensor> &bias,
+                       at::IntArrayRef stride, at::IntArrayRef padding, at::IntArrayRef dilation, int64_t groups,
+                       std::vector<int64_t> *sizes, std::optional<at::Tensor> *packed) {
+    int64_t dims = weight.dim();
+    size_t spatial = static_cast<size_t>(dims - 2);
+    if ((dims != 4 && dims != 5) || self.dim() != dims || stride.size() != spatial || padding.size() != spatial ||
+        dilation.size() != spatial)
+        return false;
+    for (size_t i = 0; i < spatial; i++)
+        if (stride[i] <= 0 || padding[i] < 0 || dilation[i] <= 0) return false;
+    auto beside_self = [&](const at::Tensor &t) {
+        return t.scalar_type() == self.scalar_type() && t.device() == self.device() && t.layout() == at::kStrided;
+    };
+    // The plan computes in Float32 whatever the operands are.
+    if (self.scalar_type() != at::kFloat && self.scalar_type() != at::kHalf && self.scalar_type() != at::kBFloat16)
+        return false;
+    if (!beside_self(self) || !beside_self(weight)) return false;
+    if (groups <= 0 || weight.size(0) % groups != 0 || self.size(1) != weight.size(1) * groups) return false;
+    *packed = std::nullopt;
+    if (bias.has_value() && bias->defined()) {
+        if (!beside_self(*bias) || bias->dim() != 1 || bias->size(0) != weight.size(0)) return false;
+        *packed = bias->contiguous();
+    }
+    *sizes = at::native::conv_output_size(self.sizes(), weight.sizes(), padding, stride, dilation);
+    for (int64_t n : *sizes)
+        if (n <= 0) return false;
+    return true;
+}
+
+at::Tensor checked_cudnn_convolution_relu(const at::Tensor &self, const at::Tensor &weight,
+                                          const std::optional<at::Tensor> &bias, at::IntArrayRef stride,
+                                          at::IntArrayRef padding, at::IntArrayRef dilation, int64_t groups) {
+    std::vector<int64_t> sizes;
+    std::optional<at::Tensor> packed;
+    if (!fused_kernel_fits(self, weight, bias, stride, padding, dilation, groups, &sizes, &packed))
+        return plain_convolution_relu(self, weight, nullptr, std::nullopt, bias, stride, padding, dilation, groups);
+    return at::cuda::cudnn_convolution_relu(self, weight, packed, stride, padding, dilation, groups);
+}
+
+at::Tensor checked_cudnn_convolution_add_relu(const at::Tensor &self, const at::Tensor &weight, const at::Tensor &z,
+                                              const std::optional<at::Scalar> &alpha,
+                                              const std::optional<at::Tensor> &bias, at::IntArrayRef stride,
+                                              at::IntArrayRef padding, at::IntArrayRef dilation, int64_t groups) {
+    std::vector<int64_t> sizes;
+    std::optional<at::Tensor> packed;
+    if (!fused_kernel_fits(self, weight, bias, stride, padding, dilation, groups, &sizes, &packed) ||
+        z.scalar_type() != self.scalar_type() || z.device() != self.device() || z.layout() != at::kStrided ||
+        !at::is_expandable_to(z.sizes(), sizes))
+        return plain_convolution_relu(self, weight, &z, alpha, bias, stride, padding, dilation, groups);
+    // LibTorch's kernel makes the expanded z contiguous.
+    return at::cuda::cudnn_convolution_add_relu(self, weight, z.expand(sizes), alpha, packed, stride, padding,
+                                                dilation, groups);
+}
+
+// LibTorch warns when a kernel is replaced, which is what is meant here.
+struct QuietWarnings : c10::WarningHandler {
+    void process(const c10::Warning & /*warning*/) override {}
+};
+
+void install_checked_cudnn_kernels() {
+    QuietWarnings quiet;
+    c10::WarningUtils::WarningHandlerGuard no_warning(&quiet);
+    // Never freed: the kernels stay for as long as the process runs.
+    static auto *lib =
+        new torch::Library(torch::Library::IMPL, "aten", c10::DispatchKey::CUDA, __FILE__, __LINE__);
+    lib->impl("cudnn_convolution_relu", TORCH_FN(checked_cudnn_convolution_relu));
+    lib->impl("cudnn_convolution_add_relu", TORCH_FN(checked_cudnn_convolution_add_relu));
 }
 
 // A c10::Error, not the bridge's DeviceError: TorchScript's interpreter and
@@ -179,10 +282,7 @@ void refuse_without_cudnn(const c10::OperatorHandle &op, torch::jit::Stack * /*s
 }
 
 void install_kernels_without_cudnn() {
-    // LibTorch warns that a kernel is replaced, which is what is meant.
-    struct Quiet : c10::WarningHandler {
-        void process(const c10::Warning & /*warning*/) override {}
-    } quiet;
+    QuietWarnings quiet;
     c10::WarningUtils::WarningHandlerGuard no_warning(&quiet);
     // Never freed: the kernels stay for as long as the process runs.
     static auto *lib =
@@ -252,6 +352,8 @@ struct CudnnCheck {
 #if defined(IRON_ML_CUDA_BUILD)
             at::native::_fused_sdp_choice_stub.set_cuda_dispatch_ptr(&sdp_choice_without_cudnn);
             install_kernels_without_cudnn();
+        } else {
+            install_checked_cudnn_kernels();
 #endif
         }
         dlclose(front);

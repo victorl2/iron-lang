@@ -20,7 +20,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     Window.init(Int32(800), Int32(600), "Post-FX — Iron + raylib").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
@@ -119,6 +119,4 @@ func main() -> Int32 {
     RenderTexture.unload(rt)
     Model.unload(model)
     Window.close()
-
-    return Int32(0)
 }

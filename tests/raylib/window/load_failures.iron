@@ -35,7 +35,7 @@ func did(done: Result[Void, RaylibError]) -> String {
     }
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.NONE)
     Window.init(Int32(64), Int32(64), "load failures").expect("the window")
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
@@ -114,5 +114,4 @@ func main() -> Int32 {
         println("{Window.get_screen_width()}")
     }
     Window.close()
-    return Int32(0)
 }
