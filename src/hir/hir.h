@@ -314,12 +314,17 @@ struct IronHIR_Stmt {
             /* `//iron:align=N` on the binding (IRON_ALIGN_CACHELINE for
              * cacheline); 0 = natural. The binding gets a stack slot. */
             uint16_t       align;
+            /* A `*unchecked` pointer the place of a compound assignment is
+             * reached through: what it leads to is held until the assignment
+             * has its value (assign.held_pointers, #4363). */
+            bool           holds_target;
         } let;
 
         /* IRON_HIR_STMT_ASSIGN */
         struct {
             IronHIR_Expr *target;
             IronHIR_Expr *value;
+            int           held_pointers;  /* the let.holds_target ahead of it */
         } assign;
 
         /* IRON_HIR_STMT_IF */

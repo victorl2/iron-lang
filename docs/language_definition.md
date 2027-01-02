@@ -8493,6 +8493,31 @@ keeps an operand that is in use by value, in every mode:
   A variable or a field that a null check or a type test narrowed is such
   a place too, here and in the item above: under `if s != null`,
   `s[pick(s)] = v` stores into the list `pick` left in `s`.
+  A target reached through the pointer a call gives
+  (`b.unwrap().items[pick()] = v`) is found in the same way, through the
+  pointer as it was before the index ran.
+- What an operation is given the address of in a `Box` (the receiver of a
+  method that changes it or borrows it, a `var` argument, a pointer
+  argument, a list or a map that is added to, the target of a compound
+  assignment or of a store with an index) is read and written where it
+  lies. While the later operands run the `Box` may not be freed: in
+  `b.unwrap().add(f())`, `b.unwrap().total += f()` and `use(p, f())` with a
+  `p` that points into the `Box`, an `f` that replaces `b`, or calls
+  `b.free()`, stops the program with `a Box was freed while a pointer into
+  it is in use`. The same holds for an assignment through a pointer bound
+  to a `val`, or to a variable of the function that the value does not
+  mention (`p.total = f()`). Any other pointer with a name (a global, a
+  pointer read through another one) is read after the value has run, and so
+  is every pointer where the value is a `match`, which assigns in its arms:
+  as in a later statement, it is for the program to know that the `Box` is
+  still there.
+  What `f` changes inside the `Box` is not stopped: the operation sees it.
+  Once the call has begun, the method or the function that was given the
+  place may free the `Box` itself, as the last thing it does with the place:
+  `func close() { conn.free() }`, called as `conn.unwrap().close()`, runs. If
+  it reads or writes its receiver, or the `var` parameter that lies in the
+  `Box`, after the `Box` was freed by it or by anything it called, the program
+  stops there with the same message.
 <!-- /unreleased -->
 - An interface value, and an optional one, is never copied implicitly
   either. The place it was read from is held for the operation instead:
@@ -8691,17 +8716,24 @@ keeps an operand that is in use by value, in every mode:
   or of an object the value holds by value, called where the value is
   kept while the value is lent (also by a later operand of the same call,
   as in `show(g, g.step())`: write `val n = g.step()` before the call),
-  stops the program with `a value that is in use was changed` when it
-  reaches a statement that may write inside such a part: an element
-  assigned, a method that changes it called on the list or on an element
-  of it, the list handed on to a function. A method that only replaces
-  parts of the value is not stopped, and the operation reads the value as
-  it was at the call: a number, a `String`, an enum, a field of an object
-  held by value, an element of an array of fixed size (replacing a whole
-  list, map, set or `Box` is stopped by the pin, as above). Nor is a
-  method that does not change its receiver, a path of a method that
-  reaches no such statement, a change made before the call or when it is
-  done, a change of another value, or assigning the whole value. This
+  stops the program with `a value that is in use was changed` when a
+  statement it runs, or one of a function it calls, writes inside such a
+  part: an element assigned, `sort` or `reverse`, a method that changes an
+  element, a list in the list added to. Replacing a whole list, map, set or
+  `Box`, removing or inserting an element, and `put`, `add`, `remove` and
+  `clear` of a map or a set are stopped by the pin, as above. A method that
+  only replaces parts of the value is not stopped, and the operation reads
+  the value as it was at the call: a number, a `String`, an enum, a field
+  of an object held by value, an element of an array of fixed size. Nor is
+  adding to a list within the capacity (the operation reads the count it
+  was given), a list the method copied or made from one of the value and
+  then changes, a function that is given such a part and does not write
+  inside it, a method that does not change its receiver, a change made
+  before the call or when it is done, a change of another value, or
+  assigning the whole value. What a function of C (`extern func`) does with
+  a pointer or a list it is given is not known: a method that gives it
+  such a part of its receiver stops before the call, also when the C only
+  reads. This
   holds for an interface value in a variable, a field, an element of an
   array or of a list of interface values, small or large, and for the
   variable of a `for` loop over such a list that is given to a call; the
@@ -12603,7 +12635,10 @@ apart from the check the error is about (6.9.14).
 - the operands of a binary operator from left to right (`and` and `or`
   evaluate the right operand only when it decides the result);
 - a call's arguments from left to right, then the call; a method call's
-  receiver first, then its arguments; the arguments of a construction
+  receiver first, then its arguments;<!-- unreleased --> a function in a
+  field (`o.f(x)`), or one that a null check found in an optional field or
+  variable, is read before the arguments, and is the one that is called even
+  if an argument assigns the field or the variable;<!-- /unreleased --> the arguments of a construction
   (`T(a, b)`), the elements of a list or tuple literal and the parts of a
   string interpolation from left to right;
 - `xs[i]`: the list, then the index, then the bounds check;
@@ -13484,7 +13519,17 @@ local `var` that no closure or pointer shares and that the rest of the
 statement does not name, or a value built from these. A field or an
 element is not one of them, because the tried call could reach it through
 a handle or a pointer; the receiver of a method call and the list of an
-index are places, read when the call or the read runs. The help says what
+index are places, read when the call or the read runs.<!-- unreleased -->
+A receiver, or the list of an index or a slice, that is reached through a
+pointer or a view (`b.unwrap().name()`, `p.items[i]`, `v[0].name()`) is read
+where it is written, before the `try`, and is kept for the operation as it is
+when no later operand has a `try`: what the pointer leads to may be gone
+afterwards. So is an argument that is a pointer, or that runs code on the way
+to the place it names (`f(b.unwrap().s, try g())`, `f(xs[next()], try g())`).
+Where such a place is not an argument of a call, its value is taken before
+the `try` if it is a number, a string, a handle or anything else that can be
+copied without running code of the program, and the statement is refused
+otherwise.<!-- /unreleased --> The help says what
 to do: bind the operand, or the value of the `try`, to a `val` first.
 
 ```iron
