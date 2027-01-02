@@ -49,12 +49,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 31); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 32); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi31 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi32 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -235,7 +235,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 31, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi31; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 32, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi32; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -1963,8 +1963,9 @@ The consequences:
 - `Ml.cudnn_is_available()` is false, `Ml.cudnn_version()` is null and `Ml.cudnn_is_acceptable` is false;
 - the operators that would pick cuDNN run LibTorch's own CUDA kernels, slower; scaled dot-product attention picks among flash, memory-efficient and math attention;
 - cuDNN's own operators return a `DeviceUnavailable` error that says cuDNN is not installed and to reinstall the package with `iron ml install --force`. (Before bridge ABI 24 they ended the process.)
+- a TorchScript module follows the same rules. A traced module records cuDNN's switch as on in each of its convolutions; they run LibTorch's own kernel all the same. So do the convolutions that `optimize_for_inference()` joins with a ReLU, which LibTorch gives to cuDNN. A graph that calls one of cuDNN's own operators, or an operator of quantized tensors on the GPU, which LibTorch has only from cuDNN, gets the `DeviceUnavailable` error. (Before bridge ABI 32 each of these ended the process.)
 
-`gpu/cudnn_absent.iron` checks all of it against a copy of the package without cuDNN's libraries and against one with a single library missing (cuDNN left on there fails in the backward pass of a convolution), and `gpu/determinism.iron`, `gpu/switches_gpu.iron` and `gpu/gpu_train.iron` run in both states.
+`gpu/cudnn_absent.iron` and, for TorchScript, `gpu/jit_cudnn.iron` check all of it against a copy of the package without cuDNN's libraries and against one with a single library missing (cuDNN left on there fails in the backward pass of a convolution), and `gpu/determinism.iron`, `gpu/switches_gpu.iron` and `gpu/gpu_train.iron` run in both states.
 <!-- /unreleased -->
 <!-- released:
 `gpu/determinism.iron` calls every entry point that picks cuDNN by its own switch, on `cuda:0`.

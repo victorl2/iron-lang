@@ -7,6 +7,7 @@
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
+#include "analyzer/borrow_origins.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/thread_safety.h"
@@ -1098,8 +1099,10 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
             if (!pn || pn->kind != IRON_NODE_PARAM) continue;
             const Iron_Type *pt = ((const Iron_Param *)pn)->resolved_type;
             if (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
-            if (pt && pt->kind == IRON_TYPE_FUNC)
+            if (pt && pt->kind == IRON_TYPE_FUNC) {
                 h = mix(h, iron_borrow_param_loops_hash(k->summaries, d, i));
+                if (has_body) h = mix(h, iron_borrow_param_read_runs(k->summaries, d, i) ? 0x7272 : 0x6e72);
+            }
         }
     }
     /* B3 also reads which lists a callee changes, through what it calls. */
@@ -1131,6 +1134,32 @@ static uint64_t runs_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
 static void name_unit(Iron_BorrowKeys *k, int u) {
     k->h = mix(k->h, runs_sig(k, k->funcs[u].decl));
     arrput(k->edges[k->cur], u);
+}
+
+/* The functions a function value of a call may be (#2582): B3 reads the
+ * call once more for each of them, and no name in this unit need show it
+ * (the initializer of a global `val`, what a callee returns). The body of a
+ * lambda written in another unit has no hash: the unit is checked every
+ * time. */
+static void name_readings(Iron_BorrowKeys *k, const Iron_Node *e) {
+    const Iron_Node *decl = k->funcs[k->cur].decl;
+    int count = 0;
+    const Iron_Node *const *may =
+        e ? iron_borrow_function_readings(k->summaries, decl, e, &count) : NULL;
+    for (int i = 0; i < count; i++) {
+        if (may[i]->kind == IRON_NODE_LAMBDA) {
+            const Iron_Span *in = &decl->span, *at = &may[i]->span;
+            bool here = in->filename && at->filename && strcmp(in->filename, at->filename) == 0 &&
+                        at->line >= in->line && at->end_line <= in->end_line;
+            if (!here) k->cacheable[k->cur] = false;
+        } else if (may[i]->kind == IRON_NODE_FUNC_DECL) {
+            ptrdiff_t at = hmgeti(k->unit_of, may[i]);
+            if (at >= 0) name_unit(k, k->unit_of[at].value);
+            else k->h = mix(k->h, callee_sig(k, may[i]));
+        } else {
+            k->h = mix(k->h, 0x706d);
+        }
+    }
 }
 
 /* The object or enum a method is called on, by name; NULL for an
@@ -1240,6 +1269,19 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
                 k->cacheable[k->cur] = false;
             }
         }
+    }
+
+    if (node->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)node;
+        if (!ce->desugared) name_readings(k, ce->callee);
+        for (int i = 0; i < ce->arg_count; i++) name_readings(k, ce->args[i]);
+    } else if (node->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
+        name_readings(k, node);
+        for (int i = 0; i < mc->arg_count; i++) name_readings(k, mc->args[i]);
+    } else if (node->kind == IRON_NODE_CONSTRUCT) {
+        const Iron_ConstructExpr *cx = (const Iron_ConstructExpr *)node;
+        for (int i = 0; i < cx->arg_count; i++) name_readings(k, cx->args[i]);
     }
 
     switch ((int)node->kind) {

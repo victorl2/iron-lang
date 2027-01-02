@@ -1903,10 +1903,16 @@ static bool type_is_table(const Iron_Type *t) {
            (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0);
 }
 
-/* A value kept by what it owns (HOLD_LENT): it owns a list or a table, or
- * holds an interface value, anywhere in it. */
+/* A value kept by what it owns (HOLD_LENT): it owns a list or a table in
+ * its own bytes, wherever in them (iron_type_lends_lists, #2430), or holds
+ * an interface value, anywhere in it. So is one with a list in the payload
+ * of an enum whose list, map or set holds a part that is never copied: a
+ * copy clones the buffer and has the same `nocopy` objects as the original,
+ * and both would drop them (#4238). The borrow checker asks the same
+ * (lends_elements in borrow_structural.c). */
 static bool type_is_lent_kind(const Iron_Type *t) {
-    return type_is_table(t) || iron_type_owns_list(t) || iron_type_held_interface(t);
+    return iron_type_lends_lists(t) || iron_type_held_interface(t) ||
+           iron_type_kept_nocopy_part(t) != NULL;
 }
 
 static bool round_keeps_nocopy(HIR_to_LIR_Ctx *ctx, Iron_Type *t);

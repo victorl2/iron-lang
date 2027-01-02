@@ -783,6 +783,16 @@ storing it in a field or a list copies the elements, so a write through
 one binding is never seen through another. `filter` on either returns a
 list `[T]`; `fixed.copy()` gives the same copy as naming the array (6.7)
 and `take()` exists only on lists.
+<!-- unreleased -->
+An array whose elements are or own lists, maps or sets (`[[Int]; 4]`,
+`[[Int]; <=4]`, an array of objects with a list field) is copied with them by
+an assignment, a `return` or a store. A call is no copy: the array, and an
+object, a tuple or an optional that holds it, is lent to a parameter that is
+not `var` with those lists, as an object with a list field is, wherever the
+argument is read from (5.2). A change that would move or free one of those
+lists where the array is kept stops the program while the call runs, and so
+does a write inside a list that an object in the value owns (6.9.7).
+<!-- /unreleased -->
 One kind is not copied by naming it: a fixed array or a bounded vector
 whose elements are or hold an interface value (`[Shape; 2]`,
 `[Shape; <=3]`, an array of objects or enums that hold one). An interface
@@ -6473,6 +6483,32 @@ block, or a list of such values, may not be destroyed after a local it
 points to: declare that local first.
 
 <!-- unreleased -->
+A task that reads through a pointer, or a value allocated in an arena, may do
+so at any time until it is awaited. What the pointer points into is freed,
+reset, replaced or left behind after the `await`, and the error is reported
+where the storage ends. A message on a channel that says the task has read the
+value does not count: the `await` does. `take()` moves what the task uses to
+the new handle.
+
+<!-- doctest-expect-error: E0376 -->
+```iron
+object World {
+    val seed: Int
+}
+
+//iron:borrow
+func main() {
+    val world = heap World(42)
+    val p: *World = world
+    val t = spawn("report") { println("{p.seed}") }
+    free world                  -- E0376: the task may read `p` after this
+    await t
+}
+```
+
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A closure copies a `val` it uses and shares a `var`, so what it reads of a
 `var` is what the `var` holds when the closure runs. A call of the closure
 after `p = world` and `free world` is `E0376`, also when the closure was
@@ -6978,7 +7014,15 @@ call `wipe()` is, and a callee that runs `val g = f`, then `g(it)`, runs
 its parameter `f`. A function given by name to a callee that calls it
 counts for the function that gives it as a call of it.<!-- unreleased --> A lambda that is
 called where it is written (`func() { wipe() }()`) runs there, as a `val`
-bound to it and called by name does.<!-- /unreleased --> Any other function
+bound to it and called by name does. Under a `for` loop, a function value
+that has no one function is held to each function the code shows it may be:
+what a `var` of the function was given, what a field or an element of a
+local `val` was built with, what the initializer of a global `val` holds,
+and what the `return`s of the function that made it give. `each(hook)` is
+`E0377` when `hook` is a global `val` bound to `wipe`, and so is
+`each(pick())` when `pick` returns it. Only a change of the list itself
+counts there, which stops the program when it runs; an element that is given
+another value does not.<!-- /unreleased --> Any other function
 value is not followed here (6.9.12).
 
 A `val` that copies a handle is a second name of the object the handle
@@ -7019,6 +7063,40 @@ func main() {
 With the assignment of `book` after the loop, the change in the loop is
 rejected: `old` and `book` are one object there. A lambda that is called or
 given to a function which runs it counts where it runs.
+<!-- /unreleased -->
+
+<!-- unreleased -->
+A checked pointer is another name of what it points to. A loop over a list
+behind a pointer holds the list of the object the pointer was made from, also
+when a function or a method of an interface value returned it:
+
+```iron
+object Cell {
+    val marks: [Int]
+}
+
+object Bag {
+    var k: Cell
+    var n: Int
+    init() {
+        self.k = Cell([1, 2])
+        self.n = 0
+    }
+    func cell() -> *Cell { return self.k }
+    func count() { self.n += 1 }
+}
+
+func main() {
+    var b = Bag()
+    for m in b.cell().marks {
+        b.count()                // another field: accepted
+        println("{m}")
+    }
+}
+```
+
+With `b.k = Cell([3])` in the loop, written there or in a method the loop
+calls, the program is `E0377`.
 <!-- /unreleased -->
 
 <!-- unreleased -->
@@ -8290,10 +8368,7 @@ The rule in full:
   side of a compound assignment) and where it is can move: an element of a
   growable list or of a map, the payload of an optional, a place behind a
   handle. A variable or a field of a variable does not move: `p.bump(f(p))`
-  and `xs.push(f(xs))` are accepted, and the method runs on what `f` left<!-- unreleased -->;
-  so is `xs.set(i, f(xs))`, which stores into the list `f` left, as
-  `xs[i] = f(xs)` does. A change of the list by the index, `xs.set(f(xs), v)`,
-  is an error<!-- /unreleased -->.
+  and `xs.push(f(xs))` are accepted, and the method runs on what `f` left.
 <!-- unreleased -->- *A view written as an operand* of a list, an array or a `String` that
   lies behind a `shared` handle (`show(lib.b.items.view(), f)`,
   `gx.title.bytes()`, a slice of such a view, a view a function makes of
@@ -8319,12 +8394,8 @@ The rule in full:
   `copy` and `drop` blocks of its type: what they change counts. A closure
   held by a `val` of the same function counts as what its body does; a
   call of any other function value counts as changing every place that is
-  not a local of the function free of captures and pointers<!-- unreleased -->. A
-  `val` and a parameter passed by value are changed by nothing, a closure
-  that shares them included, and a place that is given to a function value
-  as an argument is not changed by that: no function value has a `var`
-  parameter (section 2.5)<!-- /unreleased --><!-- released: , and every
-  place it is given as an argument (no function value has a `var` parameter, section 2.5, which the checker does not use yet) -->. A value whose type is an
+  not a local of the function free of captures and pointers, and every
+  place it is given as an argument (no function value has a `var` parameter, section 2.5, which the checker does not use yet). A value whose type is an
   interface, a function or a type parameter may run any `drop` or `copy`
   block of the program. A built-in that ends, replaces or copies the
   values in its receiver (`clear`, `remove`, `pop`, `put`, `set`, `free`,
@@ -8338,30 +8409,7 @@ The rule in full:
   field of the object another `var` parameter refers to, and `self` may be
   a part of a global. An object reached through a handle that is a local
   or a value parameter is not inside a value that is replaced elsewhere:
-  the handle keeps it.<!-- unreleased --> Two `val` handles that were each
-  bound to a new object (`val a = shared C()`, `val b = shared C()`) lead to
-  two objects.
-- A change that is only possible does not reject an operand that is kept by
-  a retain: a `String`, a function, a `shared` or `weak` handle, or an object, a
-  tuple, an optional or an enum made of these, of numbers and of arrays of
-  fixed size and bounded vectors of them, with no `drop` or `copy` block. The operation goes on with the value it read, in every
-  build, whether or not the two are one place. Possible is a change of a value that may
-  hold the operand by its type (`out += q.next()` where `q` takes from a
-  list of strings and `out` is a `var` parameter), a change of another `var`
-  parameter of the same type (`width(a.name, b.rename())`), and what an
-  unknown function value may reach of a place behind `self`, a parameter or a
-  handle (`"{self.label}: {self.on(x)}"`). A list, a map, an interface value
-  and a value that holds one are pinned instead, and a change of them would
-  stop the program: there a possible change is `E0377`. So is it where the
-  call may return a view of the operand, which is read after the call, and
-  for a compound assignment whose place can move (`xs[0] += wipe()`), which
-  stores there as well.
-- Two elements of one list are told apart by the function called when both
-  are written with a whole number as the index and the numbers differ:
-  `accounts[1].absorb(accounts[0])` and `merge(accounts[1], accounts[0])`
-  are accepted. The list has to be a `var` local, or lie in one, that no
-  closure or pointer refers to, and the call has to name that local nowhere
-  else.<!-- /unreleased -->
+  the handle keeps it.
 - A value stored by the operation is not in use: an argument of a
   positional construction, an element of a list, tuple or enum literal, a
   value given to `push`, `insert` or `put`. The store keeps its own copy
@@ -9328,6 +9376,11 @@ the end of an arm or by `return`, `break` or `continue`:
   match ends, with the panic described above for an arm that binds a
   view. Assigning the matched element where it is moves no buffer and is
   not stopped: the element it replaces is kept for the match.
+  <!-- unreleased -->The list may also grow, be reversed, and gain and lose
+  other elements; what stops is clearing, taking or replacing it, and
+  removing the matched element. A map that lends the value
+  (`match m.get(k)`) may not change at all.
+  <!-- /unreleased -->
 - A buffer the value owns (a list, a map or a set in a field of the
   implementor) is pinned in the same way, so a method that grows or
   frees it where the value lies, called on the place while the match
@@ -9345,10 +9398,64 @@ the end of an arm or by `return`, `break` or `continue`:
   to a builder of another value are not stopped.
 <!-- /unreleased -->
 
+<!-- released:
 The checker reports none of these: the programs are accepted with and
 without borrow checking.
-
+-->
 <!-- unreleased -->
+Where borrow checking is on, a change that stops the program here is
+`E0377` at compile time, in every arm, whether or not it binds or reads the
+value. Without it the program is accepted and stops.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+nocopy object Lock {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+
+interface Job {
+    readonly func id() -> Int
+}
+
+object Running impl Job {
+    var lock: Lock
+    init(n: Int) { self.lock = Lock(n) }
+    readonly func id() -> Int { return self.lock.n }
+}
+
+object Done impl Job {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func id() -> Int { return self.n }
+}
+
+func main() {
+    var jobs: [Job] = [Running(1), Done(2)]
+    match jobs[1] {
+        Running(r) -> println("running {r.id()}")
+        Done(d) -> { val gone = jobs.remove(1) }
+    }
+}
+```
+
+Note in the arm what is to be done, and do it after the `match`.
+
+- Which element is removed is told by its index: a number, or a name that
+  is never assigned with a number added to it (`i + 1`), followed past what
+  the arm inserted or removed in front of it. An index that is not shown to
+  be another element's counts as the matched one's, and so does `pop()`,
+  but for an element the arm has just pushed. An arm that gave the place
+  another value first (`jobs[1] = Done(3)`) may remove it.
+- A method called on the place is the method of the implementor the arm
+  names. One that leaves the buffers of the value as they are is accepted.
+- A change that only may reach what the match holds is accepted: one by a
+  function value whose body is not known, one through another handle to an
+  object of the type, a method called on an element whose index is not shown
+  to be the matched one's, or a part of an interface type replaced, when one
+  of its implementors owns such a buffer. The function is then not fully verified, and `strict` reports
+  it (`E0381`).
+
 What the match is lent is the value as it was matched. A method that
 changes the value where it lies, called on the place while an arm runs, is
 not seen through the binding, and a `nocopy` object is one object: the
@@ -11362,6 +11469,12 @@ body. It is not a proof about the program, for these reasons:
     variable for the round (6.9.7, "The loop variable kept in compiled
     code"): it reads no freed memory.
     <!-- unreleased -->
+    Under a `for` loop a value of these kinds is held to each function the
+    code shows it may be (6.9.7). What is left is one that no code shows: a
+    function another call kept, one read from a global `var`, one a library
+    returns, and a lambda given to a function value that the caller chose.
+    <!-- /unreleased -->
+    <!-- unreleased -->
     A view that is read after such a value ran is `E0377` when it is a
     view of a global, of something behind a `shared` handle or of a local
     that a closure captured (6.9.7), and such a value that is given a
@@ -11389,6 +11502,14 @@ body. It is not a proof about the program, for these reasons:
     the other, and stops at the list's run-time check.<!-- unreleased --> The
     local copy is followed up to the assignment and in a lambda that runs at
     the call; not across an `await`, in a task or in a `defer`.<!-- /unreleased -->
+<!-- unreleased -->
+  - A second name of an object that is a pointer (6.9.7), when the pointer is
+    a `var` that is assigned, was bound under a handle that is a `var`, is
+    read out of a field (but for one of a local `val`), or is the result of a
+    function value or of a library function. A loop over a list behind it is
+    accepted when the list is changed under the name of the object, and stops
+    at the list's run-time check.
+<!-- /unreleased -->
   - What a closure does when it runs later: one that a callee keeps, one
     reached through a field or a parameter, one that a callee passes on to
     another function before it is called. Only a lambda written at the
@@ -13340,6 +13461,24 @@ not read as `""`. And no result lets the value be read without the
 failure having been looked at: there is no record with a `data` field next
 to an `error` field. A fallback is asked for by name, `s.to_int_or(0)`,
 `r.value_or(0)`, so that it shows where the program reads.
+
+<!-- unreleased -->
+The module that reports an error also has the text of it:
+`describe(error) -> String` gives one line for a log or a message to a
+person, `IO.describe(e)` for an `IOError` and `Http.describe(e)` for an
+`HttpError`. `"{e}"` prints the name of the variant alone.
+
+| Error | Text |
+|---|---|
+| `IOError`, `ReplaceError` | `IO.describe`, `IO.describe_replace` |
+| `NetError`, `TlsError`, `HttpError`, `WebSocketError` | `Net.describe`, `Tls.describe`, `Http.describe`, `WebSocket.describe` |
+| `UrlError`, `TimeError`, `CryptoError`, `BinaryError`, `DecimalError` | `Url.describe`, `Time.describe`, `Crypto.describe`, `Binary.describe`, `Decimal.describe` |
+| `DecodeError` | `Hex.describe`, `Base64.describe` |
+| `CholeskyError`, `RandomStateError` | `Math.describe_cholesky`, `Math.describe_random_state` |
+| `MysqlError`, `MysqlReadError` | `Mysql.describe`, `Mysql.describe_read` |
+| `JsonError`, `JsonDecodeError` | `Json.describe`, `Json.describe_decode` |
+| `CsvError`, `DbError`, `CompressError`, `RegexError`, `ImageError`, `RaylibError` | `Csv.describe`, `Database.describe`, `Compress.describe`, `Regex.describe`, `Bitmap.describe`, `Raylib.describe` |
+<!-- /unreleased -->
 
 `Result` is declared for every program, without an import:
 
