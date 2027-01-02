@@ -288,15 +288,6 @@ func serve_one(st: Mutex[shared StubState], poller: HttpPoller, connection: Http
     return 0
 }
 
--- Why the listener did not open.
-func failure(e: HttpError) -> String {
-    return match e {
-        HttpError.Connect(host, port, _, message) -> "{host}:{port}: {message}"
-        HttpError.Resolve(host, _, message) -> "{host}: {message}"
-        else -> "{e}"
-    }
-}
-
 func main(args: [String]) {
     var port = 8090
     if args.len() > 0 {
@@ -312,7 +303,7 @@ func main(args: [String]) {
     val server = match Http.listen(OS.env_or("FXSTUB_HOST", "127.0.0.1"), port) {
         Result.Ok(s) -> s
         Result.Err(e) -> {
-            println("fxstub: listen failed: {failure(e)}")
+            println("fxstub: listen failed: {Http.describe(e)}")
             return
         }
     }
