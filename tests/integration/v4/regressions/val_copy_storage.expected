@@ -1,0 +1,22 @@
+false (false)
+false false (false)
+defer false true
+defer false true
+0 0 (0 0)
+15 (15)
+false false true (false false true)
+false true true (false true true)
+false false true (false false true)
+true (true)
+true (true)
+1
+false true (false true)
+false true (false true)
+S true true 1
+Str true
+Lst true
+Dr true
+drop 1
+drop 1
+Tr true
+N true false true
