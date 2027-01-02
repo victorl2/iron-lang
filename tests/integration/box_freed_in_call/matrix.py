@@ -74,7 +74,6 @@ THEN = {
 
 HEAD = """
 import os
-import time
 import atomic
 object Plain {
     var k: Int
@@ -235,8 +234,8 @@ ALONE = {
     "operand_element": ("func f52(var a: [Plain; 2]) -> Int { return a[swapped_7() - 6].k }", "return f52(g.unwrap().a)", STOP),
     "loop_over_array_part": ("func f53(var a: [Plain; 2]) -> Int {\n    var t = 0\n    for x in a {\n        t += x.k\n        if t == 6 { swap() }\n    }\n    return t\n}",
                              "return f53(g.unwrap().a)", "6"),
-    "task_then_branches": ("func f54(var n: Int, m: Int) -> Int {\n    val h = spawn(\"s\") { swap() }\n    if m > 0 { print(\"\") }\n"
-                           "    Time.sleep(50)\n    if m > 1 { print(\"\") }\n    await h\n    return n\n}", "return f54(g.unwrap().k, 1)", STOP),
+    "task_then_branches": ("func f54(var n: Int, m: Int) -> Int {\n    val a = Channel[Int](2)\n    val h = spawn(\"s\") {\n        swap()\n        a.send(1)\n    }\n"
+                           "    if m > 0 { print(\"\") }\n    a.recv()\n    if m > 1 { print(\"\") }\n    await h\n    return n\n}", "return f54(g.unwrap().k, 1)", STOP),
     "task_by_atomic": ("func f55(var n: Int) -> Int {\n    val done = AtomicInt.new(0)\n    val h = spawn(\"s\") {\n        swap()\n        done.set(1)\n    }\n"
                        "    while done.get() == 0 { }\n    val r = n\n    await h\n    return r\n}", "return f55(g.unwrap().k)", STOP),
     "lambda_after": ("object Num {\n    var k: Int\n    init(k: Int) { self.k = k }\n    func go() -> Int {\n"
@@ -268,7 +267,7 @@ ALONE = {
     "lambda_in_task": ("", "return rb.unwrap().awaited()", STOP),
     "lambda_var_run_by_another": ("func f57(var n: Int) -> Int {\n    late_v(func() { n += 1 })\n    return 1\n}",
                                   "return f57(g.unwrap().k)", STOP),
-    "task_runs_late": ("func f62(var n: Int) -> Int {\n    val a = Channel[Int](2)\n    val h = spawn(\"s\") {\n        Time.sleep(100)\n"
+    "task_runs_late": ("func f62(var n: Int) -> Int {\n    val a = Channel[Int](2)\n    val h = spawn(\"s\") {\n"
                        "        a.recv()\n        print(\"{n}\")\n    }\n    swap()\n    a.send(1)\n    await h\n    return 1\n}",
                        "return f62(g.unwrap().k)", STOP),
     "task_runs_first": ("func f63(var n: Int) -> Int {\n    val h = spawn(\"s\") { return n }\n    val r = await h\n    swap()\n    return r\n}",
