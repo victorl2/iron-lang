@@ -8658,7 +8658,6 @@ static bool set_visit(Iron_Visitor *v, Iron_Node *n) {
     }
     /* (a lambda may be given another number, and a `var` argument may be assigned to) */
     a->off |= n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_DEFER;
-    a->off |= is_pointer(type_of(n));   /* (what is read through one has another name where it is set) */
     return true;
 }
 

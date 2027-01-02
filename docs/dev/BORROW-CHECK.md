@@ -6884,14 +6884,13 @@ is, and what is read through them is what lies there at the time
 (`read_pointer`). One that leads to a field of a value keeps the way to it
 (`Binding.part`), which is walked at each read: after `o = Outer(1)` a pointer
 to `o.c` leads to the new object's `c`, while one through a handle stays with
-the old object. `p == null` and `p == q` compare the places. A loop that
-names a pointer is run round by round and not by what its rounds assign, as
-the pointer is another name of that. A pointer that is returned, or lies in a
+the old object. `p == null` and `p == q` compare the places. A pointer that is returned, or lies in a
 field, a list or a closure that outlives its function, still ends what is
 known of the turn.
 `tests/integration/turn_pointer_matrix.py` has the ways to read through a
 pointer by what it leads to, how the function is called and when the place is
-changed, with the same oracle.
+changed, with the same oracle; `tests/fuzz/turn_pointer_fuzz.py` makes random
+turns of these parts.
 
 **The value of an optional place given by address (#2336).** A null
 check narrows a `var` parameter of type `T?` and a path of fields, and a
