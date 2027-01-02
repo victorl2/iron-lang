@@ -1030,6 +1030,10 @@ void   iron_list_permuting(const void *base, size_t count, size_t size, const si
  * the program instead (iron_take_held_panic). */
 void   iron_take_held_panic(void);
 bool   iron_match_held_in(const void *place, size_t size);
+/* The `size` bytes at `place` go to a new owner, which is no move the holds
+ * of what an operation is lent (iron_match_hold_lent) follow or stop: what
+ * is released at their places from here on may be another value. */
+void   iron_match_left_slow(const void *place, size_t size);
 #define IRON_TAKE_CHECK(place, size)                                                \
     do {                                                                            \
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed) &&   \
@@ -1672,6 +1676,8 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
         if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_guarded_out((const void *)(place), (size), true))             \
             iron_element_held_panic(op);                                            \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
+            iron_match_left_slow((const void *)(place), (size));                    \
     } while (0)
 /* An enum or an interface value that holds an object with a `drop` block
  * is released at `place`. A match arm or an operation that holds the place

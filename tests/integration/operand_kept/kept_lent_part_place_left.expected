@@ -1,0 +1,22 @@
+make 1
+make 2
+make 3
+drop 2 35
+replaced 2
+popped s1a long string for the heap number 1
+drop 3 35
+make 4
+make 5
+make 6
+drop 5 35
+replaced 5
+removed s4a long string for the heap number 4
+drop 6 35
+make 7
+make 8
+replaced 7
+drop 7 35
+stayed s7a long string for the heap number 7
+drop 1 35
+drop 4 35
+drop 8 35

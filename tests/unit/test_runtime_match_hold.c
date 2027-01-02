@@ -462,6 +462,7 @@ void test_round_over_a_view_waits_for_the_value_it_read(void) {
 /* The hold of an operation on a part of what it is lent (#2974). `now` is
  * what the place has when it is given another value, `as` the type it is
  * released as. */
+static bool s_handed_out;
 static bool lent_parks(Owner now, const char *as, bool sure, bool in_round) {
     static int text, list;
     Owner buf[2] = { { &text, &list }, { &text, &list } }, key[2] = { buf[0], buf[1] }, slot = buf[0];
@@ -470,6 +471,7 @@ static bool lent_parks(Owner now, const char *as, bool sure, bool in_round) {
     if (in_round) iron_match_hold_round(&buf[0], &slot, sizeof(Owner));
     iron_match_hold_lent(&buf[0], &key[0], sizeof(Owner), owner_same, "Owner", owner_pins, key, sure);
     iron_lent_guard_object(key, &buf[0], sizeof(buf));
+    if (s_handed_out) iron_match_left_slow(&buf[0], sizeof(Owner));
     buf[0] = now;
     bool waits = !iron_lent_guarded_held(&buf[0], sizeof(Owner), as);
     /* a part with no hold is guarded whatever the other one has */
@@ -509,6 +511,11 @@ void test_part_of_a_lent_value_waits_for_the_operation(void) {
     TEST_ASSERT_FALSE(lent_parks((Owner){ &other, &another }, "Owner", false, false));
     /* ... and so does a round that holds the place and has parked nothing */
     TEST_ASSERT_TRUE(lent_parks((Owner){ &other, &another }, "Owner", false, true));
+    /* handed out (pop, take): another value may be there by now */
+    s_handed_out = true;
+    TEST_ASSERT_TRUE(lent_parks((Owner){ was, was }, "Owner", true, false));
+    TEST_ASSERT_FALSE(lent_parks((Owner){ &other, &another }, "Owner", true, false));
+    s_handed_out = false;
     /* the bytes of another type are not that value */
     TEST_ASSERT_FALSE(lent_parks((Owner){ &other, &another }, "Other", true, false));
 }

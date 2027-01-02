@@ -629,6 +629,7 @@ tests/integration/operand_kept/kept_loop_variable_nocopy_elsewhere.iron | E0377 
 tests/integration/operand_kept/kept_lent_captured_loop_variable_gone.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_view_loop_variable_gone.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_view_of_loop_variable.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_lent_part_place_left.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_tuple.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_value_receiver_behind_handle.iron | E0377 | correct-rejection

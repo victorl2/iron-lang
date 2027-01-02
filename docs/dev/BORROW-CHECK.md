@@ -8816,7 +8816,10 @@ whose parts are not all at a place that can be held (`ROUND_PARTS_UNREACHED`).
 - *Which release.* The first value of the type of the part that is
   released at its place is the one the operation reads, whatever was
   changed in it before (`sure`); a hold follows its place when the value
-  is moved out. The element of a loop may have been given another value
+  is moved to be released or shifted. A value that is handed out (`pop()`,
+  `remove()`, `take()`) leaves the hold where it was, and what comes to
+  the place is known by what it owns (`iron_match_left_slow`): another
+  value is dropped when it is replaced, not when the call ends. The element of a loop may have been given another value
   earlier in the round than its variable has. There the value is known by
   what it owns (#2774), or by a hold the round itself has on the place and
   that nothing has been parked for.

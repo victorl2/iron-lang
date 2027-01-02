@@ -4205,11 +4205,22 @@ void iron_list_reversing_slow(const void *base, size_t count, size_t size) {
         iron_match_reversed_slow(base, count, size);
 }
 
+static void holds_left(uintptr_t lo, size_t size) {
+    for (size_t i = 0; i < s_nholds; i++)
+        if (s_holds[i].lent && (uintptr_t)s_holds[i].place - lo < size) s_holds[i].sure = false;
+}
+void iron_match_left_slow(const void *place, size_t size) {
+    pin_lock_no_guards();
+    holds_left((uintptr_t)place, size);
+    pin_unlock();
+}
+
 /* Does an armed hold lie in the `size` bytes at `place` (IRON_TAKE_CHECK)?
  * They are about to be handed out: a hold that stops no such move ends. */
 bool iron_match_held_in(const void *place, size_t size) {
     bool held = false;
     pin_lock();
+    holds_left((uintptr_t)place, size);
     for (size_t i = 0; i < s_nholds && !held; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
         if (s_holds[i].lets_go) {
