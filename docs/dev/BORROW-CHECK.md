@@ -6762,8 +6762,8 @@ has no `var` parameter).
 `operand_kept/stopped_address_pointer_callee_*` (the result of a call, of
 a method, an element of a list of functions whose index makes the change)
 and `stopped_address_lent_callee_call` (a `nocopy` element) stop at the
-pin after printing "before", and read freed memory before. The checker
-accepts the three pointer programs in every mode (#2807).
+pin after printing "before", and read freed memory before; with the
+checker on they are `E0377` ("The callee that is an expression", #2807).
 `kept_address_pointer_operands` goes on running: the handle on the way
 replaced by a later argument or by the callee expression (the callee
 reads the object named first), another element assigned, the list grown
@@ -6784,6 +6784,30 @@ the form (`pointer`: the element of a local or a global list given to a
 `*String` parameter, with the near misses of the call form; an element
 replaced where it lies is read through the pointer and is no break),
 from a copy of the stream.
+
+**The callee that is an expression (#2807).** The checker read it before
+the arguments, as the syntax tree has it. Three rules were wrong for it:
+the operands of a call held no argument while the callee ran; the flow
+engine, and so every rule built on it (loans, views, handles, takes), saw
+a change the callee makes before the borrow an argument takes, and
+`pick(xs)(xs.view(), 1)`, where `pick` grows the local list, read freed
+memory in every mode; and the type checker let the callee rely on a null
+check an argument had ended (`fs[show(n)](clear(n))` printed 0 for a null).
+The order is now said in one place, `iron_flow_callee_last`
+(`borrow_flow.h`), which must agree with the CALL arm of `hir_to_lir.c`: a
+callee that is no name and no field is evaluated after the arguments
+(`make().f.copy()` is lowered as the field). The
+flow engine and `operand_at` (`borrow_operands.c`) follow it. The type
+checker cannot: the type of the callee decides those of the arguments. It
+asks afterwards whether the callee reads what a test found and an argument
+ended (`check_callee_keeps_narrowing`, `E0377` on every build); a test the
+callee makes itself runs after the arguments too and holds. In
+exchange `fs[0](grow(fs))` is accepted: the element is read when the list
+has grown. `tests/integration/callee_expression_matrix.py` compares each
+program with the one that has the callee's work as an argument, written
+where it is evaluated. Not done: the turns of a `parallel` loop are still
+run with the callee first (#4336), and the lowering reads a function in an
+optional field that a null check found after the arguments (#4337).
 
 **The value of an optional place given by address (#2336).** A null
 check narrows a `var` parameter of type `T?` and a path of fields, and a

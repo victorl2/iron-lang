@@ -262,7 +262,7 @@
 #       parameter is held the same way (#2791, pointer_operand_held/
 #       matrix.py). stopped_address_pointer_callee_*.iron,
 #       stopped_address_lent_callee_call.iron,
-#       kept_address_pointer_operands.iron (#2767): the change is made
+#       kept_address_pointer_operands.iron (#2767, #2807): the change is made
 #       by the expression that gives the function called (the result of
 #       a call or of a method, an element of a list of functions), which
 #       is evaluated after the arguments; what goes on running.
