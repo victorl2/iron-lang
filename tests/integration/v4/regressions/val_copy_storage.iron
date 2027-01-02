@@ -1,0 +1,120 @@
+-- A `val` has storage of its own (#4322): a pointer to `val b = a` was equal
+-- to one to `a`, because the copy was bound to the value with no storage. And
+-- two pointers to one `val` are equal, whatever it was made from: a global, a
+-- field, the payload of a pattern (which for a string, a list or a recursive
+-- enum is a view of what the subject owns).
+object P {
+    var x: Int
+    init(x: Int) { self.x = x }
+    readonly func cp(o: *P) -> Bool {
+        val b = self
+        return same(b, o) or not same(b, b)
+    }
+}
+object Bx[T] {
+    var v: T
+    init(v: T) { self.v = v }
+}
+object D {
+    var x: Int
+    init(x: Int) { self.x = x }
+    drop { println("drop {self.x}") }
+}
+val G = P(3)
+val H = G
+func same(a: *P, b: *P) -> Bool { return a == b }
+func sameI(a: *Int, b: *Int) -> Bool { return a == b }
+func gs[T](a: *T, b: *T) -> Bool { return a == b }
+func two[T](t: T) -> Bool {
+    val b = t
+    return gs(t, b) or not gs(b, b)
+}
+func ret(c: Bool) -> Int {
+    val a = P(1)
+    if c {
+        val b = a
+        val p: *P = b
+        if same(p, a) or not same(p, b) { return 1 }
+    }
+    val d = a
+    defer println("defer {same(d, a)} {same(d, d)}")
+    return 0
+}
+func cyc(n: Int) -> Int {
+    val a = P(n)
+    val b = a
+    val p: *P = b
+    if n == 0 { return p.x }
+    return cyc(n - 1) + p.x + (if_eq(same(a, b)))
+}
+func if_eq(b: Bool) -> Int { if b { return 1000 }  return 0 }
+func rb() -> Bx[P] { return Bx(P(4)) }
+func copies() {
+    val a = P(1)
+    println("{a.cp(a)} (false)")
+    println("{two(a)} {two(3)} (false)")
+    println("{ret(true)} {ret(false)} (0 0)")
+    println("{cyc(5)} (15)")
+    val b = H
+    println("{same(G, H)} {same(b, H)} {same(b, b)} (false false true)")
+    val x = rb().v
+    val y = x
+    println("{same(x, y)} {same(x, x)} {same(y, y)} (false true true)")
+    val i = 5
+    val j = i
+    val k = i + 0
+    println("{sameI(i, j)} {sameI(k, j)} {sameI(j, j)} (false false true)")
+    val h = heap P(7)
+    defer free h
+    println("{same(h, h)} (true)")
+    val t = spawn("t") { println("{same(a, a)} (true)")  return 1 }
+    println("{await t}")
+    for q in range(2) {
+        val m = q
+        val w = m
+        println("{sameI(m, w)} {sameI(w, w)} (false true)")
+    }
+}
+
+object S {
+    var s: String
+    var l: [Int]
+    init(x: Int) { self.s = "s{x}"  self.l = [x] }
+}
+enum Tree {
+    Node(Int, Tree),
+    Leaf(Int),
+}
+enum E {
+    Has(S),
+    Str(String),
+    Lst([Int]),
+    Dr(D),
+    Tr(Tree),
+}
+func sl(a: *S) -> Int { return a.l.len() }
+func go(e: E) {
+    match e {
+        E.Has(s) -> {
+            val c: *S = s
+            println("S {gs(s, s)} {gs(c, s)} {sl(s)}")
+        }
+        E.Str(s) -> println("Str {gs(s, s)}")
+        E.Lst(s) -> println("Lst {gs(s, s)}")
+        E.Dr(s) -> println("Dr {gs(s, s)}")
+        E.Tr(s) -> println("Tr {gs(s, s)}")
+    }
+}
+func main() {
+    copies()
+    go(E.Has(S(1)))
+    go(E.Str("a"))
+    go(E.Lst([1]))
+    go(E.Dr(D(1)))
+    go(E.Tr(Tree.Node(1, Tree.Leaf(2))))
+    val n: S? = S(3)
+    if n != null {
+        val m = n.copy()
+        println("N {gs(n, n)} {gs(n, m)} {gs(m, m)}")
+    }
+}
