@@ -5,7 +5,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     -- Rectangle receiver (2D)
     val r1 = Rectangle.of(Float32(0.0), Float32(0.0), Float32(100.0), Float32(100.0))
     val r2 = Rectangle.of(Float32(50.0), Float32(50.0), Float32(100.0), Float32(100.0))
@@ -59,6 +59,4 @@ func main() -> Int32 {
     val _k12 = rc_b
     val _k13 = rc_t
     val _k14 = hit_ss
-
-    return Int32(0)
 }

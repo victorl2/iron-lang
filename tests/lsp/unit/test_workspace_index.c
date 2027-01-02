@@ -77,7 +77,7 @@ static void build_project_a(void) {
     snprintf(p, sizeof(p), "%s/iron.toml", g_tmpdir);
     write_file(p, "[package]\nname = \"t\"\nversion = \"0.1.0\"\n");
     snprintf(p, sizeof(p), "%s/main.iron", g_tmpdir);
-    write_file(p, "import util\nfunc main() -> Int { return 0 }\n");
+    write_file(p, "import util\nfunc main() { }\n");
     snprintf(p, sizeof(p), "%s/util.iron", g_tmpdir);
     write_file(p, "func helper() -> Int { return 42 }\n");
     char sub[PATH_MAX];

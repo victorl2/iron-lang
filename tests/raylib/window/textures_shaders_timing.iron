@@ -21,7 +21,7 @@ func uniform(shader: Shader, name: String) -> Int32 {
     return at
 }
 
-func main() -> Int32 {
+func main() {
     -- One shader below is wrong on purpose; the driver's message about it is
     -- not part of the expected output.
     Window.set_trace_log_level(TraceLogLevel.NONE)
@@ -97,5 +97,4 @@ func main() -> Int32 {
     Window.wait_time(0.05)
     println("wait_time waits: {Window.get_time() - t1 >= 0.05}")
     Window.close()
-    return Int32(0)
 }

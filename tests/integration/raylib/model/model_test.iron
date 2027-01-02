@@ -5,7 +5,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     Window.init(Int32(320), Int32(240), "model_test").expect("Window.init")
 
     val cam = Camera3D(
@@ -67,6 +67,4 @@ func main() -> Int32 {
 
     val _k0 = mv
     val _k1 = mat_valid
-
-    return Int32(0)
 }

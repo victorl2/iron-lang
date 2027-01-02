@@ -5,7 +5,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.WARNING)
     Window.init(Int32(320), Int32(240), "input").expect("Window.init")
     Window.set_target_fps(Int32(60))
@@ -51,5 +51,4 @@ func main() -> Int32 {
     }
     println("closed: typed '{typed}' buttons {buttons} wheel {wheel}")
     Window.close()
-    return Int32(0)
 }
