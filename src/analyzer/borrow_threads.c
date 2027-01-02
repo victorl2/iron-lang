@@ -5685,9 +5685,18 @@ static bool type_generic(const Iron_Type *t, int depth) {
 static void stores_mixed(LockStores *s, const Iron_Type *t, bool set) {
     if (type_generic(t, 0)) { s->c->mixed_any = true; return; }
     const void **seen = NULL, **types = NULL;
+    /* What another lock in it holds stays in that one, whoever has the value
+     * (`each_lock_alone` goes by the lock that holds the object): the store
+     * that put it there is asked by itself. */
+    reach_types_in(t, &types, &seen, LOCKS_CLOSED, 0);
+    for (ptrdiff_t i = 0; i < arrlen(types); i++)
+        if (!in_types(s->c->mixed, types[i])) arrput(s->c->mixed, types[i]);
+    arrsetlen(types, 0);
+    arrsetlen(seen, 0);
+    /* Of a type that is in two places, this code may still be what puts the
+     * value with both of them where it is used (makes_mixes). */
     reach_types_in(t, &types, &seen, LOCKS_ALL, 0);
     for (ptrdiff_t i = 0; i < arrlen(types); i++) {
-        if (!in_types(s->c->mixed, types[i])) arrput(s->c->mixed, types[i]);
         MixedAt at = { types[i], s->k.fn->decl, set };
         bool had = false;
         for (ptrdiff_t k = 0; !had && k < arrlen(s->c->mixed_at); k++)
@@ -6146,7 +6155,13 @@ static bool each_lock_alone(const Iron_Type *t, const void *want, const void ***
         case IRON_TYPE_OBJECT: break;
         default: return false;
     }
-    if (is_named_object(t, "Mutex") || is_named_object(t, "RWLock") || is_guard(t)) return keeps_under(t, want);
+    if (is_named_object(t, "Mutex") || is_named_object(t, "RWLock") || is_guard(t)) {
+        if (keeps_under(t, want)) return true;
+        /* What is only behind further locks in this one is ordered by those,
+         * and by this one not at all: `Mutex[[shared Shard]]`, where each
+         * shard has a lock around its own counters. */
+        return !type_reaches(t->object.elem, want, LOCKS_OWN) && each_lock_alone(t->object.elem, want, seen, depth + 1);
+    }
     const Iron_ObjectDecl *od = t->object.decl;
     if (!od || iron_sync_type(t)) return false;
     if (in_types(*seen, t)) return true;

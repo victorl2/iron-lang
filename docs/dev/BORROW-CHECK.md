@@ -5151,6 +5151,17 @@ the object held and with nothing behind another lock in it (`each_lock_alone`,
 guard hands out cannot reach a second lock: the guard rule keeps it in the guard.
 The answer is one for the program, so `iron_borrow_hidden_reach_hash` has it.
 
+A lock inside a lock (#4340): `Mutex[[shared Shard]]`, where each shard has its own
+`Mutex[shared Counters]`. The outer lock holds no `Counters`, the inner one
+orders them, so `each_lock_alone` goes on into what a lock holds when that leads to
+the object only through further locks. For the same reason a value put in a lock
+marks what it leads to without a lock (`LOCKS_CLOSED`) and not what another lock in
+it holds: whoever has the shard too still takes the shard's lock. The object itself
+is marked where it is put in the inner lock. `Ctx.mixed_at` still has every type the
+value leads to (`LOCKS_ALL`): it answers which code puts the value there, and of a type
+that is marked that may be the code that stores the shard.
+`tests/integration/lock_in_lock_matrix.py` has the shapes with their races.
+
 **A callee that only replaces.** `takes_held` in a summary says that the function,
 or what it calls, takes a value with a handle in it out of a guard, a channel or a
 task. One that does not (`keep[i].lock().set([])`) uses none of the objects its
