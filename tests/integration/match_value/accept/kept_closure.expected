@@ -23,6 +23,9 @@ got 41
 -- field_nested
 kept 3
 got 39
+-- field_generic
+kept
+got 39
 -- payload
 kept
 has

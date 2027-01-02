@@ -23,6 +23,9 @@ got name number 3 long enough for the heap 3
 -- field_nested
 kept 3
 got name number 1 long enough for the heap 1
+-- field_generic
+kept
+got name number 1 long enough for the heap 1
 -- payload
 kept
 has

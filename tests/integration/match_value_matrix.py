@@ -326,9 +326,6 @@ def fixture(kind, as_match):
 
 # Cells with a program that are left out of the fixtures: the reason.
 FIXTURE_SKIP = {}
-for _k in ('res', 'pair', 'tuple', 'opt', 'enum', 'farr', 'string', 'named', 'shared', 'closure', 'int',
-           'list', 'iface', 'tok', 'bag'):
-    FIXTURE_SKIP[(_k, 'field_generic')] = 'E0399 for a match in the construction of a generic object written with its type argument (#3046)'
 FIXTURE_SKIP[('opt', 'optional_field')] = 'an optional of an optional'
 FIXTURE_SKIP[('opt', 'optional_push')] = 'an optional of an optional'
 FIXTURE_SKIP[('opt', 'shared_cell')] = 'a handle to an optional (E0302)'

@@ -76,3 +76,14 @@ func f(s: Side, xs: [Int]) -> Int {
 func main() {
     println("{f(Side.Buy, [1])}")
 }
+
+// A list of functions is still indexed before the match. The name of
+// the local hides a function and the subscript can have effects.
+func plus_one(n: Int) -> Int { return n + 1 }
+val handlers: [func(Int) -> Int] = [plus_one]
+
+func indexed(s: Side) -> Int {
+    val two: [func(Int) -> Int] = [plus_one]
+    val x = two[bump()](match s { Side.Buy -> 1 Side.Sell -> 2 }) // E0399
+    return handlers[0](match s { Side.Buy -> x Side.Sell -> 2 }) // E0399
+}

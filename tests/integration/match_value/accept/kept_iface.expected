@@ -32,6 +32,10 @@ drop square 1
 kept 3
 got 1
 drop square 1
+-- field_generic
+kept
+got 1
+drop square 1
 -- payload
 kept
 has

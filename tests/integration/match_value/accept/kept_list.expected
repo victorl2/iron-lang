@@ -32,6 +32,10 @@ drop res 1
 kept 3
 got 1
 drop res 1
+-- field_generic
+kept
+got 1
+drop res 1
 -- payload
 kept
 has
