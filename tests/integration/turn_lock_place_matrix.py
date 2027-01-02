@@ -32,6 +32,7 @@ import tempfile
 TURNS, ROUNDS = 8, 2000
 
 HEAD = """import atomic
+import time
 import channel
 
 var hits = 0
@@ -102,7 +103,10 @@ func drain() -> [Int] {
     return all
 }
 func wait_a() {
-    if not try_gate() { wait_b() }
+    if not try_gate() {
+        Time.sleep(1)   // (or a turn that is held up long costs the others their stack)
+        wait_b()
+    }
 }
 func wait_b() { wait_a() }
 enum Slot {
@@ -121,7 +125,10 @@ object Retry impl Again {
     readonly func again() { wait_c(self) }
 }
 func wait_c(r: Again) {
-    if not try_gate() { r.again() }
+    if not try_gate() {
+        Time.sleep(1)   // (or a turn that is held up long costs the others their stack)
+        r.again()
+    }
 }
 func bump_first() -> Int {
     bump()

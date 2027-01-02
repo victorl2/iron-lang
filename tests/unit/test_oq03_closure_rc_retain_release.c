@@ -131,10 +131,10 @@ static const char *kSrc =
     "object Counter {\n"
     "    val tag: Int\n"
     "}\n"
-    "func main() -> Int {\n"
+    "func main() {\n"
     "    val original = shared Counter(99)\n"
     "    val show = func() -> Int { return original.tag }\n"
-    "    return show()\n"
+    "    val _ = show()\n"
     "}\n";
 
 /* ── Case 1: count(retain) >= 1 ─────────────────────────────────────── */

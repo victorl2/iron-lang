@@ -6,7 +6,7 @@
 Token         | Scope
 --------------|------------------------------------------
 func          | keyword.declaration.iron
-main          | entity.name.function.iron
+size          | entity.name.function.iron
 (             | punctuation.section.iron
 )             | punctuation.section.iron
 ->            | keyword.operator.iron

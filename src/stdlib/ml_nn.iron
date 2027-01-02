@@ -148,13 +148,16 @@ object MlModule {
         return MlNative.module_is_training(self.owner.raw)
     }
 
-    // Move the parameters and buffers to device.
+    // Move the parameters, their gradients and the buffers to device.
     readonly func to(device: MlDevice) -> MlError? {
         val (code, message) = MlNative.module_to(self.owner.raw, true, MlSupport.device_type(device), device.index, false, 0)
         return MlSupport.status(code, message, "MlModule.to")
     }
 
-    // Convert the floating point parameters and buffers to dtype.
+    // Convert the floating point and complex parameters, their gradients and
+    // the floating point and complex buffers to dtype, as PyTorch's
+    // Module.to(dtype): an integer or Bool buffer keeps its type. dtype is a
+    // floating point or complex type; another is an InvalidArgument error.
     readonly func to_dtype(dtype: MlDtype) -> MlError? {
         val (code, message) = MlNative.module_to(self.owner.raw, false, 0, -1, true, MlSupport.dtype_code(dtype))
         return MlSupport.status(code, message, "MlModule.to_dtype")

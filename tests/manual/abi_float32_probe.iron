@@ -34,10 +34,9 @@ patch object Probe {
     readonly func u8_input(data: [UInt8]) {}
 }
 
-func main() -> Int32 {
+func main() {
     -- Empty main — probe validates COMPILATION, not runtime behavior.
     -- Stubs above are declared but not invoked; their mere presence
     -- forces emit_structs.c Scan B to emit (or reference) the
     -- Iron_List_Iron_Float32 and Iron_List_uint8_t typedefs.
-    return Int32(0)
 }

@@ -127,23 +127,6 @@ func load(path: String) -> Result[Config, ConfigError] {
     return Result.Ok(Config(host, port, max_position, tick_size))
 }
 
-func describe_io(e: IOError) -> String {
-    return match e {
-        IOError.NotFound(path) -> "{path}: no such file"
-        IOError.PermissionDenied(path) -> "{path}: permission denied"
-        IOError.IsDirectory(path) -> "{path}: is a directory"
-        IOError.NotDirectory(path) -> "{path}: a part of the path is not a directory"
-        IOError.AlreadyExists(path) -> "{path}: already exists"
-        IOError.InvalidPath(path) -> "'{path}': not a usable path"
-        IOError.TooLarge(path, limit) -> "{path}: larger than {limit} bytes"
-        IOError.DiskFull(path, written) -> "{path}: no space left after {written} bytes"
-        IOError.Closed(path) -> "{path}: the file was closed"
-        IOError.Changed(path) -> "{path}: the file changed while it was mapped"
-        IOError.Unsupported(path) -> "{path}: the file cannot be mapped"
-        IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
-    }
-}
-
 func describe_number(e: ParseError) -> String {
     return match e {
         ParseError.Empty -> "no value"
@@ -154,7 +137,7 @@ func describe_number(e: ParseError) -> String {
 
 func describe(e: ConfigError) -> String {
     return match e {
-        ConfigError.Unreadable(why) -> "cannot read {describe_io(why)}"
+        ConfigError.Unreadable(why) -> "cannot read {IO.describe(why)}"
         ConfigError.Empty(path) -> "{path}: no settings"
         ConfigError.BadLine(line, text) -> "line {line}: expected name = value, found '{text}'"
         ConfigError.UnknownName(line, name) -> "line {line}: unknown setting '{name}'"

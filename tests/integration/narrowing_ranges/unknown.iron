@@ -233,7 +233,27 @@ func method_of_a_builder(cp: Int) -> Int {
     return out.finish().len()
 }
 
+-- The other sign, with as many bits or more (#2460): a negative value
+-- becomes a large one, and a value above the largest Int a negative one.
+func other_sign(v: Int, u: UInt64, w: UInt, small: Int8, mid: UInt32) -> Int {
+    val a = UInt64(v)                        -- W0601
+    val b = UInt(v)                          -- W0601
+    val c = Int(u)                           -- W0601
+    val d = Int64(w)                         -- W0601
+    val e = UInt8(small)                     -- W0601
+    val f = UInt64(small)                    -- W0601
+    val g = Int32(mid)                       -- W0601
+    val negative = -5
+    val h = UInt64(negative)                 -- W0601
+    if v > -2 { println("{UInt64(v)}") }     -- W0601
+    if u > 5 { println("{Int(u)}") }         -- W0601
+    println("{Int(u + 1)}")                  -- W0601
+    println("{a} {b} {c} {d} {e} {f} {g} {h} {Int(mid)} {UInt64(mid)}")
+    return 0
+}
+
 func main() {
+    println("{other_sign(1, 2, 3, 4, 5)}")
     val cell = Cell[Int](3)
     println("{method_of_a_builder(cell.v)}")
     assigned()
