@@ -927,7 +927,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
              * count go while the keep lasted, and that release is an
              * instruction of this function or of what it calls. */
             if (strcmp(name, "$view_keep") == 0 || strcmp(name, "$view_unkeep") == 0 ||
-                strcmp(name, "$view_pin") == 0 || strcmp(name, "$view_unpin") == 0)
+                strncmp(name, "$view_pin", 9) == 0 || strcmp(name, "$view_unpin") == 0)
                 return false;
             /* As for `$round_guard`, for the guard of a loop over an
              * array of fixed size or a bounded vector (#2398). */

@@ -10,7 +10,7 @@ def check(source, unused=(), error=False):
     path.write_text(source)
     p = subprocess.run([sys.argv[1], "check", path], text=True, capture_output=True)
     assert p.returncode == int(error), (source, p.stderr)
-    assert p.stderr.count("W0611") == len(unused), (source, p.stderr)
+    assert p.stderr.count("[W0611]") == len(unused), (source, p.stderr)
     for name in unused:
         assert f"unused import '{name}'" in p.stderr, p.stderr
 

@@ -174,6 +174,7 @@ tests/integration/for_round_iface_lent/runs_later_argument.iron | E0377 | correc
 tests/integration/for_round_iface_lent/stops_interface_part.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_lent/stops_issue_as_filed.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_lent/stops_list_beside_builder.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_lent/stops_nested_rounds.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_lent/stops_narrowed_by_is.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_under_method/closure_hands_on.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_under_method/closure_reads_variable.iron | E0377 | correct-rejection
@@ -409,6 +410,9 @@ tests/integration/operand_kept/released_lent_interface_in_object.iron | E0377 | 
 tests/integration/operand_kept/released_lent_large_variant_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_lock_in_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_stage_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_address_pointer_callee_call.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_address_pointer_callee_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_address_pointer_callee_method_result.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_lent_callee_call.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_lent_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_list_method.iron | E0377 | correct-rejection
@@ -597,6 +601,7 @@ tests/integration/var_iface_ref/written/own_lend_part_released.iron | E0377 | co
 tests/integration/var_iface_ref/written/own_shared_lend_assigns.iron | E0377 | correct-rejection
 tests/integration/view_behind_handle_unknown.iron | E0377 | over-rejection
 tests/integration/view_element_held_near_misses.iron | E0377 | over-rejection
+tests/integration/view_element_lent_near_misses.iron | E0377 | over-rejection
 tests/integration/view_global_rounds.iron | E0377 | over-rejection
 tests/lsp/fixtures/complete_keyword_unchecked.iron | E0374 | raw-memory
 tests/perf/http_keep_alive_latency.iron | E0379 | correct-rejection
@@ -622,6 +627,9 @@ tests/integration/operand_kept/stopped_stage_view_lambda.iron | E0377 | correct-
 tests/integration/type_match_lent/default_enum_param.iron | E0377 | correct-rejection
 tests/integration/type_match_lent/default_for_defer.iron | E0377 | correct-rejection
 tests/integration/type_match_lent/default_param_lambda_kinds.iron | E0377 | correct-rejection
+tests/integration/type_match_lent/stops_element_removed.iron | E0377 | correct-rejection
+tests/integration/type_match_lent/stops_list_cleared.iron | E0377 | correct-rejection
+tests/integration/type_match_lent/stops_view_changed.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_drop_part_string_reasons.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_drop_part_string_ways.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_loop_variable_nocopy_stored_again.iron | E0377 | correct-rejection

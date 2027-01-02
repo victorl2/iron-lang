@@ -86,6 +86,10 @@ try {
         Write-Host "Note: no checksum published for $Archive; skipping verification."
     }
     # The archive holds bin\ and lib\ at its root, the same layout as ~/.iron.
+    # The documentation is replaced whole: a page the new version does not
+    # have must not stay and describe the old one.
+    $DocsDir = Join-Path $IronHome "lib\docs"
+    if (Test-Path $DocsDir) { Remove-Item -Recurse -Force $DocsDir }
     Expand-Archive -Path $ZipPath -DestinationPath $IronHome -Force
 } finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
@@ -106,6 +110,9 @@ Write-Host ""
 Write-Host ""
 Write-Host "Iron is installed. Open a new terminal, or use this one, and run:"
 Write-Host "  iron --version"
+if (Test-Path (Join-Path $IronHome "lib\docs")) {
+    Write-Host "  iron guide        (the documentation, offline)"
+}
 Write-Host ""
 Write-Host "Programs link against the runtime that ships with Iron, so neither"
 Write-Host "Visual Studio nor its Build Tools is needed. The C compiler (a pinned"

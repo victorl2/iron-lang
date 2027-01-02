@@ -754,6 +754,68 @@ another thread than the one that registered them, and on several at once
 when several threads run backward over graphs sharing one hook. To count or
 collect from a hook, capture a `shared Mutex[T]`.
 
+<!-- unreleased -->
+**Tasks that share a tensor or a model.** LibTorch lets any number of threads
+read a tensor and has no lock for one that changes it: two tasks that call
+`t.add_scalar_(..)` on one tensor lose updates. The compiler refuses it
+(`E0379`, section 6.9 of the manual) when a task changes a tensor that the
+code beside it, or another task, uses. What counts as a change:
+
+- an operator that ends in `_`, the `out` of one that takes it, `MlInit`;
+- `set_grad`, `zero_grad`, `register_hook`, `Ml.clip_grad_norm`;
+- `step` of an optimizer, of a scheduler and of a gradient scaler, for the
+  tensors it was made of;
+- `train`, `eval`, `to`, `load` and `load_from` of a module;
+- `forward` of an `MlBatchNorm` layer, which updates its running statistics,
+  of an `MlInstanceNorm` made with `track_running_stats`, and of an
+  `MlEmbeddingBag` made with a `max_norm`, also when the layer is in an
+  `MlSequential` or is called through `MlLayer`. The compiler does not know
+  whether `eval()` was called, so this holds for inference too: give each task
+  a model of its own, or keep it in a `Mutex`.
+
+Everything else reads. Tasks may run `forward` of one model at once, and
+`backward` of losses of one model: LibTorch adds up the gradients of a
+parameter under a lock of its own. `backward` beside code that clears, sets or
+reads those gradients, or changes the parameters (`zero_grad`, `grad`, `step`),
+is refused. A loss computed under an `MlNoGradGuard`, or from a `detach()`, adds to
+nothing. A view (`narrow`, `detach`, `reshape`), the
+tensors of `parameters()` and a copy of a `Tensor` are the tensor they came
+from; `clone()` makes another.
+
+To share a tensor that changes, keep it in a `Mutex[Tensor]` and use it while
+the guard is alive, or send it on a `Channel` and do not use it after that.
+
+A function value counts as what it captured: running one that changes a
+tensor changes it, wherever the value was stored, returned or sent.
+
+The locks have to keep the tensor in one place. These are refused as well:
+
+- one tensor in two locks, when two tasks then use one lock each, and a lock
+  that is replaced by another one while tasks use it;
+- a loss sent on a channel whose receiver runs `backward` while the sender
+  clears the gradients, and a tensor that a task passes on from one channel to
+  another and then uses;
+- a function that makes a tensor, puts it in a lock or sends it, and hands it to
+  another place too, when both are then used at once.
+
+What a hook on a gradient changes is changed by the `backward` that runs it.
+
+The compiler does not see a first hook of an `MlNode`, or a post-accumulate hook
+of a leaf, that is registered while another thread runs a `backward` that
+reaches it. The program must order those itself.
+
+It refuses some programs that are correct, because it does not see what keeps
+the two sides apart: tasks that each change their own part of one tensor
+(`chunk`, `narrow`), tensors that tasks get from one list with `pop()`, a
+tensor that two threads pass back and forth over two channels, one that is
+changed first and then put behind a lock, a lock that a function picks from a
+list by a computed index or that is behind an interface, handles that a
+`while` awaits (`for h in hs` is followed), two parameters of a function that
+could be one tensor, and a tensor that is used only while an unrelated `Mutex` is
+locked. Give each task a tensor of its own
+(`clone()`) and join the results, or pass the lock itself to the function.
+<!-- /unreleased -->
+
 The bridge keeps a hook until it is removed, and a function until its graph
 node is freed. Either is released on the thread that frees it, which may be
 another thread than the one that made it. A LibTorch device thread was not
@@ -1075,7 +1137,8 @@ number, a type) are errors with TorchScript's message, and grad mode is
 the thread's, so a forward under `MlNoGradGuard` records no graph. The
 parameters of a loaded module are ordinary tensors: they take gradients,
 and an optimizer over `parameters()` trains the module, whose `save`
-writes a file `torch.jit.load` in Python reads. Copies of an
+writes a file `torch.jit.load` in Python reads. Tasks that use one
+`MlScriptModule` or `MlIValue` share it under a lock. Copies of an
 `MlScriptModule` share the module, as upstream's `Module` does (it is a
 reference): a submodule from `named_children` changes the parent's,
 and `clone()` and `deepcopy()` make a module of their own with copies of

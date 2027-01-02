@@ -297,6 +297,20 @@ void     iron_view_keeps_end(int64_t *head);
 extern _Atomic uint64_t iron_view_pin_count;
 void     iron_view_pin(int64_t *slot, const void *ptr, int64_t len, size_t size);
 void     iron_view_unpin(int64_t *slot);
+/* The same for one element that a call is given through a view where it is
+ * (a pointer or a `var` argument, a receiver that is changed), or a part of
+ * one: `size` bytes at `place` (#3214). The view may not be read again, and
+ * the call reads and writes through the address. What puts another element
+ * there, a reverse() or a sort(), stops the program as well
+ * (IRON_VIEW_REORDER_CHECK); a pinned view goes on under those and reads what
+ * the list has. */
+void     iron_view_pin_elem(int64_t *slot, const void *place, size_t size);
+void     iron_view_reorder_check(const void *base, int64_t count, size_t size, bool turned);
+#define IRON_VIEW_REORDER_CHECK(base, count, size, turned)                          \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_reorder_check((const void *)(base), (int64_t)(count), (size), (turned)); \
+    } while (0)
 /* The same for a slot that may hold the pin of an earlier view (#3004): that
  * one ends after the new one was taken, so that a view made of the earlier
  * one is under a pin throughout. */
@@ -317,6 +331,9 @@ void     iron_view_text_check(const void *place, size_t size);
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
             iron_view_text_check((const void *)(place), (size_t)(size));            \
     } while (0)
+/* (An element that a call has, #3214, is asked for by IRON_VIEW_REORDER_CHECK
+ * where rows change places: one that is assigned where it is reads the new
+ * value.) */
 /* The same of `count` rows of one type that change places or are written
  * where they are (`reverse()`, `sort()`, `insert()` of a bounded vector, an
  * assignment, #3081). `lv` is a place in the first row that holds the bytes
@@ -349,8 +366,8 @@ void     iron_view_rows_sort_check(const void *base, int64_t count, size_t strid
                                       (size_t)((const char *)&(lv) - (const char *)(base)), \
                                       sizeof(lv), (how), (from));                   \
     } while (0)
-/* `sort()` of a list or a bounded vector of Strings: one that is in order
- * already leaves every row where it is. */
+/* `sort()` of a list or a bounded vector: one that is in order already leaves
+ * every row where it is. */
 #define IRON_VIEW_SORT_CHECK(base, count, cmp)                                      \
     do {                                                                            \
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \

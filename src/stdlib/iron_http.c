@@ -647,6 +647,7 @@ typedef struct HttpTransport {
     Iron_TcpSocket socket;
     Iron_TlsStream *tls;
     HttpMemoryTransport *memory;
+    iron_mutex_t *send_lock;        /* of an HttpsConnection, else NULL */
 } HttpTransport;
 
 /* Bytes read past the end of a message, kept for the next read on the
@@ -1102,6 +1103,10 @@ typedef struct HttpTlsPending {
 typedef struct HttpTlsConnection {
     int64_t fd;
     Iron_TlsStream *tls;
+    /* Held for one whole message. A TLS write that waits has a record begun,
+     * and OpenSSL takes the next write for the rest of it: two tasks that
+     * send would lose bytes and repeat others (#4177). */
+    iron_mutex_t send_lock;
 } HttpTlsConnection;
 
 static HttpHead receive_head(HttpTransport transport, size_t max_header,
@@ -1179,16 +1184,20 @@ static HttpHead receive_head(HttpTransport transport, size_t max_header,
 static int64_t send_all(HttpTransport transport, const uint8_t *data,
                         size_t len, Iron_Deadline deadline) {
     size_t sent = 0;
+    int64_t error = 0;
+    if (transport.send_lock) iron_mutex_lock(transport.send_lock);
     while (sent < len) {
         Iron_Result_Int_Error wr = transport_write(
             transport, data + sent, (int64_t)(len - sent), deadline);
         if (wr.v1.code != 0 || wr.v0 <= 0) {
             http_last.count = (int64_t)sent;
-            return wr.v1.code != 0 ? wr.v1.code : IRON_ERR_NET_CONN_RESET;
+            error = wr.v1.code != 0 ? wr.v1.code : IRON_ERR_NET_CONN_RESET;
+            break;
         }
         sent += (size_t)wr.v0;
     }
-    return 0;
+    if (transport.send_lock) iron_mutex_unlock(transport.send_lock);
+    return error;
 }
 
 typedef struct HttpReader {
@@ -2153,9 +2162,11 @@ static int64_t https_handshake(Iron_HttpsPendingConnection connection,
     if (state) {
         state->fd = socket.fd;
         state->tls = tls.stream;
+        iron_mutex_init(&state->send_lock);
         handle = http_handle_register(HTTP_HANDLE_TLS_CONNECTION, state);
     }
     if (handle == 0) {
+        if (state) iron_mutex_destroy(&state->send_lock);
         free(state);
         iron_tls_stream_close(tls.stream);
         Iron_tcpsocket_close(socket);
@@ -2250,6 +2261,7 @@ void Iron_httpsconnection_close(Iron_HttpsConnection connection) {
     iron_tls_stream_close(state->tls);
     Iron_TcpSocket socket = { state->fd, 0 };
     Iron_tcpsocket_close(socket);
+    iron_mutex_destroy(&state->send_lock);
     free(state);
 }
 
@@ -2279,6 +2291,7 @@ void iron_http_tls_connection_taken(Iron_HttpsConnection connection) {
     iron_mutex_unlock(&http_handle_lock);
     if (!state) return;
     http_handle_retire(connection.tls);
+    iron_mutex_destroy(&state->send_lock);
     free(state);
 }
 
@@ -2564,7 +2577,7 @@ Iron_HttpRequest Iron_httpconnection__read_request(Iron_HttpConnection connectio
         http_last_end(refused);
         return out;
     }
-    HttpTransport transport = { { connection.fd, connection.stamp }, NULL, NULL };
+    HttpTransport transport = { { connection.fd, connection.stamp }, NULL, NULL, NULL };
     int64_t code = read_request_into(transport, max_header_bytes,
                                      max_body_bytes, timeout, &out);
     http_last_end(http_connection_end(connection, hold, code));
@@ -2584,7 +2597,7 @@ Iron_HttpRequest Iron_httpsconnection__read_request(Iron_HttpsConnection connect
         http_last_end(IRON_ERR_NET_CLOSED);
         return out;
     }
-    HttpTransport transport = { { state->fd, 0 }, state->tls, NULL };
+    HttpTransport transport = { { state->fd, 0 }, state->tls, NULL, &state->send_lock };
     int64_t code = read_request_into(transport, max_header_bytes,
                                      max_body_bytes, timeout, &out);
     http_handle_unpin(connection.tls);
@@ -2794,7 +2807,7 @@ int64_t Iron_httpconnection__send(Iron_HttpConnection connection,
         http_last.phase = "send";
         return http_last_end(refused);
     }
-    HttpTransport transport = { { connection.fd, connection.stamp }, NULL, NULL };
+    HttpTransport transport = { { connection.fd, connection.stamp }, NULL, NULL, NULL };
     int64_t code = send_response_transport(transport, response, keep_alive,
                                            timeout);
     return http_last_end(http_connection_end(connection, hold, code));
@@ -2810,7 +2823,7 @@ int64_t Iron_httpsconnection__send(Iron_HttpsConnection connection,
         http_last.phase = "send";
         return http_last_end(IRON_ERR_NET_CLOSED);
     }
-    HttpTransport transport = { { state->fd, 0 }, state->tls, NULL };
+    HttpTransport transport = { { state->fd, 0 }, state->tls, NULL, &state->send_lock };
     int64_t error = send_response_transport(transport, response, keep_alive,
                                             timeout);
     http_handle_unpin(connection.tls);
@@ -3000,7 +3013,7 @@ static int64_t http_request_once(
     Iron_TcpSocket socket = { -1, 0 };
     int64_t err = http_dial(parsed.host, parsed.port, deadline, &socket);
     if (err) return err;
-    HttpTransport transport = { socket, NULL, NULL };
+    HttpTransport transport = { socket, NULL, NULL, NULL };
     if (parsed.secure) {
         err = http_client_tls(socket, parsed.host, ca_file, insecure, deadline,
                               &transport.tls);
@@ -3514,7 +3527,7 @@ uint64_t iron_http_bench_parse_requests(
         memset(&memory, 0, sizeof(memory));
         memory.input = data;
         memory.input_len = len;
-        HttpTransport transport = {{ memory_fd, 0 }, NULL, &memory};
+        HttpTransport transport = {{ memory_fd, 0 }, NULL, &memory, NULL};
         for (size_t message = 0; message < message_count; message++) {
             Iron_HttpRequest request = http_request_empty();
             http_last_begin(1000);
@@ -3573,7 +3586,7 @@ uint64_t iron_http_bench_serialize_response(
         memset(&memory, 0, sizeof(memory));
         memory.output = output;
         memory.output_cap = capacity;
-        HttpTransport transport = {{ INT64_MIN + 9110, 0 }, NULL, &memory};
+        HttpTransport transport = {{ INT64_MIN + 9110, 0 }, NULL, &memory, NULL};
         int64_t error = send_response_transport(
             transport, response, true, 1000);
         if (error != 0) {

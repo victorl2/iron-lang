@@ -51,7 +51,9 @@ and requires
     `--borrow-check=on` and with `strict`; built with `--no-borrow-check`
     the program makes an invalid read under valgrind or does not print
     the note of the element (--prove: that is what makes the rejection a
-    right one; a cleared slot reads as an empty String). A pointer that
+    right one; a cleared slot reads as an empty String). Two parameters
+    that are one object (`alias`) stop it at the change, since the element
+    is pinned while the call has it (#3214). A pointer that
     has come back out of the call it was lent to stops the program at its
     first read instead (#2998), in a near miss too, as by the name of the
     list;
@@ -339,6 +341,8 @@ def built(ironc, d, flags, valgrind):
         return 'clean' if NOTE in o else 'wrong'
     if rc != 0 and 'stale pointer dereference' in e:
         return 'stopped'
+    if rc != 0 and 'value changed while a view of it is in use' in e:
+        return 'pinned'
     return 'rc=%d: %s' % (rc, (e.strip() or o.strip())[:200])
 
 
@@ -386,6 +390,9 @@ def one(args):
         if operand in OUTLIVES:
             if end != 'stopped':
                 problems.append('the program ends %s, expected the stop of a stale pointer' % end)
+        elif source == 'alias':
+            if end != 'pinned':
+                problems.append('the program ends %s, expected the stop at the pinned element' % end)
         elif end not in ('invalid', 'wrong'):
             problems.append('the program ends %s, expected an invalid read' % end)
     return name, problems, opens, verdict

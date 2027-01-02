@@ -36,6 +36,7 @@
 #endif
 
 #include "project/color.h"
+#include "project/guide.h"
 #include "project/init.h"
 #include "project/project_build.h"
 #include "project/iron_project.h"
@@ -56,7 +57,7 @@ extern char **environ;
 
 /* ── Platform: resolve full path of current executable ─────────────────── */
 
-static int resolve_self_path(char *buf, size_t buf_size) {
+int iron_self_path(char *buf, size_t buf_size) {
 #ifdef __APPLE__
     uint32_t size = (uint32_t)buf_size;
     if (_NSGetExecutablePath(buf, &size) != 0) return -1;
@@ -93,7 +94,7 @@ static int resolve_self_path(char *buf, size_t buf_size) {
  */
 char *find_ironc(void) {
     char self_path[4096];
-    if (resolve_self_path(self_path, sizeof(self_path)) != 0) {
+    if (iron_self_path(self_path, sizeof(self_path)) != 0) {
         return strdup("ironc");
     }
 
@@ -382,7 +383,7 @@ int main(int argc, char **argv) {
      */
     {
         static const char *KNOWN_SUBS[] = {
-            "init", "build", "run", "check", "fmt", "test", "debug", "dap", NULL
+            "init", "build", "run", "check", "fmt", "test", "debug", "dap", "guide", "explain", NULL
         };
         int is_known_sub = 0;
         for (int i = 0; KNOWN_SUBS[i]; i++) {
@@ -399,6 +400,10 @@ int main(int argc, char **argv) {
         return cmd_init(argc, argv);
     }
 
+    /* guide, explain: the documentation installed with this version (#3247). */
+    if (strcmp(cmd, "guide") == 0) return cmd_guide(argc, argv);
+    if (strcmp(cmd, "explain") == 0) return cmd_explain(argc, argv);
+
     /* toolchain: ironc owns the lookup; forward as is (including --help). */
     if (strcmp(cmd, "toolchain") == 0) {
         return forward_to_ironc(argc, argv);
@@ -414,7 +419,7 @@ int main(int argc, char **argv) {
     /* dap: the debug adapter for editors (#312, #347). */
     if (strcmp(cmd, "dap") == 0 || strcmp(cmd, "debug") == 0) {
         char self_path[4096];
-        if (resolve_self_path(self_path, sizeof(self_path)) != 0)
+        if (iron_self_path(self_path, sizeof(self_path)) != 0)
             snprintf(self_path, sizeof(self_path), "iron");
         /* --check: what debugging needs here, and how to get it. */
         for (int i = 2; i < argc; i++)

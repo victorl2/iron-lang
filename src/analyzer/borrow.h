@@ -233,6 +233,8 @@ void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList
 /* Has a rule recorded a violation with this code at this position of `fn`
  * during the check in progress? */
 bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span span);
+/* The same for any place inside `span`. */
+bool iron_borrow_violation_within(const Iron_BorrowFunc *fn, int code, Iron_Span span);
 /* How many of the violations found so far are errors of every build. */
 int iron_borrow_violations_always(const Iron_BorrowFunc *fn);
 
@@ -319,7 +321,7 @@ bool iron_borrow_task_arg_refused(const struct Iron_BorrowSummaries *summaries, 
  * when a fact is new. */
 bool iron_borrow_task_objects_infer(const Iron_Node *decl, Iron_Program *program,
                                     struct Iron_BorrowSummaries *table, Iron_Arena *arena,
-                                    const _Atomic bool *cancel_flag);
+                                    const _Atomic bool *cancel_flag, bool tensors);
 /* The spawns and parallel `for` loops of `decl` whose tasks are over when it
  * returns, and beside which it runs no code that is not in view. An stb_ds
  * array of the caller's. */
@@ -345,6 +347,13 @@ bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program
  * through it (borrow_threads.c)? */
 bool iron_borrow_param_only_read(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
                                  const Iron_Node *param);
+/* Is `d`, the target of the call, the body it runs, whatever runs it? A
+ * method called through an interface may be that of any implementation. */
+bool iron_borrow_runs_that_body(const Iron_Node *call, const Iron_Node *d);
+/* The same for an object that is written through an interface or a function
+ * value it holds: does the function read only its other fields (#4169)? */
+bool iron_borrow_param_plainly_read(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                    const Iron_Node *param);
 /* B3. A hash of the loops `decl` is running while it calls the function
  * given for params[index], itself or through what it hands it to: over its
  * parameters, under its receiver and over globals (borrow_structural.c).
@@ -365,6 +374,9 @@ const Iron_Node *iron_borrow_view_source(const Iron_Node *e);
  * view a name stands for in such a reading (borrow_structural.c, #2427). */
 void iron_borrow_read_site(const Iron_Node *decl, void (*run)(void *ctx, Iron_Node *n), void *ctx,
                            Iron_Node *n);
+/* Did the structural rule report what `call` changes at another place, in a
+ * lambda that the call runs and no name shows (#2582)? */
+bool iron_borrow_told_elsewhere(const Iron_Node *call);
 const Iron_Node *iron_borrow_view_origin_read(const Iron_Node *e);
 /* In such a reading: the name of a view parameter of a lambda stands for a
  * view a callee gives it, a view of the place `root` and `steps[0..*depth)`
@@ -379,6 +391,10 @@ void iron_borrow_structural_end(void);
 /* A hash of the lists `decl` (a function or a method) may change, as B3
  * sees them from a call, with the positions its reports quote. */
 uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl);
+/* Is `decl` a `drop` block that holds something of its receiver while a
+ * global is changed? What is reported of it is read from the type of that
+ * global and from what the type holds (#2566), which no key names. */
+bool iron_borrow_structural_block_meets_global(const Iron_Node *decl);
 
 /* May the callee of `call` assign the `rc` handle held in field `field` of
  * the local `root`, which the call passes by reference? Read from the

@@ -89,31 +89,29 @@ LISTS = {
     'nocopy': ('nocopy', '[P]', '[Int]'),
 }
 
-# The call, and what it prints; None: in error for a list and an array of
-# fixed size, and what a bounded vector prints then. The last: other text for
-# an element that is never copied.
+# The call, and what it prints; None: in error.
 USES = {
-    'pointer': ('by_pointer(v[0], turn)', None, 'second'),
-    'var': ('by_var(v[0], turn)', None, 'second'),
-    'lambda': ('by_pointer(v[0], func() { ps.reverse() })', None, 'second'),
-    'field': ('part(v[0].inn, turn)', None, 'second'),
-    'array_in_it': ('part(v[0].two[0], turn)', None, 'second'),
-    'receiver': ('v[0].say(turn)', None, 'second'),
-    'number_var': ('add(v[0].n, turn)\n    println("{ps[0].n} {ps[1].n}")', None, '12 1'),
+    'pointer': ('by_pointer(v[0], turn)', None),
+    'var': ('by_var(v[0], turn)', None),
+    'lambda': ('by_pointer(v[0], func() { ps.reverse() })', None),
+    'field': ('part(v[0].inn, turn)', None),
+    'array_in_it': ('part(v[0].two[0], turn)', None),
+    'receiver': ('v[0].say(turn)', None),
+    'number_var': ('add(v[0].n, turn)\n    println("{ps[0].n} {ps[1].n}")', None),
     'numbers': ('var w = ns.view_mut()\n    add(w[0], order)\n'
-                '    println("{ns[0]} {ns[1]} {ns[2]}")', None, '11 2 3'),
-    'later': ('pointer_later(v[0], turned())', None, 'second'),
-    'var_later': ('var_later(v[0], turned())', None, 'second'),
+                '    println("{ns[0]} {ns[1]} {ns[2]}")', None),
+    'later': ('pointer_later(v[0], turned())', None),
+    'var_later': ('var_later(v[0], turned())', None),
     # The call has a value of its own, or what it was given goes along.
-    'value': ('by_value(v[0], turn)', 'first', 'first'),
-    'readonly': ('println(v[0].name(turned()))', 'first', 'first'),
-    'text': ('text(v[0].tag, turn)', 'first', 'first'),
-    'number': ('number(v[0].n, turn)', '1', '1'),
-    'list_in_it': ('part(v[0].items[0], turn)', 'first', 'first'),
+    'value': ('by_value(v[0], turn)', 'first'),
+    'readonly': ('println(v[0].name(turned()))', 'first'),
+    'text': ('text(v[0].tag, turn)', 'first'),
+    'number': ('number(v[0].n, turn)', '1'),
+    'list_in_it': ('part(v[0].items[0], turn)', 'first'),
     # Nothing changes while the call has the element.
-    'quiet': ('by_pointer(v[0], quiet)', 'first', 'first'),
-    'before': ('turn()\n    by_pointer(v[0], quiet)', 'second', 'second'),
-    'argument_before': ('pointer_last(turned(), v[0])', 'second', 'second'),
+    'quiet': ('by_pointer(v[0], quiet)', 'first'),
+    'before': ('turn()\n    by_pointer(v[0], quiet)', 'second'),
+    'argument_before': ('pointer_last(turned(), v[0])', 'second'),
 }
 LENT_WHERE_IT_IS = {'value', 'readonly'}
 
@@ -126,10 +124,8 @@ ROUTES = {
 
 def cells():
     for lk, (kind, ty, numbers) in LISTS.items():
-        for uk, (use, want, bounded) in USES.items():
-            if lk == 'bounded':
-                want = bounded
-            elif lk == 'nocopy' and uk in LENT_WHERE_IT_IS:
+        for uk, (use, want) in USES.items():
+            if lk == 'nocopy' and uk in LENT_WHERE_IT_IS:
                 want = None
             for rk, route in ROUTES.items():
                 text = PRELUDE.replace('KIND ', kind + ' ' if kind else '').replace('LIST', ty)\

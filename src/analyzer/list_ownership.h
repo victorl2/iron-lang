@@ -23,6 +23,13 @@ void iron_report_nocopy(Iron_DiagList *diags, Iron_Arena *arena, Iron_Node *sour
  * object, tuple or optional it holds by value? Such a value has one owner
  * and is never duplicated implicitly (E0328). */
 bool iron_type_owns_list(const struct Iron_Type *t);
+/* Is a value of type `t` lent to a call with its lists, and not copied? It
+ * owns a list, a map or a set as iron_type_owns_list says, or in an array of
+ * fixed size, a bounded vector or an optional field (#2430). Naming such an
+ * array copies it with its lists (no E0328), but a call is no copy. An enum
+ * is not walked: a list in a payload changes only with the whole enum
+ * (E0235), so a copy of it cannot be told from the list itself. */
+bool iron_type_lends_lists(const struct Iron_Type *t);
 bool iron_is_lending_getter(Iron_Node *n);
 /* An element read that always produces an owned result. */
 bool iron_is_owned_element_getter(Iron_Node *n);

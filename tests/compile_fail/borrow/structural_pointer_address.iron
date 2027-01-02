@@ -1,0 +1,21 @@
+-- B3 (#2341): the pointer is the address of a field, which the loop assigns by its name.
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Bag {
+    var k: Cell
+    init() { self.k = Cell(1, [1, 2]) }
+    func cell() -> *Cell { return self.k }
+    func grow() { self.k = Cell(7, [7]) }
+}
+
+//iron:borrow
+func main() {
+    var b = Bag()
+    val p: *Cell = b.k
+    for m in p.marks {
+        b.k = Cell(7, [7])
+        println("{m}")
+    }
+}

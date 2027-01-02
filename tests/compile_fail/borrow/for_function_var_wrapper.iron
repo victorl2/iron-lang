@@ -1,0 +1,16 @@
+-- B3 (#2582): a lambda bound to a `var` runs the function its maker was given,
+-- under the loop of the function it is given to.
+var items: [Int] = [1, 2]
+func wipe() { items = [] }
+func each(f: func() -> Void) {
+    for it in items {
+        println("{it}")
+        f()
+    }
+}
+func relay(f: func() -> Void) {
+    var k = func() { f() }
+    each(k)
+}
+//iron:borrow
+func main() { relay(wipe) }
