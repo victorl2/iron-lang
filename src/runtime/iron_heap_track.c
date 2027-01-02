@@ -417,8 +417,8 @@ static bool addr_is_pinned(const void *buf, int kind) {
  * of calls moves to the heap and gives the memory back when the nest is
  * that shallow again.
  *
- * Who frees a `Box` marks the pins in its cell, of whatever thread
- * (#4373). A pin that has to be found was taken before the free by the order
+ * Who frees a `Box`, a `heap` object or the cells of an arena marks the pins
+ * in that memory, of whatever thread (#4373, #4377). A pin that has to be found was taken before the free by the order
  * of the program, whatever gives that order (a channel, a lock, an atomic, a
  * C library), and the order of the program also makes its entry visible. So
  * nothing is told when a pin is taken: who frees looks at the entries of
@@ -494,7 +494,7 @@ static IronOptPinsOf *opt_pins_make(void) {
     return t;
 }
 
-/* In the address of an entry: the `Box` the place lies in was freed (#4368),
+/* In the address of an entry: the memory the place lies in was freed (#4368),
  * so nothing is read there any more; the function that was given the place
  * asks for itself whether it uses it again. The highest bit, which no address
  * of a process has. It also sends the unpin out of line. */
@@ -601,8 +601,9 @@ static uint32_t opt_pins_locked_count(IronOptPinsOf *t) {
     return n > IRON_OPT_PINS_INLINE + t->more_cap ? IRON_OPT_PINS_INLINE + t->more_cap : n;
 }
 
-/* The `Box` whose cell is at `cell` is about to be freed: the pins in it. */
-static void opt_pins_gone(const void *cell, size_t size) {
+/* The `Box` whose cell is at `cell`, or what else is kept there
+ * (IRON_OPT_PINS_GONE), is about to be freed: the pins in it. */
+void iron_opt_pins_gone(const void *cell, size_t size) {
     uintptr_t from = (uintptr_t)cell;
     for (IronOptPinsOf *t = atomic_load_explicit(&iron_opt_pin_all, memory_order_acquire); t; t = t->next) {
         if (!opt_pins_may_hold(t, from, size, from)) continue;
@@ -680,7 +681,7 @@ bool iron_elems_reordered_hit(const void *len, const void *data, size_t elem_siz
 }
 
 /* The entry is not the last one, or the nest of calls is deeper than the
- * entries kept in place, or the `Box` around the place was freed. */
+ * entries kept in place, or the memory around the place was freed. */
 void iron_opt_unpin_slow(const void *flag) {
     IronOptPinsOf *t = opt_pins_own();
     if (!flag || !t) return;
@@ -1255,7 +1256,7 @@ void iron_cell_unwatch(IronCellWatch *w) {
     iron_spin_unlock(&s_watch_lock);
 }
 void iron_cell_gone(const void *cell, size_t size) {
-    opt_pins_gone(cell, size);
+    iron_opt_pins_gone(cell, size);
     if (!atomic_load_explicit(&iron_cell_watch_count, memory_order_relaxed)) return;
     uintptr_t from = (uintptr_t)cell, rows = ((from + (size ? size - 1 : 0)) >> 6) - (from >> 6) + 1;
     iron_spin_lock(&s_watch_lock);
@@ -5209,6 +5210,7 @@ void iron_heap_free_dbg(Iron_FatPtr fp, const char *free_file, int free_line) {
     /* DBG-01: poison the user payload so any UAF read hits 0xDD garbage. */
     IRON_LENT_HOME_GONE(fp.addr);
     IRON_LENT_OBJECT_GONE(fp.addr, hdr->size & ~IRON_ALLOC_PADDED);
+    IRON_OPT_PINS_GONE(fp.addr, (size_t)(hdr->size & ~IRON_ALLOC_PADDED));
     memset(fp.addr, 0xDD, (size_t)(hdr->size & ~IRON_ALLOC_PADDED));
     IRON_ATOMIC_U64_STORE_RELEASE(hdr->gen, 0);
     /* Retain rather than free: the poison above and the free-site recorded in
@@ -5242,6 +5244,7 @@ void iron_heap_free_dbg(Iron_FatPtr fp, const char *free_file, int free_line) {
     iron_leakcheck_unregister(fp.addr);
     IRON_LENT_HOME_GONE(fp.addr);
     IRON_LENT_OBJECT_GONE(fp.addr, hdr->size & ~IRON_ALLOC_PADDED);
+    IRON_OPT_PINS_GONE(fp.addr, (size_t)(hdr->size & ~IRON_ALLOC_PADDED));
     iron_payload_free(hdr, hdr->size);
 }
 

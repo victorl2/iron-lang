@@ -4907,7 +4907,8 @@ one before it or at its index, or reverses or sorts the vector
 call that uses it is running`: the call would go on with an element it was
 not given. The same holds for the outer vector when the vector lies in an
 element of another one. <!-- unreleased -->A task that was running before the call may
-take the element out or move it too, while the call waits for it: the program
+take the element out or move it too, at any time before the call returns, also
+when the call does not use the element again: the program
 stops in the same way. A shorter vector that such a task assigns is not
 noticed there.<!-- /unreleased --> A change behind the element does not stop, and
 neither does a `reverse()` when the element is the middle one of an odd

@@ -33,6 +33,7 @@
  */
 
 #include "runtime/iron_arena_rt.h"
+#include "runtime/iron_runtime.h"       /* IRON_OPT_PINS_GONE */
 #include "runtime/iron_spin.h"
 #include "runtime/iron_panic.h"        /* iron_panic_arena_stale / iron_panic_arena_oom */
 #include "diagnostics/diagnostics.h"   /* iron_oom_abort */
@@ -112,6 +113,7 @@ static void block_unlist(Iron_ArenaBlock *b) {
 }
 
 static void block_free(Iron_ArenaBlock *b) {
+    IRON_OPT_PINS_GONE(b->base, (size_t)b->capacity);
     free(b->base);
     free(b);
 }
@@ -147,6 +149,10 @@ static bool block_is_kept(Iron_ArenaBlock *b) {
  * stays where it is as long as it holds valid cells below `from`. */
 static void arena_blocks_rewind(Iron_Arena_RT *a, uint64_t from) {
     Iron_ArenaBlock *b = a->blocks;
+    /* (the cells that end: those at `from` and above, in the block in use and
+     * in those that took its place since) */
+    for (Iron_ArenaBlock *e = b; e; e = e->from >= from ? e->older : NULL)
+        IRON_OPT_PINS_GONE(e->base + from, (size_t)(e->capacity - from));
     if (!block_is_kept(b) && (!b->older || b->from <= from)) return;
     blocks_lock();
     while ((b = a->blocks) != NULL && b->from >= from && (b->older || block_is_kept(b))) {

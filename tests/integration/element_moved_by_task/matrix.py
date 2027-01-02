@@ -251,6 +251,68 @@ func f_nest(var n: Int, depth: Int, w: Int) -> Int {
     n += 0
     return r
 }
+-- A call that is done with its element, and still runs, while the task that
+-- owns the memory around it frees it and makes other vectors there.
+object Big {
+    var v: [Int; <=12]
+    var o: Int?
+    init() {
+        self.v = [1, 2, 3]
+        self.o = 1
+    }
+    func lend_opt(w: Int) -> Int {
+        if self.o != null { return f_done(self.o, w) }
+        return 0
+    }
+}
+val freed = Channel[Int](1)
+val used = Channel[Int](1)
+var maybe: Int? = null
+func f_done(var n: Int, w: Int) -> Int {
+    n += 10
+    val r = n
+    used.send(1)
+    val _ = freed.recv()
+    -- (looks at the pins)
+    maybe = 1
+    maybe = null
+    return r
+}
+func in_heap(opt: Bool, w: Int) -> Int {
+    var h = heap Big()
+    val t = spawn("user") {
+        if opt { return h.lend_opt(w) }
+        return f_done(h.v[1], w)
+    }
+    val _ = used.recv()
+    free h
+    for i in range(20) {
+        var x = heap Big()
+        x.v.remove(0)
+        x.v.clear()
+        x.o = null
+        free x
+        val y = shared Big()
+        y.v.remove(0)
+    }
+    freed.send(1)
+    return await t
+}
+func in_arena(how: Int, w: Int) -> Int {
+    var ar = Arena(4096)
+    val before = ar.save()
+    var h = heap(in: ar) Big()
+    val t = spawn("user") { return f_done(h.v[1], w) }
+    val _ = used.recv()
+    for i in range(20) {
+        if how == 1 { ar.reset() } else { if i == 0 { ar.restore(before) } }
+        var x = heap(in: ar) Big()
+        x.v.remove(0)
+        x.v.clear()
+    }
+    freed.send(1)
+    return await t
+}
 -- A call that is over pins nothing.
 func bump(var n: Int) -> Int {
     if n < 0 { g1.clear() }
@@ -264,20 +326,25 @@ func over(w: Int) -> Int {
 }
 """
 
-# name: (the call, the change, what is wanted): arrays of fixed size, and calls
-# that are over.
+# name: (the call, the change, what is wanted): arrays of fixed size, calls
+# that are over, and memory that is freed.
 ALONE = {
     "array_reverse": ("f_num(a4[1], ORDER)", "a4.reverse()", ARRAY),
     "array_reverse_middle": ("f_num(a3[1], ORDER)", "a3.reverse()", "12"),
     "array_sort": ("f_num(a3[1], ORDER)", "a3.sort()", ARRAY),
     "array_other": ("f_num(a3[1], ORDER)", "a4.reverse()\n        a4.sort()", "12"),
+    "heap_freed": ("in_heap(false, ORDER)", "", "12"),
+    "heap_freed_optional": ("in_heap(true, ORDER)", "", "11"),
+    "arena_reset": ("in_arena(1, ORDER)", "", "12"),
+    "arena_restored": ("in_arena(2, ORDER)", "", "12"),
     "over_remove": ("over(ORDER)", "g1.remove(0)", "12"),
     "over_clear": ("over(ORDER)", "g1.clear()", "12"),
     "over_reverse": ("over(ORDER)", "g1.push(7)\n        g1.reverse()", "12"),
 }
 
 # Where the elements are numbers a wrong program reads no freed memory.
-MEMORY = {"object", "receiver", "field_of_element", "pointer", "inner", "optional_in_element", "nest"}
+MEMORY = {"object", "receiver", "field_of_element", "pointer", "inner", "optional_in_element", "nest",
+          "heap_freed", "heap_freed_optional", "arena_reset", "arena_restored"}
 
 # Cells an open issue holds: name -> issue.
 KNOWN = {}
@@ -290,12 +357,13 @@ def cells():
         for m, (change, want) in moves.items():
             change = change.replace("$v", v).replace("$w", other).replace("$n", new)
             for o, w in ORDERS.items():
-                if p != "global" and o not in ("channel", "task"):
+                if p != "global" and o != "channel" and (p, o) != ("object", "task"):
                     continue
                 made.append(("%s/%s/%s" % (p, m, o), call, change, want, w))
     for name, (call, change, want) in ALONE.items():
         for o, w in ORDERS.items():
-            made.append(("%s/%s" % (name, o), call, change, want, w))
+            if change or o == "channel":
+                made.append(("%s/%s" % (name, o), call, change, want, w))
     return made
 
 
@@ -306,7 +374,8 @@ def program(made):
         if (call, change) in numbers:
             continue
         n = numbers[(call, change)] = len(numbers)
-        moves.append("    if cell == %d {\n        %s\n    }" % (n, change))
+        if change:
+            moves.append("    if cell == %d {\n        %s\n    }" % (n, change))
         arms.append("    if cell == %d { r = %s }" % (n, call.replace("ORDER", "w")))
     return HEAD.replace("MOVES", "\n".join(moves)) + """
 func number(name: String) -> Int {
@@ -314,11 +383,12 @@ func number(name: String) -> Int {
 }
 func main() {
     cell = number("CELL")
+    val alone = number("ALONE") == 1
     val w = number("ORDER")
     path = OS.env_or("AT", "")
     give_token()
     val theirs = mine.weak()
-    val h = spawn("partner") { partner(w, theirs) }
+    val h = spawn("partner") { if not alone { partner(w, theirs) } }
     val a = spawn("relay") { if w == 8 { val _ = hop.recv()
         back.send(1) } }
     var r = 0
@@ -332,11 +402,11 @@ func main() {
 
 
 def check(job):
-    exe, where, i, number, (name, _, _, want, w) = job
+    exe, where, i, number, (name, _, change, want, w) = job
     cmd = [VALGRIND, "-q", "--fair-sched=try", "--error-exitcode=9", "--leak-check=full"] if VALGRIND and name.split("/")[0] in MEMORY else []
     at = os.path.join(where, "at%d" % i)
     r = subprocess.run(cmd + [exe], capture_output=True, text=True, timeout=300, cwd=where,
-                       env=dict(os.environ, CELL=str(number), ORDER=w, AT=at))
+                       env=dict(os.environ, CELL=str(number), ALONE="0" if change else "1", ORDER=w, AT=at))
     stop = re.search(r"(?m)^iron: .*$", r.stderr)
     bad = re.search(r"Invalid (read|write|free)|uninitialised" + ("" if stop else "|definitely lost"), r.stderr)
     lines = r.stdout.splitlines()

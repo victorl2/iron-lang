@@ -617,6 +617,15 @@ static inline bool iron_opt_pins_any(void) {
     const IronOptPins *t = iron_opt_pins;
     return lists > 1 || t->limit == 0 || atomic_load_explicit(&t->count, memory_order_relaxed) != 0;
 }
+/* The memory of a `heap` object or of an arena is about to be given back: the
+ * pins in it, as for a `Box` (iron_cell_gone). The task that pinned may be
+ * done with the place while its call still runs; what is made in that memory
+ * next has no pin. */
+void     iron_opt_pins_gone(const void *at, size_t size);
+#define IRON_OPT_PINS_GONE(at, size)                                                \
+    do {                                                                            \
+        if (iron_opt_pins_any()) iron_opt_pins_gone((at), (size));                  \
+    } while (0)
 void     iron_opt_pin_slow(const void *flag, uint32_t need);
 void     iron_opt_seen_add(IronOptPins *t, uint32_t bit);
 static inline void iron_opt_seen(IronOptPins *t, const void *flag) {
@@ -634,7 +643,7 @@ static inline void iron_bvec_pin(const void *len, int64_t index) {
     if (n < t->limit) {
         iron_opt_seen(t, len);
         /* (release: who reads the address without the lock then sees where
-         * what was in this entry before went, opt_pins_gone) */
+         * what was in this entry before went, iron_opt_pins_gone) */
         atomic_store_explicit(&t->first[n].need, iron_opt_need(len, (uint32_t)index + 1), memory_order_relaxed);
         atomic_store_explicit(&t->first[n].flag, (uintptr_t)len, memory_order_release);
         atomic_store_explicit(&t->count, n + 1, memory_order_release);
@@ -745,7 +754,7 @@ static inline const void *iron_lent_plain(const void *place) {
         if (_cu && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
             iron_cell_in_use(_cu, (size)))                                          \
             iron_cell_in_use_panic();                                               \
-        if (_cu && (atomic_load_explicit(&iron_opt_pin_all, memory_order_relaxed) || \
+        if (_cu && (iron_opt_pins_any() ||                                          \
                     atomic_load_explicit(&iron_cell_watch_count, memory_order_relaxed))) \
             iron_cell_gone(_cu, (size));                                            \
     } while (0)

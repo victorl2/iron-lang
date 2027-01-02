@@ -7183,10 +7183,10 @@ local, a pointer argument of a callee that reads; `pinned_*`).
 Not covered, each the same before the fix: what #2336 lists (an `init`
 called by name, a write through an unchecked pointer); the value of an
 optional given to a pointer parameter (#2806: a pointer argument pins the
-vectors on its way and not the optionals); a task that was started before the call
-was given the element, or that writes a shorter vector over the vector, is
+vectors on its way and not the optionals); a task that
+writes a shorter vector over the vector is
 seen by the task that pinned after an `await` or a `parallel` loop, by the
-length, as for an optional (`borrow_accept/thread_bounded_pins`:
+length, as for an optional, and not at all where neither follows (#4387) (`borrow_accept/thread_bounded_pins`:
 two tasks that each pin elements of a vector of their own, no report
 under ThreadSanitizer).
 
@@ -11361,7 +11361,12 @@ the `drop` block ran twice, before an arm of a match had read the object.
   look reads without the lock first, from the last entry to the first, because
   an entry only moves towards the first. Cost: taking and ending a pin is what
   it was; the check after a write takes a lock nobody else wants; a free of a
-  `Box` reads one count for each thread that pins.
+  `Box` asks one word for each thread that pins (`seen`, #4377). The free of
+  a `heap` object and the reset, the restore and the end of an arena mark the
+  pins in their memory in the same way (`IRON_OPT_PINS_GONE`, #4377): a check
+  read a freed `heap` object, and a vector made in the memory of one that was
+  freed would have a pin nobody took. The other memory a pin may lie in is held
+  for the call, or its end stops the program.
   Tests: `tests/integration/pin_in_freed_box/matrix.py` (what is pinned by what
   gives the order by what frees), `stress.sh` beside it (address and thread
   sanitizer), `tests/unit/test_runtime_opt_pin.c`.
