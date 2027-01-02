@@ -27,7 +27,8 @@ struct Iron_MethodIndex;
  * `write()` of an `RWLock`), the guard is used by `get()` and `set()`
  * only, so it is held to the end of the turn, and the body starts no
  * task. What such a turn does to an object every turn reaches is ordered
- * by the lock, whatever the lock holds (#1830). */
+ * by the lock, whatever the lock holds (#1830). A task that a function
+ * it calls leaves behind is not: borrow_turn_run.c follows those (#4306). */
 bool iron_parallel_for_one_turn_at_a_time(const Iron_Node *loop);
 
 /* Does the pass above report E0208 in the parallel `for` `loop` (a write

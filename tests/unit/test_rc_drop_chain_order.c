@@ -97,9 +97,9 @@ static const char *kSrcWithDrop =
     "        var dummy = 0\n"
     "    }\n"
     "}\n"
-    "func main() -> Int {\n"
+    "func main() {\n"
     "    val p = shared Point(1, 2)\n"
-    "    return p.x\n"
+    "    val _ = p.x\n"
     "}\n";
 
 /* Source 2: object WITHOUT user drop block. iron_rc_alloc should pass NULL;
@@ -108,9 +108,9 @@ static const char *kSrcNoDrop =
     "object Plain {\n"
     "    val x: Int\n"
     "}\n"
-    "func main() -> Int {\n"
+    "func main() {\n"
     "    val p = shared Plain(42)\n"
-    "    return p.x\n"
+    "    val _ = p.x\n"
     "}\n";
 
 /* ── Case 1: trampoline synthesis + drop chain ordering ─────────────── */

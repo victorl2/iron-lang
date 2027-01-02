@@ -94,7 +94,7 @@ object Bits {
             MlResult.Ok(vs) -> {
                 for v in vs {
                     val b = v.to_bits()
-                    self.add(Int(b / UInt64(4294967296)))
+                    self.add(Int.from_bits(UInt(b / UInt64(4294967296))))
                     self.add(Int(b % UInt64(4294967296)))
                 }
             }

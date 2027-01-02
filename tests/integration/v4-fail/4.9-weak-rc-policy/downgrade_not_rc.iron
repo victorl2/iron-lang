@@ -4,8 +4,7 @@
 -- E0300 IRON_ERR_WEAK_RC_DOWNGRADE_NOT_RC — .weak() requires shared T receiver
 object Foo { val v: Int }
 
-func main() -> Int {
+func main() {
     val h = heap Foo(42)
     val w = h.weak()   -- E0300: .weak() requires shared T receiver
-    return 0
 }
