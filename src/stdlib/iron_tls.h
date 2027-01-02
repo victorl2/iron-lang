@@ -156,6 +156,10 @@ Iron_TlsIoResult iron_tls_write(Iron_TlsStream *stream,
 void iron_tls_stream_close(Iron_TlsStream *stream);
 /* The same with the wait for the alert chosen by the caller. */
 void iron_tls_stream_close_within(Iron_TlsStream *stream, int wait_ms);
+/* Whether a stream nobody is reading can be used again: the peer has
+ * neither ended it nor sent data that belongs to no answer. Does not wait;
+ * a session ticket that has arrived is taken in. */
+bool iron_tls_stream_is_idle(Iron_TlsStream *stream);
 void iron_tls_server_context_free(Iron_TlsServerContext *context);
 bool iron_tls_is_available(void);
 

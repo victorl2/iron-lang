@@ -93,15 +93,26 @@ func main() {
     }
     for name in ["good/page.png", "good/picture.qoi", "good/dxt1_levels.dds", "good/rgba_levels.dds",
                  "bad/header_only.dds", "bad/short_pixels.dds", "bad/levels_missing.dds",
-                 "bad/product_leaves_int.dds", "bad/header_only.qoi", "bad/huge.qoi"] {
+                 "bad/product_leaves_int.dds", "bad/header_only.qoi", "bad/huge.qoi",
+                 "bad/pixels_missing.png", "bad/data_of_1_gb.png", "bad/pixels_missing.bmp"] {
         picture(name)
     }
     Audio.init().expect("Audio.init")
     for name in ["good/sixteen_bits.wav", "good/sixty_four_bits.wav", "good/tone.qoa", "bad/no_frames.wav",
                  "bad/claims_more.wav", "bad/nine_channels.qoa", "bad/long_frame.qoa", "bad/no_frame.qoa",
                  "good/tone.ogg", "bad/comments_missing.ogg", "bad/many_comments.ogg", "good/adpcm.wav",
-                 "bad/rate_of_4_ghz.ogg", "bad/rate_of_4_ghz.wav"] {
+                 "bad/rate_of_4_ghz.ogg", "bad/rate_of_4_ghz.wav", "bad/sixteen_million_codes.ogg",
+                 "bad/table_past_the_end.ogg"] {
         sound(name)
+    }
+    for name in ["good/sixteen_bits.wav", "bad/rate_of_1_hz.wav"] {
+        match Sound.load("tests/raylib/assets/{name}") {
+            Result.Ok(loaded) -> {
+                println("{name}: a sound")
+                loaded.unload()
+            }
+            Result.Err(e) -> println("{name}: {e}")
+        }
     }
     for name in ["good/song.mod", "good/starts_again.mod", "bad/one_byte.mod", "bad/pattern_200.mod",
                  "good/linear.xm", "good/amiga.xm", "bad/sixty_bytes.xm", "bad/no_channels.xm",

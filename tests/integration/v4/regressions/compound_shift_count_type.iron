@@ -9,9 +9,9 @@ func main() {
     var a: Int8 = Int8(pk(3))
     a <<= UInt8(pk(2))
     a >>= pk(1)
-    var b: UInt64 = UInt64(pk(1))
+    var b: UInt64 = UInt64(pk(1).to_bits())
     b <<= Int32(pk(63))
     var c: Int32 = Int32(pk(-5))
-    c >>= UInt64(pk(-1))
+    c >>= UInt64(pk(-1).to_bits())
     println("{a} {b} {c}")
 }

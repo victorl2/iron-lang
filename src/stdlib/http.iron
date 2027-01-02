@@ -166,6 +166,31 @@ object HttpResponse {
 object Http {}
 
 patch object Http {
+    -- `error` as one line of text, for a log or a message to a person.
+    //iron:caps none
+    static func describe(error: HttpError) -> String {
+        return match error {
+            HttpError.InvalidArgument(name) -> "invalid argument: {name}"
+            HttpError.BadUrl(url, at) -> "bad URL {url} at byte {at}"
+            HttpError.UnsupportedScheme(scheme) -> "unsupported scheme {scheme}"
+            HttpError.Resolve(host, _, message) -> "cannot resolve {host}: {message}"
+            HttpError.Connect(host, port, _, message) -> "no connection on {host}:{port}: {message}"
+            HttpError.Tls(cause) -> Tls.describe(cause)
+            HttpError.Send(_, message, sent) -> "send failed after {sent} bytes: {message}"
+            HttpError.Receive(_, _, message) -> "receive failed: {message}"
+            HttpError.TimedOut(phase, _, timeout) -> "{phase} timed out after {timeout} ms"
+            HttpError.Cancelled(phase, _) -> "the task was asked to stop during {phase}"
+            HttpError.Truncated(_, received) -> "connection closed after {received} bytes of the message"
+            HttpError.Malformed(_, part) -> "malformed {part}"
+            HttpError.UnsupportedTransfer(_) -> "unsupported transfer coding"
+            HttpError.HeadersTooLarge(limit) -> "headers larger than {limit} bytes"
+            HttpError.BodyTooLarge(_, limit, _) -> "body larger than {limit} bytes"
+            HttpError.File(path, code, message) -> "{path}: {message} (system error {code})"
+            HttpError.Closed -> "already closed"
+            HttpError.OutOfMemory -> "out of memory"
+        }
+    }
+
     -- The HttpError of the failure the runtime recorded last on this thread;
     -- the operation that failed calls it at once. `url` is what a BadUrl
     -- names.
@@ -250,7 +275,10 @@ patch object HttpServer {
 patch object HttpConnection {
     -- One request. A client that closed the connection without sending
     -- another request is HttpError.Truncated(0, 0); a head or a body cut
-    -- short is Truncated with the bytes received.
+    -- short is Truncated with the bytes received. After TimedOut or
+    -- Cancelled the connection is as it was: another read_request gives
+    -- the same request once the rest of it has come. After any other
+    -- failure the connection has no next request: answer, and close it.
     static func read_request(connection: HttpConnection, max_header_bytes: Int, max_body_bytes: Int, timeout: Int) -> Result[HttpRequest, HttpError] {
         val request = HttpConnection._read_request(connection, max_header_bytes, max_body_bytes, timeout)
         if Http._error_kind() != 0 { return Result.Err(Http._failure("")) }
@@ -405,7 +433,11 @@ patch object HttpClient {
     }
     -- One request on a connection of the pool. Waiting for a free
     -- connection counts against `timeout` (HttpError.TimedOut with the
-    -- phase "pool"); a client that was closed is HttpError.Closed.
+    -- phase "pool"); a client that was closed is HttpError.Closed. A
+    -- connection the server has closed since its last answer is replaced
+    -- before anything is sent. When the server closes it just as the
+    -- request goes out, a GET or HEAD without a body is sent once more; any
+    -- other request fails, and whether the server acted on it is not known.
     static func request(client: HttpClient, method: String, target: String, headers: String, body: String, max_body_bytes: Int, timeout: Int) -> Result[HttpResponse, HttpError] {
         val response = HttpClient._request(client, method, target, headers, body, max_body_bytes, timeout)
         if Http._error_kind() != 0 { return Result.Err(Http._failure(target)) }

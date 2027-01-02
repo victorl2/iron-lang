@@ -887,6 +887,21 @@ Iron_TlsIoResult iron_tls_read(Iron_TlsStream *stream, uint8_t *buffer,
     }
 }
 
+bool iron_tls_stream_is_idle(Iron_TlsStream *stream) {
+    if (!stream || !stream->ssl) return false;
+    uint8_t byte;
+    size_t count = 0;
+    tls_lock(stream);
+    ERR_clear_error();
+    int result = SSL_peek_ex(stream->ssl, &byte, 1, &count);
+    int error = result == 1 ? SSL_ERROR_NONE : SSL_get_error(stream->ssl, result);
+    if (error == SSL_ERROR_SSL || error == SSL_ERROR_SYSCALL)
+        atomic_store(&stream->failed, 1);
+    ERR_clear_error();
+    tls_unlock(stream);
+    return error == SSL_ERROR_WANT_READ;
+}
+
 /* One write; with partial writes enabled the count may be less than
  * `length`. */
 Iron_TlsIoResult iron_tls_write(Iron_TlsStream *stream,
@@ -1045,6 +1060,7 @@ Iron_TlsIoResult iron_tls_write(Iron_TlsStream *stream,
     return out;
 }
 
+bool iron_tls_stream_is_idle(Iron_TlsStream *stream) { (void)stream; return false; }
 void iron_tls_stream_close(Iron_TlsStream *stream) { (void)stream; }
 void iron_tls_stream_close_within(Iron_TlsStream *stream, int wait_ms) {
     (void)stream; (void)wait_ms;

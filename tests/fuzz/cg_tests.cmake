@@ -157,6 +157,16 @@ if(NOT WIN32)
         TIMEOUT 120 ENVIRONMENT "IRON_LIR_SKIP=emitinline")
 endif()
 
+# What a function makes is written where it stays (#3666): objects, Results,
+# optionals and interface values kept in a list or a variable, in every build
+# mode, under valgrind and under AddressSanitizer.
+if(NOT WIN32)
+    add_test(NAME test_built_in_place
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/built_in_place.sh $<TARGET_FILE:ironc>
+            ${CMAKE_SOURCE_DIR}/tests/integration/built_in_place ${CMAKE_BINARY_DIR}/built_in_place)
+    set_tests_properties(test_built_in_place PROPERTIES LABELS "codegen;integration" TIMEOUT 3600)
+endif()
+
 # #2034: a copy made to keep an argument the caller was about to drop is a
 # move (src/lir/keep_move.c). The fixtures say which copies are handed over
 # and print the same with and without the pass; the fuzzer builds generated

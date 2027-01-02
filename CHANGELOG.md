@@ -64,12 +64,19 @@ write instead, are in [docs/release/v10.0.0-alpha.md](docs/release/v10.0.0-alpha
   return `T?`, numbers out of range stop the program, and the functions
   of `Files` and `Text` that repeat the standard library are removed;
   `IOError` has two new cases (E0224); `ml` needs a backend package of
-  bridge ABI 27.
+  bridge ABI 28.
 - **Added since then, new:** `csv`, `image`, `sqlite` (reads only,
   experimental), `Json.decode`, `JsonReader.stream`, `MappedFile`,
   `Net.poller`, zlib and LZ4 on the program's own buffers, floats with an
   exponent, `--dev` builds, and tasks as virtual threads behind
   `IRON_TASKS=virtual`.
+- **Added since then (2026-12-31), breaking:** `x.drop()` where the type
+  has only a `drop` block is E0220; 28 `raylib` functions are called on
+  the type (E0350); `self` used as a value is a copy of the object at that
+  moment; a compound assignment finds its place once, before the value;
+  the text of an assertion is made only when it fails; the timeout of a
+  dial covers the lookup of the name; a `read_request` cut by its timeout
+  is read again by the next one.
 
 ## v9.0.0-alpha: `Result` Across Networking and JSON, `try`, and a `match` That Gives a Value (2026-12-21)
 

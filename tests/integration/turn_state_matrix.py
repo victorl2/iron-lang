@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The matrix of #3835, #3849, #3868, #3879, #3901, #3937 and #3996: what a turn of a parallel `for` writes is up to a
+"""The matrix of #3835, #3849, #3868, #3879, #3901, #3937, #3996, #4164 and #4203: what a turn of a parallel `for` writes is up to a
 value that it reads: from a lock, an atomic, a channel, a global or an
 object behind an interface.
 
@@ -129,6 +129,19 @@ FULL = "val FULL: Channel[Int] = Channel[Int](1000000)"
 STEP = "%sobject Step {\n    val c: shared Page\n    val k: Int\n    init(c: shared Page, k: Int) {\n        self.c = c\n        self.k = k\n    }\n    drop { self.c.id = self.c.id * 2 + self.k }\n}"
 SETS = "var MODE = 0\nobject Sets {\n    val k: Int\n    init(k: Int) { self.k = k }\n    %s { MODE = 1 }\n}"
 ENDS = "object Ends {\n    val k: Int\n    init(k: Int) { self.k = k }\n    readonly func n() -> Int { return self.k }\n    drop { put(pages[self.k]) }\n}\nfunc see(d: Ends) -> Int { return d.k }"
+# What a `put` into a map of the turn's own replaces (#3702).
+FILLS = ENDS + """
+func fill_one(var m: Map[Int, shared Ends], k: Int) { m.put(1, shared Ends(k)) }
+func made_one(k: Int) -> Map[Int, shared Ends] {
+    var m: Map[Int, shared Ends] = Map()
+    m.put(1, shared Ends(k))
+    return m
+}
+func fill_and(var m: Map[Int, shared Ends], k: Int, j: Int) -> shared Ends {
+    m.put(1, shared Ends(k))
+    return shared Ends(j)
+}"""
+MINE = "var m: Map[Int, shared Ends] = Map()\n"
 KINDS = "interface Kind { readonly func id() -> Int }\n" + "\n".join("object K%d impl Kind {\n    val k: Int\n    readonly func id() -> Int { return self.k }\n    drop { put(pages[self.k]) }\n}" % n for n in (1, 2))
 WHERE = "func where(v: View[Float], x: Float) -> Int {\n    val at = v.index_of(x)\n    if at == null { return 9 }\n    return at\n}"
 ACC = """object Acc {
@@ -275,6 +288,16 @@ MEET = {
     "drop of what a task returns": (ENDS, 'val h = spawn("t") { return Ends(%s) }\nval d = await h', 8),
     "drop of what a task returns to nobody": (ENDS, 'val h = spawn("t") { return Ends(%s) }', 8),
     "drop in a map entry": (ENDS, "var m: Map[Int, shared Ends] = Map()\nm.put(1, shared Ends(%s))", 8),
+    "drop of what a second put replaces": (FILLS, MINE + "m.put(1, shared Ends(%s))\nm.put(1, shared Ends(i))", 16),
+    "drop in a map entry beside one of another key": (FILLS, MINE + "m.put(2, shared Ends(%s))\nm.put(1, shared Ends(i))", 16),
+    "drop of what a put replaces after a var parameter": (FILLS, MINE + "fill_one(m, %s)\nm.put(1, shared Ends(i))", 16),
+    "drop of what a put replaces in the map of a call": (FILLS, "var m = made_one(%s)\nm.put(1, shared Ends(i))", 16),
+    "drop of what a put in a loop replaces": (FILLS, MINE + "for k in range(2) { m.put(1, shared Ends(%s)) }", 16),
+    "drop of what a put replaces after a closure": (FILLS, MINE + "val f = func() { m.put(1, shared Ends(%s)) }\nf()\nm.put(1, shared Ends(i))", 16),
+    "drop of what a put replaces after its argument put": (FILLS, MINE + "m.put(1, fill_and(m, %s, i))", 16),
+    "drop of what a put replaces after an assignment in an if": (FILLS, MINE + "if i >= 0 { m = made_one(%s) }\nm.put(1, shared Ends(i))", 16),
+    "drop of what a put replaces in a taken map": (FILLS, MINE + "m.put(1, shared Ends(%s))\nvar o = m.take()\no.put(1, shared Ends(i))", 16),
+    "drop in a map entry after a clear": (FILLS, MINE + "m.put(1, shared Ends(%s))\nm.clear()\nm.put(1, shared Ends(i))", 16),
     "put after a break over a map": ("", "var m: Map[Int, Int] = Map()\nfor k in range(4) { m.put(k + i * 8, k) }\nvar n = 0\nfor k in m.keys() {\n    n = k\n    break\n}\nif n < 99 { put(pages[%s]) }", 8),
     "put after a search in a map": ("", "var m: Map[Int, Int] = Map()\nfor k in range(5) { m.put(k, k) }\nvar n = 9\nfor k in m.keys() {\n    if k == 3 {\n        n = k\n        break\n    }\n}\nif n == 3 { put(pages[%s]) }", 8),
     "closure in a map": ("", "var m: Map[Int, func() -> Int] = Map()\nm.put(1, func() -> Int { return %s })\nval f = m.get(1)\nput(pages[f()])", 8),
@@ -311,6 +334,7 @@ SIX = "var m: Map[Int, Int] = Map()\nfor k in range(6) { m.put(k * 8 + 3, k) }\n
 LASTLY = "var h: Map[Int, Lasts] = Map()\nfor k in range(5) { h.put(k, Lasts(k)) }\n"
 OUTER = STEP % "" + "\nobject Outer {\n    val c: shared Page\n    val k: Int\n    drop { %s }\n}"
 RACES = {
+    "drop of what a closure that runs twice replaces": (FILLS, MINE + "val f = func() { m.put(1, shared Ends(0)) }\nf()\nf()"),
     # What a lock holds, and a turn changes.
     "lock equal": ("", "if M.lock().get() == 0 { bump() }\nM.lock().set(1)"),
     "lock modulo": ("", "if M.lock().get() % 2 == 0 { bump() }\nM.lock().set(i)"),
@@ -652,6 +676,51 @@ def indent(text, n):
     return "\n".join(" " * n + line if line else line for line in text.split("\n"))
 
 
+# A lock that no turn leaves with what it is asked for (#4164): the turn that asks
+# cannot tell, and what it writes for that answer is held against nothing.
+TICK = """var T = 0
+func tick() { T += 1 }
+func first() -> Bool {
+    val g = A.lock()
+    if g.get() == 0 {
+        g.set(1)
+        return true
+    }
+    return false
+}"""
+NEVER = {
+    "a claim of a lock that each turn set to taken": "A.lock().set(1)\nif i % 2 == 0 { if first() { tick() } } else { tick() }",
+    "the same after a write under another lock": "if true {\n    val g = ROOM.write()\n    tick()\n}\nA.lock().set(1)\nif first() { tick() }",
+    "as many rounds as a lock holds that each turn set to none": "B.lock().set(0)\nif i % 2 == 0 { for k in range(B.lock().get()) { tick() } } else { tick() }",
+    "a question of a lock that each turn set": "B.lock().set(2)\nif i % 2 == 0 { if B.lock().get() == 3 { tick() } } else { tick() }",
+}
+for name, body in NEVER.items():
+    # (one turn of the two kinds: the others do not write)
+    OWN[name] = (TICK, body.replace("else { tick() }", "elif i == 1 { tick() }"), None)
+    RACES[name + ", and a write beside it"] = (TICK, body + "\ntick()")
+# The element that the message names is one where turns do meet.
+RACES["an element chosen by what a lock holds"] = ("val NONE = Mutex(0)\nfunc take(m: Mutex[Int]) -> Int {\n    val g = m.lock()\n    if g.get() > 0 {\n"
+    "        g.set(g.get() - 1)\n        return 1\n    }\n    return 0\n}", "val at = take(NONE)\nput(pages[(at / 1) % 3])",
+    "for i in range(3) parallel { if i / 2 > 0 { val v = ONE.recv() } }")   # (main is not followed past this)
+SAYS = {"an element chosen by what a lock holds": "both write `pages[0].n`"}
+
+# What is calculated of constants has one value, also where it is not told which (#4203).
+CUT = "val s = \"abcdefgh\".substring(0, 3)\n"
+CONSTANT = {
+    "the length of a part of a text": (CUT, "s.len() == 3"),
+    "the length of a part of a text, held against another": (CUT, "s.len() < 4"),
+    "a part of a text": (CUT, 's == "abc"'),
+    "what a part of a text contains": (CUT, 's.contains("b")'),
+    "a text in capitals": ('val s = "ab".upper()\n', 's == "AB"'),
+    "how a text starts": ("", '"abc".starts_with("a")'),
+    "where a text has another": ('val at = "abc".index_of("c")\n', "at != null"),
+    "a number cut from a fraction": ("val n = Int(2.5 * 2.0)\n", "n == 5"),
+}
+for name, (before, asks) in CONSTANT.items():
+    OWN["an element chosen by " + name] = ("", before + "if %s { put(pages[i]) } else { put(pages[i / 4]) }" % asks, 8)
+    RACES["an element chosen by %s, and one for two turns" % name] = ("", before + "if %s { put(pages[i]) } else { put(pages[i / 4]) }\nput(pages[i / 2])" % asks)
+
+
 def program(decls, body, before="", inline=False):
     return (HEAD + "func i0() -> Int { return 0 }\n" + (decls + "\n" if decls else "") +
             "func turn(i: Int) {\n%s\n}\nfunc main() {\n" % indent("" if inline else body, 4) + (indent(before, 4) + "\n" if before else "") +
@@ -682,6 +751,8 @@ def judge(args):
             bad.append("own %s: refused: %s" % (name, text[:500]))
         elif kind == "race" and mode == "off" and codes != {"E0380"}:
             bad.append("race %s (off): %s" % (name, text[:500] if codes else "accepted"))
+        elif kind == "race" and mode == "off" and SAYS.get(name, "") not in text:
+            bad.append("race %s: does not say %s: %s" % (name, SAYS[name], text[:500]))
         elif kind == "race" and not r.returncode:
             bad.append("race %s (%s): accepted" % (name, mode))
     if bad or kind == "race" or not run:

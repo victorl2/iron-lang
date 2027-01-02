@@ -121,6 +121,14 @@ IronLIR_SharedChangeEntry *iron_lir_part_release_compute(IronLIR_Module *module)
 bool iron_lir_instr_releases_part(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                                   IronLIR_SharedChangeEntry *map);
 
+/* The same for the buffer of a growable list of the objects `rows`: whether
+ * calling a function may release, replace, grow or reorder such a list, or
+ * release something that owns one. What starts or waits for a task, runs
+ * code that is not known here, or releases a value whose end cannot be told
+ * counts. A call that is lent an element of such a list needs to pin the
+ * list only where its callee is `true` here (#3648). */
+IronLIR_SharedChangeEntry *iron_lir_rows_change_compute(IronLIR_Module *module, const Iron_ObjectDecl *rows);
+
 /* The table of `iron_lir_viewed_change_compute` for a view of bytes (`Bytes`,
  * #3508): only what may release, replace or move something that owns the
  * characters of a String or elements of one byte, or for which this cannot
@@ -206,6 +214,23 @@ bool iron_lir_lent_by_guarded_copy(IronLIR_Module *module, const Iron_Type *t);
  * place that is not its own: the slot then holds the bits of the value it
  * was read from and owns nothing. */
 int iron_lir_hold_lent_params(IronLIR_Module *module, const Iron_Program *program);
+
+/* The tables iron_lir_callee_hold_stays reads, each computed when it is
+ * first needed. Start from zero; iron_lir_callee_holds_free frees them. */
+typedef struct {
+    IronLIR_SharedChangeEntry *map;      /* changes a place that is not its own */
+    IronLIR_SharedChangeEntry *writes;   /* writes a number in one */
+    IronLIR_SharedChangeEntry *written;  /* writes into an implementor */
+    bool                       computed; /* `map` is */
+} IronLIR_CalleeHolds;
+
+/* Whether the copy `in` of `fn`, which has a call.hold_for, stays in the
+ * program: iron_lir_hold_lent_params takes out those that do not. A pass
+ * before it that makes the slot of such a copy the owner of the value
+ * (keep_move.c) has to clear hold_for, or the slot owns nothing (#4253). */
+bool iron_lir_callee_hold_stays(IronLIR_Module *module, IronLIR_Func *fn, const IronLIR_Instr *in,
+                                IronLIR_CalleeHolds *tables);
+void iron_lir_callee_holds_free(IronLIR_CalleeHolds *tables);
 
 /* Whether a value of type `t` is made of numbers and nothing else: a number,
  * an array of fixed size or an object of them, without a `drop` or `copy`

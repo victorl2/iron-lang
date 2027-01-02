@@ -1,0 +1,49 @@
+-- #2659: a recursive enum of the loop variable is lent to a function out of
+-- the variable, and not out of the element the list holds there by then.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+enum Tree { Leaf, One(Res), Node(Int, Tree) }
+func rt(t: Tree) -> String {
+    match t {
+        Tree.Leaf -> { return "leaf" }
+        Tree.One(r) -> { return r.label }
+        Tree.Node(n, s) -> { return "node {n} > {rt(s)}" }
+    }
+}
+object E {
+    var t: Tree
+    var r: Res?
+    var n: Int
+    init(n: Int) {
+        self.t = Tree.Node(n, Tree.One(Res(n)))
+        self.r = null
+        self.n = n
+    }
+}
+object Store {
+    var rows: [E]
+    var hook: func(Int) -> Void
+    init() {
+        self.rows = [E(1), E(2)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for x in self.rows {
+            self.hook(i)
+            println("read {x.n} {rt(x.t)}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) { store.rows[i] = E(i + 10) }
+func main() {
+    store.hook = change
+    store.run()
+    println("end")
+}

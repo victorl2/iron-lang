@@ -830,6 +830,42 @@ object MysqlPool {
 object Mysql {}
 
 patch object Mysql {
+    -- `error` as one line of text, for a log or a message to a person.
+    //iron:caps none
+    static func describe(error: MysqlError) -> String {
+        return match error {
+            MysqlError.Server(code, sqlstate, message) -> "{message} (error {code}, SQLSTATE {sqlstate})"
+            MysqlError.Network(_, _, message, _) -> message
+            MysqlError.Cancelled(_) -> "the task was asked to stop"
+            MysqlError.Tls(cause, _) -> Tls.describe(cause)
+            MysqlError.Protocol(message) -> message
+            MysqlError.PacketTooLarge(size, limit) -> "a packet of {size} bytes from the server exceeds max_allowed_packet ({limit})"
+            MysqlError.StatementTooLarge(size, limit) -> "a statement of {size} bytes exceeds the server's max_allowed_packet ({limit})"
+            MysqlError.Closed -> "the connection is closed"
+            MysqlError.StatementClosed -> "the statement is closed"
+            MysqlError.Auth(message) -> message
+            MysqlError.InsecureAuth(message) -> message
+            MysqlError.TlsRequired -> "TLS is required and the server does not offer it"
+            MysqlError.ParamCount(placeholders, given) -> "the statement has {placeholders} placeholders and {given} parameters were given"
+            MysqlError.InvalidArgument(message) -> message
+            MysqlError.BadUrl(message) -> message
+            MysqlError.PoolTimeout(waited, size) -> "no free connection after {waited} ms (all {size} connections of the pool are in use)"
+            MysqlError.PoolClosed -> "the pool is closed"
+            MysqlError.ResultTooLarge -> "the result does not fit in 4 GiB"
+            MysqlError.LocalInfile -> "the server asked for a local file"
+            MysqlError.OutOfMemory -> "out of memory"
+            MysqlError.Unavailable -> "built without OpenSSL"
+        }
+    }
+
+    -- The same for what reading a cell reports.
+    //iron:caps none
+    static func describe_read(error: MysqlReadError) -> String {
+        return match error {
+            MysqlReadError.Conversion(column, wanted) -> "a {column} column does not convert to {wanted}"
+        }
+    }
+
     static func connect(config: MysqlConfig) -> Result[MysqlConn, MysqlError] {
         return MysqlFailure.of_conn(MysqlNative.connect(config))
     }

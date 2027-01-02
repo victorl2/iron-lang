@@ -209,6 +209,34 @@ void test_growth_under_a_hold_of_aligned_storage(void) {
     iron_list_free_bytes(grown, 64);
 }
 
+/* A list kept in columns (#2917): each column moves on its own, then the
+ * block. The pin, the hold of a part and the guard of a member follow. */
+void test_pin_holds_and_guards_follow_the_columns(void) {
+    int64_t *old = calloc(8, sizeof *old), *grown = calloc(16, sizeof *grown);
+    Val key = { 0, 0 };
+    iron_list_grow_pin(old);
+    iron_match_hold(&old[1], &key);                 /* column 0, row 1 */
+    iron_lent_guard_object(&key, &old[4 + 1], sizeof *old);     /* column 1, row 1 */
+    IRON_LIST_GROW_CHECK(old);
+    IRON_LIST_COLUMN_GROWN(&old[0], &grown[0], 4 * sizeof *old);
+    IRON_LIST_COLUMN_GROWN(&old[4], &grown[8], 4 * sizeof *old);
+    IRON_LIST_COLUMNS_GROWN(old, grown);
+    TEST_ASSERT_FALSE(iron_list_is_pinned(old));
+    TEST_ASSERT_FALSE(iron_match_held_in(old, 8 * sizeof *old));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(old, 8 * sizeof *old));
+    free(old);
+    TEST_ASSERT_TRUE(iron_list_is_grow_pinned(grown));
+    TEST_ASSERT_TRUE(iron_match_held_in(&grown[1], sizeof *grown));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&grown[8 + 1], sizeof *grown));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&grown[8], sizeof *grown));
+    iron_list_grow_unpin(old);          /* by the address it was taken at */
+    TEST_ASSERT_FALSE(iron_list_is_pinned(grown));
+    TEST_ASSERT_NULL(iron_match_unhold(&key));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+    free(grown);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_pin_answers_the_checks_that_free_or_move);
@@ -221,5 +249,6 @@ int main(void) {
     RUN_TEST(test_same_list_pinned_twice);
     RUN_TEST(test_growth_under_a_hold_frees_the_old_block_last);
     RUN_TEST(test_growth_under_a_hold_of_aligned_storage);
+    RUN_TEST(test_pin_holds_and_guards_follow_the_columns);
     return UNITY_END();
 }

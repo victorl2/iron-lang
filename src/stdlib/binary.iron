@@ -51,6 +51,14 @@ func __binary_push_be(var out: StringBuilder, bits: UInt64, size: Int) {
 object Binary {}
 
 patch object Binary {
+    -- `error` as one line of text, for a log or a message to a person.
+    static func describe(error: BinaryError) -> String {
+        return match error {
+            BinaryError.Truncated(offset, size, left) -> "{size} bytes at offset {offset} where there are {left}"
+            BinaryError.NegativeOffset(offset, _) -> "the offset {offset} is negative"
+        }
+    }
+
     -- Integers: the number at `offset`, two's complement when signed.
 
     static func read_i16_le(bytes: Bytes, offset: Int) -> Result[Int16, BinaryError] {

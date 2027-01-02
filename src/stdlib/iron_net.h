@@ -320,6 +320,8 @@ static inline void Iron_UdpSocket_close(Iron_UdpSocket s) {
  * list on a failure) and leaves the cause in the thread's last error. */
 Iron_TcpSocket   Iron_net__tcp_dial(Iron_String host, int64_t port, int64_t timeout);
 Iron_TcpListener Iron_net__tcp_listen(Iron_String host, int64_t port);
+int64_t          Iron_tcplistener__port(Iron_TcpListener l);
+int64_t          Iron_udpsocket__port(Iron_UdpSocket s);
 Iron_TcpSocket   Iron_tcplistener__accept(Iron_TcpListener l, int64_t timeout);
 Iron_String      Iron_tcpsocket__read(Iron_TcpSocket s, int64_t max_bytes, int64_t timeout);
 int64_t          Iron_tcpsocket__write(Iron_TcpSocket s, Iron_String buf, int64_t timeout);
@@ -384,6 +386,13 @@ const char *iron_net_resolve_text(int64_t eai);
  * or 0 when there is no memory for the entry (the caller closes the
  * descriptor). `peer`: a connection, whose endpoint is the other side. */
 int64_t iron_net_adopt(int64_t fd, bool peer);
+
+/* Sends what is written to a TCP connection at once (TCP_NODELAY). Every
+ * connection of http and websocket has it: a message in more than one
+ * write otherwise waits for the peer's delayed acknowledgement of the
+ * first, about 40 ms (#1948). A connection whose peer is already gone may
+ * refuse the option; the next read or write says so. */
+void iron_net_set_nodelay(int64_t fd);
 
 /* Starts an operation on the socket a value owns. 0, with *hold to give
  * to iron_net_release: the descriptor stays open, and stays this

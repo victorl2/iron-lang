@@ -12,7 +12,7 @@ func main() {
                           Vector3.of(Float32(0.0), Float32(1.0), Float32(0.0)), Float32(45.0), CameraProjection.PERSPECTIVE)
     for name in ["good/square.obj", "good/square.glb", "good/triangle.gltf", "good/bones.glb", "good/square.iqm",
                  "good/voxels.vox", "bad/corner_9.obj", "bad/no_face.obj", "bad/index_9.glb",
-                 "bad/buffer_missing.gltf", "bad/node_of_itself.glb", "bad/index_9.iqm", "bad/magic_only.iqm",
+                 "bad/buffer_missing.gltf", "bad/text_is_short.gltf", "bad/node_of_itself.glb", "bad/index_9.iqm", "bad/magic_only.iqm",
                  "bad/size_0.vox", "bad/magic_only.vox"] {
         val path = "tests/raylib/assets/{name}"
         val meshes = match Model.load(path) {

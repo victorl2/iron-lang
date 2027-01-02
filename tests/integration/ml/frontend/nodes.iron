@@ -1,0 +1,255 @@
+// nodes.iron -- hooks on autograd nodes of the ml module (#2815), compared
+// line for line with nodes_ref.cpp by run_frontend.sh: hooks before and
+// after a node, which see and replace its gradients, in their order; a
+// node's name and the nodes behind it; a hook after a leaf's gradient is
+// accumulated that steps the leaf, and one that runs a backward of its own; callbacks queued for the end of a
+// backward.
+//
+// Usage: nodes [DEVICE]. DEVICE is cpu (the default) or cuda:N: every
+// tensor is made on it, and on a CUDA device the hooks run on LibTorch's
+// device thread.
+import ml
+
+object V {
+    static func ok(r: MlResult[Tensor]) -> Tensor {
+        match r {
+            MlResult.Ok(t) -> return t
+            MlResult.Err(e) -> assert(false, e.to_string())
+        }
+        return V.ok(r)
+    }
+
+    static func id(r: MlResult[Int]) -> Int {
+        match r {
+            MlResult.Ok(i) -> return i
+            MlResult.Err(e) -> assert(false, e.to_string())
+        }
+        return -1
+    }
+
+    static func must(e: MlError?) {
+        if e != null {
+            assert(false, e.to_string())
+        }
+    }
+
+    static func floats(xs: [Float], dev: MlDevice) -> Tensor {
+        return V.ok(Ml.from_floats(xs, [xs.len()], dev))
+    }
+
+    static func leaf(xs: [Float], dev: MlDevice) -> Tensor {
+        return V.ok(V.floats(xs, dev).requires_grad_())
+    }
+
+    static func grad_fn(t: Tensor) -> MlNode? {
+        match t.grad_fn() {
+            MlResult.Ok(n) -> return n
+            MlResult.Err(e) -> assert(false, e.to_string())
+        }
+        return null
+    }
+
+    static func node(t: Tensor) -> MlNode {
+        val n = V.grad_fn(t)
+        if n != null {
+            return n
+        }
+        assert(false, "no grad_fn")
+        return V.node(t)
+    }
+
+    static func scaled(t: Tensor?, by: Float) -> Tensor? {
+        if t != null {
+            return V.ok(t.mul_scalar(MlScalar.float(by)))
+        }
+        return null
+    }
+
+    static func on(t: Tensor) -> String {
+        val d = t.device()
+        if d.is_cuda() {
+            return " device={d.to_string()}"
+        }
+        return ""
+    }
+
+    static func show(label: String, t: Tensor?) {
+        if t == null {
+            println("{label}: null")
+            return
+        }
+        var bits: [String] = []
+        match t.to_floats() {
+            MlResult.Ok(vs) -> {
+                for v in vs {
+                    bits.push("{v.to_bits()}")
+                }
+            }
+            MlResult.Err(e) -> bits.push("error")
+        }
+        println("{label}:{V.on(t)} values=[{" ".join(bits)}]")
+    }
+
+    // Whether this is the first call with runs.
+    static func first(runs: shared Mutex[Int]) -> Bool {
+        val g = runs.lock()
+        g.set(g.get() + 1)
+        return g.get() == 1
+    }
+
+    static func show_all(label: String, ts: [Tensor?]) {
+        var i = 0
+        for t in ts {
+            V.show("{label} {i}", t)
+            i += 1
+        }
+    }
+
+    static func names(n: MlNode) {
+        for next in n.next_functions() {
+            if next != null {
+                println("next {next.name()}")
+            } else {
+                println("next null")
+            }
+        }
+    }
+}
+
+object R {
+    static func keep() -> MlResult[[Tensor?]?] {
+        val r: MlResult[[Tensor?]?] = MlResult.Ok(null)
+        return r
+    }
+
+    static func give(gs: [Tensor?]) -> MlResult[[Tensor?]?] {
+        val r: MlResult[[Tensor?]?] = MlResult.Ok(gs.copy())
+        return r
+    }
+}
+
+func node_hooks(dev: MlDevice) {
+    val a = V.leaf([1.5, -2.25, 0.1], dev)
+    val b = V.leaf([3.0, 0.7, -1.3], dev)
+    val y = V.ok(a.mul_tensor(b))
+    val z = V.ok(V.ok(V.ok(y.sin()).mul_tensor(a)).sum())
+    val n = V.node(y)
+    println("name {n.name()}")
+    V.names(V.node(z))
+    V.names(V.node(V.ok(y.mul_scalar(MlScalar.float(2.0)))))
+    V.id(n.register_prehook(func(gs: [Tensor?]) -> MlResult[[Tensor?]?] {
+        V.show_all("pre", gs)
+        return R.give([V.scaled(gs[0], 0.3)])
+    }))
+    V.id(n.register_prehook(func(gs: [Tensor?]) -> MlResult[[Tensor?]?] {
+        V.show_all("pre second", gs)
+        return R.keep()
+    }))
+    V.id(n.register_hook(func(outs: [Tensor?], ins: [Tensor?]) -> MlResult[[Tensor?]?] {
+        V.show_all("post computed", outs)
+        V.show_all("post given", ins)
+        val second = outs[1]
+        var third: Tensor? = null
+        if second != null {
+            third = V.ok(second.div_scalar(MlScalar.float(3.0)))
+        }
+        return R.give([V.scaled(outs[0], 7.0), third])
+    }))
+    V.id(n.register_hook(func(outs: [Tensor?], ins: [Tensor?]) -> MlResult[[Tensor?]?] {
+        V.show_all("post second", outs)
+        return R.keep()
+    }))
+    V.must(z.backward())
+    V.show("a.grad", a.grad())
+    V.show("b.grad", b.grad())
+}
+
+func undefined_gradient(dev: MlDevice) {
+    val a = V.leaf([0.3, 0.9], dev)
+    val y = V.ok(a.mul_tensor(V.floats([2.0, 5.0], dev)))
+    V.id(V.node(y).register_hook(func(outs: [Tensor?], ins: [Tensor?]) -> MlResult[[Tensor?]?] {
+        V.show_all("one input", outs)
+        return R.keep()
+    }))
+    V.must(V.ok(y.sum()).backward())
+    V.show("a.grad", a.grad())
+}
+
+func after_accumulation(dev: MlDevice) {
+    val w = V.leaf([0.1, 0.2, 0.3], dev)
+    V.id(w.register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
+        V.show("accumulated", t.grad())
+        val g = t.grad()
+        if g != null {
+            val off = MlNoGradGuard.new()
+            V.ok(t.add_tensor_with_(g, MlAddTensorOpOptions(MlScalar.float(-0.1))))
+        }
+        return null
+    }))
+    for i in range(2) {
+        V.must(V.ok(V.ok(V.ok(w.exp()).mul_tensor(w)).sum()).backward())
+        V.show("w", w)
+    }
+    V.must(w.set_grad(null))
+    match Ml.grad([V.ok(V.ok(w.sin()).sum())], [w]) {
+        MlResult.Ok(gs) -> V.show("after grad", w.grad())
+        MlResult.Err(e) -> println("unexpected error: {e.to_string()}")
+    }
+}
+
+func nested(dev: MlDevice) {
+    val w = V.leaf([0.4, 0.5], dev)
+    val runs = shared Mutex[Int](0)
+    V.id(w.register_post_accumulate_grad_hook(func(t: Tensor) -> MlError? {
+        V.show("nested", t.grad())
+        if V.first(runs) {
+            val on = MlGradModeGuard.new(true)
+            V.must(V.ok(V.ok(t.cos()).sum()).backward())
+            V.show("after nested", t.grad())
+        }
+        return null
+    }))
+    V.must(V.ok(V.ok(w.sin()).sum()).backward())
+    V.show("w.grad", w.grad())
+}
+
+func queued(dev: MlDevice) {
+    val p = V.leaf([2.0], dev)
+    val q = V.leaf([4.0], dev)
+    val y = V.ok(p.mul_tensor(q))
+    V.id(y.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+        V.show("in hook", p.grad())
+        V.must(Ml.queue_callback(func() -> MlError? {
+            V.show("first callback", p.grad())
+            return null
+        }))
+        V.must(Ml.queue_callback(func() -> MlError? {
+            V.show("second callback", q.grad())
+            return null
+        }))
+        val none: Tensor? = null
+        val r: MlResult[Tensor?] = MlResult.Ok(none)
+        return r
+    }))
+    V.must(V.ok(V.ok(y.mul_tensor(y)).sum()).backward())
+    println("backward returned")
+}
+
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 0 and args[0].starts_with("cuda:") {
+        match args[0].substring(5, args[0].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func main(args: [String]) {
+    val dev = device_of(args)
+    node_hooks(dev)
+    undefined_gradient(dev)
+    after_accumulation(dev)
+    nested(dev)
+    queued(dev)
+}
