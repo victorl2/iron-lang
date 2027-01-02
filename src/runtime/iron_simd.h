@@ -320,8 +320,10 @@ static inline __attribute__((always_inline)) int64_t iron_simd_first_mark(uint64
 #define iron_simd_first_mark(marks) iron_ctz_u64(marks)
 #endif
 /* Count one bit per lane, including masks shorter than a byte and those
- * wider than a machine word. The order of the packed bits is immaterial. */
-#if !defined(IRON_SIMD_SCALAR) && defined(__clang__)
+ * wider than a machine word. The order of the packed bits is immaterial.
+ * The builtin takes a vector of bits since clang 22; an older one (the
+ * system's, which the coverage build uses) counts the lanes. */
+#if !defined(IRON_SIMD_SCALAR) && defined(__clang__) && !defined(__apple_build_version__) && __clang_major__ >= 22
 #define iron_simd_count(value) __extension__ ({ \
     __auto_type _v = (value); \
     typedef _Bool _Packed __attribute__((ext_vector_type(IRON_SIMD_LANES(_v)))); \
