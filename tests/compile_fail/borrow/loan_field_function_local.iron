@@ -1,0 +1,18 @@
+-- B1 (#2788): a function value kept in a field hands back the address of a
+-- local, which the function returns.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+object X { val f: func(*Holder) -> *Holder }
+func same(p: *Holder) -> *Holder { return p }
+//iron:borrow
+func bad(x: X) -> *Holder {
+    val h = Holder(3)
+    return x.f(h)
+}
+func main() {
+    println(bad(X(same)).note)
+}
