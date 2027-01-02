@@ -912,9 +912,8 @@ static bool reaches_out(const Run *r, const Iron_Node *block) {
     return scan.ends;
 }
 
-/* Does a `copy` block of the type change the copy itself? */
-static bool changes_copy(const Run *r, const Iron_Type *t) {
-    const Iron_Node **run = r->blocks && t ? iron_borrow_copy_blocks_of(t) : NULL;
+/* Does one of the `copy` blocks among these change the copy itself? */
+static bool some_change_copy(const Run *r, const Iron_Node **run) {
     for (ptrdiff_t i = 0; i < arrlen(run); i++) {
         if (run[i]->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)run[i])->is_copy || iron_borrow_decl_is_foreign(run[i])) continue;
         const Iron_BorrowSummary *s = iron_borrow_summary_of(r->table, run[i]);
@@ -922,6 +921,11 @@ static bool changes_copy(const Run *r, const Iron_Type *t) {
         if (!self || self->writes || self->changes || self->moves) return true;
     }
     return false;
+}
+
+/* ... one of those that a copy of a value of the type runs? */
+static bool changes_copy(const Run *r, const Iron_Type *t) {
+    return r->blocks && t && some_change_copy(r, iron_borrow_copy_blocks_of(t));
 }
 
 /* Does one of the `copy` blocks that a copy of a value of the type runs do so,
@@ -938,10 +942,14 @@ static bool some_reach_out(const Run *r, const Iron_Type *t, bool copy) {
     return false;
 }
 
-/* May a value of the type run such a block, when it ends or is copied? One
- * that is not Iron ends what is its own. */
+/* May a value of the type run such a block, when it ends or is copied, or when
+ * a part of it is: what lies behind a handle is copied where it is read out
+ * (`made().c`). One that is not Iron ends what is its own. */
 static bool runs_blocks(const Run *r, const Iron_Type *t) {
-    return some_reach_out(r, t, true) || some_reach_out(r, t, false) || changes_copy(r, t);
+    const Iron_Node **run = r->blocks && t ? iron_borrow_end_blocks_of(t) : NULL;
+    for (ptrdiff_t i = 0; i < arrlen(run); i++)
+        if (!iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return *r->meets = true;
+    return some_change_copy(r, run);
 }
 static bool has_copy_block(const Run *r, const Iron_Type *t) { return r->blocks && t && iron_borrow_copy_block_in(t); }
 
