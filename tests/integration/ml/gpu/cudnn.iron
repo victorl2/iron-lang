@@ -120,6 +120,82 @@ func randn(sizes: [Int]) -> Tensor {
     return must(Ml.randn_with(sizes, MlTensorOptions.of(MlDtype.Float32, cpu())))
 }
 
+// The sizes of a tensor as text: 2x4x8x8.
+func shape(sizes: [Int]) -> String {
+    var parts: [String] = []
+    for n in sizes {
+        parts.push("{n}")
+    }
+    return "x".join(parts)
+}
+
+// cuDNN's joined convolution and ReLU on operands of cuda:0, against the
+// plain operators on the CPU; the sizes are compared too. Without z, the
+// operator that has no summand.
+func joined(name: String, x: Tensor, w: Tensor, z: Tensor?, b: Tensor, tag: String, bound: String) {
+    val conv = must(Ml.conv2d_with(on_cpu(x), on_cpu(w), MlConv2dOpOptions(on_cpu(b), [1, 1], [1, 1], [1, 1], 1)))
+    var want = must(conv.relu())
+    var got = want
+    if z != null {
+        want = must(must(conv.add_tensor(must(on_cpu(z).mul_scalar(MlScalar.float(0.5))))).relu())
+        got = must(Ml.cudnn_convolution_add_relu(x, w, z, MlScalar.float(0.5), b, [1, 1], [1, 1], [1, 1], 1))
+    } else {
+        got = must(Ml.cudnn_convolution_relu(x, w, b, [1, 1], [1, 1], [1, 1], 1))
+    }
+    if shape(got.sizes()) != shape(want.sizes()) {
+        println("FAIL {name}, {tag}: sizes {shape(got.sizes())}, not {shape(want.sizes())}")
+        return
+    }
+    check("{name}, {tag}", diff(got, want), bound)
+}
+
+func refused(name: String, r: MlResult[Tensor], text: String) {
+    match r {
+        MlResult.Ok(v) -> println("FAIL {name}: a value")
+        MlResult.Err(e) -> println("{name}: refused, {text}: {e.message.contains(text)}")
+    }
+}
+
+// Operands LibTorch's kept plans do not describe (#4174). The calls with a
+// summand of the output's size and a packed bias come first where warm: the
+// plan they leave is the one LibTorch ran on the others, which then gave
+// wrong numbers or read past their elements. Not warm, it had no plan and
+// failed. The sizes of x are other ones in each state, so that no plan of the
+// one serves the other.
+func compare_joined(warm: Bool, height: Int, bound: String) {
+    var tag = "no plan yet"
+    if warm {
+        tag = "after a full summand"
+    }
+    Ml.manual_seed(5)
+    val x = on_gpu(randn([2, 3, height, 8]))
+    val one = on_gpu(randn([1, 3, height, 8]))
+    val w = on_gpu(randn([4, 3, 3, 3]))
+    val b = on_gpu(randn([4]))
+    val full = on_gpu(randn([2, 4, height, 8]))
+    if warm {
+        joined("add_relu, z of the output's size", x, w, full, b, tag, bound)
+        joined("add_relu, one image", one, w, on_gpu(randn([1, 4, height, 8])), b, tag, bound)
+        joined("relu, packed bias", x, w, null, b, tag, bound)
+    }
+    for sizes in [[1, 4, 1, 1], [2, 4, 1, 1], [1, 4, height, 8], [2, 4, height, 1], [4, 1, 1], [1]] {
+        joined("add_relu, z {shape(sizes)}", x, w, on_gpu(randn(sizes)), b, tag, bound)
+    }
+    joined("add_relu, z larger than the output", one, w, full, b, tag, bound)
+    joined("add_relu, z in Float16", x, w, must(full.to_dtype(MlDtype.Float16)), b, tag, bound)
+    joined("add_relu, z in Float64", x, w, must(full.to_dtype(MlDtype.Float64)), b, tag, bound)
+    // Every second element of a longer tensor, and one element four times.
+    val apart = must(must(on_gpu(randn([4, 2])).narrow(1, 0, 1)).squeeze())
+    val repeated = must(on_gpu(randn([1])).expand([4]))
+    joined("add_relu, bias with a stride", x, w, full, apart, tag, bound)
+    joined("relu, bias with a stride", x, w, null, apart, tag, bound)
+    joined("relu, bias repeated", x, w, null, repeated, tag, bound)
+    refused("relu, weight in Float16, {tag}",
+            Ml.cudnn_convolution_relu(x, must(w.to_dtype(MlDtype.Float16)), b, [1, 1], [1, 1], [1, 1], 1), "should be the same")
+    refused("relu, channels of two groups in one, {tag}",
+            Ml.cudnn_convolution_relu(full, on_gpu(randn([4, 2, 3, 3])), b, [1, 1], [1, 1], [1, 1], 1), "to have 2 channels")
+}
+
 // Each operation once on the CPU and once on cuda:0 with TF32 as given.
 func compare_all(tf32: Bool) {
     Ml.set_cudnn_allow_tf32(tf32)
@@ -273,7 +349,10 @@ func main() {
 
     compare_all(false)
     compare_all(true)
+    compare_joined(true, 8, "5e-3")
     Ml.set_cudnn_allow_tf32(false)
+    compare_joined(false, 7, "5e-5")
+    compare_joined(true, 8, "5e-5")
     Ml.manual_seed(11)
     val x = randn([4, 8, 24, 24])
     val w = randn([16, 8, 3, 3])

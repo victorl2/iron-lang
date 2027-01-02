@@ -276,6 +276,32 @@ tied_checks() {
     fi
 }
 
+# to_dtype DEVICE: what MlModule.to_dtype converts on DEVICE (#4159). The
+# scenarios of to_dtype_pytorch.py print what PyTorch printed, and the rest
+# prints to_dtype.out.
+to_dtype_checks() {
+    build to_dtype "$HERE/to_dtype.iron" || return
+    mkdir -p "$WORK/to_dtype-$1"
+    for part in pytorch rules; do
+        expected="$HERE/to_dtype.out"
+        dir="$WORK/to_dtype-$1"
+        if [ $part = pytorch ]; then
+            expected="$HERE/to_dtype_pytorch.out"
+            dir=
+        fi
+        (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$WORK/elsewhere/to_dtype" $part "$1" $dir) \
+            >"$WORK/to_dtype.actual" 2>"$WORK/to_dtype.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "$expected" "$WORK/to_dtype.actual"; then
+            echo "ok to_dtype $part $1"
+        else
+            echo "FAIL to_dtype $part $1: exit $rc"
+            cat "$WORK/to_dtype.stderr"
+            fails=$((fails + 1))
+        fi
+    done
+}
+
 # fault LIB ARGS RC WANT...: the faults program, run with ARGS under the
 # fault LIB of faults/fault_inject.c (NONE: as built), exits RC and prints every WANT (on
 # standard output or standard error); a line "NOT text" is text that must
@@ -728,6 +754,7 @@ cpu)
     checkpoint_match cpu
     param_groups cpu
     tied_checks cpu
+    to_dtype_checks cpu
     fault_checks
     # Switches round-trip and fail where LibTorch fails.
     build switches "$HERE/switches.iron" && check switches
@@ -864,6 +891,7 @@ cpu)
     checkpoint_match cpu
     param_groups cpu
     tied_checks cpu
+    to_dtype_checks cpu
     amp_checks cpu
     jit_checks cpu
     pickle_checks cpu
@@ -971,6 +999,7 @@ cpu)
     checkpoint_match cuda
     param_groups cuda
     tied_checks cuda
+    to_dtype_checks cuda
     # Hooks and custom functions on LibTorch's device thread, which the
     # Iron runtime did not start.
     if build gpu_hooks "$HERE/gpu/gpu_hooks.iron"; then

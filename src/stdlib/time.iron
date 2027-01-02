@@ -3,6 +3,18 @@
 object Time {}
 
 patch object Time {
+    -- `error` as one line of text, for a log or a message to a person.
+    //iron:caps panic
+    static func describe(error: TimeError) -> String {
+        return match error {
+            TimeError.Invalid(at) -> "not a date or time at byte {at}"
+            TimeError.OutOfRange -> "a date or time out of range"
+            TimeError.UnknownZone(name) -> "'{name}' is not a known time zone"
+            TimeError.Ambiguous(first, second) -> "the local time happens twice, at {first.to_string()} and at {second.to_string()}"
+            TimeError.Skipped(at) -> "the local time never happens: the clocks were set forward at {at.to_string()}"
+        }
+    }
+
     static func now() -> Float {}
     -- now_ms and now_ns read a monotonic clock (unaffected by wall-clock
     -- changes, with an arbitrary origin): use them to measure durations.

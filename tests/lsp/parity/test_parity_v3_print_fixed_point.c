@@ -164,7 +164,7 @@ void test_v3_patch_implements_fixed_point(void) {
     /* Phase 9 Plan 09-02 Task 3: patch + implements clause round-trips. */
     TEST_ASSERT_TRUE_MESSAGE(
         format_contains(FIXTURE_PATH("v3_patch_implements.iron"),
-                         "patch object Int"),
+                         "patch object Num impl Comparable"),
         "patch object T with implements");
     TEST_ASSERT_TRUE_MESSAGE(
         fixed_point_holds(FIXTURE_PATH("v3_patch_implements.iron")),

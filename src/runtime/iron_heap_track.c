@@ -1343,6 +1343,20 @@ static struct {
      * `size` bytes each, the first of which has the index `first` in the
      * copy the loop reads. 1 and 0 on every other entry. */
     size_t count; size_t first;
+    /* The guard of a round whose value was not walked yet (#2659): the walk
+     * over the objects with a `drop` block that are in one element now. The
+     * first change that touches an element puts one entry for each of those
+     * in its place (rounds_settle), before the bytes change. NULL on every
+     * other entry. */
+    IronLentLive live;
+    /* An entry that came from such a walk. With `own` its bytes are an
+     * object with a `drop` block: only a release of all of them runs that
+     * block, and the objects inside it have entries of their own. */
+    bool part, own;
+    /* A cell a loop copied (`owner`): this entry names the cell for the
+     * round that takes it over and guards nothing, the parts of the cell
+     * have entries of their own. */
+    bool hollow;
     /* The guard of a cell that a loop over such an array copied
      * (iron_lent_guard_cell, IRON_LENT_CELL_LOOP, #2891): the interface
      * value in the loop's copy that was pointed at the copy of the cell,
@@ -1405,6 +1419,7 @@ static uint64_t s_track_loops;      /* under the pin lock */
 #ifndef IRON_TASKS_VIRTUAL
 static _Thread_local uint64_t s_guard_out;      /* the last one of this thread */
 #endif
+static size_t s_nlive;                  /* the entries with a `live` */
 
 /* The entries of s_guards and s_gone: while there are none, a key can only
  * be on the shelf of its own thread (guard_shelf_add). */
@@ -1421,6 +1436,7 @@ static void guard_put(const __typeof__(*s_guards) *e) {
         s_guardcap = cap;
     }
     s_guards[s_nguards++] = entry;
+    if (entry.live) s_nlive++;
     atomic_fetch_add_explicit(&s_guards_shared, 1, memory_order_relaxed);
     if (entry.home) atomic_fetch_add_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
@@ -1570,6 +1586,7 @@ static void guard_shelf_thread_exit(void) {
 /* The entry at `g` goes; the last one takes its place. Called with the pin
  * lock held. */
 static void guard_del(size_t g) {
+    if (s_guards[g].live) s_nlive--;
     if (s_guards[g].home) atomic_fetch_sub_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
     s_guards[g] = s_guards[--s_nguards];
     atomic_fetch_sub_explicit(&s_guards_shared, 1, memory_order_relaxed);
@@ -2088,6 +2105,10 @@ static void guards_value_out(uintptr_t lo, size_t size) {
  * in the place now is on the value that took it). */
 static bool guard_touches(size_t g, uintptr_t lo, size_t size) {
     uintptr_t at = s_guards[g].at;
+    /* (the block of such an object runs only when all of it is released;
+     * one that waits elsewhere took its entry along) */
+    if (s_guards[g].own)
+        return at >= lo && s_guards[g].size <= size && at - lo <= size - s_guards[g].size;
     size_t    len = s_guards[g].size * s_guards[g].count;
     if ((at - lo < size || lo - at < len) &&
         (s_guards[g].whole || at < lo || s_guards[g].size > size - (at - lo)))
@@ -2116,17 +2137,23 @@ static bool guard_round_parked_left(size_t g, uintptr_t lo, size_t size) {
 }
 
 static void guards_single(uintptr_t lo, size_t size);
+static void rounds_settle(uintptr_t lo, size_t size);
 static bool guards_hit(uintptr_t lo, size_t size, bool drops, bool round_only, bool parks,
                        bool held_parts) {
     bool ends = false, hit = false;
+    if (drops) rounds_settle(lo, size);
     /* The guards below that end go one element at a time: a guard of the
      * elements a loop has not finished reading (iron_lent_guard_span) that
      * shares a byte with the release becomes one entry for each. */
     if (held_parts) guards_single(lo, size);
     for (size_t g = 0; g < s_nguards; g++) {
         uintptr_t at = s_guards[g].at;
-        if (s_guards[g].copy || s_guards[g].track) continue;
+        if (s_guards[g].copy || s_guards[g].track || s_guards[g].hollow) continue;
         if (s_guards[g].round ? !drops : round_only) continue;
+        /* An enum or an interface value is released (`parks`), which is
+         * all of the object of this guard: its only field, and the block of
+         * the object does not run. */
+        if (parks && s_guards[g].own && at == lo && s_guards[g].size == size) continue;
         /* What is released is an enum or an interface value, which is
          * parked for every hold of its place (`parks`). Where the round of
          * this guard holds the place, the value waits for the end of that
@@ -2171,6 +2198,57 @@ static bool guards_hit(uintptr_t lo, size_t size, bool drops, bool round_only, b
 
 bool iron_lent_guard_hit_round(void) { return s_guard_hit_round; }
 
+/* One object with a `drop` block the walk `live` found in an element, or
+ * the bytes that stand for one kept elsewhere. `to` is the entry to copy. */
+static void guard_live_part(void *to, const void *at, size_t size, bool own) {
+    if (size == 0) return;
+    __typeof__(*s_guards) e = *(const __typeof__(*s_guards) *)to;
+    e.at = (uintptr_t)at;
+    e.size = size;
+    e.count = 1;
+    e.live = NULL;
+    e.part = true;
+    e.own = own;
+    guard_put(&e);
+}
+
+/* The `size` bytes at `lo` are about to change, or to be asked about: a
+ * guard of a loop over an array that was not walked yet is, for the
+ * elements that share a byte with them. What is in an element at that
+ * moment is what the loop's copy of it holds, since every release of an
+ * object with a `drop` block and every move comes here first. Called with
+ * the pin lock held. */
+static void rounds_settle(uintptr_t lo, size_t size) {
+    if (s_nlive == 0 || size == 0) return;
+    for (size_t g = 0; g < s_nguards;) {
+        __typeof__(*s_guards) e = s_guards[g];
+        uintptr_t at = e.at;
+        if (!e.live || (at - lo >= size && lo - at >= e.size * e.count)) { g++; continue; }
+        size_t from = lo > at ? (lo - at) / e.size : 0;
+        size_t to = (lo + size - at - 1) / e.size + 1;
+        if (to > e.count) to = e.count;
+        __typeof__(*s_guards) rest = e;
+        rest.count = from;
+        if (rest.count) guard_put(&rest);
+        rest.count = e.count - to;
+        rest.first = e.first + to;
+        rest.at = at + to * e.size;
+        if (rest.count) guard_put(&rest);
+        for (size_t k = from; k < to; k++) {
+            __typeof__(*s_guards) one = e;
+            one.first = e.first + k;
+            e.live((const void *)(at + k * e.size), guard_live_part, &one);
+        }
+        guard_del(g);                   /* (another entry is at `g` now) */
+    }
+}
+
+void iron_lent_round_settle(const void *place, size_t size) {
+    pin_lock();
+    rounds_settle((uintptr_t)place, size);
+    pin_unlock();
+}
+
 static void guard_add_kind(const void *key, const void *addr, size_t size, bool whole, bool copy,
                            bool place, bool round, const void *slot, size_t slot_size) {
     if (!addr || size == 0) return;
@@ -2196,24 +2274,25 @@ static void guard_add(const void *key, const void *addr, size_t size, bool whole
     guard_add_kind(key, addr, size, whole, copy, false, round, slot, slot_size);
 }
 
-/* One more guard of a round for `count` elements of `size` bytes at `at`,
- * the first of which has the index `first` (iron_lent_guard_span), with
- * the slot of the keep whose holds speak for it (`slot`, `slot_size`, else
- * NULL and 0). Called with the pin lock held. */
-static void guard_put_span(const void *key, uintptr_t at, size_t size, size_t count, size_t first,
-                           uintptr_t slot, size_t slot_size) {
+/* A guard of a round for `count` elements of `size` bytes at `at`, the
+ * first of which has the index 0 (iron_lent_guard_span), with the slot of
+ * the keep whose holds speak for it (`slot`, `slot_size`, else NULL and
+ * 0). With a `live` it counts for the objects with a `drop` block that are
+ * in the elements (rounds_settle), else for all of their bytes. */
+static __typeof__(*s_guards) guard_of_round(const void *key, const void *at, size_t size, size_t count,
+                                            const void *slot, size_t slot_size, IronLentLive live) {
     __typeof__(*s_guards) e;
     memset(&e, 0, sizeof e);
     e.key = key;
-    e.at = at;
+    e.at = (uintptr_t)at;
     e.size = size;
     e.whole = true;
     e.round = true;
     e.count = count;
-    e.first = first;
-    e.slot = slot;
+    e.slot = (uintptr_t)slot;
     e.slot_size = slot ? slot_size : 0;
-    guard_put(&e);
+    e.live = live;
+    return e;
 }
 
 /* The elements a loop over an array of fixed size or a bounded vector has
@@ -2230,9 +2309,37 @@ void iron_lent_guard_span(const void *span, const void *addr, size_t size, size_
  * guard of a round that holds its element (iron_lent_guard_round_held). */
 void iron_lent_guard_span_held(const void *span, const void *addr, size_t size, size_t count,
                                const void *slot, size_t slot_size) {
+    iron_lent_guard_span_live(span, addr, size, count, slot, slot_size, NULL);
+}
+
+void iron_lent_guard_span_live(const void *span, const void *addr, size_t size, size_t count,
+                               const void *slot, size_t slot_size, IronLentLive live) {
     if (!addr || size == 0 || count == 0) return;
+    __typeof__(*s_guards) e = guard_of_round(span, addr, size, count, slot, slot_size, live);
     pin_lock();
-    guard_put_span(span, (uintptr_t)addr, size, count, 0, (uintptr_t)slot, slot_size);
+    guard_put(&e);
+    pin_unlock();
+}
+
+/* The round of a loop over a list or a view reads the element at `addr`:
+ * only the objects with a `drop` block that are in it now are guarded
+ * (#2659). The element is walked at once, since the list may give its
+ * memory back under a loop over a view. */
+void iron_lent_guard_round_live(const void *key, const void *addr, size_t size,
+                                const void *slot, size_t slot_size, IronLentLive live) {
+    if (!addr || size == 0) return;
+    __typeof__(*s_guards) e = guard_of_round(key, addr, size, 1, slot, slot_size, NULL);
+    pin_lock();
+    live(addr, guard_live_part, &e);
+    pin_unlock();
+}
+
+void iron_lent_guard_round_own(const void *key, const void *addr, size_t size,
+                               const void *slot, size_t slot_size) {
+    if (!addr || size == 0) return;
+    __typeof__(*s_guards) e = guard_of_round(key, addr, size, 1, slot, slot_size, NULL);
+    pin_lock();
+    guard_live_part(&e, addr, size, true);
     pin_unlock();
 }
 
@@ -2242,27 +2349,27 @@ void iron_lent_guard_span_held(const void *span, const void *addr, size_t size, 
  * with its variable); without one it is guarded no longer. */
 void iron_lent_guard_span_next(const void *span, size_t index, const void *key) {
     pin_lock();
-    for (size_t g = 0; g < s_nguards; g++) {
+    for (size_t g = 0; g < s_nguards;) {
         if (s_guards[g].key != span || s_guards[g].track || index < s_guards[g].first ||
-            index - s_guards[g].first >= s_guards[g].count)
+            index - s_guards[g].first >= s_guards[g].count) {
+            g++;
             continue;
-        size_t    off = index - s_guards[g].first, size = s_guards[g].size;
-        uintptr_t at = s_guards[g].at + off * size;
-        size_t    after = s_guards[g].count - off - 1;
-        uintptr_t slot = s_guards[g].slot;
-        size_t    slot_size = s_guards[g].slot_size;
-        if (off == 0 && after == 0) {
-            guard_del(g);
-        } else if (off == 0) {
-            s_guards[g].at += size;
-            s_guards[g].first++;
-            s_guards[g].count--;
-        } else {
-            s_guards[g].count = off;
-            if (after) guard_put_span(span, at + size, size, after, index + 1, slot, slot_size);
         }
-        if (key) guard_put_span(key, at, size, 1, 0, slot, slot_size);
-        break;
+        __typeof__(*s_guards) one = s_guards[g], after = one;
+        size_t off = index - one.first;
+        after.first = index + 1;
+        after.count = one.count - off - 1;
+        after.at += (off + 1) * one.size;
+        one.at += off * one.size;
+        one.first = 0;
+        one.count = 1;
+        one.key = key;
+        if (off) s_guards[g].count = off;
+        else guard_del(g);              /* (another entry is at `g` now) */
+        if (after.count) guard_put(&after);
+        if (key && one.live) one.live((const void *)one.at, guard_live_part, &one);
+        else if (key) guard_put(&one);
+        if (!one.part) break;           /* (the parts of an element are several) */
     }
     pin_unlock();
 }
@@ -2274,13 +2381,15 @@ void iron_lent_guard_span_next(const void *span, size_t index, const void *key) 
 static void guards_single(uintptr_t lo, size_t size) {
     for (size_t g = 0; g < s_nguards; g++) {
         if (s_guards[g].count < 2 || s_guards[g].track) continue;
-        uintptr_t at = s_guards[g].at;
-        if (at - lo >= size && lo - at >= s_guards[g].size * s_guards[g].count) continue;
-        size_t count = s_guards[g].count;
-        s_guards[g].count = 1;
-        for (size_t k = 1; k < count; k++)
-            guard_put_span(s_guards[g].key, at + k * s_guards[g].size, s_guards[g].size, 1,
-                           s_guards[g].first + k, s_guards[g].slot, s_guards[g].slot_size);
+        __typeof__(*s_guards) one = s_guards[g];
+        if (one.at - lo >= size && lo - one.at >= one.size * one.count) continue;
+        size_t count = one.count;
+        s_guards[g].count = one.count = 1;
+        for (size_t k = 1; k < count; k++) {
+            one.at += one.size;
+            one.first++;
+            guard_put(&one);
+        }
     }
 }
 
@@ -2295,16 +2404,22 @@ void iron_lent_guard_object(const void *key, const void *addr, size_t size) {
 
 void iron_lent_guard_cell(const void *key, const void *addr, size_t size, int how,
                           const void *owner) {
+    iron_lent_guard_cell_live(key, addr, size, how, owner, NULL);
+}
+
+void iron_lent_guard_cell_live(const void *key, const void *addr, size_t size, int how,
+                               const void *owner, IronLentLive live) {
     if (how == IRON_LENT_CELL_NONE || !addr || size == 0) return;
-    guard_add(key, addr, size, true, false,
-              how != IRON_LENT_CELL_OPERATION && how != IRON_LENT_CELL_SUBJECT, NULL, 0);
-    if (how != IRON_LENT_CELL_LOOP || !owner) return;
-    pin_lock();
-    for (size_t g = s_nguards; g-- > 0;) {
-        if (s_guards[g].key != key || s_guards[g].at != (uintptr_t)addr) continue;
-        s_guards[g].owner = (uintptr_t)owner;
-        break;
+    if (how == IRON_LENT_CELL_OPERATION || how == IRON_LENT_CELL_SUBJECT) {
+        guard_add(key, addr, size, true, false, false, NULL, 0);
+        return;
     }
+    __typeof__(*s_guards) e = guard_of_round(key, addr, size, 1, NULL, 0, NULL);
+    if (how == IRON_LENT_CELL_LOOP) e.owner = (uintptr_t)owner;
+    pin_lock();
+    if (live) live(addr, guard_live_part, &e);
+    e.hollow = live != NULL;
+    if (!e.hollow || e.owner) guard_put(&e);
     pin_unlock();
 }
 
@@ -3811,13 +3926,23 @@ static void moved_to_be_released(const void *from, const void *to, size_t size, 
     pin_lock();
     /* A guarded value that lies in the bytes that moved is released from
      * the copy with them, and its guard follows (#2320). */
+    rounds_settle((uintptr_t)from, size);
     guards_single((uintptr_t)from, size);
     tracks_split((uintptr_t)from, size, true);      /* it is released there */
-    for (size_t g = 0; g < s_nguards; g++) {
+    const size_t n = s_nguards;
+    for (size_t g = 0; g < n; g++) {
         uintptr_t at = s_guards[g].at, lo = (uintptr_t)from;
         /* (A record that knows its objects goes with the value: the `drop`
          * block may hand one on, #4254.) */
         if (s_guards[g].copy && ((!copies && !s_guards[g].parts) || s_guards[g].out)) continue;
+        /* All of an object with a `drop` block that a round reads, or its
+         * only field: its guard is on both. */
+        if (s_guards[g].own && at == lo && s_guards[g].size == size) {
+            __typeof__(*s_guards) e = s_guards[g];
+            e.at = (uintptr_t)to;
+            guard_put(&e);
+            continue;
+        }
         if (at >= lo && at - lo < size && s_guards[g].size <= size - (at - lo))
             s_guards[g].at = (uintptr_t)to + (at - lo);
     }
@@ -3936,6 +4061,7 @@ static void match_permuted(const void *base, size_t count, size_t size, const si
     uint64_t *ended = few;
     size_t    nended = 0, endcap = sizeof(few) / sizeof(few[0]);
     pin_lock();
+    rounds_settle(lo, span);
     guards_single(lo, span);
     for (size_t k = 0; k < count; k++) tracks_split(lo + k * size, size, false);
     for (size_t g = 0; g < s_nguards; g++) {
