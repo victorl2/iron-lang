@@ -198,8 +198,8 @@ def main():
                 code, text = build(ironc, work, name, stopped_program(way, form), *flags)
                 if code:
                     fail(f"{name} {flags} does not build:\n{text}")
-                got = subprocess.run([f"./{name}.bin"], cwd=work, text=True, capture_output=True)
-                if got.returncode not in (134, -6) or MESSAGE not in got.stderr or "after" in got.stdout:
+                got = subprocess.run([work.resolve() / f"{name}.bin"], cwd=work, text=True, capture_output=True)
+                if got.returncode not in (134, -6, 0xC0000409) or MESSAGE not in got.stderr or "after" in got.stdout:
                     fail(f"{name} {flags} was not stopped by the pin: exit {got.returncode}\n{got.stdout}{got.stderr}")
                 ran += 1
     if not names or "quiet" in names:
@@ -207,7 +207,7 @@ def main():
             code, text = build(ironc, work, "quiet", QUIET, *flags)
             if code:
                 fail(f"quiet {flags} does not build:\n{text}")
-            got = subprocess.run(["./quiet.bin"], cwd=work, text=True, capture_output=True)
+            got = subprocess.run([work.resolve() / "quiet.bin"], cwd=work, text=True, capture_output=True)
             if got.returncode or got.stdout != QUIET_OUT:
                 fail(f"quiet {flags}: exit {got.returncode}\n{got.stdout}{got.stderr}")
             ran += 1
