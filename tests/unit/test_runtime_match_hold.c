@@ -412,6 +412,53 @@ void test_over_aligned_value_is_parked_aligned(void) {
     iron_match_parked_free(p, _Alignof(Wide));
 }
 
+/* The hold of a round over a view (#2759, #2774). The value owns two
+ * parts: one that is counted and one that the round has pinned. */
+typedef struct { const void *counted; const void *pinned; } Owner;
+static int s_walks;
+static bool owner_same(const void *a, const void *b) {
+    const Owner *x = a, *y = b;
+    return x->counted == y->counted && x->pinned == y->pinned;
+}
+static bool owner_pins(const void *v, IronPartSeen seen, const void *arg) {
+    const Owner *o = v;
+    s_walks++;
+    return o->pinned && seen(o->pinned, arg);
+}
+static bool owner_parks(Owner now, const char *as, size_t size) {
+    static int text, list;
+    Owner place = { &text, &list }, key = place;
+    if (now.counted == (const void *)1) now.counted = &text;
+    if (now.pinned == (const void *)1) now.pinned = &list;
+    iron_match_hold_round_view(&place, &key, sizeof(Owner), owner_same, "Owner", owner_pins);
+    place = now;
+    bool parked = iron_match_park_as(&place, size, _Alignof(Owner), as);
+    Owner *p = iron_match_unhold(&key);
+    TEST_ASSERT_EQUAL_INT(parked, p != NULL);
+    if (p) TEST_ASSERT_EQUAL_INT(0, memcmp(p, &now, sizeof(now)));
+    if (p) iron_match_parked_free(p, _Alignof(Owner));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+    return parked;
+}
+
+void test_round_over_a_view_waits_for_the_value_it_read(void) {
+    static int other, another;
+    const void *const was = (const void *)1;     /* what the value owned at the start */
+    TEST_ASSERT_TRUE(owner_parks((Owner){ was, was }, "Owner", sizeof(Owner)));
+    /* changed where it is: the pinned part is still there, or it is not */
+    TEST_ASSERT_TRUE(owner_parks((Owner){ &other, was }, "Owner", sizeof(Owner)));
+    TEST_ASSERT_TRUE(owner_parks((Owner){ NULL, was }, "Owner", sizeof(Owner)));
+    TEST_ASSERT_FALSE(owner_parks((Owner){ was, &another }, "Owner", sizeof(Owner)));
+    TEST_ASSERT_FALSE(owner_parks((Owner){ was, NULL }, "Owner", sizeof(Owner)));
+    TEST_ASSERT_FALSE(owner_parks((Owner){ &other, &another }, "Owner", sizeof(Owner)));
+    /* the bytes of another type, or of none that is known, are not walked */
+    s_walks = 0;
+    TEST_ASSERT_FALSE(owner_parks((Owner){ &other, was }, "Other", sizeof(Owner)));
+    TEST_ASSERT_FALSE(owner_parks((Owner){ &other, was }, NULL, sizeof(Owner)));
+    TEST_ASSERT_FALSE(owner_parks((Owner){ &other, was }, "Owner", sizeof(Owner) / 2));
+    TEST_ASSERT_EQUAL_INT(0, s_walks);
+}
+
 void test_round_copy_is_refreshed_after_a_change_in_place(void) {
     Val order[2] = { { 0, 0 }, { 0, 1 } };      /* stands for the order entries */
     Val column[2] = { { 7, 10 }, { 7, 20 } };   /* the elements where the list keeps them */
@@ -1159,6 +1206,89 @@ void test_span_guard_gives_up_one_element_a_round(void) {
     /* the loop is left before round 2 */
     IRON_LENT_UNGUARD(&span);
     TEST_ASSERT_FALSE(iron_lent_guarded_in(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(holds, atomic_load(&iron_match_hold_count));
+}
+
+/* What is in the element when the round begins (#2659): an element of two
+ * optionals, each of which may hold an object with a `drop` block. */
+typedef struct { bool has; Val value; } Maybe;
+typedef struct { Maybe a, b; } Couple;
+static void pair_live(const void *value, IronLentLivePart part, void *to) {
+    const Couple *p = value;
+    if (p->a.has) part(to, &p->a.value, sizeof(Val), true);
+    if (p->b.has) part(to, &p->b.value, sizeof(Val), true);
+}
+
+void test_round_guards_what_is_in_the_element(void) {
+    Couple buf = { { false, { 0, 0 } }, { true, { 2, 2 } } };
+    int round = 0;
+    uint64_t holds = atomic_load(&iron_match_hold_count);
+    iron_lent_guard_round_live(&round, &buf, sizeof(buf), NULL, 0, pair_live);
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf.a, sizeof(Maybe)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf.b, sizeof(Maybe)));
+    TEST_ASSERT_TRUE(iron_lent_guard_hit_round());
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf, sizeof(buf)));
+    /* what is stored there under the round is no value it reads */
+    buf.a = (Maybe){ true, { 3, 3 } };
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf.a, sizeof(Maybe)));
+    /* a part of the object is not the object */
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf.b.value.payload, sizeof(int64_t)));
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(holds, atomic_load(&iron_match_hold_count));
+}
+
+/* A loop over an array walks an element at the first change that touches
+ * it, and the round of an element takes all that was found in it. */
+void test_span_walks_an_element_before_it_changes(void) {
+    Couple buf[4] = { { { true, { 1, 1 } }, { true, { 2, 2 } } }, { { false, { 0, 0 } }, { false, { 0, 0 } } },
+                    { { true, { 3, 3 } }, { true, { 4, 4 } } }, { { false, { 0, 0 } }, { true, { 5, 5 } } } };
+    int span = 0, round = 0;
+    uint64_t holds = atomic_load(&iron_match_hold_count);
+    iron_lent_guard_span_live(&span, buf, sizeof(Couple), 4, NULL, 0, pair_live);
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1], sizeof(Couple)));
+    TEST_ASSERT_EQUAL_UINT64(2, atomic_load(&iron_lent_guard_count));   /* before it and behind it */
+    buf[1].a = (Maybe){ true, { 9, 9 } };
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1], sizeof(Couple)));
+    IRON_LENT_ROUND_SETTLE(&buf[2].a, sizeof(Maybe));
+    buf[2].a.has = false;
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].a, sizeof(Maybe)));     /* (walked before) */
+    TEST_ASSERT_EQUAL_UINT64(4, atomic_load(&iron_lent_guard_count));
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 2, &round);
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Couple)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[3], sizeof(Couple)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].a, sizeof(Maybe)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2].b, sizeof(Maybe)));
+    IRON_LENT_UNGUARD(&round);
+    /* a round takes an element that no change touched */
+    iron_lent_guard_span_live(&span, buf, sizeof(Couple), 4, NULL, 0, pair_live);
+    IRON_LENT_GUARD_SPAN_NEXT(&span, 3, &round);
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[3].a, sizeof(Maybe)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[3].b, sizeof(Maybe)));
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(holds, atomic_load(&iron_match_hold_count));
+}
+
+/* An object with a `drop` block whose only field is assigned: the value of
+ * the field leaves with bytes that are all of the object, which stays. */
+void test_guard_stays_when_the_only_field_leaves(void) {
+    Val buf = { 1, 1 }, out = { 0, 0 };
+    int round = 0;
+    uint64_t holds = atomic_load(&iron_match_hold_count);
+    iron_lent_guard_round_own(&round, &buf, sizeof(buf), NULL, 0);
+    IRON_REPLACED(&buf, &out, &out);
+    IRON_REPLACED_END(&out);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&out, sizeof(out)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf, sizeof(buf)));
+    /* the field is an enum: releasing it is not releasing the object */
+    TEST_ASSERT_FALSE(iron_lent_guarded_round(&buf, sizeof(buf)));
+    IRON_LENT_UNGUARD(&round);
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
     TEST_ASSERT_EQUAL_UINT64(holds, atomic_load(&iron_match_hold_count));
 }
@@ -2353,6 +2483,9 @@ int main(void) {
     RUN_TEST(test_copy_guard_of_an_object_answers_for_its_replacement);
     RUN_TEST(test_copy_guard_of_a_place_answers_for_an_array_inside_it);
     RUN_TEST(test_span_guard_gives_up_one_element_a_round);
+    RUN_TEST(test_round_guards_what_is_in_the_element);
+    RUN_TEST(test_span_walks_an_element_before_it_changes);
+    RUN_TEST(test_guard_stays_when_the_only_field_leaves);
     RUN_TEST(test_span_guard_follows_what_moves_element_by_element);
     RUN_TEST(test_track_moves_a_guard_to_the_element);
     RUN_TEST(test_track_ends_with_what_is_replaced);
@@ -2386,6 +2519,7 @@ int main(void) {
     RUN_TEST(test_guard_on_a_shelf_ends_with_the_hold_of_its_key);
     RUN_TEST(test_guard_on_a_shelf_follows_a_move);
     RUN_TEST(test_guard_of_a_thread_that_ended_still_answers);
+    RUN_TEST(test_round_over_a_view_waits_for_the_value_it_read);
     RUN_TEST(test_many_threads_guard_and_ask);
     RUN_TEST(test_hold_of_an_operation_after_its_round_parked);
     RUN_TEST(test_hold_of_an_operation_whose_round_parked_nothing);

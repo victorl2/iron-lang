@@ -355,6 +355,8 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_turn_facts.c
     src/analyzer/borrow_turn_numbers.c
     src/analyzer/borrow_turn_locks.c
+    src/analyzer/borrow_turn_answers.c
+    src/analyzer/borrow_turn_library.c
     src/analyzer/borrow_turn_run.c
     src/analyzer/borrow_takes.c
     src/analyzer/borrow_builtins.c
@@ -366,6 +368,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_why.c
     src/analyzer/unused_var.c
     src/analyzer/unread_result.c
+    src/analyzer/no_effect.c
     src/analyzer/unseen_code.c
     src/analyzer/caps.c
     src/analyzer/effects.c
@@ -419,7 +422,7 @@ target_include_directories(iron_compiler PUBLIC src src/vendor)
 # stdlib_prepend.c falls back to the source tree's stdlib in dev builds
 set_source_files_properties(src/analyzer/stdlib_prepend.c PROPERTIES
     COMPILE_DEFINITIONS IRON_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src")
-target_link_libraries(iron_compiler iron_runtime)
+target_link_libraries(iron_compiler iron_runtime m)   # borrow_turn_library.c calculates as the program does
 
 # ── iron_stdlib static library ─────────────────────────────────────────────
 add_library(iron_stdlib STATIC

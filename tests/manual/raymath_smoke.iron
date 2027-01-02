@@ -5,9 +5,10 @@
 -- + MATH-04 (Vector4.*) + MATH-05 (Matrix.*) + MATH-06 (Quaternion.*)
 -- + ToFloatV + 3 tuple returns = 143 call sites.
 
+import os
 import raylib
 
-func main() -> Int32 {
+func main() {
 -- ── MATH-01: scalar helpers (6 call sites) ──────────────────────
     val lerped  = RMath.lerp(Float32(0.0), Float32(10.0), Float32(0.5))        -- 5.0
     val clamped = RMath.clamp(Float32(-3.0), Float32(0.0), Float32(5.0))       -- 0.0
@@ -288,8 +289,6 @@ func main() -> Int32 {
         print("ALL MATH-08 ASSERTS PASS")
     } else {
         print("MATH-08 FAILURE")
-        return Int32(1)
+        OS.exit(1)
     }
-
-    return Int32(0)
 }

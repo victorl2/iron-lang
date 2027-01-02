@@ -3469,6 +3469,17 @@ void test_self_in_nested_method_resolves_correctly(void) {
     TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
 }
 
+/* Nothing receives what `main` returns (#1986). */
+void test_main_result_type_e0318(void) {
+    parse_and_resolve("func main() -> Int { return 3 }\n");
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_MAIN_RESULT));
+}
+
+void test_main_without_result_type(void) {
+    parse_and_resolve("func main() -> Void { }\nfunc other() -> Int { return 3 }\n");
+    TEST_ASSERT_FALSE(has_error(IRON_ERR_MAIN_RESULT));
+}
+
 /* ── Phase 87-02 PATCH-08: retroactive conformance + E0205 ───────────────── */
 
 /* test_patch_retroactive_conformance_full: patch declares impl and provides
@@ -3478,8 +3489,9 @@ void test_patch_retroactive_conformance_full(void) {
         "interface Comparable {\n"
         "    readonly func cmp(other: Int) -> Int\n"
         "}\n"
-        "patch object Int impl Comparable {\n"
-        "    readonly func cmp(other: Int) -> Int { return self - other }\n"
+        "object Num { val n: Int }\n"
+        "patch object Num impl Comparable {\n"
+        "    readonly func cmp(other: Int) -> Int { return self.n - other }\n"
         "}\n"
     );
     TEST_ASSERT_FALSE_MESSAGE(
@@ -3494,7 +3506,8 @@ void test_patch_retroactive_missing_method_e0258(void) {
         "interface Comparable {\n"
         "    readonly func cmp(other: Int) -> Int\n"
         "}\n"
-        "patch object Int impl Comparable {\n"
+        "object Num { val n: Int }\n"
+        "patch object Num impl Comparable {\n"
         "}\n"
     );
     TEST_ASSERT_TRUE_MESSAGE(
@@ -3516,7 +3529,8 @@ void test_patch_retroactive_partial_coverage(void) {
         "    readonly func foo() -> Int\n"
         "    readonly func bar() -> Int\n"
         "}\n"
-        "patch object Int impl TwoMethods {\n"
+        "object Num { val n: Int }\n"
+        "patch object Num impl TwoMethods {\n"
         "    readonly func foo() -> Int { return 0 }\n"
         "}\n"
     );
@@ -3540,7 +3554,8 @@ void test_patch_retroactive_with_default_body(void) {
         "interface HasDefault {\n"
         "    readonly func greet() -> Int { return 42 }\n"
         "}\n"
-        "patch object Int impl HasDefault {\n"
+        "object Num { val n: Int }\n"
+        "patch object Num impl HasDefault {\n"
         "}\n"
     );
     TEST_ASSERT_FALSE_MESSAGE(
@@ -3557,7 +3572,8 @@ void test_patch_retroactive_tier_strengthening(void) {
         "interface ReadOnly {\n"
         "    readonly func get() -> Int\n"
         "}\n"
-        "patch object Int impl ReadOnly {\n"
+        "object Num { val n: Int }\n"
+        "patch object Num impl ReadOnly {\n"
         "    func get() -> Int { return 0 }\n"
         "}\n"
     );
@@ -4323,6 +4339,25 @@ void test_blocks_index_checked_when_type_is_known(void) {
     TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
 }
 
+/* `impl` in a patch of a built-in type promises a conversion there is not
+ * (#1512). The patch alone is accepted. */
+void test_patch_builtin_impl_e0304(void) {
+    parse_and_resolve("interface Comparable {\n"
+        "    readonly func cmp(other: Int) -> Int\n"
+        "}\n"
+        "patch object Int impl Comparable {\n"
+        "    readonly func cmp(other: Int) -> Int { return self - other }\n"
+        "}\n");
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_PATCH_BUILTIN_IMPL));
+}
+
+void test_patch_builtin_without_impl(void) {
+    parse_and_resolve("patch object Int {\n"
+        "    readonly func cmp(other: Int) -> Int { return self - other }\n"
+        "}\n");
+    TEST_ASSERT_FALSE(has_error(IRON_ERR_PATCH_BUILTIN_IMPL));
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -4546,6 +4581,8 @@ int main(void) {
     RUN_TEST(test_self_in_nested_method_resolves_correctly);
 
     /* Phase 87-02 PATCH-08: retroactive conformance scan + E0258. */
+    RUN_TEST(test_main_result_type_e0318);
+    RUN_TEST(test_main_without_result_type);
     RUN_TEST(test_patch_retroactive_conformance_full);
     RUN_TEST(test_patch_retroactive_missing_method_e0258);
     RUN_TEST(test_patch_retroactive_partial_coverage);
@@ -4600,6 +4637,8 @@ int main(void) {
     RUN_TEST(test_tc_assign_target_call);
     RUN_TEST(test_tc_assign_target_literal);
     RUN_TEST(test_tc_assign_target_places_ok);
+    RUN_TEST(test_patch_builtin_impl_e0304);
+    RUN_TEST(test_patch_builtin_without_impl);
 
     return UNITY_END();
 }
