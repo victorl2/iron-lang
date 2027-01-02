@@ -1,0 +1,22 @@
+-- The program stops while the third element is being made (#3666). What
+-- was pushed before is in the list, and nothing of the third is printed.
+object Row {
+    val id: Int
+    val a: Int
+    val b: Int
+    val share: Int
+    val cells: [Int]
+}
+
+func row(i: Int, parts: Int) -> Row {
+    println("making {i}")
+    return Row(i, i, i, 100 / parts, [i])
+}
+
+func main() {
+    var xs: [Row] = []
+    for i in range(5) {
+        xs.push(row(i, 2 - i))
+        println("has {xs.len()} {xs[i].share}")
+    }
+}

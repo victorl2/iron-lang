@@ -1,0 +1,33 @@
+-- As in_the_middle, with the object in a Result, and its parts in a list
+-- that is too short for the third (#3666).
+object Loud {
+    val id: Int
+    val a: Int
+    val b: Int
+    val cells: [Int]
+
+    drop {
+        println("drop loud {self.id}")
+    }
+}
+
+func loud(i: Int, from: [Int]) -> Result[Loud, String] {
+    if i < 0 { return Result.Err("negative") }
+    return Result.Ok(Loud(i, i, from[i], [i]))
+}
+
+func all(from: [Int]) -> Result[[Loud], String] {
+    var xs: [Loud] = []
+    for i in range(5) {
+        xs.push(try loud(i, from))
+        println("has {xs.len()} {xs[i].b}")
+    }
+    return Result.Ok(xs.take())
+}
+
+func main() {
+    match all([7, 8]) {
+        Result.Ok(xs) -> { println("all {xs.len()}") }
+        Result.Err(e) -> { println("err {e}") }
+    }
+}

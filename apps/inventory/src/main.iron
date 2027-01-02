@@ -48,7 +48,7 @@ func main(args: [String]) {
     val mysql_cfg = match Mysql.parse_url(cfg.mysql_url) {
         Result.Ok(parsed) -> parsed
         Result.Err(e) -> {
-            logger_error("invalid configuration").str("problem", "mysql_url: {mysql_error_text(e)}").emit()
+            logger_error("invalid configuration").str("problem", "mysql_url: {Mysql.describe(e)}").emit()
             OS.exit(2)
             return
         }
@@ -79,7 +79,7 @@ func main(args: [String]) {
     val db = match Mysql.open_pool(db_cfg, pool_opts) {
         Result.Ok(opened) -> opened
         Result.Err(e) -> {
-            logger_error("cannot open the database pool").int("code", mysql_error_code(e)).str("error", mysql_error_text(e)).emit()
+            logger_error("cannot open the database pool").int("code", mysql_error_code(e)).str("error", Mysql.describe(e)).emit()
             OS.exit(1)
             return
         }
@@ -88,7 +88,7 @@ func main(args: [String]) {
     val server = match Http.listen(cfg.host, cfg.port) {
         Result.Ok(listening) -> listening
         Result.Err(e) -> {
-            logger_error("cannot listen").str("host", cfg.host).int("port", cfg.port).str("error", http_error_text(e)).emit()
+            logger_error("cannot listen").str("host", cfg.host).int("port", cfg.port).str("error", Http.describe(e)).emit()
             OS.exit(1)
             return
         }
@@ -106,7 +106,7 @@ func main(args: [String]) {
     val upstream = match HttpClient.open(cfg.rates_url, "", false, 8, 30000) {
         Result.Ok(client) -> client
         Result.Err(e) -> {
-            logger_error("invalid rates_url").str("error", http_error_text(e)).emit()
+            logger_error("invalid rates_url").str("error", Http.describe(e)).emit()
             OS.exit(2)
             return
         }

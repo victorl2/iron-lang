@@ -4,7 +4,7 @@ import websocket
 func main() {
     match WebSocket.connect_with_protocols("ws://127.0.0.1:8081/echo", "", ["iron.echo.v1"], 1048576, 5000) {
         Result.Ok(socket) -> talk(socket)
-        Result.Err(e) -> println("connect failed: {e}")
+        Result.Err(e) -> println("connect failed: {WebSocket.describe(e)}")
     }
 }
 
@@ -13,7 +13,7 @@ func talk(socket: WebSocket) {
     match WebSocket.send_text(socket, "hello from Iron", 5000) {
         Result.Ok(_) -> {}
         Result.Err(e) -> {
-            println("send failed: {e}")
+            println("send failed: {WebSocket.describe(e)}")
             WebSocket.abort(socket)
             return
         }
@@ -25,12 +25,12 @@ func talk(socket: WebSocket) {
                 else -> println("not an echo: {message}")
             }
         }
-        Result.Err(e) -> println("receive failed: {e}")
+        Result.Err(e) -> println("receive failed: {WebSocket.describe(e)}")
     }
     -- close always closes the socket; its result says whether the peer
     -- answered the closing handshake.
     match WebSocket.close(socket, 1000, "done", 5000) {
         Result.Ok(_) -> {}
-        Result.Err(e) -> println("close warning: {e}")
+        Result.Err(e) -> println("close warning: {WebSocket.describe(e)}")
     }
 }

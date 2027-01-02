@@ -23,6 +23,15 @@ blocks (`iron_os.c`).
 file whose allocations are bookkeeping must be added there, or they are
 counted as the program's heap.
 
+**Small cells.** The cells of a recursive enum come from an allocator of the
+runtime's own (`src/runtime/iron_cells_impl.h`), which asks the system for
+memory by the megabyte. A tool that watches `malloc` does not see them one by
+one. So the counting build, a build with a sanitizer and a program under
+valgrind take each cell from `malloc`; for any other tool, such as a heap
+profiler, run the program with `IRON_CELLS=off` in its environment.
+`IRON_CELLS=on` keeps the allocator under valgrind, to count the instructions
+of a program as it usually runs.
+
 **Foreign code.** On glibc the counting program defines `malloc` and its
 family itself and forwards to `__libc_malloc`. A call that arrives there
 outside any request comes from code the macros do not reach. A library

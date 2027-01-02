@@ -7,8 +7,20 @@
 /* Can a write through a handle matter to the thread rule at all? Only when
  * the program has a global that can be written or that holds a handle, or
  * is a library, whose consumers may have one, or a type with a `copy` or a
- * `drop` block (#4129). Asked once for a program. */
+ * `drop` block (#4129), also a generic one that nothing makes yet. Asked once
+ * for a program. */
 bool iron_borrow_handles_matter(const Iron_Program *program);
+
+/* The same from what each declaration adds to it, for a check of a part of
+ * the program (check_ifaces.h), which does not have them all: the bits of
+ * every declaration joined are the answer for the program. */
+enum { IRON_HANDLES_MAIN = 1, IRON_HANDLES_MATTER = 2 };
+unsigned iron_borrow_handles_of(const Iron_Node *decl);
+bool iron_borrow_handles_joined(unsigned bits);
+
+/* Until `known` is false again, `answer` is what the whole program says. Of
+ * the calling thread. */
+void iron_borrow_handles_say(bool known, bool answer);
 
 /* Adds to the summary `own` of `decl`, a function or a method with a body,
  * what its body does with handles it was given or read from globals: the

@@ -213,6 +213,22 @@ object Math {
 
 //iron:caps none
 patch object Math {
+    -- `error` as one line of text, for a log or a message to a person.
+    static func describe_cholesky(error: CholeskyError) -> String {
+        return match error {
+            CholeskyError.Dimensions(elements, side) -> "a matrix of {elements} elements where the right-hand side has {side}"
+            CholeskyError.Pivot(row, pivot) -> "the matrix is not positive definite: the pivot of row {row} is {pivot}"
+        }
+    }
+
+    -- The same for what RandomStream.restore reports.
+    static func describe_random_state(error: RandomStateError) -> String {
+        return match error {
+            RandomStateError.UnknownVersion(version) -> "the state is of a version this library does not have: {version}"
+            RandomStateError.Invalid -> "not the state of a random stream"
+        }
+    }
+
     readonly func sin(x: Float) -> Float {}
     readonly func cos(x: Float) -> Float {}
     readonly func tan(x: Float) -> Float {}
