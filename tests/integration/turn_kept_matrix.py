@@ -35,7 +35,7 @@ HEAD = '''object Page {
     var n: Int
     init(n: Int) { self.n = n }
 }
-val pages: [shared Page] = [shared Page(0), shared Page(1), shared Page(2), shared Page(3)]
+val pages: [shared Page] = [PAGES]
 func hit(n: Int) -> Int {
     val p = pages[n]
     p.n += 1
@@ -235,6 +235,8 @@ for _k, (_read, _body) in READS.items():
 HEAD += 'func r_run(f: func() -> Int) -> Int { return f() }\n'
 HEAD += 'func r_viewed(x: View[Int]) -> Int { return x[x.len() - 1] }\n'
 
+OBJECTS = ('Cell', 'Wide', 'Named', 'Listed', 'Outer', 'Only', 'Wrap')
+
 # What the cells of one kind need.
 OF_KIND = {}
 for _k, (_t, _make, _read, _how) in KINDS.items():
@@ -244,19 +246,41 @@ for _k, (_t, _make, _read, _how) in KINDS.items():
     _of += 'func o_%s(x: %s) -> Int { return hit(%s) }\n' % (_k, _t, _read)
     _of += 'func g_%s(z: Int) -> func(%s) -> Int { return o_%s }\n' % (_k, _t, _k)
     _of += 'object In_%s {\n    var v: %s\n    init(n: Int) { self.v = %s }\n}\n' % (_k, _t, re.sub(r'\bN\b', 'n', _make))
+    _of += 'func p_%s(var x: %s, z: Int) -> Int { return hit(%s) }\n' % (_k, _t, _read)
+    _of += 'object Near_%s {\n    var o: In_%s\n    init(n: Int) { self.o = In_%s(n) }\n}\n' % (_k, _k, _k)
+    _of += 'func around_%s(var x: In_%s, to: Int) -> Int {\n    x = In_%s(to)\n    return 0\n}\n' % (_k, _k, _k)
+    if _t not in ('(Int, Int)',):
+        _of += 'func fixed_%s(var x: [%s; 1], to: Int) -> Int {\n    x = [%s]\n    return 0\n}\n' % (_k, _t, re.sub(r'\bN\b', 'to', _make))
     _of += 'object Init_%s {\n    val r: Int\n    init(x: %s, z: Int) { self.r = %s }\n}\n' % (_k, _t, _read)
     for _h, _s in _how.items():
+        if _t in OBJECTS and _h != 'all':
+            _of += 'func w_%s_%s(h: shared %s, to: Int) -> Int {\n    %s\n    return 0\n}\n' % (_k, _h, _t, re.sub(r'\bx\b', 'h', _s))
         _of += 'func s_%s_%s(var x: %s, to: Int) -> Int {\n    %s\n    return 0\n}\n' % (_k, _h, _t, _s)
         _of += 'func l_%s_%s(x: %s, h: shared In_%s, to: Int) -> Int {\n    val z = s_%s_%s(h.v, to)\n    return hit(%s)\n}\n' % (_k, _h, _t, _k, _k, _h, _read)
         if _k in ('object', 'wide', 'named', 'listed', 'nocopy'):
             _of += 'func i_%s_%s(x: Num, h: shared In_%s, to: Int) -> Int {\n    val z = s_%s_%s(h.v, to)\n    return hit(x.num())\n}\n' % (_k, _h, _k, _k, _h)
     OF_KIND[_k] = _of
 
+# `main` makes so many objects while an argument waits that they are numbered anew.
+OF_KIND['packed'] = OF_KIND['nocopy'] + OF_KIND['object'] + '''func read_one(x: Only, z: Int) -> Int { return x.n }
+func refill(o: shared In_object) -> Int {
+    for k in range(100) { o.v = Cell(2) }
+    return 0
+}
+func churn(h: shared In_nocopy, o: shared In_object, to: Int) -> Int {
+    for k in range(130) { h.v = Only(to) }
+    return refill(o) + refill(o)
+}
+'''
+
 PLACES = {
     'name': ('var v: TYPE = %s', 'v'),
     'field': ('var o = In_KIND(%s)', 'o.v'),
     'handle': ('val h = shared In_KIND(%s)', 'h.v'),
     'element': ('var vs: [TYPE] = [%s]', 'vs[0]'),
+    'fixed': ('var vs: [TYPE; 1] = [%s]', 'vs[0]'),
+    'nested': ('val h = shared Near_KIND(%s)', 'h.o.v'),
+    'itself': ('val h = shared %s', 'h'),   # (the handle to it, and not a place behind one)
     'outside': ('val h = hs[i]', 'h.v'),   # (an object made before the loop, one for each turn)
 }
 CALLS = {
@@ -273,13 +297,18 @@ GAPS = set()
 
 
 def cells():
+    for (call, text), (change, first, to) in itertools.product((('function', 'read_one(h.v, SET)'), ('receiver', 'h.v.show(SET)')), (('to_own', 0, 1), ('to_one', 1, 0))):
+        yield 'packed-handle-all-%s-%s' % (call, change), [
+            '^val h = shared In_nocopy(%d)' % first, '^val o = shared In_object(2)', '^val n = ' + text.replace('SET', 'churn(h, o, %d)' % to), 'hit(i * n)']
     for kind, place in itertools.product(KINDS, PLACES):
         of, made, _, ways = KINDS[kind]
         if kind.startswith(('read_', 'part_')) and place not in ('name', 'handle'):
             continue
-        if kind == 'tuple' and place == 'element':   # E0202
+        if kind == 'tuple' and place in ('element', 'fixed'):   # E0202
             continue
-        calls = dict(CALLS) if place == 'name' else {'function': CALLS['function'], 'callee': CALLS['callee']}
+        if place == 'itself' and (of not in OBJECTS or kind.startswith('part_')):
+            continue
+        calls = dict(CALLS) if place == 'name' else {'function': CALLS['function']}
         if kind in ('object', 'wide', 'named', 'listed', 'nocopy'):
             calls.update(AS_INTERFACE)
         if kind in ('object', 'wide', 'named', 'listed', 'outer'):
@@ -289,21 +318,33 @@ def cells():
         if kind == 'nocopy_field':
             calls['receiver'] = 'hit(X.show_u(SET))'
             calls['receiver_var'] = 'X.hits_u(SET)'
+        calls['var'] = 'p_KIND(X, SET)'
         if place in ('handle', 'outside'):
             calls['late'] = ''
             if kind in ('object', 'wide', 'named', 'listed', 'nocopy'):
                 calls['late_shown'] = ''
+        if place == 'itself':
+            calls = {c: t for c, t in calls.items() if c.startswith('receiver')}
         line, x = (s.replace('TYPE', of).replace('KIND', kind) for s in PLACES[place])
         for (call, text), change in itertools.product(calls.items(), CHANGES):
             at_first, to = CHANGES[change]
-            for how in ways if to else ['none']:
+            if not to and place not in ('name', 'itself'):   # (where it lies makes no difference)
+                continue
+            around = ['around'] if place in ('field', 'fixed', 'nested') else []   # (what X lies in is replaced)
+            for how in [*ways, *around] if to else ['none']:
+                if place == 'itself' and how == 'all':
+                    continue
                 sets = 's_%s_%s(%s, %s)' % (kind, how, x, to) if to else 'none()'
+                if how == 'around':
+                    sets = '%s_%s(%s, %s)' % ('fixed' if place == 'fixed' else 'around', kind, {'field': 'o', 'nested': 'h.o', 'fixed': 'vs'}[place], to)
+                if place == 'itself':
+                    sets = sets.replace('s_', 'w_', 1)
                 before = {'method': 'val taker = Taker_%s()' % kind, 'value': 'val bs = [b_%s]' % kind}.get(call, '')
                 if place == 'outside':
                     start = line
                     made_first = '^val hs = [%s]' % ', '.join('shared In_%s(%s)' % (kind, n if at_first == 'i' else 0) for n in range(4))
                 else:
-                    start = line % (at_first if place in ('field', 'handle') else re.sub(r'\bN\b', at_first, made))
+                    start = line % (at_first if place in ('field', 'handle', 'nested') else re.sub(r'\bN\b', at_first, made))
                     made_first = ''
                 if call in ('late', 'late_shown'):   # (the callee makes the change)
                     if not to:
@@ -320,7 +361,9 @@ def body(lines, parallel):
 
 
 def head(hit, kinds):
-    return HEAD.replace('    HIT\n', hit) + ''.join(OF_KIND[k] for k in kinds)
+    if 'packed' in kinds:
+        kinds = [k for k in kinds if k not in ('nocopy', 'object')]
+    return HEAD.replace('    HIT\n', hit).replace('PAGES', ', '.join(['shared Page(0)'] * 16)) + ''.join(OF_KIND[k] for k in kinds)
 
 
 def main():

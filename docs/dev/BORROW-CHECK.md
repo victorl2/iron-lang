@@ -6874,6 +6874,36 @@ that what the callee writes after it is still seen.
 `tests/integration/turn_callee_matrix.py` runs each loop without `parallel`
 and has every turn print what it writes, which says whether two turns meet.
 
+**What a call was given, in the turns of a parallel `for` (#4357).** The
+turns were run as if a call saw the later value of an argument that a later
+operand changes, or said that it may be either. With the checker off,
+`last(l, grow(l, i))` with `l = [0]` was accepted, and every turn writes page
+0; with `l = [i]` and `grow(l, 0)` the correct loop was refused. What the
+program does, measured over every kind of value and followed now:
+
+| What is given | What the call has |
+|---|---|
+| a number, an object of any size, an interface value, an enum, an optional, a tuple, a fixed array; what a `readonly` method is called on | the value as it was read, whatever a later argument, the callee that is an expression or the function itself writes there |
+| a list that can grow, alone or in such a value | its length from then, and its elements as they are: one that is written is seen, one that is added is not |
+| a `nocopy` object; what a method that may change it is called on | the place: what is written there is seen, also when the whole object is replaced |
+
+A list that loses an element, moves or is replaced while a call has it, or
+that grows past its capacity, stops the program, so nothing is said of the
+turn after that.
+
+In `borrow_turn_run.c` a parameter has a copy (`passed`), which is no longer
+marked `either` for an interface parameter (#2088 settled that the callee
+reads the value as it was). A list is not copied: it is the list itself until
+it grows, and `grows` then gives each call that has it (`Run.pending`, the
+parameters in `Run.bindings` and the lists in copies that are `handed`) a view
+of its old length, `V_VIEW` with `as_given`. `lies_there` gives a call that has
+an object where it lies the one that replaced it. `Run.pending` holds the
+arguments that wait for the later ones. A `for` loop over a list that grows in
+its own rounds is still not followed.
+
+`tests/integration/turn_kept_matrix.py` runs each loop without `parallel` and
+compares; `tests/fuzz/turn_kept_fuzz.py` does the same with random calls.
+
 **The value of an optional place given by address (#2336).** A null
 check narrows a `var` parameter of type `T?` and a path of fields, and a
 method that changes its receiver, or a `var` parameter, is then given the

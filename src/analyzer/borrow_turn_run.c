@@ -445,7 +445,7 @@ typedef struct {
     int                         maker;      /* the one: an index of `declared` */
     bool                        either;     /* what is copied now is Obj.either */
     bool                        handing;    /* ... and Obj.handed */
-    Val                        *pending;    /* stb_ds: arguments that wait for the later ones, and for the call */
+    Binding                    *pending;    /* stb_ds: arguments that wait for the later ones, and for the call */
     bool                        lending;    /* ... and Obj.read */
     bool                        exact;      /* ... and Obj.exact */
     int                         own_from;   /* `copy` blocks run on the new value that has the objects from here on, ... */
@@ -3181,7 +3181,7 @@ typedef struct {
     Val result, bound;
     Waiting *waiting;
     bool numbered;
-    Val *pending;
+    Binding *pending;
 } TurnState;
 
 /* The frame that has the loop, when `main` was run to it; else -1. */
@@ -3527,26 +3527,48 @@ static Val read_place(Run *r, Place p, const Iron_Type *type) {
     return p.local ? binding_at(r, p.at)->v : slot_get(r, p.at, p.name, type);
 }
 
-static bool has_there(const Binding *b) { return b->decl && !b->is_place && (b->decl->kind == IRON_NODE_PARAM || b->decl->kind == IRON_NODE_METHOD_DECL); }
+/* `b` was given the object `old`, or a place in it. It has `v` now; where that is no
+ * object that is known, what it has is not known. */
+static void now_there(Run *r, Binding *b, int old, Val v) {
+    if (b->is_place ? b->place.local || b->place.at != old : b->v.kind != V_OBJ || b->v.obj != old) return;
+    if (v.kind != V_OBJ) {
+        arrsetlen(r->objs[old].slots, 0);
+        r->objs[old].entries = NULL;
+        r->objs[old].many = NULL;
+        r->objs[old].lost = true;
+    } else if (b->is_place) {
+        b->place.at = v.obj;
+    } else {
+        b->v.obj = v.obj;
+        r->objs[v.obj].in_call = true;
+    }
+}
 
 /* A call that was given the object where it lies (a `nocopy` one, or what a
- * method that may change it is called on) has what is put there now, and not the
- * one that was there. Every other call has a copy, which is an object of its own. */
+ * method that may change it is called on), or a place in it (a `var` parameter),
+ * has what is put there now, and not what was there. Every other call has a copy,
+ * which is an object of its own. (A list that can grow is not replaced while a
+ * call has a place in it: that stops the program.) */
 static void lies_there(Run *r, int old, Val v, int depth) {
-    if (r->objs[old].list || v.kind != V_OBJ || v.obj == old || depth > 8) return;
-    bool any = false;
-    for (ptrdiff_t i = 0; i < arrlen(r->pending); i++)
-        if (r->pending[i].kind == V_OBJ && r->pending[i].obj == old) r->pending[i].obj = v.obj, any = true;
+    if ((r->objs[old].list && !r->objs[old].fixed) || (v.kind == V_OBJ && v.obj == old) || depth > 16) return;
+    Val *in = NULL;
+    const char **names = NULL;
+    for (ptrdiff_t i = 0; i < arrlen(r->objs[old].slots); i++)
+        if (r->objs[old].slots[i].v.kind == V_OBJ) {
+            arrput(in, r->objs[old].slots[i].v);
+            arrput(names, r->objs[old].slots[i].name);
+        }
+    for (ptrdiff_t i = 0; i < arrlen(r->pending); i++) now_there(r, &r->pending[i], old, v);
     for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++) {
         Binding *b = &r->bindings[i];
-        if (has_there(b) && b->v.kind == V_OBJ && b->v.obj == old) b->v.obj = v.obj, any = true;
+        if (b->decl && (b->decl->kind == IRON_NODE_PARAM || b->decl->kind == IRON_NODE_METHOD_DECL)) now_there(r, b, old, v);
     }
-    if (any) r->objs[v.obj].in_call = true;
-    for (ptrdiff_t i = 0; i < arrlen(r->objs[old].slots); i++) {
-        const Slot was = r->objs[old].slots[i];
-        const Slot *now = was.v.kind == V_OBJ ? slot_in(r, v.obj, was.name) : NULL;
-        if (now) lies_there(r, was.v.obj, now->v, depth + 1);
+    for (ptrdiff_t i = 0; i < arrlen(in); i++) {
+        const Slot *now = v.kind == V_OBJ ? slot_in(r, v.obj, names[i]) : NULL;
+        lies_there(r, in[i].obj, now ? now->v : unknown(0), depth + 1);
     }
+    arrfree(in);
+    arrfree(names);
 }
 
 /* Another value is put where the object lies, and in it what it held by
@@ -3795,7 +3817,6 @@ static Val compute_of(Run *r, int op, Val a, Val b, const Iron_Type *type) {
 
 static Val run_task(Run *r, const Iron_SpawnStmt *t);
 static void forget(Run *r);
-static bool looked_up(const Iron_Node *e);
 static void bind_own(Run *r, const Iron_CaptureEntry *in, int count, int own);
 static Go run_block(Run *r, const Iron_Node *body);
 static Go run_statement(Run *r, const Iron_Node *s);
@@ -3810,16 +3831,11 @@ static Go run_statement(Run *r, const Iron_Node *s);
  * A list that can grow is not copied. The call has its length and its buffer from
  * then: an element that is written is seen, and one that is added is not. What
  * would move the buffer or take an element away stops the program. So the value
- * is the list itself until that grows, and then a view of what it had. */
-
-static bool is_growing_list(const Iron_Type *t) {
-    t = bare(t);
-    return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0;
-}
+ * is the list itself until that grows, and then a view of what it had. (While there is
+ * a view of it, no build lets it grow: E0370, E0377.) */
 
 static void keeps_length(Val *v, int obj, int len) {
-    if (v->kind != V_OBJ && v->kind != V_REF) return;
-    if (v->obj != obj) return;
+    if (v->kind != V_OBJ || v->obj != obj) return;
     v->kind = V_VIEW;
     v->as_given = true;
     v->n = 0;
@@ -3827,16 +3843,15 @@ static void keeps_length(Val *v, int obj, int len) {
 }
 
 static void param_keeps_length(Binding *b, int obj, int len) {
-    if (!b->decl || b->decl->kind != IRON_NODE_PARAM || b->is_place) return;
-    if (b->v.kind == V_REF && !is_growing_list(((const Iron_Param *)b->decl)->resolved_type)) return;   /* (a handle, or a view) */
-    keeps_length(&b->v, obj, len);
+    if (b->decl && !b->is_place && b->decl->kind == IRON_NODE_PARAM) keeps_length(&b->v, obj, len);
 }
 
 /* The list is about to have more elements, or fewer. */
 static void grows(Run *r, int obj) {
     const Obj o = r->objs[obj];
     if (!o.with_call || !o.list || o.fixed || o.lost || o.len < 0) return;
-    for (ptrdiff_t i = 0; i < arrlen(r->pending); i++) keeps_length(&r->pending[i], obj, o.len);
+    for (ptrdiff_t i = 0; i < arrlen(r->pending); i++)
+        if (!r->pending[i].is_place) keeps_length(&r->pending[i].v, obj, o.len);
     for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++) param_keeps_length(&r->bindings[i], obj, o.len);
     for (ptrdiff_t k = 0; k < arrlen(r->envs); k++)
         for (ptrdiff_t i = 0; i < arrlen(r->envs[k].bindings); i++) param_keeps_length(&r->envs[k].bindings[i], obj, o.len);
@@ -3884,7 +3899,6 @@ static Val argument(Run *r, const Iron_Node *e, const Iron_Type *t) {
         if (arrlen(r->temps) && temp_of(r, v) >= 0) (void)stop(r);
         return v.kind == V_OBJ ? viewed(r, v.obj) : v;
     }
-    if (v.kind == V_REF && is_growing_list(t)) r->objs[v.obj].with_call = true;   /* (behind a handle) */
     return (!t || t->kind != IRON_TYPE_PTR) && !is_new(e) ? passed(r, v, false) : v;
 }
 
@@ -3927,7 +3941,7 @@ static Val run_given(Run *r, const Iron_Node *call, Val f, const Val *recv, Give
     if (recv) {
         const char *name = first ? ((const Iron_Param *)params[0])->name : "self";
         arrput(bound, ((Binding){ .decl = first ? params[0] : fn, .name = name, .v = *recv }));
-        arrput(r->pending, *recv);
+        arrput(r->pending, bound[0]);
     }
     for (int i = 0; i < argc && !r->left; i++) {
         const Iron_Param *p = (const Iron_Param *)params[first + i];
@@ -3945,10 +3959,9 @@ static Val run_given(Run *r, const Iron_Node *call, Val f, const Val *recv, Give
         if (!r->left && !b.is_place) waiting_end(r, b.v);
         arrput(bound, b);
         arrsetlen(r->pending, pending + before + i);   /* (what a call left that was not followed) */
-        arrput(r->pending, b.v);
+        arrput(r->pending, b);
     }
-    for (ptrdiff_t i = 0; i < arrlen(bound); i++)   /* (as the later ones left them) */
-        if (!bound[i].is_place) bound[i].v = r->pending[pending + i];
+    for (ptrdiff_t i = 0; i < arrlen(bound); i++) bound[i] = r->pending[pending + i];   /* (as the later ones left them) */
     arrsetlen(r->pending, pending);
     Val result = unknown(0);
     r->over_pointers = false;
@@ -5716,7 +5729,7 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     if (!seen || decl->kind != IRON_NODE_METHOD_DECL || !in) return stop(r);
     if (recv.kind == V_NULL) return stop(r);
     if ((((const Iron_MethodDecl *)decl)->is_readonly || ((const Iron_MethodDecl *)decl)->is_pure) && (recv.kind == V_OBJ || recv.kind == V_REF) && !r->objs[recv.obj].built &&
-        !is_lent_in_place(r, (Val){ .kind = V_OBJ, .obj = recv.obj })) {
+        !is_lent_in_place(r, (Val){ .kind = V_OBJ, .obj = recv.obj }) && !(handle && iron_type_nocopy_part(in))) {
         /* It has the object as it was at the call, which runs no block. */
         bool renews = r->objs[recv.obj].renews;
         int of = recv.obj;
@@ -5834,15 +5847,13 @@ static Val call_value(Run *r, const Iron_Node *e) {
     const Iron_Type *type = bare(type_of(ce->callee));
     if (!type || type->kind != IRON_TYPE_FUNC || type->func.param_count != argc) return stop(r);
     Val *given = iron_arena_alloc(r->arena, (size_t)(argc + 1) * sizeof(*given), _Alignof(Val));
-    Place *lies = iron_arena_alloc(r->arena, (size_t)(argc + 1) * sizeof(*lies), _Alignof(Place));
-    if (!given || !lies) return stop(r);
+    if (!given) return stop(r);
     const bool over = r->over_pointers;
     const ptrdiff_t pending = arrlen(r->pending);
     bool lost = false;
-    for (int i = 0; i < argc; i++) arrput(r->pending, unknown(0));
+    for (int i = 0; i < argc; i++) arrput(r->pending, ((Binding){ .v = unknown(0) }));
     for (int i = 0; i < argc; i++) {
         if (!r->joint && orders_by_hand(type_of(ce->args[i]))) return stop(r);
-        lies[i] = (Place){ .at = -1 };
         const Iron_Type *to = bare(type->func.param_types[i]);
         if (reads_through_pointer(r, ce->args[i], to)) {
             lost = true;
@@ -5850,8 +5861,8 @@ static Val call_value(Run *r, const Iron_Node *e) {
         }
         if (to && to->kind == IRON_TYPE_PTR) {   /* (`l[next(k)]`: what it does on the way is followed) */
             lost = true;
-            if (!place_of(r, ce->args[i], &lies[i])) return stop(r);
-            lies[i].at = -1;
+            Place lies;
+            if (!place_of(r, ce->args[i], &lies)) return stop(r);
             continue;
         }
         r->over_pointers = true;
@@ -5859,17 +5870,12 @@ static Val call_value(Run *r, const Iron_Node *e) {
         r->over_pointers = over;
         if (r->left) return unknown(0);
         waiting_end(r, given[i]);
-        r->pending[pending + i] = given[i];
-        /* There is only the one, which is lent where it lies: the callee may put another there. */
-        if (is_lent_in_place(r, given[i]) && looked_up(ce->args[i]) && !place_of(r, ce->args[i], &lies[i])) return stop(r);
+        r->pending[pending + i].v = given[i];
     }
     const Val f = eval(r, ce->callee);
-    for (int i = 0; i < argc; i++) given[i] = r->pending[pending + i];   /* (as the later ones and the callee left them) */
+    for (int i = 0; i < argc; i++) given[i] = r->pending[pending + i].v;   /* (as the later ones and the callee left them) */
     arrsetlen(r->pending, pending);
     if (r->left || lost || f.kind != V_FUNC || iron_borrow_decl_is_foreign(f.func)) return stop(r);
-    for (int i = 0; i < argc; i++)
-        if (lies[i].at >= 0) given[i] = passed(r, read_place(r, lies[i], type_of(ce->args[i])), false);
-    if (r->left) return unknown(0);
     return run_given(r, e, f, NULL, (Given){ .args = ce->args, .made = given, .types = type->func.param_types, .count = argc });
 }
 
@@ -6676,7 +6682,7 @@ static void takes_step(Run *r, ptrdiff_t at) {
     End *ends = NULL;
     Temp *temps = NULL;
     Deferred *defers = NULL;
-    Val *pending = NULL;
+    Binding *pending = NULL;
     for (ptrdiff_t i = 0; i < arrlen(r->pending); i++) arrput(pending, r->pending[i]);
     for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++) arrput(bindings, r->bindings[i]);
     for (ptrdiff_t i = 0; i < arrlen(r->frames); i++) arrput(frames, r->frames[i]);
@@ -9425,6 +9431,10 @@ static void each_holder(Run *r, Packing *p, const int *to, int first) {
     for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++) {
         HOLDER(r->bindings[i].v);
         if (r->bindings[i].is_place && !r->bindings[i].place.local) NUMBER(r->bindings[i].place.at);
+    }
+    for (ptrdiff_t i = 0; i < arrlen(r->pending); i++) {
+        HOLDER(r->pending[i].v);
+        if (r->pending[i].is_place && !r->pending[i].place.local) NUMBER(r->pending[i].place.at);
     }
     for (ptrdiff_t k = 0; k < arrlen(r->envs); k++)
         for (ptrdiff_t i = 0; i < arrlen(r->envs[k].bindings); i++) {
