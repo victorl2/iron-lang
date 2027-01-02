@@ -1,0 +1,15 @@
+-- The body puts into the map the loop is over, which lends it its values
+-- (#1627).
+nocopy object Tok {
+    val n: Int
+    val xs: [Int]
+}
+//iron:borrow
+func main() {
+    var ms: [Map[String, Tok]] = [Map()]
+    ms[0].put("a", Tok(1, [1]))
+    for (k, t) in ms[0] {
+        ms[0].put("z", Tok(6, [7]))
+        println("{k} {t.xs[0]}")
+    }
+}

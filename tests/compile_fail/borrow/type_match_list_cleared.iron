@@ -1,0 +1,34 @@
+// The arm clears the list its match was lent an element of, and binds
+// nothing (#2411).
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+interface Job {
+    readonly func id() -> Int
+    func extend(n: Int)
+}
+object Running impl Job {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func id() -> Int { return self.tok.n }
+    func extend(n: Int) { self.tok.n = n }
+}
+object Batch impl Job {
+    var steps: [Int]
+    var label: Int
+    init(i: Int) {
+        self.steps = [i]
+        self.label = i
+    }
+    readonly func id() -> Int { return self.label }
+    func extend(n: Int) { self.steps.push(n) }
+}
+func main() {
+    var jobs: [Job] = []
+    jobs.push(Batch(1))
+    match jobs[0] {
+        Running(r) -> { println("running {r.id()}") }
+        else -> { jobs.clear() }
+    }
+}

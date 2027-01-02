@@ -1,0 +1,20 @@
+-- B1 (#2339): a task uses what its pointer points into until it is awaited, so the
+-- storage is not freed before.
+object World {
+    var seed: Int
+    init(seed: Int) { self.seed = seed }
+}
+
+//iron:borrow
+func main() {
+    val world = heap World(42)
+    val p: *World = world
+    val ch = Channel[Int](1)
+    val t = spawn("report") {
+        ch.recv()
+        println("{p.seed}")
+    }
+    free world
+    ch.send(1)
+    await t
+}

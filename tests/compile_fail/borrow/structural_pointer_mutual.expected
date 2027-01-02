@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Square.grow`, which changes list `s.k.marks`, while a `for` loop over it is running

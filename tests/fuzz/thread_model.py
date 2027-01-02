@@ -1110,6 +1110,31 @@ def wrapped():
     return os.environ.get('THREAD_FUZZ_WRAPPED') == '1'
 
 
+def joined():
+    return os.environ.get('THREAD_FUZZ_JOINED') == '1'
+
+
+# `--joined` (#1840): the functions a program gives a handle to do their work
+# in a task that is over before they return.
+JOINED_HELPERS = {
+    'touch': '''func touch(c: shared Cell) {
+    val inner = spawn("touching") {
+        c.v = c.v + 1
+        return 0
+    }
+    await inner
+}
+''',
+    'look': HELPERS['look'].replace('''    call_sink(eat, c.v + glance(c))
+''', '''    val inner = spawn("looking") {
+        return c.v + glance(c)
+    }
+    call_sink(eat, await inner)
+'''),
+}
+assert 'spawn' in JOINED_HELPERS['look']
+
+
 def started():
     return os.environ.get('THREAD_FUZZ_STARTED') == '1'
 
@@ -2149,6 +2174,8 @@ def _render(prog):
         text = LENT_TALLY if h == 'tally' and lent() else HELPERS[h]
         if lent_elements() and h in LENT_ELEMENT_HELPERS:
             text = LENT_ELEMENT_HELPERS[h]
+        if joined() and h in JOINED_HELPERS:
+            text = JOINED_HELPERS[h]
         if prog.handles:
             # the parameter is the handle
             text = text.replace('(m: Mutex[', '(m: shared Mutex[').replace('(ch: Channel[',

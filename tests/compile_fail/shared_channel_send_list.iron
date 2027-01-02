@@ -1,0 +1,17 @@
+-- #4185: a channel behind a `shared` handle keeps what `send` gives it, as
+-- the channel itself does: a list another value owns has to be copied.
+object Prices {
+    val xs: [Int]
+}
+
+func main() {
+    val c = shared Channel[[Int]](4)
+    val rows = shared [[1, 2], [3]]
+    val p = shared Prices([4, 5])
+    val own = [6]
+    c.send(rows[0])
+    c.send(p.xs)
+    val sent = c.send_or_stop(own)
+    c.send(rows[1].copy())
+    println("{c.recv().len()} {sent}")
+}

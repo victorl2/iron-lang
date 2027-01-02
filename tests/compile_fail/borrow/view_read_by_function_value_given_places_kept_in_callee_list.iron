@@ -2,7 +2,8 @@
 -- to a function that keeps it for the length of the call in a list it makes
 -- and calls it from there with one object twice. That call names no
 -- parameter, so no record says its arguments: the function counts as kept
--- by `kp`, and the name is E0377 where it is given. Without the rule the
+-- by `kp`. Since #2582 the element is the parameter the code shows, and the
+-- call is E0377 for what it does. Without the rule the
 -- program is accepted in every mode and reads the buffer the list left.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Shop {
