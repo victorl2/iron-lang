@@ -319,10 +319,19 @@ static inline __attribute__((always_inline)) int64_t iron_simd_first_mark(uint64
 #define iron_simd_marks(value) iron_simd_bits(value)
 #define iron_simd_first_mark(marks) iron_ctz_u64(marks)
 #endif
+/* Count one bit per lane, including masks shorter than a byte and those
+ * wider than a machine word. The order of the packed bits is immaterial. */
+#if !defined(IRON_SIMD_SCALAR) && defined(__clang__)
+#define iron_simd_count(value) __extension__ ({ \
+    __auto_type _v = (value); \
+    typedef _Bool _Packed __attribute__((ext_vector_type(IRON_SIMD_LANES(_v)))); \
+    (int64_t)__builtin_popcountg(__builtin_convertvector(_v != 0, _Packed)); })
+#else
 #define iron_simd_count(value) __extension__ ({ \
     __auto_type _v = (value); int64_t _count = 0; \
     for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) { _count += IRON_SIMD_AT(_v, _j) != 0; } \
     _count; })
+#endif
 #ifdef IRON_SIMD_SCALAR
 #define IRON_SIMD_BINARY(T, a, b, expr) __extension__ ({ \
     __auto_type _a = (a); __auto_type _b = (b); T _r; \

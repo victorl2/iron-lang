@@ -110,6 +110,12 @@ void  *iron_mem_alloc(size_t size);
 void  *iron_mem_calloc(size_t count, size_t size);
 void  *iron_mem_realloc(void *ptr, size_t size);
 void   iron_mem_free(void *ptr);
+/* A cell: a small block whose size is known where it is made and where it
+ * is freed (iron_cells_impl.h). The cell a payload of an enum's own type is
+ * kept in is one. Aligned to 16 bytes at most; freed only by
+ * iron_small_free, with the size it was made with, by any thread. */
+void  *iron_small_alloc(size_t size);
+void   iron_small_free(void *cell, size_t size);
 /* The counters of `iron test --allocations` (#3270): nothing in any other
  * build. */
 #include "runtime/iron_alloc_count.h"
@@ -297,6 +303,9 @@ void     iron_view_unpin(int64_t *slot);
 void     iron_view_repin(int64_t *slot, const void *ptr, int64_t len, size_t size);
 bool     iron_view_is_pinned(const void *buf);    /* a pinned view starts at `buf` */
 void     iron_view_free_check(const void *block); /* `block`: what malloc returned */
+/* The same of a cell of iron_small_alloc, whose size the C library does not
+ * know. */
+void     iron_view_cell_check(const void *cell, size_t size);
 void     iron_view_range_check(const void *from, size_t bytes);
 void     iron_view_pinned_panic(void);
 /* A short text lies in the bytes of the String itself, so replacing the
@@ -4450,16 +4459,20 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         } \
         return l; \
     } \
+    /* The growth is apart so that a push is small enough to go into its \
+     * caller, where the element is written in its place from where it was \
+     * made, without a copy for the call (#3666). */ \
+    static __attribute__((noinline)) void Iron_List_##suffix##_push_grow(Iron_List_##suffix *self) { \
+        int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
+            "Iron_List_" #suffix "_push: capacity overflow"); \
+        T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
+        if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
+        self->items = new_items; \
+        self->capacity = new_cap; \
+    } \
     void Iron_List_##suffix##_push(Iron_List_##suffix *self, T item) { \
         IRON_LIST_CANCEL_SPARE(self); \
-        if (self->count >= self->capacity) { \
-            int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
-                "Iron_List_" #suffix "_push: capacity overflow"); \
-            T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
-            if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
-            self->items = new_items; \
-            self->capacity = new_cap; \
-        } \
+        if (self->count >= self->capacity) Iron_List_##suffix##_push_grow(self); \
         self->items[self->count++] = item; \
     } \
     T Iron_List_##suffix##_get(const Iron_List_##suffix *self, int64_t index) { \
@@ -4595,16 +4608,18 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         } \
         return dst; \
     } \
+    /* (as in IRON_LIST_IMPL_CORE) */ \
+    static __attribute__((noinline)) void Iron_List_##suffix##_push_grow(Iron_List_##suffix *self) { \
+        int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
+            "Iron_List_" #suffix "_push: capacity overflow"); \
+        T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
+        if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
+        self->items = new_items; \
+        self->capacity = new_cap; \
+    } \
     void Iron_List_##suffix##_push(Iron_List_##suffix *self, T item) { \
         IRON_LIST_CANCEL_SPARE(self); \
-        if (self->count >= self->capacity) { \
-            int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
-                "Iron_List_" #suffix "_push: capacity overflow"); \
-            T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
-            if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
-            self->items = new_items; \
-            self->capacity = new_cap; \
-        } \
+        if (self->count >= self->capacity) Iron_List_##suffix##_push_grow(self); \
         self->items[self->count++] = item; \
     } \
     T Iron_List_##suffix##_get(const Iron_List_##suffix *self, int64_t index) { \

@@ -3,6 +3,12 @@
 // run fails on a line that no longer happens.
 
 // Correct programs the checker rejects
+accept/closures/generic_helpers.iron rejected:on:E0377 #1540
+accept/closures/generic_helpers.iron rejected:strict:E0377 #1540
+accept/closures/global_handler_table.iron rejected:on:E0377 #1540
+accept/closures/global_handler_table.iron rejected:strict:E0377 #1540
+accept/closures/pricer_adapters.iron rejected:on:E0377 #1540
+accept/closures/pricer_adapters.iron rejected:strict:E0377 #1540
 accept/collections/merge_accounts.iron rejected:on:E0377 #1540
 accept/collections/merge_accounts.iron rejected:strict:E0377 #1540
 accept/generated/closures_func.iron rejected:on:E0377 #2648

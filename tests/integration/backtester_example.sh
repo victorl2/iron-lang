@@ -74,7 +74,7 @@ expect_failure() {
     [ "${got}" = "${status}" ] || { cat stderr.txt; fail "'$*' ended with ${got}, expected ${status}"; }
     grep -qF -- "${pattern}" stderr.txt || { cat stderr.txt; fail "'$*' did not say '${pattern}'"; }
 }
-expect_failure 1 "cannot read missing.csv: file not found" ./bt_debug run missing.csv out_x
+expect_failure 1 "cannot read missing.csv: no such file" ./bt_debug run missing.csv out_x
 head -c 1000 bars.bin > cut.bin
 expect_failure 1 "cut.bin: 1000 bytes is not a whole number of 48-byte records" ./bt_debug run cut.bin out_x
 printf 'ts,open,high,low,close,volume\n1,2.5,3,2,2.5,10\n2,2.5,3\n' > short.csv
@@ -124,10 +124,10 @@ printf 'ts,open,high,low,close,volume\n5,2.5,3,2,2.5,10\n5,2.5,3,2,2.5,10\n' > b
 expect_failure 1 "back.csv:3: the time does not increase" ./bt_debug run back.csv out_x
 printf 'ts,open,high,low,close,volume\n5,2.5,2.4,2,2.5,10\n' > range.csv
 expect_failure 1 "range.csv:2: high and low do not bracket open and close" ./bt_debug run range.csv out_x
-expect_failure 1 "cannot read ${WORK}: path is a directory" ./bt_debug run "${WORK}" out_x
-expect_failure 1 "cannot read missing_dir/bars.csv: file not found" ./bt_debug run missing_dir/bars.csv out_x
+expect_failure 1 "cannot read ${WORK}: is a directory" ./bt_debug run "${WORK}" out_x
+expect_failure 1 "cannot read missing_dir/bars.csv: no such file" ./bt_debug run missing_dir/bars.csv out_x
 expect_failure 1 "cannot read bars.csv/bars.csv: a part of the path is not a directory" ./bt_debug run bars.csv/bars.csv out_x
-expect_failure 1 "cannot read missing.csv: file not found" ./bt_debug pack missing.csv packed.bin
+expect_failure 1 "cannot read missing.csv: no such file" ./bt_debug pack missing.csv packed.bin
 [ -e packed.bin ] && fail "a failed pack left an output file"
 # A file the user may not read (the superuser reads it anyway).
 cp short.csv locked.csv
@@ -136,10 +136,10 @@ if [ "$(id -u)" != "0" ]; then
     expect_failure 1 "cannot read locked.csv: permission denied" ./bt_debug run locked.csv out_x
     expect_failure 1 "cannot write locked.csv: permission denied" ./bt_debug gen locked.csv 10
 fi
-expect_failure 1 "cannot write missing_dir/bars.bin: file not found" ./bt_debug pack bars.csv missing_dir/bars.bin
-expect_failure 1 "cannot write ${WORK}: path is a directory" ./bt_debug gen "${WORK}" 10
+expect_failure 1 "cannot write missing_dir/bars.bin: no such file" ./bt_debug pack bars.csv missing_dir/bars.bin
+expect_failure 1 "cannot write ${WORK}: is a directory" ./bt_debug gen "${WORK}" 10
 expect_failure 1 "cannot create the directory bars.csv: already exists" ./bt_debug run bars.csv bars.csv
-expect_failure 1 "cannot create the directory missing_dir/out: file not found" ./bt_debug run bars.csv missing_dir/out
+expect_failure 1 "cannot create the directory missing_dir/out: no such file" ./bt_debug run bars.csv missing_dir/out
 expect_failure 1 "the averages need 1 <= FAST < SLOW" ./bt_debug run bars.csv out_x 50 5
 expect_failure 2 "usage: backtester gen" ./bt_debug
 expect_failure 2 "usage: backtester gen" ./bt_debug frobnicate a b
