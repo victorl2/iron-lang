@@ -4019,6 +4019,19 @@ that a lambda or a task captures is borrowed, a payload that an arm views
 subject, and a map lends its values of an interface
 (`iron_type_map_value_lends`).
 
+A function value may hold anything, so `iron_borrow_operand_blocks_of` gives its
+type every block of the program. The pass does not ask that list (#4353): one
+`copy` block that wrote a global, of a type no turn has a value of, made each
+copy of a function value one that is not followed, and the turn was left before
+the call. A copy of a function value or of a handle runs no block, since the
+copies share what is in it (`iron_borrow_copy_blocks_of`), also where it is a
+part of a list, an object or a tuple. The end of one runs the blocks of what
+some lambda of the program captured (`iron_borrow_end_blocks_of`), and that of a
+function that captured nothing runs none, where a task has it too
+(`ends_with_task`). `turn_unused_block_matrix.py` runs each loop with and without
+such a block in the program. The rule that asks no turn still takes the long
+list (#4361).
+
 An object that is a key of a map or a set of the turn is found as the program
 finds it, by its own `equals` and `hash` (`entry_of`). The keys lie in an object
 of their own (`Obj.keys`), under the names of their entries. When the answer of

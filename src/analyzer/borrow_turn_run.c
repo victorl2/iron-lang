@@ -882,7 +882,7 @@ static bool block_visit(Iron_Visitor *v, Iron_Node *n) {
                           : n->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)n)->init
                           : n->kind == IRON_NODE_CONSTRUCT || n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ? n : NULL;
     if (!made) return true;
-    const Iron_Node **run = iron_borrow_operand_blocks_of(type_of(made));
+    const Iron_Node **run = iron_borrow_end_blocks_of(type_of(made));
     for (ptrdiff_t i = 0; i < arrlen(run); i++) b->ends |= !iron_borrow_decl_is_foreign(run[i]) && iron_stdlib_origin_classify(run[i]->span.filename) != 1;
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
         const Iron_Node *to = iron_borrow_call_target(b->table, n);
@@ -912,11 +912,9 @@ static bool reaches_out(const Run *r, const Iron_Node *block) {
     return scan.ends;
 }
 
-/* Does a `copy` block of the type change the copy itself? (A function value and
- * its copy share what they captured.) */
+/* Does a `copy` block of the type change the copy itself? */
 static bool changes_copy(const Run *r, const Iron_Type *t) {
-    if (bare(t) && bare(t)->kind == IRON_TYPE_FUNC) return false;
-    const Iron_Node **run = r->blocks && t ? iron_borrow_operand_blocks_of(t) : NULL;
+    const Iron_Node **run = r->blocks && t ? iron_borrow_copy_blocks_of(t) : NULL;
     for (ptrdiff_t i = 0; i < arrlen(run); i++) {
         if (run[i]->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)run[i])->is_copy || iron_borrow_decl_is_foreign(run[i])) continue;
         const Iron_BorrowSummary *s = iron_borrow_summary_of(r->table, run[i]);
@@ -926,24 +924,24 @@ static bool changes_copy(const Run *r, const Iron_Type *t) {
     return false;
 }
 
-/* May a value of the type run such a block, when it ends or is copied? One
- * that is not Iron ends what is its own. */
-static bool runs_blocks(const Run *r, const Iron_Type *t) {
-    if (!r->blocks || !t) return false;
-    const Iron_Node **run = iron_borrow_operand_blocks_of(t);
-    for (ptrdiff_t i = 0; i < arrlen(run); i++)
-        if (!iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return *r->meets = true;
-    return changes_copy(r, t);
-}
-
-/* The same for the `copy` blocks alone, and for the others. */
+/* Does one of the `copy` blocks that a copy of a value of the type runs do so,
+ * or one of the others, when the value ends? The type of a function value says
+ * nothing of what was captured. A copy of it runs no block, whatever that is:
+ * it shares what it has with the first one. Its end runs those of what some
+ * lambda of the program captured, and no others (#4353). */
 static bool some_reach_out(const Run *r, const Iron_Type *t, bool copy) {
-    const Iron_Node **run = r->blocks && t ? iron_borrow_operand_blocks_of(t) : NULL;
+    const Iron_Node **run = !r->blocks || !t ? NULL : copy ? iron_borrow_copy_blocks_of(t) : iron_borrow_end_blocks_of(t);
     for (ptrdiff_t i = 0; i < arrlen(run); i++) {
         bool is = run[i]->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)run[i])->is_copy;
         if (is == copy && !iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return *r->meets = true;
     }
     return false;
+}
+
+/* May a value of the type run such a block, when it ends or is copied? One
+ * that is not Iron ends what is its own. */
+static bool runs_blocks(const Run *r, const Iron_Type *t) {
+    return some_reach_out(r, t, true) || some_reach_out(r, t, false) || changes_copy(r, t);
 }
 static bool has_copy_block(const Run *r, const Iron_Type *t) { return r->blocks && t && iron_borrow_copy_block_in(t); }
 
@@ -1731,7 +1729,7 @@ static int renewed_of(Run *r, const Iron_ObjectDecl *od) {
     for (int i = 0; i < od->field_count && !to.outside; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
         const Iron_Type *t = f && f->resolved_type ? f->resolved_type : f ? f->field_type_cached : NULL;
-        const Iron_Node **run = t ? iron_borrow_operand_blocks_of(t) : NULL;
+        const Iron_Node **run = t ? iron_borrow_copy_blocks_of(t) : NULL;
         for (ptrdiff_t k = 0; k < arrlen(run); k++)
             to.outside |= run[k]->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)run[k])->is_copy && reaches_out(r, run[k]);
     }
@@ -2073,7 +2071,7 @@ static bool use_visit(Iron_Visitor *v, Iron_Node *n) {
     if (u->changes) return false;
     if (u->r->blocks) {
         const Iron_Type *t = type_of(n);
-        const Iron_Node **run = t ? iron_borrow_operand_blocks_of(t) : NULL;
+        const Iron_Node **run = t ? iron_borrow_end_blocks_of(t) : NULL;
         for (ptrdiff_t i = 0; i < arrlen(run); i++) scan_callee(u, run[i]);
     }
     if (n->kind == IRON_NODE_METHOD_CALL && u->lock) {
@@ -5715,6 +5713,19 @@ static bool is_dynamic_list(const Iron_Type *t) {
 
 static bool captured_own(Run *r, const Iron_CaptureEntry *c, int i, Val v, bool copied_now, int *own);
 
+/* May what the task captured end with the task, in a way that others see? It
+ * has no list of its own, and a function that captured nothing that ends
+ * runs no block either, whatever others of its type do. */
+static bool ends_with_task(Run *r, const Iron_CaptureEntry *c) {
+    if (!ends_out(r, c->type) || is_dynamic_list(c->type)) return false;
+    const int at = c->sym && c->sym->decl_node ? binding_of(r, c->sym) : NOT_KNOWN;
+    const Iron_Node *d = at < 0 ? NULL : c->sym->decl_node;
+    const bool stays_so = d && (d->kind == IRON_NODE_VAL_DECL || (d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var));
+    if (!stays_so || binding_at(r, at)->is_place) return true;
+    const Val v = binding_at(r, at)->v;
+    return v.kind != V_FUNC || v.count;
+}
+
 /* `given`: one more than the object that has what it captured, when it was not started at once. */
 static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
     if (!t->body || r->declaring || r->frames == NULL || arrlen(r->frames) >= CALLS_MAX) return stop(r);
@@ -5734,12 +5745,11 @@ static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
             if ((name || outer) && copies_capture(&t->captures[i])) copy_made(r, (const Iron_Node *)t, v, t->captures[i].type);
             if (!captured_own(r, &t->captures[i], i, v, name || outer, &own)) return stop(r);
         }
-        if (!ends_out(r, t->captures[i].type)) continue;
+        if (!ends_with_task(r, &t->captures[i])) continue;
         const Iron_Symbol *of = t->captures[i].sym;
         const Iron_Type *is = bare(t->captures[i].type);
         if (is && (is->kind == IRON_TYPE_INTERFACE || (of && of->decl_node && of->decl_node->kind == IRON_NODE_VAR_DECL))) continue;
         int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
-        if (at == OUTSIDE && is_dynamic_list(t->captures[i].type)) continue;
         Val v = at >= 0 && !binding_at(r, at)->is_place ? binding_at(r, at)->v : unknown(0);
         if (at == OUTSIDE && !is_global(of->decl_node)) v = slot_get(r, root_of(r, of, t->captures[i].type), "", t->captures[i].type);
         if (v.kind == V_REF) continue;
@@ -5845,7 +5855,7 @@ static bool starts_later(Run *r, const Iron_SpawnStmt *t, int crew, Val *handle)
     if (r->declaring || r->apart.on || r->left || !t->body || !arrlen(r->frames)) return false;
     if (t->pool_expr && crew < 0) return false;
     for (int i = 0; i < t->capture_count; i++)
-        if ((iron_borrow_copy_block_in(t->captures[i].type) && !is_taken_along(r, &t->captures[i])) || ends_out(r, t->captures[i].type)) return false;
+        if ((iron_borrow_copy_block_in(t->captures[i].type) && !is_taken_along(r, &t->captures[i])) || ends_with_task(r, &t->captures[i])) return false;
     /* (A handle that ends waits for its task, also one that `h = spawn(..)` lets go of.) */
     const Iron_Node *by = r->doing;
     const bool alone = by == (const Iron_Node *)t && !t->handle_name;
@@ -7231,7 +7241,7 @@ bool iron_borrow_only_passes(const Iron_BorrowSummaries *table, const Iron_Node 
  * then, as after a lock (take_lock). Where the block may do more than write
  * there, the turn is left. */
 static void others_run(Run *r, int obj, const Iron_Type *t, bool copy) {
-    const Iron_Node **run = r->left ? NULL : iron_borrow_operand_blocks_of(t);
+    const Iron_Node **run = r->left ? NULL : copy ? iron_borrow_copy_blocks_of(t) : iron_borrow_end_blocks_of(t);
     if (!r->left && (r->joint || r->in_main || r->apart.on || (counted_by(r, obj) < 0 && !r->objs[obj].picked))) (void)stop(r);
     for (ptrdiff_t i = 0; !r->left && i < arrlen(run); i++) {
         if (copy && run[i]->kind == IRON_NODE_METHOD_DECL && !((const Iron_MethodDecl *)run[i])->is_copy) continue;
@@ -13344,7 +13354,7 @@ static bool is_own(Run *r, const Iron_Node *e) {
 static bool plain_visit(Iron_Visitor *v, Iron_Node *n) {
     PlainSteps *s = v->ctx;
     if (!s->plain) return false;
-    const Iron_Node **run = s->r->blocks ? iron_borrow_operand_blocks_of(type_of(n)) : NULL;
+    const Iron_Node **run = s->r->blocks ? iron_borrow_end_blocks_of(type_of(n)) : NULL;
     const Iron_Node *to = NULL;
     switch ((int)n->kind) {
         case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: case IRON_NODE_STRING_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_NULL_LIT:
