@@ -11920,11 +11920,9 @@ def area_paramcheck(g):
     A rejected near miss is `over_reject`. The object has a `String`
     field, so a read of a null's payload is one valgrind sees.
 
-    Not drawn: a write of a number field of the checked value, or of a
-    sibling field, through the handle of a field path
-    (`o.h.slot.n += 1`), which ends the check of the path today. The
-    read in the condition of a loop begun after the check (`loopcond`) was
-    accepted when this area was written, and is what it found."""
+    Writes of a number field in the checked value or beside it through
+    the same handle keep the check. Draw both a handle parameter and
+    a handle in a field."""
     g.family = 'paramcheck'
     place = g.pick('param', 'param', 'param', 'param', 'param', 'field', 'field')
     if place == 'param':
@@ -11955,7 +11953,9 @@ def area_paramcheck(g):
         check = g.pick('roundbreak', 'roundand')
     if kind != 'stmt':
         where = 'flat'
-    PL = 'p' if place == 'param' else 'o.h.slot'
+    direct_handle = place == 'field' and g.chance(0.5)
+    handle = 'o' if direct_handle else 'o.h'
+    PL = 'p' if place == 'param' else handle + '.slot'
     # the hidden code: in a function or a block, and written in the scene
     far = nulls and reach not in ('closure', 'twice')
     if not far:
@@ -12014,7 +12014,7 @@ def area_paramcheck(g):
     def read(final):
         """A read of the place as what the check found. One that calls ends
         the check itself, so it is drawn only as the last read."""
-        kinds = ['sum', 'sum', 'name'] + (['write'] if place == 'param' else [])
+        kinds = ['sum', 'sum', 'name', 'write']
         if final:
             kinds += ['beat', 'print', 'len', 'named']
         k = g.pick(*kinds)
@@ -12041,9 +12041,12 @@ def area_paramcheck(g):
     def quiet():
         """A statement that ends nothing."""
         kinds = ['local', 'copy', 'string', 'double', 'cap', 'alive', 'enum', 'localfield', 'test']
-        if place == 'param':
-            kinds += ['bump', 'set']
+        kinds += ['bump', 'set']
+        if place == 'field':
+            kinds.append('sibling')
         k = g.pick(*kinds)
+        if k == 'sibling':
+            return [f'{handle}.m = 4']
         if k == 'bump':
             st['n'] += 1
             return [f'{PL}.n += 1']
@@ -12218,6 +12221,9 @@ def area_paramcheck(g):
         b.line('val kh = shared KH()')
         b.line('kgh = kh')
         args = {'handle': 'kh.slot, kh', 'ghandle': 'KO(kh)', 'handle2': 'KO(kh), kh'}[reach]
+    if direct_handle:
+        params = params.replace('o: KO', 'o: shared KH')
+        args = args.replace('KO(kh)', 'kh')
     if cls == 'paramwrite':
         params += ', var kn: Int'
         b.line('var kwritten = 1')

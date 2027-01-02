@@ -157,6 +157,7 @@ typedef struct {
     bool        leaves_root;  /* crosses a shared handle or a pointer */
     bool        may_point;    /* crosses something other than a shared handle:
                                * a pointer or a view, which can name a local */
+    size_t      handle_len;   /* key up to and including the last shared handle */
     bool        fixed;        /* in the storage of a `val` of this function */
     bool        local_var;    /* in the storage of a `var` of this function */
     bool        type_test;    /* narrowed by `is`, not by a null check */
@@ -4411,6 +4412,7 @@ typedef struct {
     Iron_Ident *root;
     bool        leaves_root;
     bool        may_point;   /* leaves it by a step that is not a shared handle */
+    size_t      handle_len;
 } PlacePath;
 
 static bool place_path(Iron_Node *place, PlacePath *out) {
@@ -4427,6 +4429,7 @@ static bool place_path(Iron_Node *place, PlacePath *out) {
     out->root = (Iron_Ident *)cur;
     out->leaves_root = false;
     out->may_point = false;
+    out->handle_len = 0;
     size_t pos = (size_t)snprintf(out->key, sizeof(out->key), "%s", out->root->name);
     if (pos >= sizeof(out->key)) return false;
     /* Every value a step is taken from, the root included (the type of the
@@ -4441,6 +4444,8 @@ static bool place_path(Iron_Node *place, PlacePath *out) {
             const Iron_Type *ht = ot && ot->kind == IRON_TYPE_NULLABLE ? ot->nullable.inner : ot;
             if (!ht || (ht->kind != IRON_TYPE_RC && ht->kind != IRON_TYPE_WEAK_RC))
                 out->may_point = true;
+            else if (ht->kind == IRON_TYPE_RC)
+                out->handle_len = pos;
         }
         const char *part = steps[i]->kind == IRON_NODE_FIELD_ACCESS
             ? ((Iron_FieldAccess *)steps[i])->field : "[]";
@@ -4492,6 +4497,7 @@ static void narrowing_set_place(TypeCtx *ctx, const char *key, Iron_Node *place,
     NarrowPathFacts *f = narrow_path_facts(ctx, key);
     f->leaves_root = !is_path || pp.leaves_root || f->shadowed;
     f->may_point = !is_path || pp.may_point || f->shadowed;
+    f->handle_len = is_path ? pp.handle_len : 0;
     f->fixed = is_path && !pp.leaves_root && !f->shadowed && is_own_local_val(ctx, pp.root);
     f->local_var = !f->leaves_root && is_own_local_var(ctx, pp.root);
     f->type_test = type_test;
@@ -4661,16 +4667,22 @@ static void narrowing_end_paths_for_write(TypeCtx *ctx, Iron_Node *target,
     for (int i = 0; i < n; i++) {
         const char *k = ctx->narrowed[i].key;
         if (!is_open_path(ctx, k)) continue;
-        bool leaves = narrow_path_facts(ctx, k)->leaves_root;
+        const NarrowPathFacts *facts = narrow_path_facts(ctx, k);
+        bool leaves = facts->leaves_root;
         bool same_root = strncmp(k, tp.root->name, rl) == 0 && (k[rl] == '.' || k[rl] == '\0');
         bool apart;
-        if (same_root)
-            /* Two paths from one binding that stay in its storage are the
-             * same storage only when one contains the other, and a write
-             * to a part of the tested value (`p.f.n = 1` under a test of
-             * `p.f`) replaces that part, not the value. */
-            apart = !leaves && !tp.leaves_root && !path_contains(tp.key, k);
-        else
+        if (same_root) {
+            /* Paths from the same binding can be compared within its own
+             * storage, or within the object reached by exactly the same
+             * last shared handle. In the latter case the prefix through
+             * the handle must agree: two different handles may alias.
+             * No step after that prefix can lead out of the object, and
+             * a write that can release a handle already ended all checks. */
+            bool same_storage = (!leaves && !tp.leaves_root) ||
+                (!facts->may_point && !tp.may_point && tp.handle_len &&
+                 tp.handle_len == facts->handle_len && strncmp(k, tp.key, tp.handle_len) == 0);
+            apart = same_storage && !path_contains(tp.key, k);
+        } else
             /* A `var` of this function is on its stack: a path that leaves
              * its root only through shared handles ends in the heap. */
             apart = (own && (!leaves || !narrow_path_facts(ctx, k)->may_point)) ||
@@ -6483,7 +6495,7 @@ static bool narrow_refused_member_use(TypeCtx *ctx, Iron_Node *obj, const char *
  * `sym_name == null`. Returns: 1 for != null, -1 for == null, 0 otherwise. */
 /* The narrowing key of a place: an identifier, or a field path (`p.nick`)
  * rooted at an identifier (#200). The root of a field path is a binding
- * that is not an rc handle or a pointer: a `val`, a parameter, or a `var`
+ * that is not a weak handle or a pointer: a `val`, a parameter, or a `var`
  * declared in the function (#1838). What ends the narrowing of a path is
  * decided where it is narrowed (narrowing_set_place); a path whose root is
  * a `var` is narrowed by a null check only, and not when the root is one a
@@ -6510,8 +6522,9 @@ static const char *narrowing_key(TypeCtx *ctx, Iron_Node *place) {
     if (sym->is_mutable && sym->sym_kind != IRON_SYM_PARAM && !is_own_local_var(ctx, rid))
         return NULL;
     Iron_Type *rt = sym->type;
-    if (!rt || rt->kind == IRON_TYPE_RC || rt->kind == IRON_TYPE_WEAK_RC ||
-        rt->kind == IRON_TYPE_PTR) return NULL;
+    /* A shared root crosses into other storage on its first step, just
+     * like a shared field further down a path (place_path). */
+    if (!rt || rt->kind == IRON_TYPE_WEAK_RC || rt->kind == IRON_TYPE_PTR) return NULL;
     /* Build "root.f1.f2" from the chain. */
     const char *parts[9];
     int n = 0;
