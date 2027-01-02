@@ -12065,7 +12065,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * array has no buffer that could move. */
                 IronLIR_ValueId lv = instr->call.args[0];
                 Iron_Type *lt = emit_get_value_type(fn, lv);
-                if (get_stack_array_origin(ctx, lv) == IRON_LIR_VALUE_INVALID) {
+                if (lt && lt->kind == IRON_TYPE_PTR) {
+                    /* The address an operation was given through an
+                     * unchecked pointer (#4363, hold_cell). */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "iron_cell_use_%s((const void *)(",
+                                        gname[6] == 'p' ? "pin" : "unpin");
+                    emit_expr_to_buf(sb, lv, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, "));\n");
+                } else if (get_stack_array_origin(ctx, lv) == IRON_LIR_VALUE_INVALID) {
                     emit_indent(sb, ind);
                     /* The list an interface value lent by value was read
                      * out of may grow under its pin (#2310). */

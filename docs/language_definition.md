@@ -8493,6 +8493,25 @@ keeps an operand that is in use by value, in every mode:
   A variable or a field that a null check or a type test narrowed is such
   a place too, here and in the item above: under `if s != null`,
   `s[pick(s)] = v` stores into the list `pick` left in `s`.
+  A target reached through the pointer a call gives
+  (`b.unwrap().items[pick()] = v`) is found in the same way, through the
+  pointer as it was before the index ran.
+- What an operation is given the address of in a `Box` (the receiver of a
+  method that changes it or borrows it, a `var` argument, a pointer
+  argument, a list or a map that is added to, the target of a compound
+  assignment or of a store with an index) is read and written where it
+  lies. While the later operands run the `Box` may not be freed: in
+  `b.unwrap().add(f())`, `b.unwrap().total += f()` and `use(p, f())` with a
+  `p` that points into the `Box`, an `f` that replaces `b`, or calls
+  `b.free()`, stops the program with `a Box was freed while a pointer into
+  it is in use`. The same holds for an assignment through a pointer bound
+  to a `val`, or to a variable of the function that the value does not
+  mention (`p.total = f()`). Any other pointer with a name (a global, a
+  pointer read through another one) is read after the value has run, and so
+  is every pointer where the value is a `match`, which assigns in its arms:
+  as in a later statement, it is for the program to know that the `Box` is
+  still there.
+  What `f` changes inside the `Box` is not stopped: the operation sees it.
 <!-- /unreleased -->
 - An interface value, and an optional one, is never copied implicitly
   either. The place it was read from is held for the operation instead:

@@ -264,6 +264,15 @@ bool     iron_list_row_leaves(const void *buf, size_t count, const size_t *from)
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
+/* An operation was given the address `addr`, which a `*unchecked` pointer
+ * holds, and its later operands are still running (#4363). The address may be
+ * that of a `Box` cell or of any part of it: `unwrap()` and `Ptr.of` give
+ * both, and nothing else says which. A `Box` that is freed asks whether such
+ * an address lies in its cell of `size` bytes. */
+void     iron_cell_use_pin(const void *addr);
+void     iron_cell_use_unpin(const void *addr);
+bool     iron_cell_in_use(const void *cell, size_t size);
+IRON_NORETURN void iron_cell_in_use_panic(void);
 void     iron_list_lent_panic(void);              /* an element is lent by value (#2310) */
 void     iron_sb_pinned_panic(void);              /* a builder in the element of a for loop (#2539) */
 bool     iron_list_is_pinned(const void *buf);
@@ -652,6 +661,14 @@ static inline const void *iron_lent_plain(const void *place) {
         if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
             iron_list_is_pinned(_pc))                                               \
             iron_list_pinned_panic(_pc);                                            \
+    } while (0)
+/* The cell of a `Box` is about to be freed, before what it holds is dropped. */
+#define IRON_CELL_USE_CHECK(cell, size)                                             \
+    do {                                                                            \
+        const void *_cu = (const void *)(cell);                                     \
+        if (_cu && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
+            iron_cell_in_use(_cu, (size)))                                          \
+            iron_cell_in_use_panic();                                               \
     } while (0)
 /* The same for an operation on a list kept in columns (`layout: soa`) that
  * gives its elements to C in rows and takes them back: what notes where an

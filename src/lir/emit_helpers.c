@@ -1285,10 +1285,12 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type) {
      * end while the copy says it is as it was. Asked before anything is
      * released, as where an assignment replaces such a value (#2320,
      * #2420). */
-    char lent_ask[512];
-    lent_ask[0] = 0;
-    if (elem_type->kind != IRON_TYPE_RC) {
-        size_t at = 0;
+    char lent_ask[1024];
+    /* An operation may have the address of the value, or of a part of it
+     * (#4363). */
+    size_t at = (size_t)snprintf(lent_ask, sizeof(lent_ask),
+        "    if (box) IRON_CELL_USE_CHECK(box->inner.addr, sizeof(%s));\n", elem_c);
+    if (at < sizeof(lent_ask) && elem_type->kind != IRON_TYPE_RC) {
         if (emit_type_lent_unkept(ctx, elem_type))
             at += (size_t)snprintf(lent_ask + at, sizeof(lent_ask) - at,
                 "    if (box && box->inner.addr) %s(box->inner.addr, sizeof(%s));\n",
@@ -1330,14 +1332,14 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type) {
             "static void %s_free(%s *box) {\n"
             /* The cell of a box an interface value lent to an operation
              * owns is pinned for the operation (#2032). */
-            "    if (box) IRON_LIST_PIN_CHECK(box->inner.addr);\n"
+            "    if (box) IRON_LIST_PIN_CHECK(box->inner.addr);\n%s"
             "    /* Phase 37: rc element — release the refcount before the cell */\n"
             "    if (box && box->inner.addr) {\n"
             "        iron_rc_release(*(void **)box->inner.addr);\n"
             "        iron_heap_free(box->inner); box->inner.addr = NULL;\n"
             "    }\n"
             "}\n\n",
-            /* _free */ struct_name, struct_name);
+            /* _free */ struct_name, struct_name, lent_ask);
     } else {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void %s_free(%s *box) {\n"

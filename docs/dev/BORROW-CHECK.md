@@ -11268,6 +11268,36 @@ the `drop` block ran twice, before an arm of a match had read the object.
   `try_walk_one`), not before it.
   `tests/integration/try_operand_order/matrix.py` compares each operation
   with its twin without the `try`.
+- **An address in a `Box` (#4363).** An operand that is given by address has
+  no value to keep: `hold_address_place` keeps what the address goes through,
+  and for a `*unchecked` pointer on the way, or a pointer that is the operand
+  (`hold_pointer_operand`), that is the memory it leads to (`hold_cell`).
+  `$hold_pin` of a value of pointer type is `iron_cell_use_pin(address)`, a
+  pin of its own kind, and the `_free` of every `Box` asks
+  `IRON_CELL_USE_CHECK(cell, size)` before it drops anything: whether such an
+  address lies anywhere in the cell, since a pointer may lead to a part of it.
+  The pin ends before the call is made, like the pins of lists there, and is
+  pruned with them where nothing in between frees (`prune_iter_pins`). An
+  array of fixed size or a bounded vector behind such a pointer is found
+  again after its index, so the pointers on the way are kept while the index
+  runs (`hold_indexed_place`), with a name for the pointer too
+  (`hold_found_again`). A read of a part that shares no memory and needs no
+  `drop` needs none of it (`type_is_whole_in_copy`, `plain_read`): it is in
+  the copy made before the index. A handle on the way is not kept: the place
+  behind it is the one the index left. An assignment holds the pointer its
+  target is found through while its value and its index run
+  (`hold_target_cell`), where they cannot give the place another pointer: a
+  binding nothing assigns, or a private variable or field they do not mention
+  (`pointer_found_again`); that of a global or of a pointer further down a
+  chain is the program's own, and a `match` value assigns in its arms. A
+  pointer on the way that is read and not written (`b.unwrap().q[f()].k`) is
+  in the copy too, and an index is no part of the place (`note_place_use`).
+  The pointers of a compound assignment are held
+  from the `let` that evaluates each (`let.holds_target`,
+  `assign.held_pointers`). Not covered (#4368): a callee that itself frees
+  the `Box` its receiver or `var` parameter lies in, and a pointer `Ptr.of`
+  made into the buffer of a list.
+  Test: `tests/integration/box_cell_in_use/matrix.py`.
 - `try_walk_operand` lets the temporary wait for a later `try`, not the
   part, where the part is a receiver, an indexed list or the object of a
   field read, or cannot be copied. The temporary has no other name, so the

@@ -134,12 +134,6 @@ SHAPES = {
     "part behind a handle out of a list": (("[shared Hold]", "[shared Hold(%d)]"), "G[zero()].s.plus(@)"),
 }
 # What the last operand does before it gives 0: what it assigns or changes.
-# An operation that is given the address behind the pointer reads freed memory
-# without a `try` as well, where the box is replaced (#4363): nothing to compare.
-KNOWN = ("object", "nocopy", "optional field", "method that changes", "interface method that changes",
-         "field, method that changes", "push", "set, interface", "get or",
-         "argument, pointer", "argument, number that changes",
-         "argument, list that changes", "pointer", "pointer as an argument")
 # The handle is read before the `try`, and the object behind it when the call
 # runs (manual 9.1.2): the twin stops, and this is what is read with the `try`.
 AFTER = {("handle out of a list", "replace"): "Ok 3031\n",
@@ -233,9 +227,6 @@ def check(job):
     for i, name in enumerate(group):
         for what in changes_of(name, changes):
             cell, label = "%d_%s_" % (i, what), "%s, %s, --borrow-check=%s" % (name, what, mode)
-            if name in KNOWN and what == "replace":
-                quiet.append((cell, label, "known"))
-                continue
             printed, stop, bad = run(exe, [cell + "plain"], valgrind=False)
             after = AFTER.get((name, what))
             (stopping if stop and not after else quiet).append((cell, label, after or stop))
@@ -243,7 +234,7 @@ def check(job):
                 fails.append("%s: the twin stops: %s" % (label, stop))
     ends = ("plain", "ok", "err")
     # What does not stop runs in one process, and one by one where that fails.
-    which = lambda want: ends[2:] if want == "known" else ends[1:] if want else ends
+    which = lambda want: ends[1:] if want else ends
     printed, stop, bad = run(exe, [c + e for c, _, want in quiet for e in which(want)])
     for cell, label, want in quiet:
         ran += len(which(want))
@@ -255,7 +246,7 @@ def check(job):
                 if stop1 or bad1:
                     fails.append("%s, %s: %s" % (label, e, stop1 or bad1))
         plain, ok, err = (printed.get(cell + e) for e in ends)
-        if want and want != "known":
+        if want:
             plain = want
         if plain != ok:
             fails.append("%s: with `try` %r, without %r" % (label, ok, plain))

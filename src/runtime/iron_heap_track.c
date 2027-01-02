@@ -1068,6 +1068,22 @@ void iron_list_handout_slow(const void *buf, const void *place, size_t size, con
 /* A for loop over a list pins its buffer while it runs (#734). */
 void iron_list_iter_pin(const void *buf) { if (buf) addr_pin(buf, 0); }
 void iron_list_iter_unpin(const void *buf) { if (buf) addr_unpin(buf, 0); }
+
+/* The address a `*unchecked` pointer gave an operation (iron_runtime.h,
+ * #4363), kept apart from the pins of list buffers (kind 6): an address in
+ * a list is no reason to stop the list from growing within its capacity. */
+#define PIN_CELL_USE 6
+void iron_cell_use_pin(const void *addr) { if (addr) addr_pin(addr, PIN_CELL_USE); }
+void iron_cell_use_unpin(const void *addr) { if (addr) addr_unpin(addr, PIN_CELL_USE); }
+bool iron_cell_in_use(const void *cell, size_t size) {
+    bool used = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !used; i++)
+        used = s_pins[i].kind == PIN_CELL_USE &&
+               ((uintptr_t)s_pins[i].buf - (uintptr_t)cell < size || s_pins[i].buf == cell);
+    pin_unlock();
+    return used;
+}
 /* The loops that walk a map by entry (iron_runtime.h, #4081). They are few,
  * and only a table that grows or loses entries asks for its own. */
 _Atomic uint64_t iron_table_walk_count;
