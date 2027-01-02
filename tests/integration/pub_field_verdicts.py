@@ -36,7 +36,7 @@ WRITINGS = ({}, {"handles": True}, {"closures": True}, {"globals_": True},
             {"objects": True}, {"values": True}, {"places": True}, {"parallel": True})
 SEEDS = 8
 MODES = ([], ["--borrow-check=on"], ["--borrow-check=strict"])
-OBJECT = re.compile(r"(pub )?(nocopy )?object\b.*\{")
+OBJECT = re.compile(r"(pub )?(?:threadsafe )?(nocopy )?object\b.*\{")
 FIELD = r"(var|val) (?=\w+\s*:(?!.*\bfunc\b))"
 
 

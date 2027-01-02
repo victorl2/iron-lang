@@ -25,6 +25,8 @@ typedef struct {
     int              depth;
     /* IRON_THREAD_PART_HIDDEN: what a value of the type may hide. */
     const char      *hidden;
+    /* The library type in it that keeps what its methods write in C. */
+    const char      *native;
 } Iron_ThreadPart;
 
 /* What a function value or an interface value may hide (#1467). Its type
@@ -50,6 +52,7 @@ bool iron_thread_holds_pointer(const Iron_Type *t, Iron_ThreadPart *out);
 
 
 bool iron_sync_type(const Iron_Type *t);
+bool iron_thread_written_by_value(const Iron_Type *t);
 /* Is `inner` a lock, a channel, an atomic, an arena or a pool: what a
  * `shared` or `weak` handle may name on any thread (#1405)? */
 bool iron_sync_handle_target(const Iron_Type *inner);
@@ -63,6 +66,16 @@ typedef struct Iron_ThreadSafetyCheck {
     const Iron_Field *field;
     const char *owner;
 } Iron_ThreadSafetyCheck;
+
+/* Does the object own a tensor, a module or something made of them, which
+ * LibTorch keeps behind a number? Its type says nothing of who writes it:
+ * each native entry does (borrow_tensors.h, #4184). */
+bool iron_thread_native_decl(const Iron_ObjectDecl *od);
+bool iron_thread_native_owner(const Iron_Type *t);
+/* Is it an archive that is written to? It keeps the tensors it is given and
+ * does not change them: a write of the archive is none of theirs. */
+bool iron_thread_native_archive(const Iron_Type *t);
+
 const Iron_Field *iron_thread_field(const Iron_FieldAccess *access, const char **owner);
 const char *iron_thread_interface(const Iron_ObjectDecl *od, Iron_Scope *scope);
 void iron_thread_check_declarations(Iron_Program *program, Iron_Scope *scope, Iron_Arena *arena,

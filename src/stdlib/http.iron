@@ -96,13 +96,13 @@ enum HttpError {
 -- Values of the two types come from Http.listen, HttpServer.accept and
 -- HttpPoller.next only: `stamp` is private to the library.
 //iron:caps net
-object HttpServer {
+threadsafe object HttpServer {
     val fd: Int
     val stamp: Int
 }
 
 //iron:caps net
-object HttpConnection {
+threadsafe object HttpConnection {
     val fd: Int
     val stamp: Int
 }
@@ -110,13 +110,13 @@ object HttpConnection {
 -- TLS server/connection handles. The context and tls fields are opaque native
 -- handles; applications must close them through the matching methods.
 //iron:caps net
-object HttpsServer {
+threadsafe object HttpsServer {
     val fd: Int
     val context: Int
 }
 
 //iron:caps net
-object HttpsConnection {
+threadsafe object HttpsConnection {
     val fd: Int
     val tls: Int
 }
@@ -124,7 +124,7 @@ object HttpsConnection {
 -- Explicit same-origin persistent client/pool. The native handle owns all
 -- idle HTTP or HTTPS connections until close.
 //iron:caps net
-object HttpClient {
+threadsafe object HttpClient {
     val handle: Int
 }
 
@@ -132,7 +132,7 @@ object HttpClient {
 -- run yet. This resource owns both the socket and a reference to the server's
 -- certificate context until handshake or close consumes it.
 //iron:caps net
-object HttpsPendingConnection {
+threadsafe object HttpsPendingConnection {
     val fd: Int
     val context: Int
 }
@@ -574,7 +574,7 @@ patch object Http {
 -- poller does not own the listener: close the HttpServer separately.
 -- Connections taken from next() should be given back with park() or
 -- discard() rather than HttpConnection.close.
-object HttpPollerCore {
+threadsafe object HttpPollerCore {
     val handle: Int
 
     drop {

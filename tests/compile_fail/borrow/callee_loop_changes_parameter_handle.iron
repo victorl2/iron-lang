@@ -1,0 +1,20 @@
+-- The loop is over a list of the receiver, a handle, and the function adds to
+-- it through the handle the callee gives it (#2688).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func hc(q: func(shared Shop) -> Void, o: shared Shop) {
+        for s in self.items {
+            q(o)
+            println(s)
+        }
+    }
+}
+func grow(o: shared Shop) { o.more() }
+//iron:borrow
+func main() {
+    val s = shared Shop()
+    s.hc(grow, s)
+}

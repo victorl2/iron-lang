@@ -107,7 +107,31 @@
  * line does none of that. It adds the function `__iron_changes_code_<name>`
  * under the line of what the functions a public global holds start (#3673).
  * In a stub of an older format a block may write what its value reaches,
- * and starts nothing. */
+ * and starts nothing.
+ *
+ * Format 46 marks with `round,` a clash of a loop that is held for its
+ * element alone, against a change made through an interface, and with
+ * `,unread` a loop that is done with its variable when it runs the function
+ * it is given (#2856).
+ *
+ * Format 47 says which `for` loops of a function are running while it calls
+ * the function it is given with places it names: a clash `for(..)` with
+ * `runs(N) run_with[..]`, or with `calls[..] held[..]` for a list of its own
+ * (`table,` when that is a map or a set), and `loop(N,given)` for a loop over
+ * what lies behind a global handle that a callee was given (#2130).
+ *
+ * Format 49 adds what the thread rule asks of tensors (#4184): `updates(a)`, a
+ * layer in it may update the statistics it keeps; `locked(a)`,
+ * `locked-writes(a)`, `unlocked(a)`, `unlocked-writes(a)`, `open(a)`,
+ * `open-writes(a)` and `hands-locked(a>b)`, what is done with the tensors
+ * behind a lock or a channel of `a`; and the task fact name
+ * `MlTensorOwner.result`. In a stub of an older format nothing is said: the
+ * call is accepted, as it was.
+ *
+ * Format 48 adds the summary items `into(self.a>result)`, `reads(self.p)`,
+ * `reads-late(self.p)`, `sets(self.p)` and `reads(none)` (#2278). In a stub of an older
+ * format nothing is said: a pointer into the value of an interface place
+ * that a function of the library hands out is not followed, as it was. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -120,7 +144,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 27
+#define IRON_STUB_BORROW_VERSION 49
 /* The first format that states what a `drop` or `copy` block touches. */
 #define IRON_STUB_BLOCKS_FORMAT 27
 

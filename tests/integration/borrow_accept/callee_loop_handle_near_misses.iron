@@ -1,0 +1,54 @@
+-- A callee runs what it is given in a `for` loop over a list behind a handle,
+-- and nothing the function does changes that list (#2130): each runs clean.
+object H {
+    val name: String
+    var xs: [Int]
+    var ys: [Int]
+    init(name: String) { self.name = name
+        self.xs = [1, 2]
+        self.ys = [3] }
+    func each(f: func() -> Void) { for x in self.xs {
+            f()
+            println("{self.name} {x}")
+        } }
+    func give(f: func(shared H) -> Void, o: shared H) { for x in self.xs {
+            f(o)
+            println("{self.name} {x}")
+        } }
+}
+func apart(h: shared H, o: shared H, f: func(shared H) -> Void) {
+    for x in h.xs {
+        f(o)
+        println("{x}")
+    }
+    f(h)
+}
+func clear_it(o: shared H) { o.xs.clear() }
+func count(o: shared H) { println("{o.name} has {o.xs.len()}") }
+var g: shared H = shared H("global")
+func renew() { g = shared H("new")
+    g.xs.clear() }
+//iron:borrow
+func main() {
+    val h = shared H("h")
+    val k = shared H("k")
+    h.each(func() { k.xs.clear() })
+    h.each(func() { h.ys.clear() })
+    h.give(clear_it, k)
+    h.give(count, h)
+    h.give(func(o: shared H) { o.xs.push(9) }, k)
+    val a = shared H("a")
+    val b = shared H("b")
+    apart(a, b, func(o: shared H) { o.xs.clear() })
+    val c = shared H("c")
+    val d = shared H("d")
+    apart(c, d, clear_it)
+    var m = shared H("m")
+    val keep = m
+    m.each(func() { m = shared H("other")
+        m.xs.clear() })
+    println("{keep.xs.len()} {m.xs.len()} {c.xs.len()} {d.xs.len()}")
+    val was = g
+    g.each(renew)
+    println("{was.xs.len()} {g.xs.len()}")
+}

@@ -184,6 +184,20 @@ bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span spa
     return false;
 }
 
+bool iron_borrow_violation_within(const Iron_BorrowFunc *fn, int code, Iron_Span span) {
+    for (int i = 0; fn && fn->log && i < fn->log->count; i++) {
+        const Iron_BorrowViolation *v = &fn->log->items[i];
+        Iron_Span at = v->span;
+        if (v->code != code || at.line < span.line || (at.line == span.line && at.col < span.col) ||
+            at.line > span.end_line || (at.line == span.end_line && at.col > span.end_col))
+            continue;
+        if (at.filename == span.filename ||
+            (at.filename && span.filename && strcmp(at.filename, span.filename) == 0))
+            return true;
+    }
+    return false;
+}
+
 /* A violation already recorded for this place becomes an error on every
  * build: a second rule found the same place wrong, and its finding is one
  * (the turns of a parallel `for`, #2216). False when none is recorded. */

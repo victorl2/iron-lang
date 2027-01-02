@@ -148,7 +148,7 @@ patch object Tensor {
     }
 }
 
-nocopy object MlNodeOwner {
+threadsafe nocopy object MlNodeOwner {
     val raw: Int
 
     drop {
@@ -740,9 +740,13 @@ object MlCallbackSupport {
 }
 
 patch object MlNative {
+    //iron:summary writes-within(h), writes-within(inputs)
     static func backward_with(h: Int, gradient: Int, retain_graph: Int, create_graph: Bool, inputs: [Int]) -> (Int, String) {}
+    //iron:summary writes-within(h), hands-part(g>h)
     static func set_grad(h: Int, g: Int) -> (Int, String) {}
+    //iron:summary none
     static func grad_fn_name(h: Int) -> (Bool, String) {}
+    //iron:summary hands-part(grad_outputs>result)
     static func autograd_grad(outputs: [Int], inputs: [Int], grad_outputs: [Int], retain_graph: Int, create_graph: Bool, allow_unused: Bool) -> ([Int], Int, String) {}
     static func grad_mode_enabled() -> Bool {}
     static func grad_mode_set(on: Bool) {}
@@ -750,30 +754,52 @@ patch object MlNative {
     static func anomaly_mode_enabled() -> Bool {}
     static func anomaly_mode_set(on: Bool, check_nan: Bool) {}
     static func guard_new(kind: Int, on: Bool) -> Int {}
+    //iron:summary none
     static func guard_release(g: Int) {}
     static func callback_fail(code: Int, message: String) {}
+    //iron:summary writes-within(t)
     static func register_hook(t: Int, hook: threadsafe func(Int) -> Int) -> (Int, Int, String) {}
+    //iron:summary writes-within(t)
     static func remove_hook(t: Int, id: Int) -> (Int, String) {}
-    //iron:summary calls(forward)
+    //iron:summary calls(forward), hands-part(inputs>result)
     static func function_apply(forward: func(Int) -> Int, backward: threadsafe func(Int) -> Int, inputs: [Int]) -> ([Int], Int, String) {}
+    //iron:summary hands-part(t>result)
     static func grad_fn(t: Int) -> (Int, Int, String) {}
+    //iron:summary none
     static func node_release(n: Int) {}
+    //iron:summary none
     static func node_name(n: Int) -> String {}
+    //iron:summary hands-part(n>result)
     static func node_next_functions(n: Int) -> ([Int], Int, String) {}
+    //iron:summary none
     static func node_register_hook(n: Int, post: Bool, hook: threadsafe func(Int) -> Int) -> (Int, Int, String) {}
+    //iron:summary none
     static func node_remove_hook(n: Int, post: Bool, id: Int) -> (Int, String) {}
+    //iron:summary none
     static func register_post_accumulate_grad_hook(t: Int, hook: threadsafe func(Int) -> Int) -> (Int, Int, String) {}
+    //iron:summary none
     static func remove_post_accumulate_grad_hook(t: Int, id: Int) -> (Int, String) {}
     static func queue_callback(callback: threadsafe func(Int) -> Int) -> (Int, String) {}
+    //iron:summary none
     static func call_outputs(c: Int) -> ([Int], Int, String) {}
+    //iron:summary none
     static func call_inputs(c: Int) -> ([Int], Int, String) {}
+    //iron:summary none
     static func call_set_results(c: Int, items: [Int]) -> (Int, String) {}
+    //iron:summary none
     static func call_save_for_backward(c: Int, items: [Int]) -> (Int, String) {}
+    //iron:summary none
     static func call_saved(c: Int) -> ([Int], Int, String) {}
+    //iron:summary writes-within(items)
     static func call_mark_dirty(c: Int, items: [Int]) -> (Int, String) {}
+    //iron:summary none
     static func call_mark_non_differentiable(c: Int, items: [Int]) -> (Int, String) {}
+    //iron:summary none
     static func call_set_materialize_grads(c: Int, on: Bool) -> (Int, String) {}
+    //iron:summary none
     static func call_needs_input_grad(c: Int, i: Int) -> (Bool, Int, String) {}
+    //iron:summary none
     static func call_set_data(c: Int, key: String, kind: Int, i: Int, f: Float, s: String) -> (Int, String) {}
+    //iron:summary none
     static func call_data(c: Int, key: String, want: Int) -> (Int, Float, String, Int, String) {}
 }

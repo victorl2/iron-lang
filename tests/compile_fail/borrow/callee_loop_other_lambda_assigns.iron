@@ -1,0 +1,17 @@
+-- A lambda that the call does not run assigns the handle: the list the callee
+-- loops over is still the one that is cleared (#2130).
+object Bag {
+    var items: [String]
+    init() { self.items = ["one that is long enough for the heap", "two that is long enough for the heap"] }
+    func each(f: func() -> Void) { for x in self.items {
+            f()
+            println(x)
+        } }
+}
+//iron:borrow
+func main() {
+    var bag = shared Bag()
+    val renew = func() { bag = shared Bag() }
+    bag.each(func() { bag.items.clear() })
+    renew()
+}

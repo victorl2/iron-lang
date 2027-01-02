@@ -23,9 +23,9 @@ import re
 import subprocess
 import sys
 
-# E0376 in a function, accepted in an initializer, stopped at run time: the
-# pointer rules do not read an initializer (#2340, item 3).
-KNOWN = {'g5_loan_first': 2340, 'g5_loan_keep': 2340, 'g5_loan_note': 2340}
+# A program that is rejected in a function and accepted in an initializer:
+# its name, and the open issue.
+KNOWN = {}
 # The twin is another program without the checker: moved into `main` the
 # list becomes a local that the lambda captures (E0328), or the lambda
 # comes under the marker of `main`, which an initializer cannot carry

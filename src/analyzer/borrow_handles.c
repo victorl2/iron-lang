@@ -198,6 +198,7 @@ typedef struct {
 } Handles;
 
 static int slot_of(const Handles *h, const Iron_Symbol *sym);
+static bool only_tensors(const Iron_Type *t, int depth);
 static void add_guards(Handles *h, int at);
 
 static void grow(Handles *h, bool *flag) {
@@ -614,7 +615,8 @@ static const Iron_Node *function_param(const Handles *h, const Iron_Node *e) {
 
 /* A function the caller gave is run here, or by a callee it is handed to:
  * what it is given then is stored under that parameter, as far as the
- * caller is concerned, who knows which function it is (#3673). */
+ * caller is concerned, who knows which function it is (#3673). Not tensors:
+ * two that one function value is given are not one object for that. */
 static void given_to_function(Handles *h, const Iron_Node *n, const Call *c) {
     if (!h->own) return;
     ptrdiff_t count = arrlen(c->args);
@@ -628,7 +630,7 @@ static void given_to_function(Handles *h, const Iron_Node *n, const Call *c) {
         if (ft && ft->kind == IRON_TYPE_FUNC && ft->func.param_count == 0) continue;
         if (!to || (f >= 0 && c->told && !iron_borrow_summary_param(c->s, c->args[f].slot)->calls)) continue;
         for (ptrdiff_t i = 0; i < count; i++)
-            if (i != f && !orders(type_of(c->args[i].expr)))
+            if (i != f && !orders(type_of(c->args[i].expr)) && !only_tensors(type_of(c->args[i].expr), 0))
                 add_value(h, to, (Value){ .how = VALUE_INTO, .shared = true, .expr = c->args[i].expr });
         for (int g = 0; f >= 0 && c->told && g < c->s->handed_global_count; g++)
             if (iron_borrow_global_given_to(&c->s->handed_globals[g], c->args[f].slot))
@@ -2228,6 +2230,96 @@ static void begin(Handles *h, const void *object) {
     arrsetlen(h->found, 0);
 }
 
+/* ── Numbers that stand for an object of LibTorch (#4184) ────────────────── */
+
+/* A tensor and a module are a number that LibTorch knows them by, in the
+ * field `raw` of an owner, and the library's Iron code gives a native entry
+ * that number and no handle. What the entry says of a parameter that is a
+ * number (`writes-within(h)`, `hands-part(h>result)`) is said of the owner
+ * the number was read from. */
+static bool is_number(const Iron_Type *t) {
+    t = bare(t);
+    while (t && t->kind == IRON_TYPE_ARRAY) t = bare(t->array.elem);
+    return t && iron_type_is_integer(t);
+}
+
+static bool takes_numbers(const Iron_Node *decl) {
+    return decl && decl->kind == IRON_NODE_METHOD_DECL && iron_borrow_decl_is_foreign(decl) &&
+           ((const Iron_MethodDecl *)decl)->type_name && strcmp(((const Iron_MethodDecl *)decl)->type_name, "MlNative") == 0;
+}
+
+static void found_slot(Handles *h, int slot) {
+    if (slot < 0) return;
+    Origin o = origin(h, slot, NULL, false);
+    o.shared = IRON_BORROW_SHARED_WITHIN;
+    found(h, o);
+}
+
+/* A number the code below does not follow may be that of anything the
+ * function was given. */
+static void ask_all_given(Handles *h) {
+    for (int i = 0; h->own && i < h->own->param_count; i++) found_slot(h, i);
+}
+
+static void ask_number(Handles *h, const Iron_Node *e, int depth) {
+    if (!e) return;
+    if (depth > 16) {
+        ask_all_given(h);
+        return;
+    }
+    switch ((int)e->kind) {
+        case IRON_NODE_INT_LIT: return;
+        case IRON_NODE_FIELD_ACCESS: {
+            const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
+            const Iron_Type *t = behind(type_of(fa->object));
+            if (!fa->field || strcmp(fa->field, "raw") != 0 || !iron_thread_native_owner(t)) break;
+            if (is_handle(type_of(fa->object))) {
+                ask(h, fa->object, ASK_ITSELF);
+                return;
+            }
+            const Iron_Symbol *sym = root_of(fa->object);
+            if (sym) found_slot(h, slot_of(h, sym));
+            return;
+        }
+        case IRON_NODE_INDEX:
+            ask_number(h, ((const Iron_IndexExpr *)e)->object, depth + 1);
+            return;
+        case IRON_NODE_ARRAY_LIT:
+            for (int i = 0; i < ((const Iron_ArrayLit *)e)->element_count; i++)
+                ask_number(h, ((const Iron_ArrayLit *)e)->elements[i], depth + 1);
+            return;
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            int slot = d && !is_global(d) ? slot_of(h, sym) : -1;
+            if (slot >= 0) {
+                found_slot(h, slot);
+                return;
+            }
+            if (d && d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global) {
+                ask_number(h, ((const Iron_ValDecl *)d)->init, depth + 1);
+                return;
+            }
+            break;
+        }
+        case IRON_NODE_CALL:
+        case IRON_NODE_METHOD_CALL: {
+            /* `MlSupport.handles(ts)`: the numbers of what it is given. */
+            Call c;
+            call_of(h, e, &c);
+            for (ptrdiff_t i = 0; i < arrlen(c.args); i++) {
+                const Iron_Node *x = c.args[i].expr;
+                if (holds_handles(h, type_of(x))) ask(h, x, ASK_WITHIN);
+                else if (is_number(type_of(x))) ask_number(h, x, depth + 1);
+            }
+            arrfree(c.args);
+            return;
+        }
+        default: break;
+    }
+    ask_all_given(h);
+}
+
 /* ── Writes ──────────────────────────────────────────────────────────────── */
 
 static void add_fixed(Handles *h, Iron_BorrowParamSummary *p, const Iron_BorrowFixed *f) {
@@ -2405,6 +2497,78 @@ bool iron_borrow_function_writes_given(const Iron_BorrowSummaries *table, const 
 
 bool iron_borrow_global_given_to(const Iron_BorrowGlobal *g, int slot) { return (g->hands & slot_bit(slot)) != 0; }
 
+static void hand(Handles *h, uint64_t where, const char *at, bool one);
+
+/* A native entry hands what `x` is the number of on: in its result, which
+ * is then in the result of this function, or to what another argument is the
+ * number of. */
+static void hand_number(Handles *h, const Call *c, const Iron_Node *x, uint64_t hands) {
+    if (!h->own) return;
+    if (hands & IRON_BORROW_HANDS_IN_RESULT) {
+        begin(h, NULL);
+        ask_number(h, x, 0);
+        hand(h, IRON_BORROW_HANDS_IN_RESULT, NULL, false);
+    }
+    for (ptrdiff_t to = 0; to < arrlen(c->args); to++) {
+        if (c->args[to].expr == x || !(hands & slot_bit(c->args[to].slot))) continue;
+        begin(h, NULL);
+        ask_number(h, c->args[to].expr, 0);
+        uint64_t slots = 0;
+        for (ptrdiff_t k = 0; k < arrlen(h->found); k++)
+            if (h->found[k].slot >= 0) slots |= slot_bit(h->found[k].slot);
+        begin(h, NULL);
+        ask_number(h, x, 0);
+        for (int bit = 0; bit < IRON_BORROW_HANDS_SLOTS; bit++)
+            if (slots & slot_bit(bit)) hand(h, slot_bit(bit), NULL, false);
+    }
+}
+
+/* What was found holds a layer that updates the statistics it keeps. */
+static void updated(Handles *h) {
+    for (ptrdiff_t k = 0; h->own && k < arrlen(h->found); k++)
+        if (h->found[k].slot >= 0 && h->found[k].slot < h->own->param_count)
+            grow(h, &h->own->params[h->found[k].slot].updates);
+}
+
+/* Is every handle in a value of this type one of an object LibTorch keeps (a
+ * tensor, a module)? Any doubt is a no. A function that nothing shows is
+ * taken to write the objects it is given (#3673), but to read the tensors:
+ * the rule for those follows function values itself (borrow_tensors.c). */
+static bool only_tensors(const Iron_Type *t, int depth) {
+    enum { DEPTH = 12 };
+    if (!t || depth > DEPTH) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_RC:       return iron_thread_native_owner(t->rc.inner);
+        case IRON_TYPE_WEAK_RC:  return iron_thread_native_owner(t->weak_rc.inner);
+        case IRON_TYPE_NULLABLE: return only_tensors(t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY:    return only_tensors(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (!only_tensors(t->tuple.elem_types[i], depth + 1)) return false;
+            return true;
+        case IRON_TYPE_ENUM:
+            for (int v = 0; t->enu.decl && t->enu.variant_payload_types && v < t->enu.decl->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+                for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
+                    if (!only_tensors(t->enu.variant_payload_types[v][k], depth + 1)) return false;
+            }
+            return true;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || od->extends_name) return false;
+            if ((t->object.elem && !only_tensors(t->object.elem, depth + 1)) ||
+                (t->object.elem2 && !only_tensors(t->object.elem2, depth + 1)))
+                return false;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (f && !only_tensors(f->resolved_type ? f->resolved_type : f->field_type_cached, depth + 1)) return false;
+            }
+            return true;
+        }
+        default: return iron_borrow_type_inert(t);
+    }
+}
+
 static void call_writes(Handles *h, const Iron_Node *n) {
     Call c;
     call_of(h, n, &c);
@@ -2422,11 +2586,28 @@ static void call_writes(Handles *h, const Iron_Node *n) {
     int recv = c.recv ? 1 : 0;
     int first = c.decl && c.decl->kind == IRON_NODE_METHOD_DECL
                     ? iron_method_recv_count((const Iron_MethodDecl *)c.decl) : 0;
+    const bool numbers = takes_numbers(c.decl);
     for (ptrdiff_t i = 0; c.s && i < count; i++) {
         const Iron_Node *x = c.args[i].expr;
         int slot = c.args[i].slot;
         if (slot < 0) continue;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(c.s, slot);
+        if (numbers && is_number(type_of(x))) {
+            h->moves = false;
+            if (p->shared_writes) {
+                begin(h, NULL);
+                h->way.fixed = false;
+                ask_number(h, x, 0);
+                written(h);
+            }
+            if (p->updates) {
+                begin(h, NULL);
+                ask_number(h, x, 0);
+                updated(h);
+            }
+            if (p->hands) hand_number(h, &c, x, p->hands);
+            continue;
+        }
         begin_moves(h, x, moves_handles(&c, p));
         /* A `var` parameter writes the place it was given back, whatever
          * the place holds. */
@@ -2435,7 +2616,21 @@ static void call_writes(Handles *h, const Iron_Node *n) {
             if (i < recv && iron_native_method_changes_self(c.decl)) write_storage(h, x, NULL, &WRITES_ONE, NULL);
             else write_param(h, x, &c, p, false);
         }
-        if (p->shared_writes) write_given(h, x, p->shared_writes, &c, p);
+        if (p->shared_writes && iron_thread_native_archive(behind(type_of(x)))) {
+            /* The archive itself, when it is one the function was given. */
+            const Iron_Symbol *sym = root_of(x);
+            begin(h, NULL);
+            h->way.fixed = false;
+            if (sym) found_slot(h, slot_of(h, sym));
+            written(h);
+        } else if (p->shared_writes) {
+            write_given(h, x, p->shared_writes, &c, p);
+        }
+        if (p->updates) {
+            begin(h, NULL);
+            ask(h, x, ASK_WITHIN);
+            updated(h);
+        }
     }
     h->moves = true;
     if (c.s) write_globals(h, &c);
@@ -2462,15 +2657,17 @@ static void call_writes(Handles *h, const Iron_Node *n) {
     const Iron_Node *held = NULL;
     if (n->kind == IRON_NODE_CALL && !c.decl && iron_borrow_value_call(h->table, n, &held) && !held) {
         for (ptrdiff_t i = 0; i < count; i++)
-            if (!orders(type_of(c.args[i].expr))) write_given(h, c.args[i].expr, IRON_BORROW_SHARED_WITHIN, NULL, NULL);
+            if (!orders(type_of(c.args[i].expr)) && !only_tensors(type_of(c.args[i].expr), 0))
+                write_given(h, c.args[i].expr, IRON_BORROW_SHARED_WITHIN, NULL, NULL);
     }
     /* A function given by name is called with what the call is given. */
     for (ptrdiff_t f = 0; f < count; f++) {
         const Iron_Type *ft = bare(type_of(c.args[f].expr));
         if (!ft || ft->kind != IRON_TYPE_FUNC) continue;
         if (!iron_borrow_function_writes_given(h->table, c.args[f].expr)) continue;
+        const bool shown = iron_borrow_function_value(c.args[f].expr) || iron_borrow_global_callee(h->table, c.args[f].expr);
         for (ptrdiff_t i = 0; i < count; i++)
-            if (i != f && !orders(type_of(c.args[i].expr)))
+            if (i != f && !orders(type_of(c.args[i].expr)) && (shown || !only_tensors(type_of(c.args[i].expr), 0)))
                 write_given(h, c.args[i].expr, IRON_BORROW_SHARED_WITHIN, NULL, NULL);
         /* And with the handles of globals the callee gives it. */
         for (int g = 0; c.told && g < c.s->handed_global_count; g++) {
@@ -2885,7 +3082,11 @@ unsigned iron_borrow_handles_of(const Iron_Node *d) {
         return name && strcmp(name, "main") == 0 ? IRON_HANDLES_MAIN : 0;
     }
     bool matters = false;
-    if (d->kind == IRON_NODE_METHOD_DECL) {
+    if (d->kind == IRON_NODE_OBJECT_DECL) {
+        /* The owner of a tensor: which operations write one is a fact of this
+         * kind, whatever holds it (#4184). */
+        matters = iron_thread_native_decl((const Iron_ObjectDecl *)d);
+    } else if (d->kind == IRON_NODE_METHOD_DECL) {
         /* A turn of a parallel `for` runs it on a value that the others have
          * too (#4129). One of a library is not followed. */
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
