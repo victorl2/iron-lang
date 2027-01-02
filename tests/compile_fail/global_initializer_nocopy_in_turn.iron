@@ -1,0 +1,12 @@
+-- A nocopy object captured by a parallel loop in the initializer of a
+-- global: E0286 as in a function (#2685).
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func id() -> Int { return self.n }
+}
+var turns: func() -> Void = func() {
+    val t = Token(2)
+    for i in range(4) parallel { println("{t.id()}") }
+}
+func main() { turns() }

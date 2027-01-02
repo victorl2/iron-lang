@@ -1,0 +1,1 @@
+error[E0369]: closure captures view 'v'

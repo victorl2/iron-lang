@@ -233,6 +233,8 @@ void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList
 /* Has a rule recorded a violation with this code at this position of `fn`
  * during the check in progress? */
 bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span span);
+/* The same for any place inside `span`. */
+bool iron_borrow_violation_within(const Iron_BorrowFunc *fn, int code, Iron_Span span);
 /* How many of the violations found so far are errors of every build. */
 int iron_borrow_violations_always(const Iron_BorrowFunc *fn);
 
@@ -345,6 +347,13 @@ bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program
  * through it (borrow_threads.c)? */
 bool iron_borrow_param_only_read(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
                                  const Iron_Node *param);
+/* Is `d`, the target of the call, the body it runs, whatever runs it? A
+ * method called through an interface may be that of any implementation. */
+bool iron_borrow_runs_that_body(const Iron_Node *call, const Iron_Node *d);
+/* The same for an object that is written through an interface or a function
+ * value it holds: does the function read only its other fields (#4169)? */
+bool iron_borrow_param_plainly_read(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                    const Iron_Node *param);
 /* B3. A hash of the loops `decl` is running while it calls the function
  * given for params[index], itself or through what it hands it to: over its
  * parameters, under its receiver and over globals (borrow_structural.c).
@@ -365,6 +374,9 @@ const Iron_Node *iron_borrow_view_source(const Iron_Node *e);
  * view a name stands for in such a reading (borrow_structural.c, #2427). */
 void iron_borrow_read_site(const Iron_Node *decl, void (*run)(void *ctx, Iron_Node *n), void *ctx,
                            Iron_Node *n);
+/* Did the structural rule report what `call` changes at another place, in a
+ * lambda that the call runs and no name shows (#2582)? */
+bool iron_borrow_told_elsewhere(const Iron_Node *call);
 const Iron_Node *iron_borrow_view_origin_read(const Iron_Node *e);
 /* In such a reading: the name of a view parameter of a lambda stands for a
  * view a callee gives it, a view of the place `root` and `steps[0..*depth)`

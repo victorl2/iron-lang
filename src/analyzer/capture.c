@@ -53,6 +53,7 @@ typedef struct {
     const char        *lambda_use_name;  /* binding, field, type or callee named in the error */
     bool               spawn_strict_await;
     bool               spawn_is_stmt;    /* a spawn whose handle is discarded */
+    bool               in_initializer;   /* the code is the initializer of a global */
     const char        *func_name;        /* the function whose body is walked */
     Iron_Node         *func_body;        /* that body */
     Iron_Program      *program;
@@ -111,7 +112,19 @@ static bool capture_borrows_interface(const Iron_CaptureEntry *cap) {
     return true;
 }
 
-static bool capture_only_borrows(const Iron_CaptureEntry *cap) {
+/* A global is not a binding of the code around a closure: the body reads it
+ * where it is, and nothing is copied into the env. In an initializer the
+ * rules on what a capture may copy leave it out. In a function they do not
+ * yet (#2595). */
+static bool reads_global_in_place(const CaptureCtx *ctx, const Iron_CaptureEntry *cap) {
+    const Iron_Node *d = cap->sym ? cap->sym->decl_node : NULL;
+    return ctx->in_initializer && d &&
+           ((d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global) ||
+            (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global));
+}
+
+static bool capture_only_borrows(const CaptureCtx *ctx, const Iron_CaptureEntry *cap) {
+    if (reads_global_in_place(ctx, cap)) return false;
     return capture_holds_list(cap->type, 0) || capture_borrows_interface(cap);
 }
 
@@ -164,8 +177,8 @@ static void report_list_capture(CaptureCtx *ctx, const Iron_CaptureEntry *entry,
 /* A captured value the rule governs: a val binding or parameter (not a
  * `var`, which is shared through its cell, nor a `heap` binding) whose type
  * is or holds a nocopy object. Returns that object type. */
-static const struct Iron_Type *capture_nocopy_part(const Iron_CaptureEntry *c) {
-    if (!c || c->is_mutable) return NULL;
+static const struct Iron_Type *capture_nocopy_part(const CaptureCtx *ctx, const Iron_CaptureEntry *c) {
+    if (!c || c->is_mutable || reads_global_in_place(ctx, c)) return NULL;
     if (c->sym && c->sym->decl_node && c->sym->decl_node->kind == IRON_NODE_VAL_DECL) {
         Iron_ValDecl *vd = (Iron_ValDecl *)c->sym->decl_node;
         if (vd->init && vd->init->kind == IRON_NODE_HEAP) return NULL;
@@ -189,8 +202,8 @@ static const struct Iron_Type *capture_nocopy_part(const Iron_CaptureEntry *c) {
  * the end of the closure or the task destroyed them under it. Such a
  * capture is a borrow like one of the nocopy part itself. A global is not
  * copied into an env: the body reads it where it is. */
-static const struct Iron_Type *capture_kept_nocopy_part(const Iron_CaptureEntry *c) {
-    if (!c || c->is_mutable || capture_nocopy_part(c)) return NULL;
+static const struct Iron_Type *capture_kept_nocopy_part(const CaptureCtx *ctx, const Iron_CaptureEntry *c) {
+    if (!c || c->is_mutable || capture_nocopy_part(ctx, c)) return NULL;
     if (c->sym && c->sym->decl_node && c->sym->decl_node->kind == IRON_NODE_VAL_DECL) {
         Iron_ValDecl *vd = (Iron_ValDecl *)c->sym->decl_node;
         if (vd->is_global || (vd->init && vd->init->kind == IRON_NODE_HEAP)) return NULL;
@@ -893,7 +906,7 @@ static void check_reference_capture(CaptureCtx *ctx, const Iron_CaptureEntry *ca
         const char *help = "share the value with shared, or borrow it only during this call";
         if (is_lent_self(sym)) {
             /* (an object that owns a list is E0328, reported by the caller) */
-            if (capture_only_borrows(&caps[i])) continue;
+            if (capture_only_borrows(ctx, &caps[i])) continue;
             if (!task && lambda_stays(ctx, le)) continue;
             const char *name = caps[i].name ? caps[i].name : "self";
             snprintf(message, sizeof(message), "capture of '%s' by a %s that may outlive the call",
@@ -1499,6 +1512,7 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
             arr[i].is_boxed   = captures[i].is_boxed;
             arr[i].span       = captures[i].span;
             arr[i].sym        = captures[i].sym;
+            arr[i].in_place   = reads_global_in_place(ctx, &arr[i]);
         }
         le->captures      = arr;
         le->capture_count = count;
@@ -1522,7 +1536,7 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
                 break;
             }
             for (int ci = 0; ci < count; ci++) {
-                if (!capture_only_borrows(&arr[ci])) continue;
+                if (!capture_only_borrows(ctx, &arr[ci])) continue;
                 report_list_capture(ctx, &arr[ci], "closure",
                     ctx->lambda_use == LUSE_ARG_KEEPS || ctx->lambda_use == LUSE_FIELD ||
                     ctx->lambda_use == LUSE_LIST
@@ -1540,13 +1554,13 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
          * value is borrowed the same way there (#1376): the env points at
          * the binding and makes no copy of it. */
         for (int ci = 0; ci < count; ci++) {
-            const struct Iron_Type *nc = capture_nocopy_part(&arr[ci]);
+            const struct Iron_Type *nc = capture_nocopy_part(ctx, &arr[ci]);
             if (!nc) {
-                const struct Iron_Type *kept = capture_kept_nocopy_part(&arr[ci]);
+                const struct Iron_Type *kept = capture_kept_nocopy_part(ctx, &arr[ci]);
                 if (ctx->lambda_use == LUSE_ARG_BORROW &&
                     (kept || capture_borrows_interface(&arr[ci])))
                     arr[ci].is_borrowed = true;
-                else if (kept && !capture_only_borrows(&arr[ci]))
+                else if (kept && !capture_only_borrows(ctx, &arr[ci]))
                     /* (one that holds a list is E0328, reported above) */
                     report_nocopy_capture(ctx, &arr[ci], kept, NOCOPY_CAPTURE_CLOSURE, le->span);
                 continue;
@@ -1612,6 +1626,7 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
             arr[i].is_boxed   = captures[i].is_boxed;
             arr[i].span       = captures[i].span;
             arr[i].sym        = captures[i].sym;
+            arr[i].in_place   = reads_global_in_place(ctx, &arr[i]);
         }
         ss->captures      = arr;
         ss->capture_count = count;
@@ -1633,7 +1648,7 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
                 break;
             }
             for (int ci = 0; ci < count; ci++) {
-                if (!capture_only_borrows(&arr[ci])) continue;
+                if (!capture_only_borrows(ctx, &arr[ci])) continue;
                 report_list_capture(ctx, &arr[ci], "spawn",
                     "await the handle in the same block (`val h = spawn(...) {...}` "
                     "then `await h`, with no return, break or continue before it), "
@@ -1645,13 +1660,13 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
         /* nocopy values (#512): borrowed by a task surely awaited in the
          * block that starts it, an error otherwise. */
         for (int ci = 0; ci < count; ci++) {
-            const struct Iron_Type *nc = capture_nocopy_part(&arr[ci]);
+            const struct Iron_Type *nc = capture_nocopy_part(ctx, &arr[ci]);
             if (!nc) {
                 /* (an interface value is borrowed the same way, #1376) */
-                const struct Iron_Type *kept = capture_kept_nocopy_part(&arr[ci]);
+                const struct Iron_Type *kept = capture_kept_nocopy_part(ctx, &arr[ci]);
                 if (ctx->spawn_strict_await && (kept || capture_borrows_interface(&arr[ci])))
                     arr[ci].is_borrowed = true;
-                else if (kept && !capture_only_borrows(&arr[ci]))
+                else if (kept && !capture_only_borrows(ctx, &arr[ci]))
                     /* (one that holds a list is E0328, reported above) */
                     report_nocopy_capture(ctx, &arr[ci], kept, NOCOPY_CAPTURE_SPAWN, ss->span);
                 continue;
@@ -1695,6 +1710,7 @@ static void find_pfor_captures(CaptureCtx *ctx, Iron_ForStmt *fs) {
             arr[i].is_boxed   = captures[i].is_boxed;
             arr[i].span       = captures[i].span;
             arr[i].sym        = captures[i].sym;
+            arr[i].in_place   = reads_global_in_place(ctx, &arr[i]);
         }
         fs->pfor_captures      = arr;
         fs->pfor_capture_count = count;
@@ -1704,7 +1720,7 @@ static void find_pfor_captures(CaptureCtx *ctx, Iron_ForStmt *fs) {
          * A parallel for has several workers, so sharing requires rc plus a
          * lock rather than copying the single-owner value (#703). */
         for (int ci = 0; ci < count; ci++) {
-            const struct Iron_Type *nc = capture_nocopy_part(&arr[ci]);
+            const struct Iron_Type *nc = capture_nocopy_part(ctx, &arr[ci]);
             if (nc)
                 report_nocopy_capture(ctx, &arr[ci], nc,
                                       NOCOPY_CAPTURE_PARALLEL_FOR, fs->span);
@@ -2203,8 +2219,18 @@ void iron_capture_analyze(Iron_Program *program, Iron_Scope *global_scope,
                 ctx.readonly_context = prev_readonly;
                 break;
             }
-            /* -Wswitch-enum opt-out: capture analysis only runs on function /
-             * method bodies. */
+            /* The initializer of a global holds code too: the lambdas in it,
+             * and the lambdas, tasks and parallel loops in those (#2685). */
+            case IRON_NODE_VAL_DECL:
+            case IRON_NODE_VAR_DECL:
+                ctx.func_name = decl->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)decl)->name
+                                                                 : ((Iron_VarDecl *)decl)->name;
+                ctx.func_body = decl;
+                ctx.in_initializer = true;
+                walk_node_for_lambdas(&ctx, decl);
+                ctx.in_initializer = false;
+                break;
+            /* -Wswitch-enum opt-out: no other declaration holds code. */
             default:
                 break;
         }
@@ -2235,8 +2261,11 @@ void iron_capture_verbose_report(Iron_Program *program, Iron_Arena *arena) {
                 if (md->body) verbose_walk(md->body, arena, 0);
                 break;
             }
-            /* -Wswitch-enum opt-out: verbose report only visits func / method
-             * bodies; every other top-level decl kind is intentionally ignored. */
+            case IRON_NODE_VAL_DECL:
+            case IRON_NODE_VAR_DECL:
+                verbose_walk(decl, arena, 0);
+                break;
+            /* -Wswitch-enum opt-out: no other declaration holds code. */
             default:
                 break;
         }

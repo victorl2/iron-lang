@@ -1,0 +1,13 @@
+-- A nocopy object captured by a bound lambda in the initializer of a global:
+-- E0286 as in a function (#2685).
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func id() -> Int { return self.n }
+}
+val kept: func() -> Int = func() -> Int {
+    val t = Token(1)
+    val f = func() -> Int { return t.id() }
+    return f()
+}
+func main() { println("{kept()}") }

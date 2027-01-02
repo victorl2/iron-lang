@@ -1,0 +1,25 @@
+-- B3 (#1826): every turn copies the global, loops over the list behind the
+-- copy and then gives the global another object.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var h: shared G = shared G()
+
+func hw() {
+    h.list = []
+}
+
+//iron:borrow
+func main() {
+    for i in range(2) {
+        val k = h
+        for x in k.list {
+            hw()
+            println("{x}")
+        }
+        h = shared G()
+    }
+}

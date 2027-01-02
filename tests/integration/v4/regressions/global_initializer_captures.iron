@@ -1,0 +1,114 @@
+-- The initializer of a global holds code: what a lambda, a task or a
+-- parallel loop captures inside a lambda there is found as in a function
+-- (#2685, #2693, #2558, #2334, #2093).
+import atomic
+
+func give(f: func() -> Int) -> Int { return f() }
+func run(f: func() -> Void) { f() }
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+object Acc {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func add(k: Int) -> Int {
+        self.n += k
+        return self.n
+    }
+}
+
+func started(f: func() -> Void) -> Int {
+    f()
+    return 1
+}
+val one: Int = started(func() {
+    val k = 7
+    val g = func() { println("{k}") }
+    g()
+})
+
+-- a `val`, and a `var` that the inner lambda assigns
+val by_val: func() -> Int = func() -> Int {
+    val k = 3
+    val g = func() -> Int { return k + 1 }
+    return g()
+}
+val by_var: func() -> Int = func() -> Int {
+    var k = 3
+    val g = func() { k = 4 }
+    g()
+    return k
+}
+val show: func() -> Void = func() {
+    var n = 1
+    val f = func() { n = 2 }
+    run(f)
+    println("{n}")
+}
+
+-- three deep, over a text on the heap, beside a global
+var total: Int = 0
+val depth: Int = give(func() -> Int {
+    val s = name(1)
+    var n = 1
+    val outer = func() -> Int {
+        val inner = func() -> Int {
+            n += s.len()
+            return n
+        }
+        return inner() + inner()
+    }
+    val r = outer()
+    total += n
+    return r * 1000 + n
+})
+
+-- in a list, and in a `var`
+val fs: [func() -> Int] = [func() -> Int {
+    val k = 5
+    val g = func() -> Int { return k * 2 }
+    return g()
+}]
+var changed: func() -> Int = func() -> Int { return 0 }
+
+-- a task and a parallel loop
+val doubled: func(Int) -> Int = func(k: Int) -> Int {
+    val h = spawn("double") { return k * 2 }
+    return await h
+}
+val summed: Int = give(func() -> Int {
+    val a = AtomicInt.new(0)
+    val k = 3
+    for i in range(6) parallel { a.add(k) }
+    return a.get()
+})
+
+-- a lambda that outlives the call that makes it
+val made: func(Int) -> func() -> Int = func(k: Int) -> func() -> Int {
+    val a = shared Acc(k)
+    return func() -> Int { return a.add(k) }
+}
+
+-- a global list and a global nocopy object are read where they are
+nocopy object Session {
+    val id: Int
+    init(id: Int) { self.id = id }
+}
+val names: [String] = [name(1), name(2)]
+val session = Session(5)
+val reads: func() -> Int = func() -> Int {
+    val inner = func() -> Int { return names.len() + session.id }
+    return inner() + names.len()
+}
+
+func main() {
+    println("{one} {by_val()} {by_var()}")
+    show()
+    println("{depth} {total} {fs[0]()}")
+    val k = 9
+    changed = func() -> Int { return k }
+    println("{changed()} {doubled(21)} {summed}")
+    println("{reads()}")
+    val m = made(4)
+    val first = m()
+    println("{first} {m()}")
+}

@@ -1,0 +1,13 @@
+-- A view kept by a lambda that a lambda in the initializer of a global
+-- returns: E0369 as in a function, in every mode (#2685).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+val gf: func() -> String = (func() -> func() -> String {
+    val v = xs.view()
+    return func() -> String { return v[0].upper() }
+})()
+func main() {
+    grow()
+    println(gf())
+}

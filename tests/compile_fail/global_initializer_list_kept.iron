@@ -1,0 +1,8 @@
+-- A list kept by a bound lambda in the initializer of a global: E0328 as in
+-- a function (#2685).
+val kept: func() -> Int = func() -> Int {
+    val xs = [1, 2, 3]
+    val f = func() -> Int { return xs.len() }
+    return f()
+}
+func main() { println("{kept()}") }
