@@ -9,9 +9,8 @@ object Point {
     readonly func sum() -> Int { return self.x + self.y }
 }
 
-func main() -> Int {
+func main() {
     val p = shared Point(1, 2)
     val w = p.weak()
     val s = w.sum()   -- E0299: cannot dereference weak T directly (method call)
-    return s
 }
