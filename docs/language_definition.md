@@ -8791,17 +8791,27 @@ keeps an operand that is in use by value, in every mode:
   or of an object the value holds by value, called where the value is
   kept while the value is lent (also by a later operand of the same call,
   as in `show(g, g.step())`: write `val n = g.step()` before the call),
-  stops the program with `a value that is in use was changed` when it
-  reaches a statement that may write inside such a part: an element
-  assigned, a method that changes it called on the list or on an element
-  of it, the list handed on to a function. A method that only replaces
-  parts of the value is not stopped, and the operation reads the value as
-  it was at the call: a number, a `String`, an enum, a field of an object
-  held by value, an element of an array of fixed size (replacing a whole
-  list, map, set or `Box` is stopped by the pin, as above). Nor is a
-  method that does not change its receiver, a path of a method that
-  reaches no such statement, a change made before the call or when it is
-  done, a change of another value, or assigning the whole value. This
+  stops the program with `a value that is in use was changed` when a
+  statement it runs, or one of a function it calls, writes inside such a
+  part: an element assigned, `sort` or `reverse`, a method that changes an
+  element, a list in the list added to. Replacing a whole list, map, set or
+  `Box`, removing or inserting an element, and `put`, `add`, `remove` and
+  `clear` of a map or a set are stopped by the pin, as above. A method that
+  only replaces parts of the value is not stopped, and the operation reads
+  the value as it was at the call: a number, a `String`, an enum, a field
+  of an object held by value, an element of an array of fixed size. Nor is
+  adding to a list within the capacity (the operation reads the count it
+  was given), a list the method copied or made from one of the value and
+  then changes, a function that is given such a part and does not write
+  inside it, a method that does not change its receiver, a change made
+  before the call or when it is done, a change of another value, or
+  assigning the whole value. What a function of C (`extern func`) writes
+  there through a pointer, a list or an object it is given is seen when it
+  returns: the program stops if the C changed what it can reach of the value,
+  and goes on if it only read. In a block of more than 4096 bytes a change
+  far from the address the C was given may be seen later, at the latest when
+  the outermost operation that reads the value is done. C that kept an address from before the operation
+  and writes through it in a call that is given none is not seen. This
   holds for an interface value in a variable, a field, an element of an
   array or of a list of interface values, small or large, and for the
   variable of a `for` loop over such a list that is given to a call; the
@@ -12794,7 +12804,10 @@ apart from the check the error is about (6.9.14).
 - the operands of a binary operator from left to right (`and` and `or`
   evaluate the right operand only when it decides the result);
 - a call's arguments from left to right, then the call; a method call's
-  receiver first, then its arguments; the arguments of a construction
+  receiver first, then its arguments;<!-- unreleased --> a function in a
+  field (`o.f(x)`), or one that a null check found in an optional field or
+  variable, is read before the arguments, and is the one that is called even
+  if an argument assigns the field or the variable;<!-- /unreleased --> the arguments of a construction
   (`T(a, b)`), the elements of a list or tuple literal and the parts of a
   string interpolation from left to right;
 - `xs[i]`: the list, then the index, then the bounds check;
