@@ -12,7 +12,10 @@ when the branch
 
   - puts it back to what it was before one of those commits (the same
     content, or gone again when the commit added it), or
-  - removes every line one of those commits added to it (three or more).
+  - removes every line one of those commits added to it (three or more),
+    unless it adds all of them to the same file again: git's diff can show
+    a function that nobody touched as removed here and added there, where
+    the branch adds much code above it (#4388).
 
 A change that means to do this says so in a commit message of the branch,
 one path or shell pattern per line:
@@ -65,14 +68,8 @@ def blob_changes(repo, old, new):
 
 def changed_lines(repo, old, new, sign):
     """path -> Counter of the lines the change adds ('+') or removes ('-'),
-    blank lines left out.
-
-    Histogram, not git's default: where a branch adds much code above a
-    function, the default can match the braces and returns of other functions
-    and show the function, which nobody touched, as removed here and added
-    there (#4388)."""
-    out = git(repo, "diff", "--diff-algorithm=histogram", "--no-renames",
-              "--no-color", "--no-ext-diff", "-U0",
+    blank lines left out."""
+    out = git(repo, "diff", "--no-renames", "--no-color", "--no-ext-diff", "-U0",
               "--src-prefix=a/", "--dst-prefix=b/", old, new)
     lines = collections.defaultdict(collections.Counter)
     path = None
@@ -114,6 +111,7 @@ def find_undone(repo, base="origin/main", head="HEAD", window=40, allow=()):
     if not mine:
         return [], (0, [])
     my_removed = changed_lines(repo, stands_on, head_sha, "-")
+    my_added = changed_lines(repo, stands_on, head_sha, "+")
     patterns = allowed_patterns(repo, base_sha, head_sha, allow)
     recent = git(repo, "rev-list", "--first-parent", f"-{window}", stands_on).split()
     found = []
@@ -141,7 +139,8 @@ def find_undone(repo, base="origin/main", head="HEAD", window=40, allow=()):
                 added = their_added.get(path)
                 removed = my_removed.get(path)
                 if added and removed and sum(added.values()) >= MIN_LINES \
-                        and not added - removed:
+                        and not added - removed \
+                        and added - my_added.get(path, collections.Counter()):
                     what = f"removes all {sum(added.values())} lines it added"
             if what:
                 seen.add(path)
