@@ -1559,6 +1559,17 @@ fits:
   computed in: `q % 100`, `c & 255`, `u >> 56` for a `UInt64`, `i * 40`
   for an `i` between 0 and 9.
 
+<!-- unreleased -->
+The same warning covers any other conversion to an integer type that lacks
+some values of the source type: from a signed to an unsigned type of any
+width (`UInt64(n)` of a negative `Int` is a large number), and from an
+unsigned to a signed type of the same width (`Int(u)` of a `UInt64` above
+the largest `Int` is negative). The length of a list, an array, a view, a
+map, a set or a text is known not to be negative. To keep the bits on
+purpose write `n.to_bits()` or `Int.from_bits(u)` (section 9.2), which do
+not warn.
+<!-- /unreleased -->
+
 What is known of a `var` ends at an assignment to it, and at a loop whose
 body assigns it. It is kept only for a local `var` that the function
 reads, assigns, compares, converts, interpolates and passes to integer

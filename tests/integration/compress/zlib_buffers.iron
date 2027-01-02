@@ -17,7 +17,7 @@ val GUARD = 64
 object Rng {
     var state: UInt64
 
-    init(seed: Int) { self.state = UInt64(seed) * 0x9E3779B97F4A7C1 + 0x3279 }
+    init(seed: Int) { self.state = UInt64(seed.to_bits()) * 0x9E3779B97F4A7C1 + 0x3279 }
 
     func next() -> UInt64 {
         self.state ^= self.state << 13
@@ -26,7 +26,7 @@ object Rng {
         return self.state
     }
 
-    func below(n: Int) -> Int { return Int((self.next() >> 1) % UInt64(n)) }
+    func below(n: Int) -> Int { return Int.from_bits(UInt((self.next() >> 1) % UInt64(n.to_bits()))) }
 
     func byte() -> UInt8 { return UInt8((self.next() >> 32) & 255) }
 }

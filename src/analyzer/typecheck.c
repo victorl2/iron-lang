@@ -55,6 +55,7 @@
 #include <stdio.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdatomic.h>
@@ -2490,6 +2491,21 @@ static int type_bit_width(const Iron_Type *t) {
     }
 }
 
+static bool is_signed_int_type(const Iron_Type *t) {
+    switch ((int)t->kind) {
+        case IRON_TYPE_INT:   case IRON_TYPE_INT8:  case IRON_TYPE_INT16:
+        case IRON_TYPE_INT32: case IRON_TYPE_INT64: return true;
+        default: return false;
+    }
+}
+
+/* Is every value of the integer type `from` a value of the integer type `to`? */
+static bool int_type_holds(const Iron_Type *to, const Iron_Type *from) {
+    int t = type_bit_width(to), f = type_bit_width(from);
+    if (is_signed_int_type(to) == is_signed_int_type(from)) return t >= f;
+    return is_signed_int_type(to) && t > f;
+}
+
 static bool value_fits_type(int64_t val, const Iron_Type *t) {
     if (!t) return false;
     switch ((int)(t->kind)) {
@@ -3424,8 +3440,10 @@ static bool float_fits_int_type(double v, const Iron_Type *t) {
  *
  * INT64_MIN and INT64_MAX stand for "no bound on this side" (which is what
  * they are for Int, and the upper bound of UInt64 does not fit an int64_t).
- * No narrower type has them in its range, so an unbounded side never fits. */
-typedef struct { int64_t lo, hi; } IntRange;
+ * No narrower type has them in its range, so an unbounded side never fits.
+ * `capped`: the value is known to be at most `hi`, also where `hi` is
+ * INT64_MAX and the type is UInt64 (#2460). */
+typedef struct { int64_t lo, hi; bool capped; } IntRange;
 
 typedef struct RangeFact {
     const char       *name;
@@ -3438,24 +3456,36 @@ typedef struct RangeFact {
 static bool type_int_range(const Iron_Type *t, IntRange *out) {
     if (!t) return false;
     switch ((int)t->kind) {
-        case IRON_TYPE_INT8:   *out = (IntRange){ -128, 127 }; return true;
-        case IRON_TYPE_INT16:  *out = (IntRange){ -32768, 32767 }; return true;
-        case IRON_TYPE_INT32:  *out = (IntRange){ INT32_MIN, INT32_MAX }; return true;
+        case IRON_TYPE_INT8:   *out = (IntRange){ -128, 127, false }; return true;
+        case IRON_TYPE_INT16:  *out = (IntRange){ -32768, 32767, false }; return true;
+        case IRON_TYPE_INT32:  *out = (IntRange){ INT32_MIN, INT32_MAX, false }; return true;
         case IRON_TYPE_INT64:
-        case IRON_TYPE_INT:    *out = (IntRange){ INT64_MIN, INT64_MAX }; return true;
-        case IRON_TYPE_UINT8:  *out = (IntRange){ 0, 255 }; return true;
-        case IRON_TYPE_UINT16: *out = (IntRange){ 0, 65535 }; return true;
-        case IRON_TYPE_UINT32: *out = (IntRange){ 0, UINT32_MAX }; return true;
+        case IRON_TYPE_INT:    *out = (IntRange){ INT64_MIN, INT64_MAX, false }; return true;
+        case IRON_TYPE_UINT8:  *out = (IntRange){ 0, 255, false }; return true;
+        case IRON_TYPE_UINT16: *out = (IntRange){ 0, 65535, false }; return true;
+        case IRON_TYPE_UINT32: *out = (IntRange){ 0, UINT32_MAX, false }; return true;
         case IRON_TYPE_UINT64:
-        case IRON_TYPE_UINT:   *out = (IntRange){ 0, INT64_MAX }; return true;
+        case IRON_TYPE_UINT:   *out = (IntRange){ 0, INT64_MAX, false }; return true;
         /* -Wswitch-enum opt-out: only integer types have an integer range. */
         default: return false;
     }
 }
 
+static bool is_64_bit_unsigned(const Iron_Type *t) {
+    return t && (t->kind == IRON_TYPE_UINT || t->kind == IRON_TYPE_UINT64);
+}
+
 static bool range_bounded(IntRange r) { return r.lo != INT64_MIN && r.hi != INT64_MAX; }
 
 static bool range_within(IntRange r, IntRange t) { return r.lo >= t.lo && r.hi <= t.hi; }
+
+/* Is every value of `r`, the interval of a value of type `from`, a value of
+ * `to`? A UInt64 with no bound above may be larger than the largest Int. */
+static bool range_converts(IntRange r, const Iron_Type *from, const Iron_Type *to) {
+    IntRange tr;
+    if (!type_int_range(to, &tr) || !range_within(r, tr)) return false;
+    return !is_64_bit_unsigned(from) || is_64_bit_unsigned(to) || r.capped || r.hi != INT64_MAX;
+}
 
 /* The fact in force for the binding `decl` named `name`, if any. An entry
  * without a declaration says the name was assigned since. */
@@ -3509,7 +3539,7 @@ static void range_facts_join(TypeCtx *ctx, RangeFact **ends, int end_count, int 
             break;
         }
         if (!decl) continue;
-        IntRange all = { 0, 0 };
+        IntRange all = { 0, 0, false };
         bool ok = true, nonzero = true;
         for (int b = 0; b < end_count && ok; b++) {
             IntRange r;
@@ -3519,6 +3549,7 @@ static void range_facts_join(TypeCtx *ctx, RangeFact **ends, int end_count, int 
             if (b == 0) { all = r; continue; }
             if (r.lo < all.lo) all.lo = r.lo;
             if (r.hi > all.hi) all.hi = r.hi;
+            all.capped = all.capped && r.capped;
         }
         if (!ok) continue;
         range_fact_push(ctx, name, decl, all);
@@ -3532,6 +3563,7 @@ static void range_fact_push(TypeCtx *ctx, const char *name, Iron_Node *decl, Int
     if (decl && range_fact_get(ctx, name, decl, &old)) {
         if (old.lo > r.lo) r.lo = old.lo;
         if (old.hi < r.hi) r.hi = old.hi;
+        r.capped = r.capped || old.capped;
     }
     RangeFact *f = ARENA_ALLOC(ctx->arena, RangeFact);
     if (!f) iron_oom_abort("typecheck.c:range fact");
@@ -3551,7 +3583,7 @@ static bool range_fact_live(TypeCtx *ctx, const char *name) {
  * enclosing blocks and branches (narrow_kills, like a null check). */
 static void range_fact_kill(TypeCtx *ctx, const char *name) {
     if (!name || !ctx->range_facts || !range_fact_live(ctx, name)) return;
-    range_fact_push(ctx, name, NULL, (IntRange){ 0, 0 });
+    range_fact_push(ctx, name, NULL, (IntRange){ 0, 0, false });
     arrput(ctx->narrow_kills, iron_arena_strdup(ctx->arena, name, strlen(name)));
 }
 
@@ -3578,7 +3610,7 @@ static void range_min_max4(int64_t a, int64_t b, int64_t c, int64_t d, IntRange 
     if (c > hi) hi = c;
     if (d < lo) lo = d;
     if (d > hi) hi = d;
-    *out = (IntRange){ lo, hi };
+    *out = (IntRange){ lo, hi, false };
 }
 
 static bool range_of_expr(TypeCtx *ctx, Iron_Node *node, IntRange *out, int *budget);
@@ -3591,13 +3623,13 @@ static bool range_binary(Iron_BinaryExpr *be, IntRange a, IntRange b, IntRange *
             if (!range_bounded(a) || !range_bounded(b)) return false;
             if (__builtin_add_overflow(a.lo, b.lo, &p) || __builtin_add_overflow(a.hi, b.hi, &q))
                 return false;
-            *out = (IntRange){ p, q };
+            *out = (IntRange){ p, q, false };
             return true;
         case IRON_TOK_MINUS:
             if (!range_bounded(a) || !range_bounded(b)) return false;
             if (__builtin_sub_overflow(a.lo, b.hi, &p) || __builtin_sub_overflow(a.hi, b.lo, &q))
                 return false;
-            *out = (IntRange){ p, q };
+            *out = (IntRange){ p, q, false };
             return true;
         case IRON_TOK_STAR:
             if (!range_bounded(a) || !range_bounded(b)) return false;
@@ -3618,8 +3650,8 @@ static bool range_binary(Iron_BinaryExpr *be, IntRange a, IntRange b, IntRange *
              * negative by a positive divisor is not negative. */
             if (!range_bounded(b) || (b.lo <= 0 && b.hi >= 0)) return false;
             int64_t m = (b.lo > 0 ? b.hi : -b.lo) - 1;
-            if (b.lo > 0 && a.lo >= 0) *out = (IntRange){ 0, a.hi < m ? a.hi : m };
-            else *out = (IntRange){ -m, m };
+            if (b.lo > 0 && a.lo >= 0) *out = (IntRange){ 0, a.hi < m ? a.hi : m, false };
+            else *out = (IntRange){ -m, m, false };
             return true;
         }
         case IRON_TOK_AMP: {
@@ -3629,7 +3661,7 @@ static bool range_binary(Iron_BinaryExpr *be, IntRange a, IntRange b, IntRange *
             int64_t hi = INT64_MAX;
             if (a.lo >= 0 && a.hi < hi) hi = a.hi;
             if (b.lo >= 0 && b.hi < hi) hi = b.hi;
-            *out = (IntRange){ 0, hi };
+            *out = (IntRange){ 0, hi, false };
             return true;
         }
         case IRON_TOK_SHR: {
@@ -3645,19 +3677,36 @@ static bool range_binary(Iron_BinaryExpr *be, IntRange a, IntRange b, IntRange *
             } else {
                 hi >>= b.lo;
             }
-            *out = (IntRange){ a.lo >> b.lo, hi };
+            *out = (IntRange){ a.lo >> b.lo, hi, true };
             return true;
         }
         case IRON_TOK_SHL:
             if (b.lo != b.hi || b.lo < 0 || b.lo > 62 || a.lo < 0 || !range_bounded(a) ||
                 a.hi > (INT64_MAX >> b.lo))
                 return false;
-            *out = (IntRange){ a.lo << b.lo, a.hi << b.lo };
+            *out = (IntRange){ a.lo << b.lo, a.hi << b.lo, false };
             return true;
         /* -Wswitch-enum opt-out: nothing is derived for the other operators. */
         default:
             return false;
     }
+}
+
+/* `len()` of a collection or a text, and `byte_len()` of a text. */
+static bool is_length_call(const Iron_MethodCallExpr *mc) {
+    if (mc->is_builtin_len || mc->intrinsic == IRON_INTR_VIEW_LEN) return true;
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    return t && t->kind == IRON_TYPE_STRING && mc->method &&
+           (strcmp(mc->method, "len") == 0 || strcmp(mc->method, "byte_len") == 0);
+}
+
+/* `x.count_ones()`, `leading_zeros()` and `trailing_zeros()` of an integer:
+ * at most its width. */
+static bool counts_bits(const Iron_MethodCallExpr *mc) {
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    return t && iron_type_is_integer(t) && mc->method && mc->arg_count == 0 &&
+           (strcmp(mc->method, "count_ones") == 0 || strcmp(mc->method, "leading_zeros") == 0 ||
+            strcmp(mc->method, "trailing_zeros") == 0);
 }
 
 /* The interval the value of the checked integer expression `node` is in.
@@ -3668,7 +3717,7 @@ static bool range_of_expr(TypeCtx *ctx, Iron_Node *node, IntRange *out, int *bud
     if (node->kind == IRON_NODE_INT_LIT) {
         long long v;
         if (!fold_constant_int(node, &v, 0)) return false;
-        *out = (IntRange){ v, v };
+        *out = (IntRange){ v, v, false };
         return true;
     }
     IntRange tr;
@@ -3680,7 +3729,7 @@ static bool range_of_expr(TypeCtx *ctx, Iron_Node *node, IntRange *out, int *bud
             long long v;
             int b = *budget;
             if (fold_int_impl(node, &v, 0, &b)) {
-                r = (IntRange){ v, v };
+                r = (IntRange){ v, v, false };
                 known = true;
                 break;
             }
@@ -3689,6 +3738,7 @@ static bool range_of_expr(TypeCtx *ctx, Iron_Node *node, IntRange *out, int *bud
             if (decl && range_fact_get(ctx, ((Iron_Ident *)node)->name, decl, &f)) {
                 if (f.lo > r.lo) r.lo = f.lo;
                 if (f.hi < r.hi) r.hi = f.hi;
+                r.capped = f.capped;
                 known = true;
             }
             break;
@@ -3698,7 +3748,7 @@ static bool range_of_expr(TypeCtx *ctx, Iron_Node *node, IntRange *out, int *bud
             IntRange a;
             if ((int)ue->op == (int)IRON_TOK_MINUS && range_of_expr(ctx, ue->operand, &a, budget) &&
                 range_bounded(a)) {
-                r = (IntRange){ -a.hi, -a.lo };
+                r = (IntRange){ -a.hi, -a.lo, false };
                 known = true;
             }
             break;
@@ -3718,13 +3768,27 @@ static bool range_of_expr(TypeCtx *ctx, Iron_Node *node, IntRange *out, int *bud
             if (!ce->is_primitive_cast || ce->arg_count != 1 || !ce->args[0]) break;
             Iron_Type *at = ((Iron_ExprNode *)ce->args[0])->resolved_type;
             if (at && at->kind == IRON_TYPE_BOOL) {
-                r = (IntRange){ 0, 1 };
+                r = (IntRange){ 0, 1, false };
                 known = true;
             } else {
                 known = range_of_expr(ctx, ce->args[0], &r, budget);
+                /* (No signed type goes above the largest Int.) */
+                if (known && !is_64_bit_unsigned(at)) r.capped = true;
+                /* A UInt64 that may not fit an Int is any Int. */
+                if (known && !range_converts(r, at, ce->resolved_type)) known = false;
             }
             break;
         }
+        case IRON_NODE_METHOD_CALL:
+            /* A length is not negative. */
+            if (is_length_call((Iron_MethodCallExpr *)node)) {
+                r.lo = 0;
+                known = true;
+            } else if (counts_bits((Iron_MethodCallExpr *)node)) {
+                r = (IntRange){ 0, 64, true };
+                known = true;
+            }
+            break;
         default:
             break;
     }
@@ -3816,7 +3880,7 @@ static void range_facts_for_comparison(TypeCtx *ctx, Iron_BinaryExpr *be, bool t
         int budget = 256;
         if (fold_int_impl(other, &cv, 0, &budget)) {
             if (cv < tr.lo || cv > tr.hi) continue;
-            o = (IntRange){ cv, cv };
+            o = (IntRange){ cv, cv, true };
         } else {
             Iron_Type *ot = ((Iron_ExprNode *)other)->resolved_type;
             budget = 256;
@@ -3836,10 +3900,12 @@ static void range_facts_for_comparison(TypeCtx *ctx, Iron_BinaryExpr *be, bool t
         if ((sop == IRON_TOK_LESS && o.hi != INT64_MAX && o.hi != INT64_MIN && o.hi - 1 < r.hi))
             r.hi = o.hi - 1;
         if ((sop == IRON_TOK_LESS_EQ || sop == IRON_TOK_EQUALS) && o.hi < r.hi) r.hi = o.hi;
+        if (sop == IRON_TOK_LESS || sop == IRON_TOK_LESS_EQ || sop == IRON_TOK_EQUALS)
+            r.capped = o.capped || o.hi != INT64_MAX;
         if ((sop == IRON_TOK_GREATER && o.lo != INT64_MIN && o.lo != INT64_MAX && o.lo + 1 > r.lo))
             r.lo = o.lo + 1;
         if ((sop == IRON_TOK_GREATER_EQ || sop == IRON_TOK_EQUALS) && o.lo > r.lo) r.lo = o.lo;
-        if (r.lo == tr.lo && r.hi == tr.hi) continue;
+        if (r.lo == tr.lo && r.hi == tr.hi && !r.capped) continue;
         decls[i] = decl;
         found[i] = r;
     }
@@ -3855,7 +3921,7 @@ static void range_fact_from_value(TypeCtx *ctx, const char *name, Iron_Node *dec
     int budget = 256;
     if (!name || !decl || !value || !type_int_range(type, &tr)) return;
     if (!range_of_expr(ctx, value, &r, &budget)) return;
-    if (!range_within(r, tr) || (r.lo == tr.lo && r.hi == tr.hi)) return;
+    if (!range_within(r, tr) || (r.lo == tr.lo && r.hi == tr.hi && !r.capped)) return;
     range_fact_push(ctx, name, decl, r);
 }
 
@@ -4166,7 +4232,7 @@ static void narrowing_reapply_kills(TypeCtx *ctx, int mark) {
         if (shdel(ctx->narrowed, ctx->narrow_kills[i]))
             narrowing_ended_param_tag(ctx, ctx->narrow_kills[i]);
         if (ctx->range_facts && range_fact_live(ctx, ctx->narrow_kills[i]))
-            range_fact_push(ctx, ctx->narrow_kills[i], NULL, (IntRange){ 0, 0 });
+            range_fact_push(ctx, ctx->narrow_kills[i], NULL, (IntRange){ 0, 0, false });
     }
 }
 
@@ -12615,16 +12681,22 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                                    msg, NULL);
                                     }
                                 }
-                                /* Narrowing check: wider integer -> narrower integer */
+                                /* Narrowing check: the source type has values
+                                 * the target type has not. A narrower type,
+                                 * and one that differs in sign (#2460). */
                                 else if (iron_type_is_integer(src_type) &&
                                          iron_type_is_integer(target_t) &&
-                                         type_bit_width(src_type) > type_bit_width(target_t)) {
+                                         !int_type_holds(target_t, src_type)) {
                                     /* Check if source is a constant that fits */
                                     if (ce->args[0]->kind == IRON_NODE_INT_LIT) {
                                         Iron_IntLit *lit = (Iron_IntLit *)ce->args[0];
                                         errno = 0;
                                         int64_t val = strtoll(lit->value, NULL, 10);
-                                        if (errno == ERANGE || !value_fits_type(val, target_t)) {
+                                        unsigned long long big = 0;
+                                        bool big_fits = errno == ERANGE && is_64_bit_unsigned(target_t) &&
+                                                        fold_constant_u64(ce->args[0], &big, 0);
+                                        if (!big_fits &&
+                                            (errno == ERANGE || !value_fits_type(val, target_t))) {
                                             char msg[256];
                                             snprintf(msg, sizeof(msg),
                                                      "%s does not fit in %s",
@@ -12645,12 +12717,19 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                         char msg[256];
                                         long long cv = 0;
                                         int budget = 256;
-                                        IntRange vr, tr;
+                                        IntRange vr;
+                                        unsigned long long big = 0;
                                         bool lit_const = fold_constant_int(ce->args[0], &cv, 0);
+                                        /* (`~a` of a UInt64 `a` is not the
+                                         * negative number it folds to.) */
                                         bool bind_const = !lit_const &&
-                                            fold_int_impl(ce->args[0], &cv, 0, &budget);
+                                            fold_int_impl(ce->args[0], &cv, 0, &budget) &&
+                                            value_fits_type(cv, src_type);
                                         budget = 256;
-                                        if (lit_const || bind_const) {
+                                        if (!lit_const && is_64_bit_unsigned(target_t) &&
+                                            fold_constant_u64(ce->args[0], &big, 0)) {
+                                            /* above the largest Int, and fits */
+                                        } else if (lit_const || bind_const) {
                                             if (value_fits_type(cv, target_t)) {
                                                 /* fits: no warning */
                                             } else if (lit_const) {
@@ -12666,10 +12745,43 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                                              msg, "use a value within the type's range "
                                                                   "or a wider type");
                                             }
-                                        } else if (type_int_range(target_t, &tr) &&
-                                                   range_of_expr(ctx, ce->args[0], &vr, &budget) &&
-                                                   range_within(vr, tr)) {
+                                        } else if (range_of_expr(ctx, ce->args[0], &vr, &budget) &&
+                                                   range_converts(vr, src_type, target_t)) {
                                             /* known to fit: no warning */
+                                        } else if (is_signed_int_type(src_type) != is_signed_int_type(target_t) &&
+                                                   type_bit_width(src_type) <= type_bit_width(target_t) &&
+                                                   iron_stdlib_origin_classify(ce->span.filename) == 1) {
+                                            /* The standard library reinterprets on purpose
+                                             * (`UInt64(i) < UInt64(n)` is one test for both
+                                             * ends), and a program that imports it could do
+                                             * nothing about the warning. */
+                                        } else if (type_bit_width(src_type) == type_bit_width(target_t)) {
+                                            /* The bits stay and the number
+                                             * changes: -1 is the largest UInt64. */
+                                            bool to_signed = is_signed_int_type(target_t);
+                                            char help[256], low[16];
+                                            size_t k = 0;
+                                            for (; tgt_s[k] && k < sizeof(low) - 1; k++)
+                                                low[k] = (char)tolower((unsigned char)tgt_s[k]);
+                                            low[k] = 0;
+                                            snprintf(msg, sizeof(msg),
+                                                     to_signed
+                                                         ? "cast from '%s' to '%s' makes a value above "
+                                                           "the largest '%s' negative"
+                                                         : "cast from '%s' to '%s' makes a negative "
+                                                           "value a large '%s'",
+                                                     src_s, tgt_s, tgt_s);
+                                            if (to_signed)
+                                                snprintf(help, sizeof(help),
+                                                         "compare the value with the largest '%s' first, or "
+                                                         "use the checked `x.to_%s()`; `%s.from_bits(x)` "
+                                                         "keeps the bits on purpose", tgt_s, low, tgt_s);
+                                            else
+                                                snprintf(help, sizeof(help),
+                                                         "compare the value with 0 first, or use the checked "
+                                                         "`x.to_%s()`; `x.to_bits()` keeps the bits on "
+                                                         "purpose", low);
+                                            emit_warning(ctx, IRON_WARN_NARROWING_CAST, ce->span, msg, help);
                                         } else {
                                             snprintf(msg, sizeof(msg),
                                                      "narrowing cast from '%s' to '%s' may lose data",
@@ -17717,7 +17829,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         narrowing_forget_paths(ctx);
     }
     /* The value an assignment stores is read before the variable changes. */
-    IntRange assigned = { 0, 0 };
+    IntRange assigned = { 0, 0, false };
     Iron_Ident *assigned_to = NULL;
     bool assigned_known = false;
     if (node->kind == IRON_NODE_ASSIGN && ((Iron_AssignStmt *)node)->target &&
@@ -17766,7 +17878,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         ctx->range_facts = saved_ranges;
         for (ptrdiff_t i = range_mark; i < arrlen(ctx->narrow_kills); i++)
             if (range_fact_live(ctx, ctx->narrow_kills[i]))
-                range_fact_push(ctx, ctx->narrow_kills[i], NULL, (IntRange){ 0, 0 });
+                range_fact_push(ctx, ctx->narrow_kills[i], NULL, (IntRange){ 0, 0, false });
     }
     /* What the statement itself runs (see unseen_code.h). An expression
      * used as a statement has been through check_expr. */
@@ -19524,7 +19636,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     type_int_range(loop_var_type, &tr) &&
                     range_of_expr(ctx, rc->args[0], &n, &budget) &&
                     n.hi != INT64_MAX && n.hi != INT64_MIN && n.hi - 1 <= tr.hi)
-                    range_fact_push(ctx, fs->var_name, node, (IntRange){ 0, n.hi - 1 });
+                    range_fact_push(ctx, fs->var_name, node, (IntRange){ 0, n.hi - 1, false });
             }
             /* Phase 85 INIT-04/06: for bodies may execute zero times (empty
              * iterable). Mirror the while-loop snapshot/restore so self.field
