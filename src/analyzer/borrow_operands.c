@@ -288,7 +288,7 @@ static _Thread_local BlocksByName *g_blocks;
 static _Thread_local BlocksByType *g_type_blocks;
 static _Thread_local BlocksByType *g_type_replaced;   /* `drop` blocks: replaced_blocks_of() */
 static _Thread_local BlocksByType *g_type_owned;      /* owned_blocks_of() */
-static _Thread_local TypeFlag     *g_type_copies;     /* iron_borrow_copy_block_in() */
+static _Thread_local BlocksByType *g_type_copies;     /* iron_borrow_copy_blocks_of() */
 static _Thread_local TypeFlag     *g_type_open;   /* any block of the program */
 static _Thread_local bool          g_blocks_read;
 /* What the lambdas of the program captured (captured_blocks). */
@@ -342,6 +342,7 @@ void iron_borrow_operand_forget(void) {
     g_type_replaced = NULL;
     for (int i = 0; i < (int)hmlen(g_type_owned); i++) arrfree(g_type_owned[i].value);
     hmfree(g_type_owned);
+    for (ptrdiff_t i = 0; i < hmlen(g_type_copies); i++) arrfree(g_type_copies[i].value);
     hmfree(g_type_copies);
     g_type_copies = NULL;
     g_type_owned = NULL;
@@ -678,6 +679,8 @@ static const Iron_Node **ends_of(const Iron_Type *t) {
     }
     return g_type_ends[at].value;
 }
+
+const Iron_Node **iron_borrow_end_blocks_of(const Iron_Type *t) { return ends_of(t); }
 
 bool iron_borrow_operand_ends(const Iron_Type *t, const Iron_Node *block) {
     return in_blocks(ends_of(t), block);
@@ -2803,25 +2806,26 @@ void iron_borrow_blocks_of_kept(const Iron_Node *e, const Iron_Node ***out) {
     if (t) add_blocks(replaced_blocks_of(t), out);
 }
 
-bool iron_borrow_copy_block_in(const Iron_Type *t) {
+const Iron_Node **iron_borrow_copy_blocks_of(const Iron_Type *t) {
     if (!t || t->kind == IRON_TYPE_ERROR || t->kind == IRON_TYPE_FUNC || arrlen(blocks_of(t)) == 0)
-        return false;
+        return NULL;
     ptrdiff_t at = hmgeti(g_type_copies, t);
     if (at < 0) {
         /* (A handle and a function value are shared, not copied.) */
-        const Iron_Node **found = NULL;
+        const Iron_Node **found = NULL, **copies = NULL;
         bool open = false;
         collect_blocks(t, BLOCKS_IMPLEMENTORS | BLOCKS_OWNED, &found, &open);
-        int copies = 0;
-        for (int i = 0; !copies && i < (int)arrlen(found); i++)
-            copies = found[i]->kind != IRON_NODE_METHOD_DECL ||
-                     ((const Iron_MethodDecl *)found[i])->is_copy;
+        for (int i = 0; i < (int)arrlen(found); i++)
+            if (found[i]->kind != IRON_NODE_METHOD_DECL || ((const Iron_MethodDecl *)found[i])->is_copy)
+                arrput(copies, found[i]);
         arrfree(found);
         hmput(g_type_copies, t, copies);
         at = hmgeti(g_type_copies, t);
     }
-    return g_type_copies[at].value != 0;
+    return g_type_copies[at].value;
 }
+
+bool iron_borrow_copy_block_in(const Iron_Type *t) { return arrlen(iron_borrow_copy_blocks_of(t)) > 0; }
 
 bool iron_borrow_copies_at(const Iron_Node *n) {
     const Iron_CaptureEntry *caps;
@@ -6197,8 +6201,19 @@ static void hold_source(Operands *c, const Iron_Node *op, Hold *h) {
     h->how = HELD_VALUE;
 }
 
-/* The operands of `op` in program order, `address[i]` when operand i is
- * taken by address: each is held while those after it are evaluated. */
+/* Which of the `count` operands is evaluated `k`th. call_operands() puts
+ * the function value first, where the call holds it; one that is an
+ * expression is evaluated after the arguments (#2807). `op`: the call, or
+ * NULL for another operation. */
+static int operand_at(const Iron_Node *op, Iron_Node **operands, int count, int k) {
+    if (!op || op->kind != IRON_NODE_CALL || operands[0] != ((const Iron_CallExpr *)op)->callee ||
+        !iron_flow_callee_last((const Iron_CallExpr *)op))
+        return k;
+    return k + 1 < count ? k + 1 : 0;
+}
+
+/* The operands of `op`, `address[i]` when operand i is taken by address:
+ * each is held while those evaluated after it are. */
 static void check_operands(Operands *c, const Iron_Node *op, Iron_Node **operands,
                            const bool *address, const bool *stored, int count) {
     Hold few[OPERANDS_FEW];
@@ -6206,7 +6221,8 @@ static void check_operands(Operands *c, const Iron_Node *op, Iron_Node **operand
     int held = 0, n = 0;
     if (!holds) { c->fn->incomplete = true; return; }
     bool view_call = may_hand_out_view(op, address, count);
-    for (int i = 0; i < count; i++) {
+    for (int k = 0; k < count; k++) {
+        int i = operand_at(op, operands, count, k);
         Iron_Node *e = operands[i];
         if (!e) continue;
         if (held > 0 && (!trivial(e) || runs_blocks(e)) && !SETTLED(c, op)) {
@@ -6322,7 +6338,8 @@ static int call_operands(const Iron_BorrowSummaries *table, Iron_Node *n, CallSc
         const Iron_Symbol *sym = ce->callee && ce->callee->kind == IRON_NODE_IDENT
                                      ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
         if (sym && sym->sym_kind == IRON_SYM_TYPE && !ce->desugared) positional = true;
-        /* A function value is read before its arguments. */
+        /* The function value first, where the call holds it; when it is
+         * evaluated is for operand_at() to say. */
         if (!sym && ce->callee && ce->callee->kind != IRON_NODE_IDENT) operands[count++] = ce->callee;
         else if (sym && (sym->sym_kind == IRON_SYM_VARIABLE || sym->sym_kind == IRON_SYM_PARAM)) {
             /* A closure called through a local binding is kept for the
@@ -8469,7 +8486,7 @@ static bool held_later_visit(Iron_Visitor *v, Iron_Node *n) {
 /* The operands of an operation of the body of `decl`, in program order:
  * each is held while those after it are evaluated (check_operands). */
 static void held_operands(const Iron_BorrowSummaries *table, const Iron_Node *decl,
-                          Iron_Node **operands, const bool *address, const bool *stored,
+                          const Iron_Node *op, Iron_Node **operands, const bool *address, const bool *stored,
                           int count, Iron_OperandWrite **found) {
     Hold few[OPERANDS_FEW];
     Hold *holds = count > OPERANDS_FEW ? (Hold *)malloc(sizeof(Hold) * (size_t)count) : few;
@@ -8478,7 +8495,8 @@ static void held_operands(const Iron_BorrowSummaries *table, const Iron_Node *de
         add_unknown_held(found);
         return;
     }
-    for (int i = 0; i < count; i++) {
+    for (int k = 0; k < count; k++) {
+        int i = operand_at(op, operands, count, k);
         Iron_Node *e = operands[i];
         if (!e) continue;
         if (held > 0 && (!trivial(e) || runs_blocks(e))) {
@@ -8576,7 +8594,7 @@ static void held_call(const Iron_BorrowSummaries *table, const Iron_Node *decl, 
         const Iron_Node *callee;
         int count = call_operands(table, n, &x, &base, &kept, &callee);
         if (views && count >= 2)
-            held_operands(table, decl, x.operands, x.address, x.stored, count, found);
+            held_operands(table, decl, n, x.operands, x.address, x.stored, count, found);
         if (views && count > 0 && call_holds(NULL, table, &x, count, base, kept) > 0) {
             HeldAt k = { NULL, n, decl, found, x.holds, count, true, false, false };
             own_changes(NULL, table, n, callee, args, argc, held_meet, &k);
@@ -8626,26 +8644,26 @@ static void held_site(void *ctx, Iron_Node *n) {
             Iron_BinaryExpr *b = (Iron_BinaryExpr *)n;
             Iron_Node *ops[2] = { b->left, b->right };
             if (b->left && b->right && !trivial(b->right))
-                held_operands(s->table, s->decl, ops, NULL, NULL, 2, s->found);
+                held_operands(s->table, s->decl, NULL, ops, NULL, NULL, 2, s->found);
             break;
         }
         case IRON_NODE_INTERP_STRING: {
             Iron_InterpString *is = (Iron_InterpString *)n;
             if (is->part_count >= 2)
-                held_operands(s->table, s->decl, is->parts, NULL, NULL, is->part_count, s->found);
+                held_operands(s->table, s->decl, NULL, is->parts, NULL, NULL, is->part_count, s->found);
             break;
         }
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *ix = (Iron_IndexExpr *)n;
             Iron_Node *ops[2] = { ix->object, ix->index };
             if (ix->object && ix->index && ix->type_arg_count == 0 && !trivial(ix->index))
-                held_operands(s->table, s->decl, ops, NULL, NULL, 2, s->found);
+                held_operands(s->table, s->decl, NULL, ops, NULL, NULL, 2, s->found);
             break;
         }
         case IRON_NODE_SLICE: {
             Iron_SliceExpr *sl = (Iron_SliceExpr *)n;
             Iron_Node *ops[3] = { sl->object, sl->start, sl->end };
-            held_operands(s->table, s->decl, ops, NULL, NULL, 3, s->found);
+            held_operands(s->table, s->decl, NULL, ops, NULL, NULL, 3, s->found);
             break;
         }
         case IRON_NODE_ASSIGN: {
@@ -8655,7 +8673,7 @@ static void held_site(void *ctx, Iron_Node *n) {
             Path p;
             bool by_address = !path_of(NULL, s->table, as->target, &p) || !owns_memory(p.type, 0);
             bool address[2] = { by_address, false };
-            held_operands(s->table, s->decl, ops, address, NULL, 2, s->found);
+            held_operands(s->table, s->decl, NULL, ops, address, NULL, 2, s->found);
             break;
         }
         default:
