@@ -2429,8 +2429,8 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                 if (cell_quiet)
                     iron_strbuf_appendf(&ctx->struct_bodies,
                         "    if (!v) return;\n"
-                        "    if (!iron_match_park(v, sizeof(*v), _Alignof(__typeof__(*v)))) {\n"
-                        "    switch (%s) {\n%s    default: break;\n    }\n    }\n",
+                        "    if (!iron_match_park_as(v, sizeof(*v), _Alignof(__typeof__(*v)), \"%s\")) {\n"
+                        "    switch (%s) {\n%s    default: break;\n    }\n    }\n", mangled,
                         emit_enum_tag(ctx, td->type, "(*v)"), iron_strbuf_get(&cell_body));
                 else
                     iron_strbuf_appendf(&ctx->struct_bodies, "    %s_free(v);\n", mangled);
@@ -2446,12 +2446,13 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                      * parked for an arm or an operation, whose end would
                      * run the block under the round (#2382). */
                     "%s"
-                    "    if (iron_match_park(v, sizeof(*v), _Alignof(__typeof__(*v)))) return;\n"
+                    "    if (iron_match_park_as(v, sizeof(*v), _Alignof(__typeof__(*v)), \"%s\")) return;\n"
                     "%s%s%s"
                     "    switch (%s) {\n%s    default: break;\n    }\n%s}\n"
                     "static void %s_drop(%s *v) { %s_free(v); }\n\n",
                     mangled, mangled,
                     emit_type_drop_part(ctx, td->type) ? "    IRON_LENT_ROUND_CHECK(v, sizeof(*v));\n" : "",
+                    mangled,
                     noted ? "    IRON_ENDING_ENTER(v, \"" : "", noted ? mangled : "", noted ? "\");\n" : "",
                     emit_enum_tag(ctx, td->type, "(*v)"), iron_strbuf_get(&body),
                     noted ? "    IRON_ENDING_LEAVE();\n" : "",

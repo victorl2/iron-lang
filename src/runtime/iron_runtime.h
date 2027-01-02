@@ -832,9 +832,19 @@ void   iron_match_hold_round(const void *place, const void *key, size_t size);
  * behind the bytes. That is the value the round read, and it is parked
  * until the round ends. Anything else released there is not the round's.
  * The hold stops no `take()`, `pop()` or `remove()`: what the round reads
- * is kept by the pins of the round wherever the value goes. */
+ * is kept by the pins of the round wherever the value goes.
+ *
+ * A value that was changed where it is since the round started no longer
+ * names all of that (#2774). `type` is the C type of the part and `pins`
+ * the walk of what a round pins in one: it asks `seen(part, arg)` of each
+ * such part and answers true at the first that does. What is released as
+ * the same type and owns something the round's copy names as well waits
+ * like the value itself. */
+typedef bool (*IronPartSeen)(const void *part, const void *arg);
+typedef bool (*IronPinsOf)(const void *value, IronPartSeen seen, const void *arg);
 void   iron_match_hold_round_view(const void *place, const void *key, size_t size,
-                                  bool (*same)(const void *place, const void *key));
+                                  bool (*same)(const void *place, const void *key),
+                                  const char *type, IronPinsOf pins);
 /* The hold of a round for a list stage over an array of fixed size or a
  * bounded vector (#2670). The stage keeps what each element owns by its
  * pins and counts wherever the value goes, so this hold parks what is
@@ -900,10 +910,16 @@ static inline uint64_t iron_match_view_gen(uint64_t *gen) {
     return *gen ? *gen : iron_match_view_gen_new(gen);
 }
 void   iron_match_view_gen_end(uint64_t *gen);
-bool   iron_match_park_slow(void *place, size_t size, size_t align);
-static inline bool iron_match_park(void *place, size_t size, size_t align) {
+bool   iron_match_park_slow(void *place, size_t size, size_t align, const char *type);
+/* `type` names the C type of the value in the release glue of that type: a
+ * round of a loop over a view reads the bytes as its own type only when
+ * they are released as that type (#2774). */
+static inline bool iron_match_park_as(void *place, size_t size, size_t align, const char *type) {
     return atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed) &&
-           iron_match_park_slow(place, size, align);
+           iron_match_park_slow(place, size, align, type);
+}
+static inline bool iron_match_park(void *place, size_t size, size_t align) {
+    return iron_match_park_as(place, size, align, NULL);
 }
 /* The same for a value that is not kept at `place` in the form the arms
  * read (an element of a list of interface values, kept in the array of its

@@ -412,6 +412,53 @@ void test_over_aligned_value_is_parked_aligned(void) {
     iron_match_parked_free(p, _Alignof(Wide));
 }
 
+/* The hold of a round over a view (#2759, #2774). The value owns two
+ * parts: one that is counted and one that the round has pinned. */
+typedef struct { const void *counted; const void *pinned; } Owner;
+static int s_walks;
+static bool owner_same(const void *a, const void *b) {
+    const Owner *x = a, *y = b;
+    return x->counted == y->counted && x->pinned == y->pinned;
+}
+static bool owner_pins(const void *v, IronPartSeen seen, const void *arg) {
+    const Owner *o = v;
+    s_walks++;
+    return o->pinned && seen(o->pinned, arg);
+}
+static bool owner_parks(Owner now, const char *as, size_t size) {
+    static int text, list;
+    Owner place = { &text, &list }, key = place;
+    if (now.counted == (const void *)1) now.counted = &text;
+    if (now.pinned == (const void *)1) now.pinned = &list;
+    iron_match_hold_round_view(&place, &key, sizeof(Owner), owner_same, "Owner", owner_pins);
+    place = now;
+    bool parked = iron_match_park_as(&place, size, _Alignof(Owner), as);
+    Owner *p = iron_match_unhold(&key);
+    TEST_ASSERT_EQUAL_INT(parked, p != NULL);
+    if (p) TEST_ASSERT_EQUAL_INT(0, memcmp(p, &now, sizeof(now)));
+    if (p) iron_match_parked_free(p, _Alignof(Owner));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+    return parked;
+}
+
+void test_round_over_a_view_waits_for_the_value_it_read(void) {
+    static int other, another;
+    const void *const was = (const void *)1;     /* what the value owned at the start */
+    TEST_ASSERT_TRUE(owner_parks((Owner){ was, was }, "Owner", sizeof(Owner)));
+    /* changed where it is: the pinned part is still there, or it is not */
+    TEST_ASSERT_TRUE(owner_parks((Owner){ &other, was }, "Owner", sizeof(Owner)));
+    TEST_ASSERT_TRUE(owner_parks((Owner){ NULL, was }, "Owner", sizeof(Owner)));
+    TEST_ASSERT_FALSE(owner_parks((Owner){ was, &another }, "Owner", sizeof(Owner)));
+    TEST_ASSERT_FALSE(owner_parks((Owner){ was, NULL }, "Owner", sizeof(Owner)));
+    TEST_ASSERT_FALSE(owner_parks((Owner){ &other, &another }, "Owner", sizeof(Owner)));
+    /* the bytes of another type, or of none that is known, are not walked */
+    s_walks = 0;
+    TEST_ASSERT_FALSE(owner_parks((Owner){ &other, was }, "Other", sizeof(Owner)));
+    TEST_ASSERT_FALSE(owner_parks((Owner){ &other, was }, NULL, sizeof(Owner)));
+    TEST_ASSERT_FALSE(owner_parks((Owner){ &other, was }, "Owner", sizeof(Owner) / 2));
+    TEST_ASSERT_EQUAL_INT(0, s_walks);
+}
+
 void test_round_copy_is_refreshed_after_a_change_in_place(void) {
     Val order[2] = { { 0, 0 }, { 0, 1 } };      /* stands for the order entries */
     Val column[2] = { { 7, 10 }, { 7, 20 } };   /* the elements where the list keeps them */
@@ -2472,6 +2519,7 @@ int main(void) {
     RUN_TEST(test_guard_on_a_shelf_ends_with_the_hold_of_its_key);
     RUN_TEST(test_guard_on_a_shelf_follows_a_move);
     RUN_TEST(test_guard_of_a_thread_that_ended_still_answers);
+    RUN_TEST(test_round_over_a_view_waits_for_the_value_it_read);
     RUN_TEST(test_many_threads_guard_and_ask);
     RUN_TEST(test_hold_of_an_operation_after_its_round_parked);
     RUN_TEST(test_hold_of_an_operation_whose_round_parked_nothing);
