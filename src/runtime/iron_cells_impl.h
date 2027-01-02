@@ -331,6 +331,7 @@ static __attribute__((noinline)) void cell_free_slow(void *cell, size_t size) {
     IRON_LIST_PIN_CHECK(cell);
     if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) iron_view_cell_check(cell, size);
     IRON_LENT_BYTES_GONE(cell, size);
+    if (SOMETHING_POINTS()) iron_memory_leaves(cell, size, IRON_OWNER_BLOCK);
     CellHeap *h = t_cells;
     CellPage *p = cell_page_of(cell);
     if (p->owner == h) cell_free_own(h, p, cell);
@@ -339,7 +340,7 @@ static __attribute__((noinline)) void cell_free_slow(void *cell, size_t size) {
 __attribute__((noinline)) void (iron_small_free)(void *cell, size_t size) {
     if (__builtin_expect(!cell || size - 1 >= CELL_MAX ||
                          atomic_load_explicit(&s_cells_mode, memory_order_relaxed) != CELLS_ON ||
-                         (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) |
+                         (SOMETHING_POINTS() |
                            atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) != 0, 0)) {
         cell_free_slow(cell, size);
         return;

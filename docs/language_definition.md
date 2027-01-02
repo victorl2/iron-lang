@@ -5088,7 +5088,13 @@ unchecked pointer.
 
 `Ptr.of(x)` takes the address of a binding, field or list element of type
 `T` and returns a `*unchecked T`. The address is valid only while that
-storage lives and stays in place. `Ptr.cast[U](p)` converts a
+storage lives and stays in place.<!-- unreleased --> A list that grows past
+its capacity moves its elements, and one that is emptied, replaced or ends
+gives their storage up, as `pop()` and `remove(i)` do with the last slot; what
+lies in a `shared` object goes with the last handle to it. One that does so
+while an operation that was given such an address still needs it stops the
+program (section 6.9.7). A pointer with a name that is used in a
+later statement is not checked.<!-- /unreleased --> `Ptr.cast[U](p)` converts a
 `*unchecked T` to a `*unchecked U` at the same address. The caller must
 ensure that the storage is suitable for `U` before accessing it.
 
@@ -8518,6 +8524,21 @@ keeps an operand that is in use by value, in every mode:
   it reads or writes its receiver, or the `var` parameter that lies in the
   `Box`, after the `Box` was freed by it or by anything it called, the program
   stops there with the same message.
+- The same holds for an address `Ptr.of` made in the buffer of a list or in a
+  `shared` object, and for a function that is called through such a pointer
+  (the receiver of a method that changes it, a `var` argument, a `nocopy`
+  object that is read) and itself
+  moves or frees what lies there: `Ptr.of(xs[0]).add(f())`, where `f` grows
+  `xs` past its capacity, replaces it, clears it or pops that element, stops
+  with `list changed while a pointer to one of its elements is in use`, and
+  so does `Ptr.of(xs[0]).grow()` where `grow` uses its receiver again after
+  it did one of these. A method that does it last, and uses the receiver no
+  more, runs. What leaves the address in the list goes on: growing within
+  the capacity, and giving the element another value, which the operation
+  then sees. The address is one of a slot, not of a value: after
+  `xs.remove(0)` or `xs.reverse()` it is the address of the element that
+  moved there. An element that leaves a bounded vector stops the program with
+  `an element left its bounded vector while a pointer to it is in use`.
 <!-- /unreleased -->
 - An interface value, and an optional one, is never copied implicitly
   either. The place it was read from is held for the operation instead:

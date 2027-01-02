@@ -462,6 +462,7 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
     } else {
         iron_strbuf_appendf(&ctx->struct_bodies,
             "void Iron_List_%s_free(Iron_List_%s *self) {\n"
+            "    IRON_LIST_SLOTS_LEAVE(self->items, (size_t)self->count * sizeof(*self->items));\n"
             "    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);\n"
             "    self->items = NULL; self->count = 0; self->capacity = 0;\n"
             "}\n"
@@ -469,6 +470,7 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
             "    IRON_LIST_PIN_CHECK(self->items);\n"
             "    IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(*self->items));\n"
             "    IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof(*self->items));\n"
+            "    IRON_LIST_SLOTS_LEAVE(self->items, (size_t)self->count * sizeof(*self->items));\n"
             "    IRON_LIST_CANCEL_SPARE(self);\n"
             "    self->count = 0;\n"
             "}\n\n",
@@ -964,6 +966,14 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  IRON_LENT_HANDOUT_CHECK(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d, op);\n",
         m, f, m, f, m, f, m, f);
     SOA("}\n");
+    /* The slots from `from` on are given up: an address `Ptr.of` made in one,
+     * which is an address in a column here (#4372). */
+    SOA("static inline void @_given_up(@ *self, int64_t from) {\n"
+        "  size_t n = (size_t)(self->count - from); (void)n;\n"
+        "  if (!self->soa) { IRON_LIST_SLOTS_LEAVE(self->items + from, n * sizeof($)); return; }\n");
+    EACH iron_strbuf_appendf(sb,
+        "  IRON_LIST_SLOTS_LEAVE(Iron_List_%s_col%d(self) + from, n * Iron_List_%s_S%d);\n", m, f, m, f);
+    SOA("}\n");
     SOA("static inline void @_left(@ *self, int64_t i) {\n");
     EACH iron_strbuf_appendf(sb,
         "  IRON_VIEW_RANGE_CHECK(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d);\n"
@@ -1047,6 +1057,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof($), \"pop\");\n"
         "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof($), \"pop\");\n"
         "  else IRON_LENT_VALUE_OUT(NULL, 0);\n"
+        "  @_given_up(self, self->count - 1);\n"
         "  $ out = @_read(*self, --self->count);\n"
         "  if (!self->soa) IRON_SLOT_LEFT(&self->items[self->count], sizeof($));\n"
         "  return out;\n}\n"
@@ -1057,6 +1068,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[i], sizeof($), \"remove\");\n"
         "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[i], sizeof($), \"remove\");\n"
         "  else IRON_LENT_VALUE_OUT(NULL, 0);\n"
+        "  @_given_up(self, self->count - 1);\n"
         "  $ out = @_read(*self, i);\n"
         "  if (!self->soa) IRON_MATCH_SHIFTED(&self->items[i + 1], &self->items[i], (size_t)(self->count - i - 1) * sizeof($));\n"
         "  @_move(self, i, i + 1, self->count - i - 1);\n"
@@ -1100,7 +1112,8 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         m, f, m, f);
     /* The elements end out of the list's reach (#2009, IRON_LIST_WALK_BEGIN). */
     if (drop)
-        SOA("  IRON_LIST_WALK_BEGIN(self);\n"
+        SOA("  @_given_up(self, 0);\n"
+            "  IRON_LIST_WALK_TAKE(self);\n"
             /* An element kept in rows ends where it lies: the guard of
              * one lent by value names those bytes (#2580). */
             "  if (!_walk.soa) { for (int64_t i = 0; i < _walk.count; i++) $_drop(&_walk.items[i]); }\n"
@@ -1113,7 +1126,8 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     if (!drop)
         SOA("  if (!self->soa) {\n"
             "    IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof($));\n"
-            "    IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof($));\n  }\n");
+            "    IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof($));\n  }\n"
+            "  @_given_up(self, 0);\n");
     SOA("  self->count = 0;\n}\n"
         "void @_free(@ *self) {\n"
         "  @_clear(self);\n"

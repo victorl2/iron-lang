@@ -986,6 +986,10 @@ void iron_rc_free_ended(void) {
     s_blocks_len = s_blocks_cap = s_pages_cap = 0;
 }
 
+static __attribute__((noinline)) void rc_object_leaves(const void *user_ptr) {
+    iron_memory_leaves(user_ptr, ((const IronAllocHdr *)user_ptr - 1)->size & ~IRON_ALLOC_PADDED, IRON_OWNER_SHARED);
+}
+
 void iron_rc_release(void *user_ptr) {
     if (!user_ptr) return;
     /* (out of line and as a tail call: a long chain of objects is released
@@ -1026,6 +1030,10 @@ void iron_rc_release(void *user_ptr) {
          * writes to user fields. */
         IRON_ATOMIC_FENCE_ACQUIRE();
         IRON_HB_AFTER(&rch->refcount);
+        /* (An address `Ptr.of` made in the object, before its parts end.) */
+        if (__builtin_expect((atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) |
+                              atomic_load_explicit(&iron_cell_watch_count, memory_order_relaxed)) != 0, 0))
+            rc_object_leaves(user_ptr);
 
         if (rch->drop_fn) {
             /* The glue may run code of the program that still has a name for

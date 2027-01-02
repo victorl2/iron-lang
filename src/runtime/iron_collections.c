@@ -55,12 +55,14 @@ void Iron_List_Iron_String_clear(Iron_List_Iron_String *self) {
     /* A pinned list keeps its elements (#543, #734), as in every other
      * list: this one released them under a loop or a call that holds it. */
     IRON_LIST_PIN_CHECK(self->items);
+    IRON_LIST_SLOTS_LEAVE(self->items, (size_t)self->count * sizeof(*self->items));
     IRON_LIST_CANCEL_SPARE(self);
     for (int64_t i = 0; i < self->count; i++) iron_string_release(&self->items[i]);
     IRON_SLOT_LEFT(self->items, (size_t)self->count * sizeof(*self->items));
     self->count = 0;
 }
 void Iron_List_Iron_String_free(Iron_List_Iron_String *self) {
+    IRON_LIST_SLOTS_LEAVE(self->items, (size_t)self->count * sizeof(*self->items));
     for (int64_t i = 0; i < self->count; i++) iron_string_release(&self->items[i]);
     IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);
     self->items = NULL; self->count = 0; self->capacity = 0;

@@ -138,17 +138,27 @@ IronLIR_SharedChangeEntry *iron_lir_rows_change_compute(IronLIR_Module *module, 
  * vector, a payload. Errs towards `true`. */
 bool iron_lir_type_holds_in_place(const Iron_Type *t, const Iron_Type *part);
 
-/* The same for the cell of a `Box` in which a value of type `part` may lie
- * (#4368): whether calling a function may release such a `Box`, or something
- * that owns one. What starts or waits for a task, runs code that is not known
+/* An address a function was given, as the question whether the memory it lies
+ * in may go: of a value of type `part`, which may lie in the cell of a `Box`
+ * (#4368), and may be, or be a part of, one of the `pointed` values `Ptr.of`
+ * was given in the program, each in the buffer of a list, in a `shared`
+ * object or in the cell of a `Box` (#4372). A NULL type is any type. */
+typedef struct {
+    const Iron_Type *part;
+    const Iron_Type **pointed;
+    int pointed_count;
+} IronLIR_CellAsk;
+
+/* The same for that memory: whether calling a function may release or move
+ * it, or release something that owns some. What starts or waits for a task, runs code that is not known
  * here, or releases a value whose end cannot be told counts.
  * `iron_lir_instr_releases_cell` asks it of one instruction; the end of a
  * local counts as any other. Used by cell_watch.c. */
-IronLIR_SharedChangeEntry *iron_lir_cells_change_compute(IronLIR_Module *module, const Iron_Type *part);
+IronLIR_SharedChangeEntry *iron_lir_cells_change_compute(IronLIR_Module *module, const IronLIR_CellAsk *ask);
 bool iron_lir_instr_releases_cell(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
-                                  const Iron_Type *part, IronLIR_SharedChangeEntry *map);
+                                  const IronLIR_CellAsk *ask, IronLIR_SharedChangeEntry *map);
 
-/* Insert the questions whether the `Box` the receiver or a `var` parameter of
+/* Insert the questions whether the `Box` (or the list, or the `shared` object) the receiver or a `var` parameter of
  * a function lies in was freed while the function ran (cell_watch.c, #4368). */
 void iron_lir_watch_cells(IronLIR_Module *module);
 

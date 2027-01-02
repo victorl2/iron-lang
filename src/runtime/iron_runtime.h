@@ -272,7 +272,12 @@ void     iron_list_pinned_panic(const void *buf);
 void     iron_cell_use_pin(const void *addr);
 void     iron_cell_use_unpin(const void *addr);
 bool     iron_cell_in_use(const void *cell, size_t size);
-IRON_NORETURN void iron_cell_in_use_panic(void);
+/* What the address lies in, for the text of the stop: the cell of a `Box`,
+ * the buffer of a list, a `shared` object, another block of the allocator, the
+ * slots of a bounded vector. */
+enum { IRON_OWNER_BOX = 1, IRON_OWNER_LIST = 2, IRON_OWNER_SHARED = 3, IRON_OWNER_BLOCK = 4,
+       IRON_OWNER_VECTOR = 5 };
+IRON_NORETURN void iron_cell_in_use_panic(int owner);
 /* A function that was given the address `addr` (its receiver, a `var`
  * parameter) notes it here while it runs something that may free the `Box`
  * the address lies in (#4368, src/lir/cell_watch.c). The free goes on and
@@ -285,21 +290,51 @@ typedef struct IronCellWatch {
     struct IronCellWatch *next, *prev;
     const void *addr;
     bool on;                /* in the table; only its own function reads or writes it */
-    _Atomic bool gone;      /* written by who frees the `Box`, which may be another task */
+    _Atomic uint8_t gone;   /* 0, or the IRON_OWNER_ that went: written by who frees, which may be another task */
 } IronCellWatch;
 extern _Atomic uint64_t iron_cell_watch_count;
+/* Whether the program has made a `Box` or used `Ptr.of`, in any of the parts
+ * it is linked from. Until then no note is taken: a library does not know
+ * what its callers do, and asks for a note wherever one of them might need it. */
+extern _Atomic bool iron_addresses_made;
+#define IRON_ADDRESS_MADE() atomic_store_explicit(&iron_addresses_made, true, memory_order_relaxed)
 void iron_cell_watch(IronCellWatch *w, const void *addr);
 void iron_cell_unwatch(IronCellWatch *w);
-void iron_cell_gone(const void *cell, size_t size);
 static inline void iron_cell_watch_init(IronCellWatch *w) {
     w->on = false;
-    atomic_init(&w->gone, false);
+    atomic_init(&w->gone, 0);
 }
-#define IRON_CELL_WATCH(w, at)  do { if (!(w).on) iron_cell_watch(&(w), (at)); } while (0)
+#define IRON_CELL_WATCH(w, at)                                                      \
+    do {                                                                            \
+        if (!(w).on && atomic_load_explicit(&iron_addresses_made, memory_order_relaxed)) \
+            iron_cell_watch(&(w), (at));                                           \
+    } while (0)
 #define IRON_CELL_UNWATCH(w)    do { if ((w).on) iron_cell_unwatch(&(w)); } while (0)
-IRON_NORETURN void iron_cell_gone_panic(void);
+void iron_cell_gone(const void *cell, size_t size, int owner);
+IRON_NORETURN void iron_cell_gone_panic(int owner);
+/* The same two questions where the memory is not that of a `Box` (#4372):
+ * `Ptr.of` gives an address in the buffer of a list or in a `shared` object
+ * as well. The `size` bytes at `from` are about to be freed or moved
+ * (iron_memory_leaves; iron_block_leaves for a whole block of the
+ * allocator), or are the slots a list gives up (iron_slots_leave), with its
+ * buffer or without it (`pop`, `remove`, `clear`). Who asks looks at the
+ * numbers of pins and of notes first. */
+void iron_memory_leaves(const void *from, size_t size, int owner);
+void iron_block_leaves(const void *block);
+void iron_slots_leave(const void *from, size_t size, int owner);
+#define IRON_LIST_SLOTS_LEAVE(from, size) IRON_SLOTS_LEAVE(from, size, IRON_OWNER_LIST)
+#define IRON_BVEC_SLOTS_LEAVE(from, size) IRON_SLOTS_LEAVE(from, size, IRON_OWNER_VECTOR)
+#define IRON_SLOTS_LEAVE(from, size, owner)                                         \
+    do {                                                                            \
+        if (__builtin_expect((atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) | \
+                              atomic_load_explicit(&iron_cell_watch_count, memory_order_relaxed)) != 0, 0)) \
+            iron_slots_leave((const void *)(from), (size_t)(size), (owner));        \
+    } while (0)
 #define IRON_CELL_WATCHED(w)                                                        \
-    do { if (__builtin_expect(atomic_load_explicit(&(w).gone, memory_order_relaxed), 0)) iron_cell_gone_panic(); } while (0)
+    do {                                                                            \
+        int _gone = atomic_load_explicit(&(w).gone, memory_order_relaxed);          \
+        if (__builtin_expect(_gone != 0, 0)) iron_cell_gone_panic(_gone);           \
+    } while (0)
 void     iron_list_lent_panic(void);              /* an element is lent by value (#2310) */
 void     iron_sb_pinned_panic(void);              /* a builder in the element of a for loop (#2539) */
 bool     iron_list_is_pinned(const void *buf);
@@ -699,11 +734,11 @@ static inline const void *iron_lent_plain(const void *place) {
         const void *_cu = (const void *)(cell);                                     \
         if (_cu && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
             iron_cell_in_use(_cu, (size)))                                          \
-            iron_cell_in_use_panic();                                               \
+            iron_cell_in_use_panic(IRON_OWNER_BOX);                                 \
         if (_cu && (iron_opt_pin_count ||                                           \
                     atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed) || \
                     atomic_load_explicit(&iron_cell_watch_count, memory_order_relaxed))) \
-            iron_cell_gone(_cu, (size));                                            \
+            iron_cell_gone(_cu, (size), IRON_OWNER_BOX);                            \
     } while (0)
 /* The same for an operation on a list kept in columns (`layout: soa`) that
  * gives its elements to C in rows and takes them back: what notes where an
@@ -731,6 +766,10 @@ static inline const void *iron_lent_plain(const void *place) {
  * the list empty; the walk reads `_walk.items[0 .. _walk.count)`. */
 void     iron_glue_changed_panic(void);
 #define IRON_LIST_WALK_BEGIN(self)                                                  \
+    IRON_LIST_SLOTS_LEAVE((self)->items, (size_t)(self)->count * sizeof(*(self)->items)); \
+    IRON_LIST_WALK_TAKE(self)
+/* (A list kept in columns asks about its slots itself.) */
+#define IRON_LIST_WALK_TAKE(self)                                                   \
     IRON_VIEW_RANGE_CHECK((self)->items, (size_t)(self)->count * sizeof(*(self)->items)); \
     IRON_LENT_BYTES_GONE((self)->items, (size_t)(self)->count * sizeof(*(self)->items)); \
     __typeof__(*(self)) _walk = *(self);                                            \
@@ -1921,7 +1960,7 @@ typedef struct {
 } Iron_FatPtr;
 
 /* Keep the C type of the addressed place in Ptr.of. */
-#define iron_ptr_of(place) (place)
+#define iron_ptr_of(place) (IRON_ADDRESS_MADE(), (place))
 
 _Static_assert(sizeof(Iron_FatPtr) == 16,
                "Iron_FatPtr must be 16B — System V AMD64 / AAPCS ARM64 "
@@ -4595,6 +4634,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
             iron_panic_index_oob("Iron_List_" #suffix "_pop", 0, -1, self->count); \
         IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof(T), "pop"); \
         IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof(T), "pop"); \
+        IRON_LIST_SLOTS_LEAVE(&self->items[self->count - 1], sizeof(T)); \
         T popped = self->items[--self->count]; \
         IRON_SLOT_LEFT(&self->items[self->count], sizeof(T)); \
         return popped; \
@@ -4606,6 +4646,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
             iron_panic_index_oob("Iron_List_" #suffix "_remove", 0, index, self->count); \
         IRON_LIST_HANDOUT_CHECK(self->items, &self->items[index], sizeof(T), "remove"); \
         IRON_LENT_HANDOUT_CHECK(&self->items[index], sizeof(T), "remove"); \
+        IRON_LIST_SLOTS_LEAVE(&self->items[self->count - 1], sizeof(T)); \
         T removed = self->items[index]; \
         IRON_MATCH_SHIFTED(&self->items[index + 1], &self->items[index], \
                 (size_t)(self->count - index - 1) * sizeof(T)); \
@@ -4660,10 +4701,12 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         IRON_LIST_PIN_CHECK(self->items); \
         IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof(T)); \
+        IRON_LIST_SLOTS_LEAVE(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_CANCEL_SPARE(self); \
         self->count = 0; \
     } \
     void Iron_List_##suffix##_free(Iron_List_##suffix *self) { \
+        IRON_LIST_SLOTS_LEAVE(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_FREE(T, self->storage_align, self->items); \
         self->items = NULL; self->count = 0; self->capacity = 0; \
     }
@@ -4742,6 +4785,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
             iron_panic_index_oob("Iron_List_" #suffix "_pop", 0, -1, self->count); \
         IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof(T), "pop"); \
         IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof(T), "pop"); \
+        IRON_LIST_SLOTS_LEAVE(&self->items[self->count - 1], sizeof(T)); \
         return self->items[--self->count]; \
     } \
     T Iron_List_##suffix##_remove(Iron_List_##suffix *self, int64_t index) { \
@@ -4751,6 +4795,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
             iron_panic_index_oob("Iron_List_" #suffix "_remove", 0, index, self->count); \
         IRON_LIST_HANDOUT_CHECK(self->items, &self->items[index], sizeof(T), "remove"); \
         IRON_LENT_HANDOUT_CHECK(&self->items[index], sizeof(T), "remove"); \
+        IRON_LIST_SLOTS_LEAVE(&self->items[self->count - 1], sizeof(T)); \
         T removed = self->items[index]; \
         IRON_MATCH_SHIFTED(&self->items[index + 1], &self->items[index], \
                 (size_t)(self->count - index - 1) * sizeof(T)); \
@@ -4787,10 +4832,12 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         IRON_LIST_PIN_CHECK(self->items); \
         IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof(T)); \
+        IRON_LIST_SLOTS_LEAVE(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_CANCEL_SPARE(self); \
         self->count = 0; \
     } \
     void Iron_List_##suffix##_free(Iron_List_##suffix *self) { \
+        IRON_LIST_SLOTS_LEAVE(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_FREE(T, self->storage_align, self->items); \
         self->items = NULL; self->count = 0; self->capacity = 0; \
     }

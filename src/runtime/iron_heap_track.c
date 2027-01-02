@@ -517,6 +517,7 @@ static void shared_elem_end(const IronOptPin *p) {
     if (e) {
         *e = s_shared_elems[n - 1];
         atomic_store_explicit(&iron_shared_elem_count, n - 1, memory_order_relaxed);
+        atomic_fetch_sub_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
     }
     pin_unlock();
 }
@@ -553,6 +554,7 @@ void iron_elem_pins_share_slow(void) {
         p->id = ++last_id;
         s_shared_elems[n] = *p;
         atomic_store_explicit(&iron_shared_elem_count, n + 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&iron_list_pin_count, 1, memory_order_relaxed);   /* (what frees asks) */
         if (p->need & PIN_OPT_SHARED) p->flag = (const void *)((uintptr_t)p->flag | PIN_ADDR_MARK);
         else p->flag = (const char *)p->flag + 1;
     }
@@ -1014,6 +1016,10 @@ static size_t block_size(const void *block) {
 #endif
 }
 
+void iron_block_leaves(const void *block) {
+    if (block) iron_memory_leaves(block, block_size(block), IRON_OWNER_BLOCK);
+}
+
 void iron_view_free_check(const void *block) {
     if (block) iron_view_range_starts(block, block_size(block));
 }
@@ -1068,6 +1074,8 @@ void iron_list_grow_end(const void *p, const void *q) {
  * that shifts (IRON_MATCH_SHIFTED): a later release of the value there
  * parks it for the operation that reads it. */
 void *iron_list_grow_slow(void *p, size_t old_bytes, size_t bytes, size_t align, uint16_t *stored) {
+    if (!atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) || !iron_list_is_pinned_hard(p))
+        iron_memory_leaves(p, old_bytes, IRON_OWNER_LIST);
     if (!atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed)) {
         bool held = iron_list_grow_begin(p);
         void *q = align <= 16 ? iron_mem_realloc(p, bytes)
@@ -1127,7 +1135,7 @@ void iron_cell_use_pin(const void *addr) { if (addr) addr_pin(addr, PIN_CELL_USE
 void iron_cell_use_unpin(const void *addr) { if (addr) addr_unpin(addr, PIN_CELL_USE); }
 bool iron_cell_in_use(const void *cell, size_t size) {
     bool used = false;
-    pin_lock();
+    pin_lock_no_guards();
     for (size_t i = 0; i < s_npins && !used; i++)
         used = s_pins[i].kind == PIN_CELL_USE &&
                ((uintptr_t)s_pins[i].buf - (uintptr_t)cell < size || s_pins[i].buf == cell);
@@ -1140,8 +1148,9 @@ bool iron_cell_in_use(const void *cell, size_t size) {
  * addresses share a list; a cell asks the lists of the rows it covers. */
 #define CELL_WATCH_ROWS 1024u
 _Atomic uint64_t iron_cell_watch_count;
+_Atomic bool iron_addresses_made;
 static iron_spin_t s_watch_lock = IRON_SPIN_INIT;
-static IronCellWatch *s_watched[CELL_WATCH_ROWS];
+static IronCellWatch *_Atomic s_watched[CELL_WATCH_ROWS];   /* (written under the lock) */
 static size_t cell_watch_row(uintptr_t row) { return (size_t)((row ^ (row >> 10)) % CELL_WATCH_ROWS); }
 void iron_cell_watch(IronCellWatch *w, const void *addr) {
     if (!addr || w->on) return;
@@ -1166,16 +1175,40 @@ void iron_cell_unwatch(IronCellWatch *w) {
     atomic_fetch_sub_explicit(&iron_cell_watch_count, 1, memory_order_relaxed);
     iron_spin_unlock(&s_watch_lock);
 }
-void iron_cell_gone(const void *cell, size_t size) {
-    opt_pins_gone(cell, size);
+static void watched_gone(const void *cell, size_t size, int owner) {
     if (!atomic_load_explicit(&iron_cell_watch_count, memory_order_relaxed)) return;
     uintptr_t from = (uintptr_t)cell, rows = ((from + (size ? size - 1 : 0)) >> 6) - (from >> 6) + 1;
-    iron_spin_lock(&s_watch_lock);
-    for (uintptr_t r = 0; r < rows && r < CELL_WATCH_ROWS; r++)
-        for (IronCellWatch *w = s_watched[rows < CELL_WATCH_ROWS ? cell_watch_row((from >> 6) + r) : r]; w; w = w->next)
+    /* A note stays open until its function returns, and what is freed until
+     * then is mostly elsewhere: only a list with a note in it is locked. A note
+     * of this task, or of one that waits for it, is seen without the lock. */
+    for (uintptr_t r = 0; r < rows && r < CELL_WATCH_ROWS; r++) {
+        IronCellWatch *_Atomic *list = &s_watched[rows < CELL_WATCH_ROWS ? cell_watch_row((from >> 6) + r) : r];
+        if (!atomic_load_explicit(list, memory_order_relaxed)) continue;
+        iron_spin_lock(&s_watch_lock);
+        for (IronCellWatch *w = atomic_load_explicit(list, memory_order_relaxed); w; w = w->next)
             if ((uintptr_t)w->addr - from < size || w->addr == cell)
-                atomic_store_explicit(&w->gone, true, memory_order_relaxed);
-    iron_spin_unlock(&s_watch_lock);
+            if (((uintptr_t)w->addr - from < size || w->addr == cell) &&
+                !atomic_load_explicit(&w->gone, memory_order_relaxed))      /* (the list, then its block) */
+                atomic_store_explicit(&w->gone, (uint8_t)owner, memory_order_relaxed);
+        iron_spin_unlock(&s_watch_lock);
+    }
+}
+void iron_cell_gone(const void *cell, size_t size, int owner) {
+    opt_pins_gone(cell, size);
+    watched_gone(cell, size, owner);
+}
+void iron_memory_leaves(const void *from, size_t size, int owner) {
+    if (!from) return;
+    if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && iron_cell_in_use(from, size))
+        iron_cell_in_use_panic(owner);
+    iron_cell_gone(from, size, owner);
+}
+/* (The bytes stay: an optional a call was given there is asked as before.) */
+void iron_slots_leave(const void *from, size_t size, int owner) {
+    if (!from || size == 0) return;
+    if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && iron_cell_in_use(from, size))
+        iron_cell_in_use_panic(owner);
+    watched_gone(from, size, owner);
 }
 /* The loops that walk a map by entry (iron_runtime.h, #4081). They are few,
  * and only a table that grows or loses entries asks for its own. */

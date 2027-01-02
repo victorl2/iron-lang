@@ -6288,6 +6288,9 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
          * it, or into it, end (#2848). */
         iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(&_bv->data[_bv->len - 1], sizeof(%s));\n", elem_c);
         emit_indent(sb, ind + 1);
+        /* (An address `Ptr.of` made there is asked about for its call, #4372.) */
+        iron_strbuf_appendf(sb, "IRON_BVEC_SLOTS_LEAVE(&_bv->data[_bv->len - 1], sizeof(%s));\n", elem_c);
+        emit_indent(sb, ind + 1);
         /* So does a view that reads it (#3167); IRON_SLOT_LEFT asks as well. */
         if (viewed && !left_zero) {
             iron_strbuf_appendf(sb, "IRON_VIEW_RANGE_CHECK(&_bv->data[_bv->len - 1], sizeof(%s));\n", elem_c);
@@ -6312,6 +6315,8 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, 0, _bv->len);\n");
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "IRON_BVEC_SLOTS_LEAVE(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
         emit_indent(sb, ind + 1);
         /* (What a call was lent a copy of ends with the elements, #2577.) */
         if (emit_type_value_recorded(ctx, bt->array.elem) && !bvec_needs_glue(ctx, bt, false)) {
@@ -6367,6 +6372,8 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         /* The element leaves and those behind it move down: the pointers
          * made to them end. One made to an element before it stays (#2848,
          * #3160). */
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "IRON_BVEC_SLOTS_LEAVE(&_bv->data[_bv->len - 1], sizeof(%s));\n", elem_c);
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(&_bv->data[_bi], "
                                 "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c);
@@ -12095,6 +12102,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 const Iron_Type *pt = param ? fn->params[p - 1].type : emit_def_instr(fn, p)->alloca.alloc_type;
                 char at[300];
                 if (cap) snprintf(at, sizeof at, "_e->%s", cap_c_name(cap->name, ctx));
+                else if (fn->param_is_lent && fn->param_is_lent[p - 1])   /* (may be marked, iron_lent_plain) */
+                    snprintf(at, sizeof at, "IRON_LENT_PLACE(_v%u)", p);
                 else snprintf(at, sizeof at, "_v%u", p);
                 /* (An interface parameter may be given the address of an
                  * object: what counts is where the object is.) */

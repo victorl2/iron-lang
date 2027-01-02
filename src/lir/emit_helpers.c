@@ -1248,6 +1248,7 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type) {
         "static %s %s_new(%s value) {\n"
         "    Iron_FatPtr fp = iron_heap_alloc(__FILE__, __LINE__, sizeof(%s));\n"
         "    ((%s *)fp.addr)[0] = value;\n"
+        "    IRON_ADDRESS_MADE();\n"
         "    %s box; box.inner = fp; return box;\n"
         "}\n"
         "%s %s *%s_unwrap(%s *box) {\n"

@@ -117,22 +117,29 @@ void  *(iron_mem_alloc)(size_t size)                      { return malloc(size ?
 void  *(iron_mem_calloc)(size_t count, size_t size)       { return calloc(count ? count : 1, size ? size : 1); }
 /* A list buffer an element pointer is borrowed from (iron_list_pin) must
  * not move or go away while the borrowing call runs (#543). */
+/* Whether an address in some block may be pinned or noted (iron_runtime.h,
+ * iron_memory_leaves, #4372). */
+#define SOMETHING_POINTS() \
+    (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) | \
+     atomic_load_explicit(&iron_cell_watch_count, memory_order_relaxed) | iron_opt_pin_count)
 void  *(iron_mem_realloc)(void *ptr, size_t size) {
     IRON_LIST_PIN_CHECK(ptr);
     IRON_VIEW_FREE_CHECK(ptr);
     IRON_LENT_BLOCK_GONE(ptr);
+    if (SOMETHING_POINTS()) iron_block_leaves(ptr);
     return realloc(ptr, size ? size : 1);
 }
 /* (Out of line, and ends in the free, so that a free with nothing pinned
- * is two loads and a jump: it saves no register for the checks.) */
+ * is four loads and a jump: it saves no register for the checks.) */
 static __attribute__((noinline, cold)) void mem_free_checked(void *ptr) {
     IRON_LIST_PIN_CHECK(ptr);
     IRON_VIEW_FREE_CHECK(ptr);
     IRON_LENT_BLOCK_GONE(ptr);
+    iron_block_leaves(ptr);
     free(ptr);
 }
 void   iron_mem_free(void *ptr) {
-    if (__builtin_expect((atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) |
+    if (__builtin_expect((SOMETHING_POINTS() |
                           atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) != 0, 0)) {
         mem_free_checked(ptr);
         return;
@@ -2367,13 +2374,15 @@ void *iron_mem_alloc_aligned(size_t size, size_t align) {
 
 void iron_mem_free_aligned(void *p) {
 #ifdef _WIN32
-    /* (Its block is not one of malloc: only a view that starts with it is
-     * found.) */
+    /* (Its block is not one of malloc: only a view or an address that
+     * starts with it is found. A list asks for its slots itself.) */
     if (p && iron_view_is_pinned(p)) iron_view_pinned_panic();
+    if (p && SOMETHING_POINTS()) iron_memory_leaves(p, 1, IRON_OWNER_BLOCK);
     _aligned_free(p);
 #else
     IRON_VIEW_FREE_CHECK(p);
     IRON_LENT_BLOCK_GONE(p);
+    if (SOMETHING_POINTS()) iron_block_leaves(p);
     free(p);
 #endif
 }

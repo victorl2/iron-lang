@@ -1,5 +1,7 @@
 /* cell_watch.c: a function whose receiver or `var` parameter lies in a `Box`
- * that is freed while the function runs (#4368).
+ * that is freed while the function runs (#4368), or, through a pointer
+ * `Ptr.of` made, in the buffer of a list that moves or gives the element up
+ * or in a `shared` object that ends (#4372).
  *
  * `g.unwrap().own(1)` and `bump(g.unwrap().r)` give the callee an address in
  * the cell of `g`. Nothing keeps the `Box` for the length of the call: a pin
@@ -221,6 +223,7 @@ static bool by_address(IronLIR_Module *module, IronLIR_Func *fn, const IronLIR_I
     const char *name = in->call.func_decl ? in->call.func_decl->name : glue_name(fn, in);
     const IronLIR_Func *cf = name ? iron_lir_module_find_func(module, name) : NULL;
     return cf && i < cf->param_count && ((cf->param_is_var && cf->param_is_var[i]) ||
+                                         (cf->param_is_lent && cf->param_is_lent[i]) ||
                                          (i == 0 && cf->is_mut_receiver_method));
 }
 
@@ -347,11 +350,11 @@ static bool lends(const IronLIR_Func *fn, const Made *m, int i, IronLIR_ValueId 
            (m->caps[i].type && m->caps[i].type->kind == IRON_TYPE_VIEW && (place[v] & READS));
 }
 
-/* Note the place `p` of `fn`, of type `t`, where that is needed: a parameter,
+/* Note the place `p` of `fn`, which `ask` is about, where that is needed: a parameter,
  * or the slot of what was captured. `given`: the function around this lambda
  * keeps the note. What is made here that captured the place is added to
  * `lambdas`. */
-static bool watch_place(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_ValueId p, const Iron_Type *t,
+static bool watch_place(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_ValueId p, const IronLIR_CellAsk *ask,
                         IronLIR_SharedChangeEntry *map, bool given, IronLIR_Instr ***lambdas) {
     IronLIR_ValueId count = (IronLIR_ValueId)arrlen(fn->value_table);
     if (p >= count) return false;
@@ -370,7 +373,7 @@ static bool watch_place(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_ValueI
         if (!what[bi]) iron_oom_abort("cell_watch.c");
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
-            if (iron_lir_instr_releases_cell(module, fn, in, t, map)) { what[bi][ii] |= FREES; frees = true; }
+            if (iron_lir_instr_releases_cell(module, fn, in, ask, map)) { what[bi][ii] |= FREES; frees = true; }
         }
     }
     if (!frees && !given) goto out;
@@ -463,7 +466,59 @@ out:
     return done;
 }
 
-typedef struct { const Iron_Type *type; IronLIR_SharedChangeEntry *map; bool any; } CellTable;
+typedef struct { IronLIR_CellAsk ask; IronLIR_SharedChangeEntry *map; bool any; } CellTable;
+
+static const Iron_Type *unchecked_pointee(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_PTR && t->ptr.is_unchecked ? t->ptr.pointee : NULL;
+}
+
+static const Iron_Type *type_of(IronLIR_Func *fn, IronLIR_ValueId v) {
+    if (v == IRON_LIR_VALUE_INVALID) return NULL;
+    const IronLIR_Instr *d = v < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[v] : NULL;
+    return d ? d->type : v >= 1 && v <= (IronLIR_ValueId)fn->param_count ? fn->params[v - 1].type : NULL;
+}
+
+/* The types `Ptr.of` is given places of, and in `*cast` those a pointer to
+ * another type is made one to, and those of the pointers C gives. */
+static const Iron_Type **pointed_types(IronLIR_Module *module, const Iron_Type ***cast) {
+    const Iron_Type **types = NULL;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern) continue;
+        for (int bi = 0; bi < fn->block_count; bi++)
+            for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                const Iron_Type *to = unchecked_pointee(in->type);
+                if (in->kind == IRON_LIR_CAST && to && to->kind != IRON_TYPE_VOID) {
+                    const Iron_Type *from = unchecked_pointee(type_of(fn, in->cast.value));
+                    if (!from || !iron_type_equals(from, to)) arrput(*cast, to);
+                }
+                const char *name = glue_name(fn, in);
+                if (name && strcmp(name, "iron_ptr_of") == 0) arrput(types, to);
+                else if (name && to && iron_lir_func_is_foreign(iron_lir_module_find_func(module, name)))
+                    arrput(*cast, to);
+            }
+    }
+    return types;
+}
+
+/* What the address of a parameter of type `t` may lie in besides a `Box`:
+ * the `pointed` types a value of type `t` may be a part of. Where a cast, or a
+ * function of C, may have made the pointer, nothing says what it lies in: any
+ * type. (This decides where a note is written; what stops the program is
+ * whether the memory went.) Beside a library (`unknown`) the other part may use
+ * `Ptr.of` too, on a value of type `t` at least. */
+static void ask_pointed(IronLIR_CellAsk *ask, const Iron_Type **pointed, const Iron_Type **cast, bool unknown) {
+    for (ptrdiff_t i = 0; i < arrlen(pointed); i++)
+        if (iron_lir_type_holds_in_place(pointed[i], ask->part)) arrput(ask->pointed, pointed[i]);
+    for (ptrdiff_t i = 0; i < arrlen(cast) && arrlen(pointed) > 0; i++)
+        if (iron_lir_type_holds_in_place(cast[i], ask->part)) {
+            arrput(ask->pointed, NULL);
+            break;
+        }
+    if (unknown) arrput(ask->pointed, ask->part);
+    ask->pointed_count = (int)arrlen(ask->pointed);
+}
 
 /* The types of what the boxes of the program hold. A box is made by
  * `Iron_Box_<T>_new`; a library makes its own, so beside one any type may be
@@ -489,28 +544,37 @@ static const Iron_Type **box_types(IronLIR_Module *module, bool *unknown) {
     return types;
 }
 
-/* The table for places of type `t`, or NULL where no `Box` can hold one. */
-static CellTable *table_of(IronLIR_Module *module, CellTable **tables, const Iron_Type **types, bool unknown,
-                           const Iron_Type *t) {
-    for (ptrdiff_t at = 0; at < arrlen(*tables); at++)
-        if ((*tables)[at].type == t || (t && (*tables)[at].type && iron_type_equals((*tables)[at].type, t)))
-            return (*tables)[at].any ? &(*tables)[at] : NULL;
-    CellTable made = { t, NULL, unknown };
-    for (ptrdiff_t k = 0; k < arrlen(types) && !made.any; k++) made.any = iron_lir_type_holds_in_place(types[k], t);
-    if (made.any) made.map = iron_lir_cells_change_compute(module, t);
+/* What the addresses in the program may lie in. */
+typedef struct {
+    const Iron_Type **boxes, **pointed, **cast;      /* box_types, pointed_types */
+    bool unknown;
+} Places;
+
+/* The table for places of type `t`, or NULL where nothing that may go can
+ * hold one. */
+static CellTable *table_of(IronLIR_Module *module, CellTable **tables, const Places *in, const Iron_Type *t) {
+    for (ptrdiff_t at = 0; at < arrlen(*tables); at++) {
+        const Iron_Type *had = (*tables)[at].ask.part;
+        if (had == t || (t && had && iron_type_equals(had, t))) return (*tables)[at].any ? &(*tables)[at] : NULL;
+    }
+    CellTable made = { { t, NULL, 0 }, NULL, in->unknown };
+    ask_pointed(&made.ask, in->pointed, in->cast, in->unknown);
+    made.any |= made.ask.pointed_count > 0;
+    for (ptrdiff_t k = 0; k < arrlen(in->boxes) && !made.any; k++)
+        made.any = iron_lir_type_holds_in_place(in->boxes[k], t);
+    if (made.any) made.map = iron_lir_cells_change_compute(module, &made.ask);
     arrput(*tables, made);
     return made.any ? &(*tables)[arrlen(*tables) - 1] : NULL;
 }
 
 typedef struct { const IronLIR_Func *lf; int capture; } Asked;
-typedef struct { IronLIR_Module *module; CellTable *tables; const Iron_Type **types; bool unknown; Asked *asked; } Watch;
+typedef struct { IronLIR_Module *module; CellTable *tables; Places in; Asked *asked; } Watch;
 
 static void watch_from(Watch *w, IronLIR_Func *fn, IronLIR_ValueId root, const Iron_Type *t, bool given) {
-    CellTable *table = table_of(w->module, &w->tables, w->types, w->unknown, t);
+    CellTable *table = table_of(w->module, &w->tables, &w->in, t);
     if (!table) return;
-    IronLIR_SharedChangeEntry *map = table->map;
     IronLIR_Instr **lambdas = NULL;
-    if (watch_place(w->module, fn, root, t, map, given, &lambdas)) arrput(fn->watched, root);
+    if (watch_place(w->module, fn, root, &table->ask, table->map, given, &lambdas)) arrput(fn->watched, root);
     for (ptrdiff_t k = 0; k < arrlen(lambdas); k++) {
         Made m = made_of(lambdas[k]);
         IronLIR_Func *lf = iron_lir_module_find_func(w->module, m.body);
@@ -536,13 +600,18 @@ static void watch_from(Watch *w, IronLIR_Func *fn, IronLIR_ValueId root, const I
 
 void iron_lir_watch_cells(IronLIR_Module *module) {
     if (!module) return;
-    Watch w = { module, NULL, NULL, false, NULL };
-    w.types = box_types(module, &w.unknown);
-    for (int fi = 0; (w.unknown || arrlen(w.types) > 0) && fi < module->func_count; fi++) {
+    Watch w = { module, NULL, { NULL, NULL, NULL, false }, NULL };
+    w.in.boxes = box_types(module, &w.in.unknown);
+    w.in.pointed = pointed_types(module, &w.in.cast);
+    bool any = w.in.unknown || arrlen(w.in.boxes) > 0 || arrlen(w.in.pointed) > 0;
+    for (int fi = 0; any && fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0 || arrlen(fn->watched) > 0) continue;
         for (int i = 0; i < fn->param_count; i++) {
-            if (!(i == 0 && fn->is_mut_receiver_method) && !(fn->param_is_var && fn->param_is_var[i])) continue;
+            /* (A `nocopy` object that is read is given by its address too.) */
+            if (!(i == 0 && fn->is_mut_receiver_method) && !(fn->param_is_var && fn->param_is_var[i]) &&
+                !(fn->param_is_lent && fn->param_is_lent[i]))
+                continue;
             const Iron_Type *t = fn->params[i].type;
             if (t && t->kind == IRON_TYPE_PTR && i == 0 && fn->is_mut_receiver_method) t = t->ptr.pointee;
             watch_from(&w, fn, (IronLIR_ValueId)(i + 1), t, false);
@@ -559,8 +628,13 @@ void iron_lir_watch_cells(IronLIR_Module *module) {
         }
         free(seen);
     }
-    for (ptrdiff_t i = 0; i < arrlen(w.tables); i++) iron_lir_shared_change_free(w.tables[i].map);
+    for (ptrdiff_t i = 0; i < arrlen(w.tables); i++) {
+        iron_lir_shared_change_free(w.tables[i].map);
+        arrfree(w.tables[i].ask.pointed);
+    }
     arrfree(w.tables);
     arrfree(w.asked);
-    arrfree(w.types);
+    arrfree(w.in.pointed);
+    arrfree(w.in.cast);
+    arrfree(w.in.boxes);
 }

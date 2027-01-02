@@ -11294,8 +11294,8 @@ the `drop` block ran twice, before an arm of a match had read the object.
   in the copy too, and an index is no part of the place (`note_place_use`).
   The pointers of a compound assignment are held
   from the `let` that evaluates each (`let.holds_target`,
-  `assign.held_pointers`). Not covered: a pointer `Ptr.of` made into the
-  buffer of a list (#4372).
+  `assign.held_pointers`). An address
+  in the buffer of a list is asked for the same way (#4372, below).
   Test: `tests/integration/box_cell_in_use/matrix.py`.
 - **A callee that frees the `Box` it was given a place in (#4368).** The pin
   above ends before the call is made. For the call itself the callee asks
@@ -11333,6 +11333,38 @@ the `drop` block ran twice, before an arm of a match had read the object.
   such a pin, or the note of a callee, taken after the task that frees the
   `Box` started (#4373).
   Test: `tests/integration/box_freed_in_call/matrix.py`.
+- **An address in a list or a `shared` object (#4372).** `Ptr.of` gives an
+  address in the buffer of a list or in a `shared` object as well. The pin of
+  #4363 and the note of #4368 are the same; what was missing is who asks.
+  `iron_memory_leaves(from, size, owner)` asks for both: the allocator for
+  every block it frees or moves (`iron_mem_free`, `iron_mem_realloc`,
+  `iron_small_free`), `iron_rc_release` for an object whose last handle went,
+  before its parts end and whether or not a weak handle keeps the block.
+  `IRON_LIST_SLOTS_LEAVE` is the question for slots a list gives up: all of
+  them in `clear` and `free`, the last one in `pop` and `remove`. It names the
+  list in the message. A list kept in columns asks for the slot of each column
+  (`_given_up`), and a bounded vector for its own slots
+  (`IRON_BVEC_SLOTS_LEAVE`, `IRON_OWNER_VECTOR`). A slot that stays in the list is storage that stays,
+  whatever value is in it: `remove(0)` under an address of slot 0 goes on with
+  the next element. What frees looks at the numbers of pins and notes
+  first, and at `iron_opt_pin_count`: an optional a call was given there is
+  not read again. A note stays open until its function returns, so the table
+  of the notes is read without its lock where no note is near the block.
+  For the notes, `iron_lir_cells_change_compute` is asked with an
+  `IronLIR_CellAsk`: the type of the parameter, and those of the places the
+  program uses `Ptr.of` on that may hold it. Where a pointer may come from
+  `Ptr.cast` or from a function of C, its type does not say what it lies in,
+  and every type counts. A `nocopy` object that is only read is given by its
+  address as well, so such a parameter is noted like a `var` one. A list or a `shared` object
+  counts only when it may hold one of the latter in place, so a program
+  without `Ptr.of` gets no note for a list. Beside a library nothing says what
+  the other part does: the note is written, and `iron_cell_watch` returns at
+  once until the program has made a `Box` or used `Ptr.of`
+  (`iron_addresses_made`). Not covered: a pointer with a name that is used in a
+  later statement, a bounded vector that is assigned a shorter
+  one (the slot is still storage of the vector), storage of a list aligned above 16 bytes that a library
+  frees by hand on Windows, memory C code frees itself.
+  Test: `tests/integration/pointer_into_list/matrix.py`.
 - `try_walk_operand` lets the temporary wait for a later `try`, not the
   part, where the part is a receiver, an indexed list or the object of a
   field read, or cannot be copied. The temporary has no other name, so the
