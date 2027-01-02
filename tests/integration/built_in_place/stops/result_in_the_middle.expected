@@ -1,0 +1,6 @@
+has 1 7
+has 2 8
+iron: index out of bounds
+  site: result_in_the_middle.iron:16
+  index: 2 bound: 2
+exit 134

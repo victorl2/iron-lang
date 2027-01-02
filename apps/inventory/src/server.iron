@@ -2,6 +2,7 @@
 -- answer, record metrics, and hand the connection back to the poller.
 import http
 import io
+import mysql
 import time
 
 func crlf() -> String {
@@ -20,7 +21,7 @@ func response_with(status: Int, headers: String, body: String) -> HttpResponse {
     match Http.response(status, headers, body) {
         Result.Ok(response) -> return response
         Result.Err(e) -> {
-            logger_error("cannot build the response").int("status", status).str("error", http_error_text(e)).emit()
+            logger_error("cannot build the response").int("status", status).str("error", Http.describe(e)).emit()
             return Http.json_response(500, "\{\"error\":\"internal error\"}")
         }
     }
@@ -108,7 +109,7 @@ func answer(app: shared App, wk: *Worker, connection: HttpConnection, request: H
                 match e {
                     -- The poller was closed: the service is shutting down.
                     HttpError.Closed -> {}
-                    else -> logger_warn("cannot keep a connection open").str("error", http_error_text(e)).emit()
+                    else -> logger_warn("cannot keep a connection open").str("error", Http.describe(e)).emit()
                 }
             }
         }
@@ -142,7 +143,7 @@ func serve_loop(app: shared App) -> Int {
                     -- Nothing arrived within the second.
                     HttpError.TimedOut(_, _, _) -> {}
                     else -> {
-                        logger_error("connection poller failed").str("error", http_error_text(e)).emit()
+                        logger_error("connection poller failed").str("error", Http.describe(e)).emit()
                         Time.sleep(100)
                     }
                 }
@@ -182,7 +183,7 @@ pub func init_database(app: shared App) -> Int {
                 val seeded = match load_rates(app.db, app.cfg.rates_base) {
                     Result.Ok(stored) -> seed_rates(app.rates, stored)
                     Result.Err(e) -> {
-                        logger_warn("could not load the stored exchange rates").int("code", mysql_error_code(e)).str("error", mysql_error_text(e)).emit()
+                        logger_warn("could not load the stored exchange rates").int("code", mysql_error_code(e)).str("error", Mysql.describe(e)).emit()
                         0
                     }
                 }
@@ -194,7 +195,7 @@ pub func init_database(app: shared App) -> Int {
             Result.Err(e) -> match e {
                 MigrateError.LockTimeout -> logger_warn("database not ready, retrying").str("error", "timed out waiting for the schema lock")
                     .int("retry_in_ms", delay).emit()
-                MigrateError.Database(err) -> logger_warn("database not ready, retrying").int("code", mysql_error_code(err)).str("error", mysql_error_text(err))
+                MigrateError.Database(err) -> logger_warn("database not ready, retrying").int("code", mysql_error_code(err)).str("error", Mysql.describe(err))
                     .int("retry_in_ms", delay).emit()
             }
         }
