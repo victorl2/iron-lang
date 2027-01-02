@@ -114,6 +114,34 @@ enum WebSocketError {
 }
 
 patch object WebSocket {
+    -- `error` as one line of text, for a log or a message to a person.
+    //iron:caps none
+    static func describe(error: WebSocketError) -> String {
+        return match error {
+            WebSocketError.InvalidArgument(name) -> "invalid argument: {name}"
+            WebSocketError.BadUrl(url, at) -> "bad URL {url} at byte {at}"
+            WebSocketError.Connect(cause) -> Net.describe(cause)
+            WebSocketError.Tls(cause) -> Tls.describe(cause)
+            WebSocketError.Handshake(status, what) -> {
+                if status == 0 { return "handshake refused: {what}" }
+                "handshake refused: {what} (status {status})"
+            }
+            WebSocketError.Protocol(what, code) -> "the peer broke the protocol: {what} (close code {code})"
+            WebSocketError.MessageTooLarge(limit, length) -> "a message of {length} bytes or more is over the limit of {limit}"
+            WebSocketError.InvalidUtf8 -> "text that is not UTF-8"
+            WebSocketError.ClosedByPeer(code, reason) -> {
+                if reason == "" { return "closed by the peer with code {code}" }
+                "closed by the peer with code {code}: {reason}"
+            }
+            WebSocketError.Closed -> "the socket is closed"
+            WebSocketError.Transport(_, message, _) -> "connection lost: {message}"
+            WebSocketError.TimedOut(_) -> "timed out"
+            WebSocketError.Cancelled(_) -> "the task was asked to stop"
+            WebSocketError.Failed -> "an earlier operation stopped inside a frame"
+            WebSocketError.OutOfMemory -> "out of memory"
+        }
+    }
+
     -- The WebSocketError for the failure the runtime recorded last on
     -- this thread; the operation that failed calls it at once. `url` is
     -- what a BadUrl names and `timeout` the budget of the call.

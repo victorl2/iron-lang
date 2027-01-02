@@ -1,3 +1,0 @@
-error[E0377]: `gh` is lent to this call, which changes it while the parameter still refers to it
-error[E0377]: `gh` is read for this call and changed by a later operand before the call uses it
-error[E0377]: `h` is lent to this call, which changes it while the parameter still refers to it

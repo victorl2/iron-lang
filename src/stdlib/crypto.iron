@@ -87,6 +87,25 @@ enum CryptoError {
 object Crypto {}
 
 patch object Crypto {
+    -- `error` as one line of text, for a log or a message to a person.
+    static func describe(error: CryptoError) -> String {
+        return match error {
+            CryptoError.KeySize(expected, actual) -> "a key of {actual} bytes where {expected} are needed"
+            CryptoError.NonceSize(expected, actual) -> "a nonce of {actual} bytes where {expected} are needed"
+            CryptoError.OutputLength(asked, least, most) -> "an output of {asked} bytes is outside {least} to {most}"
+            CryptoError.InputTooLong(actual, most) -> "an input of {actual} bytes is longer than {most}"
+            CryptoError.EmptyKey -> "the key is empty"
+            CryptoError.CostParameter(name, value) -> "the cost parameter {name} cannot be {value}"
+            CryptoError.UnsupportedAlgorithm(name) -> "{name} cannot be used here"
+            CryptoError.InvalidKey(kind) -> "not an {kind} in PEM"
+            CryptoError.MessageTooShort(actual, least) -> "a message of {actual} bytes is shorter than {least}"
+            CryptoError.AuthenticationFailed -> "the message does not authenticate"
+            CryptoError.MalformedHash(at) -> "not a password hash at byte {at}"
+            CryptoError.Library(operation, code, text) -> "{operation}: {text} (OpenSSL error {code})"
+            CryptoError.Unavailable -> "built without OpenSSL 3"
+        }
+    }
+
     -- ── Native entry points (algorithms cross as small integers) ──────────
     static func _digest(alg: Int, data: String) -> String {}
     static func _hmac(alg: Int, key: String, data: String) -> String {}

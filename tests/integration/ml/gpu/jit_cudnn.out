@@ -1,0 +1,20 @@
+cudnn available true
+traced_conv2d: output and gradient as on the cpu: true
+traced_conv2d_old: output and gradient as on the cpu: true
+traced_conv2d_dilated: output and gradient as on the cpu: true
+traced_conv2d_depthwise: output and gradient as on the cpu: true
+traced_conv_transpose2d: output and gradient as on the cpu: true
+traced_conv1d: output and gradient as on the cpu: true
+traced_conv3d: output and gradient as on the cpu: true
+traced_batch_norm: output and gradient as on the cpu: true
+optimize_for_inference: output as on the cpu: true
+fused_relu: as the plain operators: true
+fused_add_relu: as the plain operators: true
+fused_add_relu_no_alpha: as the plain operators: true
+cudnn_convolution: a value
+cudnn_convolution_transpose: a value
+cudnn_batch_norm: a value
+cudnn_grid_sampler: a value
+cudnn_affine_grid_generator: a value
+quantized_max_pool2d: a value
+the process goes on: true

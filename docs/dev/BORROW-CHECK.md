@@ -1459,6 +1459,17 @@ reason in `check_ifaces.c` to check the whole program. The tests are
 `check_ifaces_edits.py` and `check_ifaces_parts.py`, which has a program for
 each thing the slices stand on.
 
+Whether the facts about handles are inferred at all
+(`iron_borrow_handles_matter`) is such a question: a global, a `drop` block or
+`main` in a file the slice does not have decides it. Each kept file says what
+it adds to the answer, a slice is analyzed with the answer of the program
+before the edit, and when the edit changes it the whole program is checked
+(#4272). Without that the interface of a function said `hands-part(f>self.f)`
+or not by which files were in the slice. A template with a `drop` or `copy`
+block counts, made or not, since the file that makes the first value of it is
+another one. No report depended on it: only the thread rule reads these facts,
+and a program with a task is never checked as a slice.
+
 A type hashed for a key is followed 256 levels deep, well past what any
 rule follows; a program with a deeper one is not cached at all rather
 than keyed on part of a type.
@@ -6327,96 +6338,6 @@ has no element, optional or handle step is not affected either
 (`p.bump(f(p))`, `xs.push(f(xs))`): the callee sees the place as the later
 operand left it.
 
-**What is known to be two places, and what is only possible (#1540).** The
-rule compared every pair of references by type and rejected correct
-programs. Five facts narrow it, each in `borrow_operands.c`:
-
-- *A possible change of a kept operand* (`possible_only`, asked by
-  `later_sink` alone). `change_meets` says whether the two places met by
-  containment of types (`remote`: the replaced value may hold the operand)
-  or are two `var` parameters; an unknown function value is possible for a
-  place that is no global and no shared local. The operand must be one that
-  generated code keeps by a retain (`kept_by_retain`, the kinds `HOLD_COPY` and
-  `HOLD_RC` below): the program then prints what its twin with `val t = operand` prints,
-  also when the two are one place. It is not asked for a value that is pinned
-  (the change stops the program), for a handle to a list, a map or a set (a
-  built-in works on what is behind it), for a view, a loop variable or a
-  place a callee lends, nor where the call may return a view of the operand
-  (`operand_lends_source`: the view is read after the retain has ended), nor
-  for a compound assignment whose place can move (it stores there too). A
-  change of the same steps of one type behind a handle (`width(c.s,
-  wipe(c))`) is still reported: there the code shows one object.
-- *A place nothing changes* (`is_fixed_place`): a `val`, or a parameter
-  passed by value, with no handle crossed. E0234, E0235 and E0266 refuse
-  every write to it, also through a pointer.
-- *Two new objects* (`in_two_objects`): each place starts at a local `val`
-  whose initializer is `shared` of a value that is no handle, and crosses no
-  other handle.
-- *Two elements* (`elements_apart`): of a `var` local that is not shared, by
-  literal indices, for the change the called function makes through one
-  operand while it holds the other. The call names the local twice and no
-  more, so nothing it runs can move the elements. A list under `self`, a
-  `var` parameter or a global may have another name through which the
-  callee moves them, and is not told apart; nor are variable indices, also
-  when a test shows that they differ
-  (`tests/conventional/accept/collections/merge_accounts.iron`).
-- *Given to a function value* is no change (`value_call_arguments`), but for
-  the address of a place and a writable view.
-
-Tests: `tests/integration/operand_possible_change/matrix.py` (every kind of
-value by every way a second name reaches it, the pinned kinds rejected in
-the same cells) and `exact.py` (the other facts, each with a wrong twin).
-The fuzz area `parts` counts the first fact's programs as correct.
-
-**A part with a `drop` block that owns no memory (#2581).** `owns_memory()`
-says no for an object of numbers with a `drop` block, so a value that holds
-one was no operand in use and its replacement was no change, while the
-guard of the lent value (#2390) stops the program. `hold_of` now holds such
-a value for that part alone (`Hold.ends_only`, the field #2392 added for a
-loop), and the changes marked `drops` (see #2392 below) are shown to the
-readers of operands as well (`lent_reader`: `later_sink`, `held_meet`).
-`lent_hit` is the one question both ask. It differs from the question for
-memory because the program stops at a change that hits and runs correctly
-after any other, so nothing that is only possible is reported
-(`other_kind_lent`):
-
-- the change must be one of a place, by an assignment, a `take()` or a
-  built-in that ends elements. Not "anything", not a function value nothing
-  is known of, not a place that is cut, opaque or only given;
-- both places start at one variable (`one_root`). Two references are not
-  compared by type;
-- a list that is added to ends nothing: the guard follows the element. So an
-  entry covered by such an addition is read (`hs.push(h)`, then
-  `hs[0].r = Res(6)` in one callee);
-- the steps past the held value cross no handle, map or `Box` (`ends_part`).
-  An element of a list the value owns does count: the program stops there
-  (#2384);
-- two literal indices that differ, both written in the function that is
-  checked, are two elements (`lent_another_element`), unless the operation
-  itself inserts, removes, sorts or reverses elements of that variable.
-
-A function value nothing is known of refuses a value that owns memory and not
-this one, so what a `val` names must be known: a function (`val f = renew`), a
-lambda by way of a second `val`, and the lambda of a global that a callee runs
-(`val_function`, `val_lambda`, `global_lambda_changes`). Not followed, accepted
-and stopped at run time: a function out of a field, a list, a `var` or the
-result of a call.
-
-A value that owns memory and has such a part is held both ways. A place a
-callee lends, or holds under a view, for that part alone has the mark
-`drops` on its entry (`lends`, `held`, with `~` after the place in a stub);
-these entries are counted apart (`DROPS_MAX`), so no list becomes "any
-place" for them, and one that cannot be named is left out.
-
-`tests/integration/operand_ended_part_matrix.py` holds the verdict to the
-run: 14 values by eight places, seven changes and eleven routes. Its
-`known()` has the cells that differ. Fixtures:
-`compile_fail/borrow/operand_ended_part_*`,
-`borrow_accept/operand_ended_part.iron`. Not followed, accepted and stopped
-at run time: two names of one object, a function value read out of storage,
-the element a list stage hands to its function (#4240), and an element that
-is a number in a list the lent value owns (#4261).
-
 **A place lent while a given function runs (#1534).** The callee check
 above compares what a call's own callee changes with the operands the call
 lends. It did not see `s.run(func() { s.items = [..] })` where `run(f)`
@@ -8203,10 +8124,9 @@ such a value (`drops_alone`: no memory, no builder, and a `drop` block of its
 own, of a part, or stated by the stub of its library) is now a change with
 the mark `drops` (`Path.drops`, `Iron_OperandWrite.drops`, `~` after the
 place in a stub). `emit_place` and `emit_through` show such a change to the
-lists of the functions, to the rule for the variable of a loop and, since
-#2581, to the rule for operands ("A part with a `drop` block that owns no
-memory (#2581)" above), and to no other reader: no `match` and no view has
-anything to lose by it, and the lists of the structural rule skip it. They are counted apart in a
+lists of the functions and to the rule for the variable of a loop and to no
+other reader: no operand, no `match` and no view has anything to lose by it,
+and the lists of the structural rule skip it. They are counted apart in a
 list (`DROPS_MAX`), so that no list becomes "anything" for them.
 
 `note_loop` holds a loop whose element has such a part, and `view_sink`
@@ -11440,10 +11360,10 @@ are held too.
 | What is changed in the arm | Verdict | At run time |
 |---|---|---|
 | A growable list on the way: cleared, taken, replaced, freed, or a value around it replaced | E0377 | stops |
-| The same list: added to, reversed | accepted | the hold follows (#2310) |
+| The same list: added to, reversed | accepted | the hold follows (#2310), also in columns (`layout: soa`, #2757) |
 | `remove`, `pop` of the matched element, or of one the subject lies in | E0377 | stops |
 | `remove`, `pop` of an element that is not shown to be another one | E0377 | stops when it is the one |
-| A `layout: soa` list, a map that lends the value: any change | E0377 | stops (a push within the capacity does not) |
+| A map that lends the value: any change | E0377 | stops |
 | A list, map, set or builder in the bytes of the value, changed by a method called on the place | E0377 | stops, when it has a buffer that moves |
 | The place, or a value around it without such a list between, assigned | accepted | the value is parked |
 | A part of the binding of an arm around it, or of what a map lends, replaced | E0377 when the implementor owns such a buffer, or the local is private | stops |
