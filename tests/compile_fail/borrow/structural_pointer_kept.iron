@@ -1,0 +1,22 @@
+-- B3 (#2341): the pointer is kept in a field of a `val` object.
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Bag {
+    var k: Cell
+    init() { self.k = Cell(1, [1, 2]) }
+    func cell() -> *Cell { return self.k }
+    func grow() { self.k = Cell(7, [7]) }
+}
+object Keep { val p: *Cell }
+
+//iron:borrow
+func main() {
+    var b = Bag()
+    val k = Keep(b.cell())
+    for m in k.p.marks {
+        b.grow()
+        println("{m}")
+    }
+}

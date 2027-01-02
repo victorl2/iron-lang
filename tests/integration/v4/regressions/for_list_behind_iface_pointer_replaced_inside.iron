@@ -3,8 +3,7 @@
 // pointer into an interface value points to, and the body calls a method
 // of the value that replaces that object where it is. The place keeps its
 // value, so the pointer is good (B1); the list the loop reads is released.
-// B3 does not see the change. The borrow checker accepts the program; the
-// run stops.
+// The borrow checker refuses the program (E0377); a build without it stops.
 interface Shape {
     func cell() -> *Cell
     func grow(n: Int)

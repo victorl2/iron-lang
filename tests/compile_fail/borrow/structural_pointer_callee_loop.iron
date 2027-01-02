@@ -1,0 +1,24 @@
+-- B3 (#2341): the loop is in a callee that is given the pointer, and the function
+-- it runs there replaces the object.
+object Cell {
+    val v: Int
+    val marks: [Int]
+}
+object Bag {
+    var k: Cell
+    init() { self.k = Cell(1, [1, 2]) }
+    func cell() -> *Cell { return self.k }
+    func grow() { self.k = Cell(7, [7]) }
+}
+func walk(p: *Cell, f: func() -> Void) {
+    for m in p.marks {
+        f()
+        println("{m}")
+    }
+}
+
+//iron:borrow
+func main() {
+    var b = Bag()
+    walk(b.cell(), func() { b.grow() })
+}

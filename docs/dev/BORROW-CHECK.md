@@ -14660,6 +14660,73 @@ value of #2582. The pin of the loop stops each.
 is over, where the handle is, who runs the function and what it changes; a
 program is E0377 exactly when it stops at the pin with the checker off.
 
+### A loop over a list behind a pointer (#2341)
+
+`for m in sh.cell().marks { sh.grow(1) }`: the list lies in a field of the
+object `sh` holds, the loop names it through a pointer, and the change names
+it through `sh`. B3 compares places by their roots, and a pointer was a root
+of its own (`val p = sh.cell()`) or no place at all (`sh.cell().marks`), so
+no change made under the name of the object was compared with the loop. That
+was so for every checked pointer, with no interface in the program.
+
+**The place a pointer leads to** (`pointee_of`). A checked pointer is
+read-only, has no address of an element of a growable list (E0330) and is
+made in three ways: the address of a place, a copy of a pointer, the result
+of a function. `place_of` goes on from the place the pointer was made from:
+the initializer of a local `val`, or of a local `var` that nothing assigns;
+the argument a local `val` object was made with, for a field of it
+(`field_given`); for a call, what each `return` of the function leads to
+(`returned_of`), kept as an effect is, from a parameter, the receiver or a
+global, and placed through the arguments (`effect_place`). Functions that
+return what the others of them return are read again until no list grows.
+Everything that
+compares places has it: the loop, a callee that loops over what a pointer it
+is given leads to (`under_place`), a clash of a pointer parameter with
+another parameter.
+
+A call that returns one of several pointers leads to one of several places.
+`start_for`, `callee_loop_holds` and `call_clashes` hold each (`g_choice`
+counts through them); the other readers take the first.
+
+**Which implementor.** `self.k` of one implementor and `self.k` of another
+are two places with one path. A place and an effect that go through an
+interface value say of which types that value is for it (`impls`, a bit for
+each type, and `impl_at`, how far down the path the value lies), and a change
+made in a value of another type is not compared (`pointee_apart`). The value
+may be of any type that returns such a pointer, so with two implementors that
+both return `self.k` a method by which only one of them changes `k` counts,
+also below a test of the type (`if s is Circle`). Where the type is known (a
+field, a parameter or a local of an object type) the changes of the other
+types are left out of what the function changes (`bring_effects`). A change of
+something else than `self` (a global) has the types that make it, and which
+parameter of the function is of them, in `only` and `only_root`.
+
+**Changes made through an interface** are compared with a loop behind a
+pointer (`round_held`). For any other loop they are left to its pin
+(`routed_changes`); here they are most of what there is, since only the
+methods of the interface reach into the value.
+
+**One error.** A change that gives the interface value itself another value
+leaves the pointer stale, which B1 reports (E0376). The loop is not held when
+that is recorded for its iterable (`stale_reported`).
+
+**Still refused and right to run**: a pointer that may lead to either of two
+fields, when the other one is changed; another element of an array of fixed
+size (`arr[0].cell()`, `arr[1].grow()`), as for the same loop without a
+pointer: an index is not compared.
+
+**Not followed** (#4230), and stopped by the pin: a `var` pointer that is assigned; a
+pointer bound to a name under a handle that is a `var`; a pointer read out of
+a field of anything but a local `val`, or that a method reads out of a field
+of its receiver; the result of a function value, and of a function of a
+library stub; a pointer given to a lambda through a function value.
+
+**Tests.** `tests/integration/pointer_loop_matrix.py`: where the object is,
+how the pointer is made, where the loop is and what changes; a program is
+refused exactly when it stops with the checker off.
+`compile_fail/borrow/structural_pointer_*` (8),
+`borrow_accept/pointer_loop_near_misses`.
+
 ### The variable of a `for` loop views its element (#2135)
 
 #1538 left four routes by which an element is replaced under its loop and
@@ -18947,9 +19014,10 @@ was made (`_callee_defer`) and the initializer of a global
 pointer: a task that reads the pointer after the function freed what it
 points into or gave the place another value is followed since #2339
 (`_task_reads`), and a closure made before the pointer is stored in the `var`
-it captures is followed since #2338 (`_closure_stored_later`). And one of B3: a loop over a list behind the pointer
-whose body calls a method of the value that replaces the object the list
-is in (#2341, `for_list_behind_iface_pointer_replaced_inside`). A receiver replaced while its own method
+it captures is followed since #2338 (`_closure_stored_later`). (A loop over
+a list behind the pointer, whose body calls a method of the value that
+replaces the object the list is in, is B3's: followed since #2341, see "A
+loop over a list behind a pointer".) A receiver replaced while its own method
 runs is the B3 gap of the table below (the four `receiver_*` programs of
 `iface_payload_pointer`), not this rule.
 

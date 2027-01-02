@@ -233,6 +233,8 @@ void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList
 /* Has a rule recorded a violation with this code at this position of `fn`
  * during the check in progress? */
 bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span span);
+/* The same for any place inside `span`. */
+bool iron_borrow_violation_within(const Iron_BorrowFunc *fn, int code, Iron_Span span);
 /* How many of the violations found so far are errors of every build. */
 int iron_borrow_violations_always(const Iron_BorrowFunc *fn);
 
