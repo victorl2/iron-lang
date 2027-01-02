@@ -2058,7 +2058,7 @@ func run(b: W) {
     }
 }
 func main() { run(W(shared Page())) }
-== gap closure a task runs it by another name
+== race a closure that a task runs by another name
 func go(f: func() -> Void) {
     val h = f
     spawn("a") { h() }
@@ -2072,7 +2072,7 @@ func run() {
     }
 }
 func main() { run() }
-== gap closure the function returns a number
+== race a closure, and the function returns a number
 func go(f: func() -> Void) -> Int {
     spawn("a") { f() }
     return 1

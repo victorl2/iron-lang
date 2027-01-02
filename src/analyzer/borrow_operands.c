@@ -288,7 +288,7 @@ static _Thread_local BlocksByName *g_blocks;
 static _Thread_local BlocksByType *g_type_blocks;
 static _Thread_local BlocksByType *g_type_replaced;   /* `drop` blocks: replaced_blocks_of() */
 static _Thread_local BlocksByType *g_type_owned;      /* owned_blocks_of() */
-static _Thread_local TypeFlag     *g_type_copies;     /* iron_borrow_copy_block_in() */
+static _Thread_local BlocksByType *g_type_copies;     /* iron_borrow_copy_blocks_of() */
 static _Thread_local TypeFlag     *g_type_open;   /* any block of the program */
 static _Thread_local bool          g_blocks_read;
 /* What the lambdas of the program captured (captured_blocks). */
@@ -342,6 +342,7 @@ void iron_borrow_operand_forget(void) {
     g_type_replaced = NULL;
     for (int i = 0; i < (int)hmlen(g_type_owned); i++) arrfree(g_type_owned[i].value);
     hmfree(g_type_owned);
+    for (ptrdiff_t i = 0; i < hmlen(g_type_copies); i++) arrfree(g_type_copies[i].value);
     hmfree(g_type_copies);
     g_type_copies = NULL;
     g_type_owned = NULL;
@@ -678,6 +679,8 @@ static const Iron_Node **ends_of(const Iron_Type *t) {
     }
     return g_type_ends[at].value;
 }
+
+const Iron_Node **iron_borrow_end_blocks_of(const Iron_Type *t) { return ends_of(t); }
 
 bool iron_borrow_operand_ends(const Iron_Type *t, const Iron_Node *block) {
     return in_blocks(ends_of(t), block);
@@ -2803,25 +2806,26 @@ void iron_borrow_blocks_of_kept(const Iron_Node *e, const Iron_Node ***out) {
     if (t) add_blocks(replaced_blocks_of(t), out);
 }
 
-bool iron_borrow_copy_block_in(const Iron_Type *t) {
+const Iron_Node **iron_borrow_copy_blocks_of(const Iron_Type *t) {
     if (!t || t->kind == IRON_TYPE_ERROR || t->kind == IRON_TYPE_FUNC || arrlen(blocks_of(t)) == 0)
-        return false;
+        return NULL;
     ptrdiff_t at = hmgeti(g_type_copies, t);
     if (at < 0) {
         /* (A handle and a function value are shared, not copied.) */
-        const Iron_Node **found = NULL;
+        const Iron_Node **found = NULL, **copies = NULL;
         bool open = false;
         collect_blocks(t, BLOCKS_IMPLEMENTORS | BLOCKS_OWNED, &found, &open);
-        int copies = 0;
-        for (int i = 0; !copies && i < (int)arrlen(found); i++)
-            copies = found[i]->kind != IRON_NODE_METHOD_DECL ||
-                     ((const Iron_MethodDecl *)found[i])->is_copy;
+        for (int i = 0; i < (int)arrlen(found); i++)
+            if (found[i]->kind != IRON_NODE_METHOD_DECL || ((const Iron_MethodDecl *)found[i])->is_copy)
+                arrput(copies, found[i]);
         arrfree(found);
         hmput(g_type_copies, t, copies);
         at = hmgeti(g_type_copies, t);
     }
-    return g_type_copies[at].value != 0;
+    return g_type_copies[at].value;
 }
+
+bool iron_borrow_copy_block_in(const Iron_Type *t) { return arrlen(iron_borrow_copy_blocks_of(t)) > 0; }
 
 bool iron_borrow_copies_at(const Iron_Node *n) {
     const Iron_CaptureEntry *caps;
