@@ -6867,12 +6867,31 @@ function is not known yet; one with a `var` parameter is no value (E0395). A
 name comes last there too, unlike in the flow engine, where reading it does
 nothing: `f(swap(f))` calls the function that `swap` put in `f`.
 A `nocopy` argument is read again after the callee, which may have put
-another object where it lies. A turn is not followed through a pointer
-(#4354); in an argument, a call that only reads through one gives a number
-that is not known (`over_pointers`), and a pointer argument is passed over, so
-that what the callee writes after it is still seen.
+another object where it lies. An argument that may not be followed through a
+pointer (below) and only reads gives a number that is not known
+(`over_pointers`, `goes_on_from`), so that what the callee writes after it is
+still seen.
 `tests/integration/turn_callee_matrix.py` runs each loop without `parallel`
 and has every turn print what it writes, which says whether two turns meet.
+
+**A turn is followed through a checked pointer that has a name (#4354).**
+`borrow_turn_run.c` left the turn at every expression of a pointer type, since
+what lies where a pointer leads may be replaced. With the checker off a race
+in a function value with a `*T` parameter was then accepted: no other rule
+sees into a function value there. A `*T` or `?*T` parameter and a `val` of
+such a type are names of a place now (`Binding.pointer`), as a `var` parameter
+is, and what is read through them is what lies there at the time
+(`read_pointer`). One that leads to a field of a value keeps the way to it
+(`Binding.part`), which is walked at each read: after `o = Outer(1)` a pointer
+to `o.c` leads to the new object's `c`, while one through a handle stays with
+the old object. `p == null` and `p == q` compare the places. A loop that
+names a pointer is run round by round and not by what its rounds assign, as
+the pointer is another name of that. A pointer that is returned, or lies in a
+field, a list or a closure that outlives its function, still ends what is
+known of the turn.
+`tests/integration/turn_pointer_matrix.py` has the ways to read through a
+pointer by what it leads to, how the function is called and when the place is
+changed, with the same oracle.
 
 **The value of an optional place given by address (#2336).** A null
 check narrows a `var` parameter of type `T?` and a path of fields, and a

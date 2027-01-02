@@ -189,8 +189,7 @@ HELD = {
     'handle': [('h', 'handle'), ('h.n', 'number')],
     'list': [('l', 'list'), ('l[0]', 'number'), ('l.view()', 'view')],
 }
-# A turn does not follow a pointer parameter (#4354).
-GAPS = {'held-object-pointer-%s-%s' % c for c in itertools.product(('call', 'chain', 'element'), ('to_one', 'one'))}
+GAPS = set()
 
 
 def cells():
