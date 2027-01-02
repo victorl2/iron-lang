@@ -1,0 +1,53 @@
+-- #2807: a callee that is an expression is evaluated after the arguments, so
+-- what an argument changes before the callee is read ends nothing, and a
+-- callee that changes something else, or only reads, is no change.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+func done(n: Int) { println("done {n}") }
+func two(p: *Holder, n: Int) { println("{p.note} {n}") }
+func grow(var fs: [func(Int) -> Void]) -> Int {
+    for i in range(40) { fs.push(done) }
+    return fs.len()
+}
+func more(var ns: [Int]) -> Int {
+    for i in range(40) { ns.push(i) }
+    return ns.len()
+}
+func first(v: View[Int]) -> func(Int) -> Void {
+    println("first {v[0]}")
+    return done
+}
+func pick(var ns: [Int]) -> func(*Holder, Int) -> Void {
+    ns.push(1)
+    return two
+}
+func show(n: Int) -> Int {
+    println("show {n}")
+    return 0
+}
+func clear(var n: Int?) -> Int {
+    n = null
+    return 1
+}
+
+//iron:borrow
+func main() {
+    var fs = [done]
+    fs[0](grow(fs))
+    var ns = [7, 8]
+    first(ns.view())(more(ns))
+    var hs = [Holder(1)]
+    pick(ns)(hs[0], 2)
+    hs.push(Holder(2))
+    var n: Int? = 5
+    var m: Int? = 6
+    if n != null and m != null {
+        fs[show(n)](clear(m))
+        val f = fs[show(n)]
+        f(clear(n))
+    }
+    println("{ns.len()} {hs.len()}")
+}

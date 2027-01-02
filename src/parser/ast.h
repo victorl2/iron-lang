@@ -28,6 +28,9 @@ typedef struct {
      * a nocopy field) from its binding, which stays its only owner. The env
      * holds a pointer to the binding and never copies or drops it (#512). */
     bool             is_borrowed;
+    /* Set by capture.c: a global that code in the initializer of a global
+     * reads where it is. The closure holds nothing of it (#2685). */
+    bool             in_place;
     /* Where the closure first names the binding, and the binding's symbol
      * (diagnostics only; NULL symbol when unknown). */
     Iron_Span        span;

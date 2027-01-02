@@ -1512,6 +1512,7 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
             arr[i].is_boxed   = captures[i].is_boxed;
             arr[i].span       = captures[i].span;
             arr[i].sym        = captures[i].sym;
+            arr[i].in_place   = reads_global_in_place(ctx, &arr[i]);
         }
         le->captures      = arr;
         le->capture_count = count;
@@ -1625,6 +1626,7 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
             arr[i].is_boxed   = captures[i].is_boxed;
             arr[i].span       = captures[i].span;
             arr[i].sym        = captures[i].sym;
+            arr[i].in_place   = reads_global_in_place(ctx, &arr[i]);
         }
         ss->captures      = arr;
         ss->capture_count = count;
@@ -1708,6 +1710,7 @@ static void find_pfor_captures(CaptureCtx *ctx, Iron_ForStmt *fs) {
             arr[i].is_boxed   = captures[i].is_boxed;
             arr[i].span       = captures[i].span;
             arr[i].sym        = captures[i].sym;
+            arr[i].in_place   = reads_global_in_place(ctx, &arr[i]);
         }
         fs->pfor_captures      = arr;
         fs->pfor_capture_count = count;

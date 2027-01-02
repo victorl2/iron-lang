@@ -1744,6 +1744,8 @@ static const Iron_Type *hidden_field(const Iron_Node *from, int i, bool *var) {
 static const Iron_Type *hidden_capture(const Iron_Node *from, int i, bool *var) {
     const Iron_CaptureEntry *e = &((const Iron_LambdaExpr *)from)->captures[i];
     *var = e->is_mutable;
+    /* (A global read where it is: the function reaches it by its name.) */
+    if (e->in_place) return NULL;
     return e->type ? e->type : e->sym ? e->sym->type : NULL;
 }
 

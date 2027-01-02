@@ -109,13 +109,18 @@
  * In a stub of an older format a block may write what its value reaches,
  * and starts nothing.
  *
- * Format 32 says which `for` loops of a function are running while it calls
+ * Format 46 marks with `round,` a clash of a loop that is held for its
+ * element alone, against a change made through an interface, and with
+ * `,unread` a loop that is done with its variable when it runs the function
+ * it is given (#2856).
+ *
+ * Format 47 says which `for` loops of a function are running while it calls
  * the function it is given with places it names: a clash `for(..)` with
  * `runs(N) run_with[..]`, or with `calls[..] held[..]` for a list of its own
  * (`table,` when that is a map or a set), and `loop(N,given)` for a loop over
  * what lies behind a global handle that a callee was given (#2130).
  *
- * Format 33 adds the summary items `into(self.a>result)`, `reads(self.p)`,
+ * Format 48 adds the summary items `into(self.a>result)`, `reads(self.p)`,
  * `reads-late(self.p)`, `sets(self.p)` and `reads(none)` (#2278). In a stub of an older
  * format nothing is said: a pointer into the value of an interface place
  * that a function of the library hands out is not followed, as it was. */
@@ -131,7 +136,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 33
+#define IRON_STUB_BORROW_VERSION 48
 /* The first format that states what a `drop` or `copy` block touches. */
 #define IRON_STUB_BLOCKS_FORMAT 27
 
