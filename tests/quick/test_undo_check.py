@@ -141,6 +141,38 @@ class UndoCheck(unittest.TestCase):
         rc, out = r.check()
         self.assertEqual(rc, 0, out)
 
+    def fix_in_a_file_the_branch_grows(self, keep):
+        """Main merges a fix of four lines to `asked`, and the branch, which
+        has it, adds functions above `asked` and rewrites the one below. The
+        new code has the lines that `tail` had. With `keep` false the branch
+        drops the fix."""
+        r = self.repo
+        tail = "    if (!node) return false;\n    }\n    return true;\n}\n" * 3
+        fix = lines("the fix of #4338", 4)
+        r.git("checkout", "-q", "main")
+        r.commit("the code", {"threads.c": "bool asked(void) {\n" + tail})
+        r.commit("the fix (#4338)", {"threads.c": "bool asked(void) {\n" + fix + tail})
+        r.git("checkout", "-q", "-b", "grows", "main")
+        r.commit("more functions", {
+            "threads.c": "bool added(void) {\n" + tail + "bool asked(void) {\n"
+                         + (fix if keep else "") + lines("rewritten", 3)})
+        # The case is worth something only while git's default diff shows
+        # the lines of the fix as removed.
+        shown = r.git("diff", "--diff-algorithm=myers", "-U0", "main", "grows")
+        self.assertIn("-the fix of #4338 line 0", shown)
+        return r.check()
+
+    def test_lines_that_only_moved_down_are_not_taken_back(self):
+        # (#4388: `iron_borrow_takes_held`, 1,310 lines further down.)
+        rc, out = self.fix_in_a_file_the_branch_grows(keep=True)
+        self.assertEqual(rc, 0, out)
+
+    def test_lines_that_are_gone_from_a_file_that_grew_are_taken_back(self):
+        rc, out = self.fix_in_a_file_the_branch_grows(keep=False)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("the fix (#4338)", out)
+        self.assertIn("threads.c: removes all 4 lines it added", out)
+
     def test_a_removal_on_purpose_needs_its_line(self):
         r = self.repo
         r.git("checkout", "-q", "-b", "cleanup", "main")

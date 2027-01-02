@@ -65,8 +65,14 @@ def blob_changes(repo, old, new):
 
 def changed_lines(repo, old, new, sign):
     """path -> Counter of the lines the change adds ('+') or removes ('-'),
-    blank lines left out."""
-    out = git(repo, "diff", "--no-renames", "--no-color", "--no-ext-diff", "-U0",
+    blank lines left out.
+
+    Histogram, not git's default: where a branch adds much code above a
+    function, the default can match the braces and returns of other functions
+    and show the function, which nobody touched, as removed here and added
+    there (#4388)."""
+    out = git(repo, "diff", "--diff-algorithm=histogram", "--no-renames",
+              "--no-color", "--no-ext-diff", "-U0",
               "--src-prefix=a/", "--dst-prefix=b/", old, new)
     lines = collections.defaultdict(collections.Counter)
     path = None
