@@ -156,7 +156,7 @@ static void emit_closure_env_typedef(EmitCtx *ctx, const char *env_type,
                                 field_type, cap_c_name(cap_meta[ci].name, ctx));
     }
     for (int ci = 0; ci < cap_count; ci++)
-        if (cap_meta[ci].has_note) iron_strbuf_appendf(&ctx->struct_bodies, "    IronCellWatch *_cellw%d;\n", ci);
+        if (cap_meta[ci].note) iron_strbuf_appendf(&ctx->struct_bodies, "    IronCellWatch *_cellw%d;\n", ci);
     iron_strbuf_appendf(&ctx->struct_bodies, "} %s;\n\n", env_type);
 }
 
@@ -2108,6 +2108,23 @@ static void emit_spawn_env_string_releases(Iron_StrBuf *sb, EmitCtx *ctx,
             iron_strbuf_appendf(sb, "    iron_string_release(&_e->%s);\n", cap_c_name(caps[ci].name, ctx));
         else if (caps[ci].type->kind == IRON_TYPE_FUNC)
             iron_strbuf_appendf(sb, "    iron_closure_release(_e->%s);\n", cap_c_name(caps[ci].name, ctx));
+    }
+}
+
+/* The environment of a function value or a task points to the notes of the
+ * function that makes it (cell_watch.c, #4368). */
+static void emit_env_notes(Iron_StrBuf *sb, IronLIR_Func *fn, int ind, unsigned env_id,
+                           const Iron_CaptureEntry *cap_meta, int cap_count) {
+    for (int ci = 0; ci < cap_count; ci++) {
+        IronLIR_ValueId root = cap_meta[ci].note;
+        if (!root) continue;
+        const IronLIR_Instr *slot = root > (IronLIR_ValueId)fn->param_count ? emit_def_instr(fn, root) : NULL;
+        const Iron_CaptureEntry *outer = iron_lir_slot_capture(fn, slot);
+        emit_indent(sb, ind);
+        if (outer && outer->note)
+            iron_strbuf_appendf(sb, "_env_%u->_cellw%d = _e->_cellw%d;\n", env_id, ci, slot->alloca.capture - 1);
+        else
+            iron_strbuf_appendf(sb, "_env_%u->_cellw%d = &_cellw%u;\n", env_id, ci, (unsigned)root);
     }
 }
 
@@ -12070,7 +12087,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 bool param = p <= (unsigned)fn->param_count;
                 const Iron_CaptureEntry *cap = param ? NULL : iron_lir_slot_capture(fn, emit_def_instr(fn, p));
                 if (gname[11]) {
-                    if (cap && cap->has_note)
+                    if (cap && cap->note)
                         iron_strbuf_appendf(sb, "IRON_CELL_WATCHED(*_e->_cellw%d);\n", emit_def_instr(fn, p)->alloca.capture - 1);
                     else iron_strbuf_appendf(sb, "IRON_CELL_WATCHED(_cellw%u);\n", p);
                     break;
@@ -18713,18 +18730,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
             }
 
-            /* The note of the function around it (cell_watch.c, #4368). */
-            for (int ci = 0; ci < cap_count; ci++) {
-                if (!cap_meta[ci].has_note) continue;
-                IronLIR_ValueId root = iron_lir_cell_root(fn, instr->make_closure.captures[ci]);
-                const IronLIR_Instr *slot = root > (IronLIR_ValueId)fn->param_count ? emit_def_instr(fn, root) : NULL;
-                const Iron_CaptureEntry *outer = iron_lir_slot_capture(fn, slot);
-                emit_indent(sb, ind);
-                if (outer && outer->has_note)
-                    iron_strbuf_appendf(sb, "_env_%u->_cellw%d = _e->_cellw%d;\n", instr->id, ci, slot->alloca.capture - 1);
-                else
-                    iron_strbuf_appendf(sb, "_env_%u->_cellw%d = &_cellw%u;\n", instr->id, ci, (unsigned)root);
-            }
+            emit_env_notes(sb, fn, ind, instr->id, cap_meta, cap_count);
 
             /* Build Iron_Closure with env */
             emit_indent(sb, ind);
@@ -18982,6 +18988,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     }
                 }
                 emit_spawn_env_cell_retains(sb, ctx, ind, instr->id, cap_meta, cap_count);
+                emit_env_notes(sb, fn, ind, instr->id, cap_meta, cap_count);
                 /* Result wrappers receive both env and handle so the value is
                  * visible to await before completion is signalled. */
                 if (awaited) {
@@ -19080,6 +19087,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     }
                 }
                 emit_spawn_env_cell_retains(sb, ctx, inner, instr->id, cap_meta, cap_count);
+                emit_env_notes(sb, fn, inner, instr->id, cap_meta, cap_count);
                 /* Emit a simple wrapper that calls with env and frees */
                 Iron_StrBuf ff_wrapper_sb = iron_strbuf_create(64);
                 iron_strbuf_appendf(&ff_wrapper_sb, "%s_ff_wrapper", c_func_name);

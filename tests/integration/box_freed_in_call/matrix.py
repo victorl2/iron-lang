@@ -268,6 +268,28 @@ ALONE = {
     "lambda_in_task": ("", "return rb.unwrap().awaited()", STOP),
     "lambda_var_run_by_another": ("func f57(var n: Int) -> Int {\n    late_v(func() { n += 1 })\n    return 1\n}",
                                   "return f57(g.unwrap().k)", STOP),
+    "task_runs_late": ("func f62(var n: Int) -> Int {\n    val a = Channel[Int](2)\n    val h = spawn(\"s\") {\n        Time.sleep(100)\n"
+                       "        a.recv()\n        print(\"{n}\")\n    }\n    swap()\n    a.send(1)\n    await h\n    return 1\n}",
+                       "return f62(g.unwrap().k)", STOP),
+    "task_runs_first": ("func f63(var n: Int) -> Int {\n    val h = spawn(\"s\") { return n }\n    val r = await h\n    swap()\n    return r\n}",
+                        "return f63(g.unwrap().k)", "3"),
+    "view_in_lambda": ("func f64(var s: String) -> Int {\n    val b = s.bytes()\n    return late_g(func() -> Int { return Int(b[0]) })\n}\n"
+                       "func late_g(f: func() -> Int) -> Int {\n    swap()\n    return f()\n}", "return f64(g.unwrap().s)", STOP),
+    "view_in_task": ("func f65(var s: String) -> Int {\n    val b = s.bytes()\n    swap()\n    val h = spawn(\"s\") { return Int(b[0]) }\n"
+                     "    return await h\n}", "return f65(g.unwrap().s)", STOP),
+    "view_in_task_before": ("func f68(var s: String) -> Int {\n    val b = s.bytes()\n    val h = spawn(\"s\") { return Int(b[0]) }\n"
+                            "    val r = await h\n    swap()\n    return r\n}", "return f68(g.unwrap().s)", "51"),
+    "view_length": ("func f69(var s: String) -> Int {\n    val b = s.bytes()\n    swap()\n    return b.len()\n}", "return f69(g.unwrap().s)", "1"),
+    "view_of_another_at_k": ("func f70(var n: Int) -> Int {\n    val z = [1, 2, 3, 4, 5, 6]\n    val b = z.view().slice(n, 5)\n    swap()\n"
+                             "    return b[0]\n}", "return f70(g.unwrap().k)", "4"),
+    "view_assigned_again": ("func f71(var s: String) -> Int {\n    var b = s.bytes()\n    val q = Int(b[0])\n    swap()\n    b = \"a\".bytes()\n"
+                            "    return q + Int(b[0])\n}", "return f71(g.unwrap().s)", "148"),
+    "view_of_itself": ("func f72(var s: String) -> Int {\n    var b = s.bytes()\n    b = b.slice(0, 1)\n    swap()\n    return Int(b[0])\n}",
+                       "return f72(g.unwrap().s)", STOP),
+    "lambda_of_two": ("func f66(var n: Int, var m: Int) -> Int {\n    return late_g(func() -> Int { return n + m })\n}",
+                      "var one = 1\n    return f66(one, g.unwrap().k)", STOP),
+    "lambda_of_the_other": ("func f67(var n: Int, var m: Int) -> Int {\n    val a = m\n    return late_g(func() -> Int { return n + a })\n}",
+                            "var one = 1\n    return f67(one, g.unwrap().k)", "4"),
     "view_of_array": ("func f58(var a: [Int; 4]) -> Int {\n    val b = a.view()\n    vswap()\n    return b.len() + b[0]\n}\n"
                       "object Flat {\n    var m: [Int; 4]\n    var b: [Int; <=4]\n    init(k: Int) {\n        self.m = [k, k, k, k]\n"
                       "        self.b = [k, k, k]\n    }\n}\nvar fb = Box[Flat](Flat(1))\nfunc vswap() { fb = Box[Flat](Flat(5)) }",

@@ -28,9 +28,10 @@ typedef struct {
      * a nocopy field) from its binding, which stays its only owner. The env
      * holds a pointer to the binding and never copies or drops it (#512). */
     bool             is_borrowed;
-    /* Set by cell_watch.c: the env also holds a pointer to the note the
-     * function around the lambda keeps of this place (#4368). */
-    bool             has_note;
+    /* Set by cell_watch.c, 0 for none: the env also holds a pointer to the
+     * note the function around the lambda keeps of this place, which that
+     * function knows by this value id (#4368). */
+    unsigned         note;
     /* Where the closure first names the binding, and the binding's symbol
      * (diagnostics only; NULL symbol when unknown). */
     Iron_Span        span;

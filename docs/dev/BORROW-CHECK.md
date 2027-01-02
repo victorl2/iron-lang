@@ -11315,19 +11315,23 @@ the `drop` block ran twice, before an arm of a match had read the object.
   where it lies or is given by address; a number, an object, an enum or an
   optional that shares no memory was copied when it was read, and using that
   copy is none (`uses_place`, `shares_memory`). A view of the place, or
-  of what it owns, is the place again wherever it is read. A lambda that
-  captured the address reads the note of the function that made it, which opens
-  where the lambda is made (`Iron_CaptureEntry.has_note`, a pointer in the
-  environment): whoever calls the lambda, and after whatever freed the `Box`,
-  it stops before it uses the place. E0271 keeps such a lambda from outliving
-  the call. The body of a task or of a parallel `for` has a note of its own. The callee does not know how the
+  of what it owns, is the place again wherever its elements are read; a
+  variable that also holds another view is left out, and so is a view that is
+  itself the parameter (#4380). A lambda or a
+  task that captured the address, or a view of the place, reads the note of
+  the function that made it, which opens where the lambda is made or the task
+  starts (`Iron_CaptureEntry.note`, a pointer in the environment): whoever runs
+  it, and after whatever freed the `Box`, it stops before it uses the place.
+  E0271 keeps it from outliving the call. The body of a parallel `for` has a
+  note of its own. The callee does not know how the
   caller reached the place, so the way does not matter: a pointer with a name,
   a part, a box in a list. An interface parameter that was given an object
   where it lies notes the address of the object. The pins of an optional place
   and of an element of a bounded vector or an array (`iron_opt_pin`,
   `iron_bvec_pin`) read the place they pin after a write; those in the cell
   are marked when it goes (`PIN_GONE`) and read nothing any more. Not covered:
-  such a pin taken after the task that frees the `Box` started (#4373).
+  such a pin, or the note of a callee, taken after the task that frees the
+  `Box` started (#4373).
   Test: `tests/integration/box_freed_in_call/matrix.py`.
 - `try_walk_operand` lets the temporary wait for a later `try`, not the
   part, where the part is a receiver, an indexed list or the object of a

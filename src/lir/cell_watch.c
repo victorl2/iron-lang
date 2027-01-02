@@ -16,13 +16,12 @@
  * or waits for one, until the function returns (`$cell_watch_end`): a task may
  * free the `Box` at any moment in between. That the memory went stays in it.
  *
- * A lambda that captured the receiver or a `var` parameter has the same
- * address in its environment, and may be called by anybody once the `Box` is
- * gone. The function that makes it opens its note there and gives the
- * environment a pointer to it, which the lambda asks before it uses the place
- * (Iron_CaptureEntry.has_note): a lambda that captured such an address does
- * not outlive the call it was made in. The body of a task and of a parallel
- * `for` keeps a note of its own, since it may.
+ * A lambda or a task that captured the receiver or a `var` parameter has the same
+ * address in its environment, and may run once the `Box` is gone. The function that makes it opens its note there and gives the
+ * environment a pointer to it, which is asked before the place is used
+ * (Iron_CaptureEntry.note): E0271 keeps what captured such an address from
+ * outliving the call it was made in. The body of a parallel `for` keeps a note
+ * of its own.
  *
  * Runs after the passes that decide what is kept and pinned and before
  * any function is inlined (the inliner takes no function with a parameter
@@ -104,7 +103,7 @@ static bool shares_memory(const Iron_Type *t, int *budget) {
 
 /* The place `v` names: a parameter for itself, its reference slot and the slot
  * of a receiver; the first slot of a capture. */
-IronLIR_ValueId iron_lir_cell_root(const IronLIR_Func *fn, IronLIR_ValueId v) {
+static IronLIR_ValueId cell_root(const IronLIR_Func *fn, IronLIR_ValueId v) {
     const IronLIR_Instr *d = v < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[v] : NULL;
     if (!d || d->kind != IRON_LIR_ALLOCA) return v;
     if (d->alloca.reference_param) return d->alloca.reference_param;
@@ -126,6 +125,21 @@ static bool same_root(const IronLIR_Func *fn, const IronLIR_Instr *in, IronLIR_V
            in->alloca.capture == r->alloca.capture;
 }
 
+/* The argument the view that call `in` gives is of: the first view, text or
+ * list (E0369 allows no other), or else the object it is a method of. */
+static IronLIR_ValueId viewed(const IronLIR_Func *fn, const IronLIR_Instr *in) {
+    for (int i = 0; i < in->call.arg_count; i++) {
+        const IronLIR_Instr *d = in->call.args[i] < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[in->call.args[i]] : NULL;
+        const Iron_Type *t = d && d->kind == IRON_LIR_ALLOCA ? d->alloca.alloc_type : d ? d->type
+                           : in->call.args[i] >= 1 && in->call.args[i] <= (IronLIR_ValueId)fn->param_count
+                             ? fn->params[in->call.args[i] - 1].type : NULL;
+        while (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_NULLABLE))
+            t = t->kind == IRON_TYPE_PTR ? t->ptr.pointee : t->nullable.inner;
+        if (t && (t->kind == IRON_TYPE_VIEW || t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_ARRAY)) return in->call.args[i];
+    }
+    return in->call.arg_count > 0 ? in->call.args[0] : IRON_LIR_VALUE_INVALID;
+}
+
 /* The slot of a variable that holds a view. */
 static bool view_slot(const IronLIR_Func *fn, IronLIR_ValueId v) {
     const IronLIR_Instr *d = fn->value_table[v];
@@ -133,7 +147,7 @@ static bool view_slot(const IronLIR_Func *fn, IronLIR_ValueId v) {
            !d->alloca.reference_param && !d->alloca.capture && !d->alloca.global_name;
 }
 
-static void mark_places(IronLIR_Func *fn, IronLIR_ValueId root, unsigned char *place, IronLIR_ValueId count) {
+static void mark_from(IronLIR_Func *fn, IronLIR_ValueId root, unsigned char *place, const bool *other, IronLIR_ValueId count) {
     memset(place, 0, (size_t)count);
     place[root] = AT | READS;
     for (bool more = true; more;) {
@@ -146,7 +160,8 @@ static void mark_places(IronLIR_Func *fn, IronLIR_ValueId root, unsigned char *p
                     /* The slot of a receiver stands for the receiver, and a
                      * view of the place reads there from its own. */
                     ((bi == 0 && in->store.value == root) ||
-                     (in->store.value < count && (place[in->store.value] & READS) && view_slot(fn, in->store.ptr)))) {
+                     (in->store.value < count && (place[in->store.value] & READS) && !other[in->store.ptr] &&
+                      view_slot(fn, in->store.ptr)))) {
                     place[in->store.ptr] = AT | READS;
                     more = true;
                 }
@@ -162,8 +177,7 @@ static void mark_places(IronLIR_Func *fn, IronLIR_ValueId root, unsigned char *p
                 case IRON_LIR_CALL:
                     /* A view of the place, or of what it owns (`self.s.bytes()`,
                      * a slice of such a view). */
-                    for (int i = 0; in->type && in->type->kind == IRON_TYPE_VIEW && i < in->call.arg_count; i++)
-                        if (in->call.args[i] < count && place[in->call.args[i]]) of = in->call.args[i];
+                    if (in->type && in->type->kind == IRON_TYPE_VIEW) of = viewed(fn, in);
                     break;
                 default: break;
                 }
@@ -175,6 +189,27 @@ static void mark_places(IronLIR_Func *fn, IronLIR_ValueId root, unsigned char *p
             }
         }
     }
+}
+
+/* What each value has to do with the place `root`. A variable that holds a view
+ * of the place in one turn of the program and of something else in another is
+ * left out: nothing says at run time which of them it holds (#4380). */
+static void mark_places(IronLIR_Func *fn, IronLIR_ValueId root, unsigned char *place, IronLIR_ValueId count) {
+    bool *other = calloc((size_t)count, sizeof(*other));
+    if (!other) iron_oom_abort("cell_watch.c");
+    for (bool more = true; more;) {
+        more = false;
+        mark_from(fn, root, place, other, count);
+        for (int bi = 0; bi < fn->block_count; bi++)
+            for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                const IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                if (in->kind != IRON_LIR_STORE || in->store.ptr >= count || in->store.ptr == root || !place[in->store.ptr] ||
+                    !view_slot(fn, in->store.ptr) || (in->store.value < count && (place[in->store.value] & READS)))
+                    continue;
+                other[in->store.ptr] = more = true;
+            }
+    }
+    free(other);
 }
 
 /* Whether the callee is given argument `i` by its address. */
@@ -202,6 +237,12 @@ static bool uses_place(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *
         /* (Keeping a view reads nothing of what it is of.) */
         if (in->store.value == root || (in->store.ptr != root && view_slot(fn, in->store.ptr))) return false;
         return HAS(in->store.ptr, AT) || HAS(in->store.value, READS);
+    case IRON_LIR_GET_FIELD: {
+        /* (The length of a view lies in the view.) */
+        const IronLIR_Instr *of = in->field.object < count ? fn->value_table[in->field.object] : NULL;
+        if (of && of->type && of->type->kind == IRON_TYPE_VIEW && in->field.field && strcmp(in->field.field, "len") == 0) return false;
+        return HAS(in->field.object, READS);
+    }
     case IRON_LIR_SET_FIELD:
         return HAS(in->field.object, AT) || HAS(in->field.value, READS);
     case IRON_LIR_SET_INDEX:
@@ -273,9 +314,42 @@ static void put_glue(IronLIR_Func *fn, IronLIR_Block *blk, int at, const char *n
     blk->instrs[at + 1] = call;
 }
 
+/* What a function value or a task is made of. */
+typedef struct { const char *body; const IronLIR_ValueId *from; Iron_CaptureEntry *caps; int count; } Made;
+
+static Made made_of(const IronLIR_Instr *in) {
+    Made m = { NULL, NULL, NULL, 0 };
+    if (in->kind == IRON_LIR_MAKE_CLOSURE)
+        m = (Made){ in->make_closure.lifted_func_name, in->make_closure.captures, in->make_closure.capture_metadata,
+                    in->make_closure.capture_count };
+    else if (in->kind == IRON_LIR_SPAWN)
+        m = (Made){ in->spawn.lifted_func_name, in->spawn.captures, in->spawn.capture_metadata, in->spawn.capture_count };
+    if (!m.caps) m.count = 0;
+    return m;
+}
+
+/* `caps` with a note of its own: two instances of one generic function may be
+ * given the same array. */
+static Iron_CaptureEntry *own_captures(IronLIR_Module *module, const Iron_CaptureEntry *caps, int count) {
+    Iron_CaptureEntry *own = iron_arena_alloc(module->arena, (size_t)count * sizeof(*own), _Alignof(Iron_CaptureEntry));
+    if (!own) iron_oom_abort("cell_watch.c");
+    memcpy(own, caps, (size_t)count * sizeof(*own));
+    return own;
+}
+
+/* Whether the capture `i` is the place `root` of `fn` by its address, or a
+ * view of it. */
+static bool lends(const IronLIR_Func *fn, const Made *m, int i, IronLIR_ValueId root, const unsigned char *place,
+                  IronLIR_ValueId count) {
+    IronLIR_ValueId v = m->from[i];
+    if (v == IRON_LIR_VALUE_INVALID || v >= count) return false;
+    return ((m->caps[i].is_mutable || m->caps[i].is_borrowed) && cell_root(fn, v) == root) ||
+           (m->caps[i].type && m->caps[i].type->kind == IRON_TYPE_VIEW && (place[v] & READS));
+}
+
 /* Note the place `p` of `fn`, of type `t`, where that is needed: a parameter,
  * or the slot of what was captured. `given`: the function around this lambda
- * keeps the note. The lambdas made here that captured the place are added to
+ * keeps the note. What is made here that captured the place is added to
  * `lambdas`. */
 static bool watch_place(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_ValueId p, const Iron_Type *t,
                         IronLIR_SharedChangeEntry *map, bool given, IronLIR_Instr ***lambdas) {
@@ -304,14 +378,15 @@ static bool watch_place(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_ValueI
     for (int bi = 0; bi < n; bi++)
         for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
             IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
-            if (in->kind != IRON_LIR_MAKE_CLOSURE || !in->make_closure.capture_metadata) continue;
-            for (int i = 0; i < in->make_closure.capture_count; i++) {
-                const Iron_CaptureEntry *cap = &in->make_closure.capture_metadata[i];
-                IronLIR_ValueId v = in->make_closure.captures[i];
-                if (!(cap->is_mutable || cap->is_borrowed) || v >= count || iron_lir_cell_root(fn, v) != p) continue;
+            Made m = made_of(in);
+            for (int i = 0; i < m.count; i++) {
+                if (!lends(fn, &m, i, p, place, count) || (m.caps[i].note && m.caps[i].note != p)) continue;
+                m.caps = own_captures(module, m.caps, m.count);
+                m.caps[i].note = p;
+                if (in->kind == IRON_LIR_SPAWN) in->spawn.capture_metadata = m.caps;
+                else in->make_closure.capture_metadata = m.caps;
+                if (!(what[bi][ii] & LENDS)) arrput(*lambdas, in);
                 what[bi][ii] |= LENDS;
-                arrput(*lambdas, in);
-                break;
             }
         }
     for (int bi = 0; bi < n; bi++)
@@ -427,7 +502,8 @@ static CellTable *table_of(IronLIR_Module *module, CellTable **tables, const Iro
     return made.any ? &(*tables)[arrlen(*tables) - 1] : NULL;
 }
 
-typedef struct { IronLIR_Module *module; CellTable *tables; const Iron_Type **types; bool unknown; } Watch;
+typedef struct { const IronLIR_Func *lf; int capture; } Asked;
+typedef struct { IronLIR_Module *module; CellTable *tables; const Iron_Type **types; bool unknown; Asked *asked; } Watch;
 
 static void watch_from(Watch *w, IronLIR_Func *fn, IronLIR_ValueId root, const Iron_Type *t, bool given) {
     CellTable *table = table_of(w->module, &w->tables, w->types, w->unknown, t);
@@ -436,19 +512,21 @@ static void watch_from(Watch *w, IronLIR_Func *fn, IronLIR_ValueId root, const I
     IronLIR_Instr **lambdas = NULL;
     if (watch_place(w->module, fn, root, t, map, given, &lambdas)) arrput(fn->watched, root);
     for (ptrdiff_t k = 0; k < arrlen(lambdas); k++) {
-        IronLIR_Instr *in = lambdas[k];
-        IronLIR_Func *lf = iron_lir_module_find_func(w->module, in->make_closure.lifted_func_name);
-        for (int i = 0; lf && i < in->make_closure.capture_count && i < lf->capture_count; i++) {
-            Iron_CaptureEntry *cap = &in->make_closure.capture_metadata[i];
-            if (!(cap->is_mutable || cap->is_borrowed) || cap->has_note ||
-                iron_lir_cell_root(fn, in->make_closure.captures[i]) != root)
-                continue;
-            cap->has_note = true;
-            lf->capture_metadata[i].has_note = true;
+        Made m = made_of(lambdas[k]);
+        IronLIR_Func *lf = iron_lir_module_find_func(w->module, m.body);
+        for (int i = 0; lf && i < m.count && i < lf->capture_count; i++) {
+            if (m.caps[i].note != root) continue;
+            Asked one = { lf, i };
+            bool had = false;       /* (a deferred block is written once for every exit) */
+            for (ptrdiff_t d = 0; d < arrlen(w->asked) && !had; d++) had = w->asked[d].lf == lf && w->asked[d].capture == i;
+            if (had) continue;
+            arrput(w->asked, one);
+            lf->capture_metadata = own_captures(w->module, lf->capture_metadata, lf->capture_count);
+            lf->capture_metadata[i].note = root;
             for (ptrdiff_t v = lf->param_count + 1; v < arrlen(lf->value_table); v++) {
                 const IronLIR_Instr *slot = lf->value_table[v];
                 if (!slot || slot->kind != IRON_LIR_ALLOCA || slot->alloca.capture != i + 1) continue;
-                watch_from(w, lf, (IronLIR_ValueId)v, slot->alloca.alloc_type, true);
+                watch_from(w, lf, (IronLIR_ValueId)v, t, true);
                 break;
             }
         }
@@ -458,7 +536,7 @@ static void watch_from(Watch *w, IronLIR_Func *fn, IronLIR_ValueId root, const I
 
 void iron_lir_watch_cells(IronLIR_Module *module) {
     if (!module) return;
-    Watch w = { module, NULL, NULL, false };
+    Watch w = { module, NULL, NULL, false, NULL };
     w.types = box_types(module, &w.unknown);
     for (int fi = 0; (w.unknown || arrlen(w.types) > 0) && fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
@@ -469,9 +547,8 @@ void iron_lir_watch_cells(IronLIR_Module *module) {
             if (t && t->kind == IRON_TYPE_PTR && i == 0 && fn->is_mut_receiver_method) t = t->ptr.pointee;
             watch_from(&w, fn, (IronLIR_ValueId)(i + 1), t, false);
         }
-        /* What the body of a task or of a parallel `for` captured by its
-         * address. */
-        if (!fn->name || (strncmp(fn->name, "__spawn_", 8) != 0 && strncmp(fn->name, "__pfor_", 7) != 0)) continue;
+        /* What the body of a parallel `for` captured by its address. */
+        if (!fn->name || strncmp(fn->name, "__pfor_", 7) != 0) continue;
         bool *seen = fn->capture_count > 0 ? calloc((size_t)fn->capture_count, sizeof(*seen)) : NULL;
         for (ptrdiff_t v = fn->param_count + 1, had = arrlen(fn->value_table); seen && v < had; v++) {
             const IronLIR_Instr *slot = fn->value_table[v];
@@ -484,5 +561,6 @@ void iron_lir_watch_cells(IronLIR_Module *module) {
     }
     for (ptrdiff_t i = 0; i < arrlen(w.tables); i++) iron_lir_shared_change_free(w.tables[i].map);
     arrfree(w.tables);
+    arrfree(w.asked);
     arrfree(w.types);
 }
