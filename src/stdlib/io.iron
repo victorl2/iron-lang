@@ -41,6 +41,22 @@ enum ReplaceError {
 }
 
 patch object IO {
+    -- `error` as one line of text, for a log or a message to a person. It
+    -- starts with the path.
+    //iron:caps none
+    static func describe(error: IOError) -> String {
+        return __io_error_text(error)
+    }
+
+    -- The same for what IO.replace_file reports.
+    //iron:caps none
+    static func describe_replace(error: ReplaceError) -> String {
+        return match error {
+            ReplaceError.NotReplaced(why) -> "not replaced: {__io_error_text(why)}"
+            ReplaceError.Uncertain(why) -> "replaced, but it may not survive a power failure: {__io_error_text(why)}"
+        }
+    }
+
     -- The whole file as one String, with its exact bytes (a String holds
     -- any bytes, so the same call reads text and binary files).
     static func read_file(path: String) -> Result[String, IOError] {

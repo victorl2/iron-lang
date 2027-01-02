@@ -69,6 +69,18 @@ object Url_Builder {
 -- ── Url constructors and defaults ─────────────────────────────────────────
 
 patch object Url {
+    -- `error` as one line of text, for a log or a message to a person.
+    static func describe(error: UrlError) -> String {
+        return match error {
+            UrlError.Empty -> "the URL is empty"
+            UrlError.TooLong(size) -> "the URL has {size} bytes, more than 8192"
+            UrlError.BadHost(at) -> "the host is not valid at byte {at}"
+            UrlError.BadIpv6(at) -> "the address in brackets is not valid at byte {at}"
+            UrlError.BadPort(at) -> "the port is not valid at byte {at}"
+            UrlError.BadPercent(at) -> "'%' without two hex digits at byte {at}"
+        }
+    }
+
     static func empty() -> Url {
         return Url("", "", "", null, "", "", "")
     }

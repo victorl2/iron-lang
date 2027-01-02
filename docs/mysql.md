@@ -625,7 +625,28 @@ connection is closed then, so the server rolls back a transaction that was open;
 a `COMMIT` that was under way may have taken effect. A pooled connection that a
 cancelled task gives back is closed too, and the pool opens another.<!-- /unreleased -->
 
+<!-- unreleased -->`Mysql.describe(e)` is the error as one line of text.
+
 ```iron
+func safe_to_repeat(e: MysqlError) -> Bool {
+    return match e {
+        MysqlError.Network(_, _, _, not_delivered) -> not_delivered
+        MysqlError.Tls(_, not_delivered) -> not_delivered
+        MysqlError.PoolTimeout(_, _) -> true
+        else -> false
+    }
+}
+
+func main() {
+    match Mysql.connect_url("mysql://app:secret@127.0.0.1:3306/shop") {
+        Result.Ok(_) -> println("connected")
+        Result.Err(e) -> println("{Mysql.describe(e)}; safe to repeat: {safe_to_repeat(e)}")
+    }
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 func safe_to_repeat(e: MysqlError) -> Bool {
     return match e {
         MysqlError.Network(_, _, _, not_delivered) -> not_delivered
@@ -654,6 +675,7 @@ func main() {
     }
 }
 ```
+-->
 
 Reading a cell has its own, smaller error, `MysqlReadError`
 (`Conversion(column_type, wanted)`, see
