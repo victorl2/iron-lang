@@ -12186,8 +12186,7 @@ More keeps stay than before, and with them the record that stops a method
 which writes inside a list of a lent value (#2384). A `var` parameter
 given the receiver counted as such a write whatever the function did, so
 `add(xs[i], self)` with `func add(s: Shape, var q: Square) { q.s += ... }`
-stopped for a number. `emit_fn_change_scan` now looks at that function with
-the parameter for its receiver, as it did for a parameter given by value.
+stopped for a number. Only the statement that writes asks now (#2878).
 
 **Across a library boundary (#2546).** A library and the program that
 links it are two builds, and each emits the struct and the helpers of a
@@ -13100,78 +13099,19 @@ it was and the row as it is now: `73` for a value that was `6` and is
   one of #2391: it ends with the guards of its key and counts while the
   hold is armed, so a value assigned whole under the call (parked) is not
   watched any more.
-- **Who asks.** A method that changes its receiver, of an object type
-  that is an implementor of an interface or is held by value by one
-  (`emit_type_lent_change_listed`) and is or holds such a part. Not at its
-  head: before each statement that may write inside such a part
-  (`emit_fn_change_sites`, `IRON_LENT_LIST_CHANGE_AT`). The released
-  manual says a method that changes the value under the call is read as it
-  was (#2088), and the fixtures of #2032 change a String, an enum, a
-  handle beside a list: asking at the head stopped them, and stopped a
-  method on a path that writes nothing (`grow(0)`). `emit_fn_change_sites`
-  says "no" only for uses of the receiver it knows to be harmless (the
-  list is in its comment): reads, stores into the method's own variables,
-  assignments of fields of the receiver and of objects it holds by value
-  (what is replaced is kept for the call or stopped by the pin, #2032),
-  elements of an array of fixed size or a bounded vector on that path,
-  `$drop` of what is replaced, a method of a list, a map or a set that
-  only reads it (`emit_name_reads_collection`), a method of an object on
-  the path that holds such a part (which asks for
-  itself: its receiver lies in the recorded bytes), a method of an
-  interface value on the path whose implementors with such a part all lie
-  in its bytes, a readonly method of an interface value (every
-  implementor's is looked at, `emit_iface_method_writes`; also for a
-  value given by value to a method of another interface value), the
-  method's own pins and holds, a type test, a stage over a list of
-  values that share nothing, a number of an optional part once a null
-  test narrowed it (the optional lies in the bytes of its owner), and a
-  call given a part on the path that owns no such collection and holds
-  no pointer. Every other use of a value derived from the receiver is a
-  statement that asks, and so is a call that gives a number read from a
-  list of the receiver to a `var` parameter (the number is written back
-  where the list keeps it).
-  A value given **by value** to a function of the program, or the
-  receiver of a readonly method, cannot be assigned there, but it is not
-  harmless as it stands: `unwrap()` of a `Box` in it and `Ptr.of` hand
-  out a pointer that can be written through, or the value is such a
-  pointer. So the callee is scanned the same way with that parameter as
-  the root (`emit_param_writes`), and the call asks when the scan finds
-  a write, a store into a global, or anything it does not know. The
-  answer is kept per function and parameter. A function that is being
-  scanned (it calls itself, or two call each other) is taken to write
-  nothing, since it writes only where one of its statements does and
-  those are seen by the scan that is running; what was concluded on that
-  assumption is kept only if the outermost scan finds no write (then the
-  assumption held for every function on the way), and dropped
-  otherwise.
-  A derived value whose type shares nothing with what it was read from
-  (`emit_type_shares_nothing`: a number, a `String`, an enum, an
-  optional, an array of fixed size or an object made of those) is two
-  things: a place when it is written through (`self.pts[0].a = 70`
-  writes inside the list) and a plain copy when it is given away
-  (`self.pt = self.pts[0]`, `val l = [self.pt]`, a by-value argument),
-  which is no use of the receiver. The result of `copy()` is not derived
-  for a list, a map or a set of numbers, Bools, Strings or lists of them
-  (one of objects or pointers is: a pointer in it names the same cell).
-  A statement that is not written out as one in C (a block nothing
-  reaches, an expression kind this does not name) makes the method ask
-  at its head.
-  The method asks once, at its head, whether its receiver lies in
-  recorded bytes (`IRON_LENT_HIT`), and each statement tests the answer:
-  what is lent while one of its own statements runs was lent when it was
-  entered, because a call that was lent the value later has returned
-  before the method goes on, and the value is not assigned whole while a
-  method runs on it (the pin of the receiver). So a loop that assigns
-  elements tests a local `bool`. Two kinds of method ask anew at each
-  statement instead: one that awaits or spawns, and one that lends
-  something itself (any `$` hold: `with_number(g, poke(self))` in a
-  method of `g` starts the lend after the head was passed; found by the
-  probing pass, cells `selflend_*` of the matrix). Where such a method
-  would ask at its head, its head and every statement of it ask. The
-  answer of the head is that of one task: a second task that starts to
-  read the value between the head and the write is not seen, and asking
-  at the write would only narrow that window. Such a program is a race
-  that the thread rule accepts today (#2445).
+- **Who asks.** The statement that writes, by the address it writes to
+  (#2876, below). Until #2878 the method asked as well, by its receiver,
+  before every statement the emitter could not show to be harmless. That
+  was written before the address was asked about, and the approximation
+  stopped correct programs: a list the method had copied and then changed,
+  a part given to a `var` parameter that only replaces a number of it, a
+  stage over a list of lists, a method of a large interface value in the
+  receiver, a read-only view. What a function of C writes is seen by its
+  call (#4334, below); a library built on its own has both questions in its
+  own code.
+  A native of the runtime that is given a place by its address (`update` of
+  a `Timer`) or a writable view (`read_into` of a file) writes there, and
+  the statement asks by that address (`emit_lent_write_checks`).
 - **Why the method and not the store.** The table of the issue has writes
   of a number into a list of numbers. A check at every element store of
   every program is what option B of the issue costs; the fields of an
@@ -13196,39 +13136,74 @@ it was and the row as it is now: `73` for a value that was `6` and is
   name outside the implementor's methods; the variable of a loop over an
   array of fixed size or a bounded vector; what `Map.get` hands out.
   A concrete object converted at the call is recorded by
-  the place it was read from (#2572, below). Some
-  statements ask where they need not (#2878): a part that holds a list
-  given to a `var` parameter of a function that only replaces a number
-  in it, a copy of an object that owns a list which a reader returned
-  and the method then changes (`get` on a list of lists does share the
-  inner list, #1982), a method of an interface value in the receiver
-  whose list-owning implementor is large, a list a stage, a slice,
-  `keys()` or `values()` made that is then changed, a stage that reads
-  over a list of lists or of objects that own one, a number, an enum or a
-  tuple that is optional or a field of the receiver given to a `var`
-  parameter, `push` on a bounded vector of parts that own a list, a
-  read-only view of a list of the receiver.
+  the place it was read from (#2572, below).
+- **An element of a list of interface values (#4333).** Its hold walks the
+  copy of the element under `iron_lent_walk_key` like every other hold.
+  Until #2878 it did so only where the operation is given copies, so the
+  element's lists were not recorded, and the question of the receiver hid
+  it for the methods that change the element: a readonly method that wrote
+  through `unwrap()` left the callee with a mix.
 - **The gate.** `tests/integration/lent_list_changed/matrix.py`
   (`test_lent_list_changed_matrix` runs one program in thirteen of the
   first group and all of the others): size of the implementor by what it
   owns by where the value is kept by the route of the change by the
   change (2,808 programs); the ways a method reaches the write or only
-  reads, for a global and an element of a list (`WAYS`, 188); a method
-  that starts the lend itself (`SELF_LENDS`, 10); the cells that were
-  known gaps until #2876 (15) and its own group (886, below).
-  Each prints a direct read before the call and what the callee read:
-  1,141 must stop with the message, 54 stop at the pin of a `Box` as
-  before, 2,711 run and the callee reads what the direct read gave, three
-  are held as known gaps (3,909 programs). With main's compiler 432 of the 540
+  reads, for a global and an element of a list (`WAYS`); a method
+  that starts the lend itself (`SELF_LENDS`); the cells that were
+  known gaps until #2876 and the groups below. Each prints a direct read
+  before the call and what the callee read. `writes.py` beside it
+  (`test_lent_list_writes`) holds every statement in one program and runs
+  the one its argument names: 135 statements by 8 places, what is given to
+  C, and the writes of an element that no method of it makes (#4333),
+  1,248 runs; with the compiler before #2878 450 of them fail. With the
+  compiler before #2384 432 of the 540
   must-stop programs of the first group read a mix. Run the whole matrix
   after a change to the hold of an interface value, to
-  `emit_fn_change_scan` or to the record. The generator knows the stop
+  `emit_lent_write_checks` or to the record. The generator knows the stop
   too (`prog_fuzz_borrow_ifaceowned`: a method that grows a list, a map
   or a set of the value, or writes an element, under a call that reads a
   copy).
   `operand_kept/changed_interface_list_*` (15) and
   `kept_interface_list_contents` run in four builds under valgrind in
   `test_borrow_operands_*_memcheck`.
+- **A function of C (#4334).** No statement writes what C writes, so its call
+  asks (`emit_lent_c_before`, `IRON_LENT_C_*` in iron_runtime.h): the
+  recorded blocks it can reach are compared after the call with what they
+  held before, and the program stops when they differ. Before, a method asked
+  by its receiver before it gave C a part, which stopped C that only reads,
+  and a plain object lent by value was not asked about at all.
+  What C can reach follows from the types of the arguments. A pointer, a view
+  and a list of plain elements name an address: the block it lies in. A
+  pointer to `Void`, or to elements that own blocks, names every block when
+  it lies in one. A value that holds a pointer or a list leads to every
+  block. Numbers, `String`s and function values lead nowhere (C that calls
+  back runs code that asks for itself). `Ptr.cast` is looked through. Where
+  the program casts a pointer to a value that leads on to a type that does not
+  say so (`emit_pointers_hide`), a pointer that was not made in the function
+  that calls C leads to every block too.
+  A recorded block is not written by anything while its keep lasts, so it is
+  copied once, at the first call that is given it. The keeps of a value that
+  is lent on share the copy, and so do the turns of a parallel loop and the
+  tasks a block always waits for (the copy lies in the group they were told
+  of). Up to 4096 bytes are compared whole at each
+  call. A longer block is compared whole at the first 16 calls, then by the
+  4096 bytes around the address, and whole again when as many bytes were
+  compared in part as it is long, and at the end of the outermost keep
+  (`IRON_LENT_C_END`, written before the parts are let go). Otherwise a loop
+  that gives C each element would cost the square of the length. Measured
+  (`--release`, one million calls that read one number, user time): 0.02 s
+  with nothing lent; while the value is lent 0.09 s for a list of 500, 0.22 s
+  for 100,000 and 0.52 s for a million.
+  One call of C for each call that lends the value still costs passes over the
+  blocks: 20,000 calls of `func at(s: Wide, i: Int)` that give C the address
+  of one of 200,000 elements took 3.5 s, and 0.002 s without the question.
+  Lending the value once around the loop takes that away.
+  A block of a keep that a task may outlive is copied for each call, whole.
+  Not seen: C that kept an address from before the keep and writes through
+  it in a call that is given no address (one given it under the keep is seen
+  at the end of the keep); a pointer inside an object that is given to C by a
+  task that may outlive the call which lent the value.
+  Cells: `tests/integration/lent_list_changed/outside.py`.
 
 **A write that no method of the value makes (#2876).** The stop above is
 asked by the methods of an interface value, by where the bytes of the
