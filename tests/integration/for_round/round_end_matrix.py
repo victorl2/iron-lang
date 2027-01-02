@@ -13,7 +13,9 @@ on every way through the round and for every loop that keeps one:
   element  an object that owns a list, one with a `nocopy` object with and
            without a `drop` block, one with a map, one that holds an
            interface value, an interface value whose implementor is small,
-           large, holds a `nocopy` object with and without a `drop` block
+           large, holds a `nocopy` object with and without a `drop` block;
+           an object with a number behind a handle and an interface value
+           with a number, which are also read through a pointer (POINTER_*)
   change   the element of the round is replaced, or changed where it lies by
            a method, through a function value
 
@@ -125,6 +127,33 @@ object Lent impl Shape {
     readonly func text() -> String { return self.tok.read() }
     func renew(n: Int) { self.tok = Lease(n) }
 }
+object Cell {
+    var a: Int
+    init(n: Int) { self.a = n }
+}
+object Number {
+    var n: Int
+    var h: shared Cell
+    var items: [String]
+    init(n: Int) { self.n = n
+        self.h = shared Cell(n)
+        self.items = [name(n)] }
+    readonly func text() -> String { return name(self.h.a) }
+    func renew(n: Int) { self.h = shared Cell(n)
+        self.items = [name(n)] }
+}
+object Count impl Shape {
+    var a: Int
+    init(n: Int) { self.a = n }
+    readonly func size() -> Int { return 2 }
+    readonly func text() -> String { return name(self.a) }
+    func renew(n: Int) { self.a = n }
+}
+object Pointed {
+    var p: *unchecked Int
+    init(p: *unchecked Int) { self.p = p }
+}
+func given(var n: Int) -> *unchecked Int { return Ptr.of(n) }
 object Holder {
     var n: Int
     var shape: Shape
@@ -144,6 +173,8 @@ ELEMS = {
     'small': ('Shape', 'Small', 'x.size()', False),
     'wide': ('Shape', 'Wide', 'x.size()', False),
     'lent': ('Shape', 'Lent', 'x.size()', True),
+    'number': ('Number', 'Number', 'x.n', False),
+    'count': ('Shape', 'Count', 'x.size()', False),
 }
 # loop: type of the list, where it is, what the loop is over
 LOOPS = {
@@ -204,19 +235,51 @@ BAD = {
     'if_then': 'if i == 0 { HOOK }\nSHOW',
     'return_reads': 'HOOK\nreturn x.text().len()',
 }
+# A pointer to a number of the variable is a read of the element for as long
+# as it is used, and the number itself is not. AT is the number, SHOWP prints
+# what `p` points to.
+POINTER_AT = {'number': 'x.h.a', 'count': 'x.a'}
+POINTER_GOOD = {
+    'number_read': ('val p = AT\nHOOK\nSHOWP', '012'),
+    'number_given': ('val p: *unchecked Int = Ptr.of(AT)\nSHOWP\nHOOK', '012'),
+    'number_checked': ('val p: *Int = AT\nSHOWP\nHOOK', '012'),
+}
+POINTER_BAD = {
+    'number_of': 'val p: *unchecked Int = Ptr.of(AT)\nHOOK\nSHOWP',
+    'number_to': 'val p: *Int = AT\nHOOK\nSHOWP',
+    'number_field': 'val q = Pointed(Ptr.of(AT))\nHOOK\nval p = q.p\nSHOWP',
+    'number_var': 'val p = given(AT)\nHOOK\nSHOWP',
+    'number_turn': 'val p: *unchecked Int = Ptr.of(AT)\nfor y in ys {\n    if y == 8 { SHOWP }\n    HOOK\n}',
+}
+
+
+def shapes_of(elem):
+    """{cell: (body, the rounds that read or None)}, {cell: body}"""
+    good, bad = dict(GOOD), dict(BAD)
+    if elem in POINTER_AT:
+        def body(b):
+            b = b.replace('AT', POINTER_AT[elem]).replace(
+                'SHOWP', 'println("r name number {p} long enough for the heap")')
+            return b if elem != 'count' else 'if x is Count {\n' + indent(b, 4) + '}'
+        good.update({k: (body(b), want) for k, (b, want) in POINTER_GOOD.items()})
+        # (A part of the interface value itself is read-only: no `var` argument.)
+        bad.update({k: body(b) for k, b in POINTER_BAD.items() if (elem, k) != ('count', 'number_var')})
+    return good, bad
 
 
 def under_read(loop, elem, change):
     """What a program of BAD does: it stops, or reads on what the element
     held (`old`) or what the change left in it (`new`)."""
     over_list = ELEMS[elem][0] == 'Shape' and loop in ('list', 'field')
-    if elem in ('rows', 'table', 'ended'):
+    if elem in ('rows', 'table', 'ended', 'number'):
         return 'stops'
     if elem == 'plain':
         return 'old'
     if change == 'whole':
         # (The round of a loop over a view parks no value with a `drop` block.)
         return 'stops' if elem == 'lent' and loop == 'viewfixed' else 'old'
+    if elem == 'count':
+        return 'new' if over_list else 'old'
     return 'new' if over_list and elem != 'lent' else 'stops'
 
 
@@ -237,7 +300,8 @@ def program(loop, elem, change):
         out.append('var box = Box_()\n' if loop != 'inlist' else 'var boxes: [Box_] = [Box_()]\n')
     act = f'{place}[i] = {ctor}(i + 11)' if change == 'whole' else f'{place}[i].renew(i + 11)'
     out.append(f'func own(i: Int) {{\n    changes += 1\n    {act}\n}}\n')
-    shapes = {**{k: v[0] for k, v in GOOD.items()}, **BAD}
+    good, bad = shapes_of(elem)
+    shapes = {**{k: v[0] for k, v in good.items()}, **bad}
     for cell, body in shapes.items():
         body = body.replace('SHOW', 'println("r {x.text()}")').replace('HOOK', 'hook(i)').replace('NUM', num)
         tail = '' if body.endswith(('return 1', '.len()')) else indent('i += 1', 8)
@@ -258,6 +322,7 @@ STOP_TEXTS = ('list changed while a pointer to one of its elements is in use',
               'an element that a for loop is reading was released',
               'a part of a value that is in use was released',
               'an object that is in use was changed',
+              'stale pointer',
               'is in use', 'changed while', 'changed under')
 
 
@@ -278,10 +343,11 @@ def verdict(loop, elem, change, cell, code, out, err):
         m = re.search(r'^left (\d+) (\d+)$', out, re.M)
         if not m or (int(m[2]) != int(m[1]) if ELEMS[elem][3] else m[2] != '0'):
             return did, f'what was replaced is not released once when the loop is left: {m and m[0]}'
-    if cell in GOOD:
+    good = shapes_of(elem)[0]
+    if cell in good:
         if not ended:
             return did, 'a correct program is stopped: ' + err[-300:]
-        want = GOOD[cell][1]
+        want = good[cell][1]
         if want is not None and reads != [text(int(c) + 1) for c in want]:
             return did, f'reads {reads}'
         return did, None
@@ -349,19 +415,21 @@ def main():
         for p, exe, why in built:
             if why:
                 continue
-            todo.append((p, exe, list(GOOD), True))
+            good_cells, bad_cells = (list(s) for s in shapes_of(p[1]))
+            todo.append((p, exe, good_cells, True))
             if opt['table'] or under_read(*p) != 'stops':
-                todo.append((p, exe, list(BAD), True))
+                todo.append((p, exe, bad_cells, True))
             else:
                 # One process each: two of them under valgrind, others for
                 # the next program.
                 at = programs.index(p) * 2
-                few = {(at + k) % len(BAD) for k in range(2)}
-                todo += [(p, exe, [cell], opt['full'] or k in few) for k, cell in enumerate(BAD)]
+                few = {(at + k) % len(bad_cells) for k in range(2)}
+                todo += [(p, exe, [cell], opt['full'] or k in few) for k, cell in enumerate(bad_cells)]
         for p, cells in ex.map(cells_of, todo):
+            good = shapes_of(p[1])[0]
             for cell, (did, why) in cells:
-                key = 'correct, runs' if cell in GOOD and did in ('old', 'new') else \
-                      ('correct, ' if cell in GOOD else 'read after the change, ') + did
+                key = 'correct, runs' if cell in good and did in ('old', 'new') else \
+                      ('correct, ' if cell in good else 'read after the change, ') + did
                 count[key] = count.get(key, 0) + 1
                 table.setdefault(p, {})[cell] = did
                 if why and not opt['table']:
@@ -370,7 +438,8 @@ def main():
     if opt['table']:
         for p, cells in table.items():
             print('-'.join(p), '| correct:', ' '.join(sorted({cells[c] for c in GOOD})),
-                  '| read after:', ' '.join(sorted({cells[c] for c in BAD})))
+                  '| read after:', ' '.join(sorted({cells[c] for c in BAD})),
+                  *(f'{c}:{cells[c]}' for c in (*POINTER_GOOD, *POINTER_BAD) if c in cells))
     for p, exe, _ in built:
         if os.path.exists(exe):
             os.remove(exe)

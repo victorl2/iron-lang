@@ -8653,6 +8653,11 @@ The last two were offered no end before the end of the round, and a change
 after the last read stopped the program. `RoundOpen` lists the keeps of a
 round, and one call of `round_offer_end` offers an end of each.
 
+- *A number of the element* is a value of its own once it was read, and no
+  read of the element after that. The address of one is a pointer into what
+  holds it and keeps the element for as long as the pointer is used:
+  `val p: *Int = x.n`, `Ptr.of(x.h.a)`, a `var` argument whose callee gives
+  a pointer back (`round_place_reads`).
 - *The share of a round in the copy of the loop* has the number of the
   keep of the whole loop. Its start is the read of the element out of the
   copy (`round_aux`), and its ends carry `round_aux` as well. For

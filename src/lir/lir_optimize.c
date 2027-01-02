@@ -10720,8 +10720,32 @@ static bool round_gives_pointer(IronLIR_Func *fn, const IronLIR_Instr *in, const
     return false;
 }
 
+/* Whether the place `v` was read out of lies in a value of `reads`. A
+ * number of the element is a value of its own and no read once it was
+ * taken, but the address of one (`val p: *Int = x.n`, `Ptr.of(x.n)`, a
+ * `var` argument) is a pointer into what holds it. */
+static bool round_place_reads(IronLIR_Func *fn, IronLIR_ValueId v, const bool *reads) {
+    ptrdiff_t n = arrlen(fn->value_table);
+    for (ptrdiff_t steps = 0; steps < n && v != IRON_LIR_VALUE_INVALID && (ptrdiff_t)v < n; steps++) {
+        if (reads[v]) return true;
+        const IronLIR_Instr *d = fn->value_table[v];
+        if (!d) return false;
+        if (d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
+        else if (d->kind == IRON_LIR_GET_INDEX) v = d->index.array;
+        else if (d->kind == IRON_LIR_CAST) v = d->cast.value;
+        else if (d->kind == IRON_LIR_LOAD) v = d->load.ptr;
+        else if (d->kind == IRON_LIR_PTR_LOAD) v = d->ptr_load.fp;
+        else return false;
+    }
+    return false;
+}
+
 static bool round_instr_reads(IronLIR_Func *fn, const IronLIR_Instr *in, const bool *reads) {
     ptrdiff_t n = arrlen(fn->value_table);
+    if (in->kind == IRON_LIR_ADDR_OF && round_place_reads(fn, in->addr_of.target, reads)) return true;
+    if (in->kind == IRON_LIR_CALL && in->call.args_by_addr)
+        for (int i = 0; i < in->call.arg_count; i++)
+            if (in->call.args_by_addr[i] && round_place_reads(fn, in->call.args[i], reads)) return true;
     IronLIR_Operands operands = iron_lir_operands(in);
     IronLIR_ValueId op;
     while (iron_lir_next_operand(&operands, &op))
