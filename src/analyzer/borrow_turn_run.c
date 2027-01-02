@@ -271,12 +271,19 @@ typedef struct {
 
 typedef struct { bool local; int at; const char *name; } Place;   /* a binding, or a slot of an object */
 
+/* From a place to a part of what lies in it: `name` of the value, of the type
+ * `of`, that `from` leads to (NULL: that is the value in the place). */
+typedef struct Part { const struct Part *from; const Iron_Type *of; const char *name; } Part;
+
 typedef struct {
     const Iron_Node *decl;
     const char      *name;
     Val              v;
     bool             is_place;   /* a `var` parameter: the place it was given */
     Place            place;
+    bool             pointer;    /* a checked pointer: `is_place`, and it leads to `part` of what lies there; else it is `null` */
+    const Part      *part;       /* arena; NULL: to all of it */
+    bool             own_copy;   /* ... of the copy that a lambda or a task has of it */
     int              depth;      /* the block that it is a name of (0: not told) */
     bool             over;       /* that block is done (names_end) */
     int              born;       /* Run.born when it was declared the last time; 0: not told */
@@ -640,7 +647,7 @@ typedef struct {
     const Iron_Node            *doing;      /* the statement */
     const Iron_ForStmt         *round_of;   /* the loop whose body was come to last */
     Val                         result, bound;   /* `bound`: what was bound last */
-    bool                        over_pointers;   /* an argument of a function value is evaluated: a call in it that only reads through a pointer gives an unknown number (call_value) */
+    bool                        over_pointers;   /* an argument of a function value is evaluated: a call in it that only reads, and is not followed through a pointer, gives an unknown number (call_value) */
     Val                         parsed;     /* what `String._parse_status()` says now */
 } Run;
 
@@ -764,6 +771,15 @@ static const Iron_Type *behind(const Iron_Type *t) {
     if (t && t->kind == IRON_TYPE_WEAK_RC) return bare(t->weak_rc.inner);
     return t;
 }
+
+/* `*T` and `?*T`. */
+static bool is_pointer(const Iron_Type *t) {
+    t = bare(t);
+    return t && t->kind == IRON_TYPE_PTR && !t->ptr.is_unchecked;
+}
+
+/* What the value is of, or what the pointer leads to. */
+static const Iron_Type *pointed(const Iron_Type *t) { return is_pointer(t) ? bare(t)->ptr.pointee : t; }
 
 static bool is_scalar(const Iron_Type *t) {
     t = bare(t);
@@ -889,7 +905,7 @@ static bool block_visit(Iron_Visitor *v, Iron_Node *n) {
                           : n->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)n)->init
                           : n->kind == IRON_NODE_CONSTRUCT || n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ? n : NULL;
     if (!made) return true;
-    const Iron_Node **run = iron_borrow_operand_blocks_of(type_of(made));
+    const Iron_Node **run = iron_borrow_end_blocks_of(type_of(made));
     for (ptrdiff_t i = 0; i < arrlen(run); i++) b->ends |= !iron_borrow_decl_is_foreign(run[i]) && iron_stdlib_origin_classify(run[i]->span.filename) != 1;
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
         const Iron_Node *to = iron_borrow_call_target(b->table, n);
@@ -919,11 +935,8 @@ static bool reaches_out(const Run *r, const Iron_Node *block) {
     return scan.ends;
 }
 
-/* Does a `copy` block of the type change the copy itself? (A function value and
- * its copy share what they captured.) */
-static bool changes_copy(const Run *r, const Iron_Type *t) {
-    if (bare(t) && bare(t)->kind == IRON_TYPE_FUNC) return false;
-    const Iron_Node **run = r->blocks && t ? iron_borrow_operand_blocks_of(t) : NULL;
+/* Does one of the `copy` blocks among these change the copy itself? */
+static bool some_change_copy(const Run *r, const Iron_Node **run) {
     for (ptrdiff_t i = 0; i < arrlen(run); i++) {
         if (run[i]->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)run[i])->is_copy || iron_borrow_decl_is_foreign(run[i])) continue;
         const Iron_BorrowSummary *s = iron_borrow_summary_of(r->table, run[i]);
@@ -933,24 +946,33 @@ static bool changes_copy(const Run *r, const Iron_Type *t) {
     return false;
 }
 
-/* May a value of the type run such a block, when it ends or is copied? One
- * that is not Iron ends what is its own. */
-static bool runs_blocks(const Run *r, const Iron_Type *t) {
-    if (!r->blocks || !t) return false;
-    const Iron_Node **run = iron_borrow_operand_blocks_of(t);
-    for (ptrdiff_t i = 0; i < arrlen(run); i++)
-        if (!iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return *r->meets = true;
-    return changes_copy(r, t);
+/* ... one of those that a copy of a value of the type runs? */
+static bool changes_copy(const Run *r, const Iron_Type *t) {
+    return r->blocks && t && some_change_copy(r, iron_borrow_copy_blocks_of(t));
 }
 
-/* The same for the `copy` blocks alone, and for the others. */
+/* Does one of the `copy` blocks that a copy of a value of the type runs do so,
+ * or one of the others, when the value ends? The type of a function value says
+ * nothing of what was captured. A copy of it runs no block, whatever that is:
+ * it shares what it has with the first one. Its end runs those of what some
+ * lambda of the program captured, and no others (#4353). */
 static bool some_reach_out(const Run *r, const Iron_Type *t, bool copy) {
-    const Iron_Node **run = r->blocks && t ? iron_borrow_operand_blocks_of(t) : NULL;
+    const Iron_Node **run = !r->blocks || !t ? NULL : copy ? iron_borrow_copy_blocks_of(t) : iron_borrow_end_blocks_of(t);
     for (ptrdiff_t i = 0; i < arrlen(run); i++) {
         bool is = run[i]->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)run[i])->is_copy;
         if (is == copy && !iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return *r->meets = true;
     }
     return false;
+}
+
+/* May a value of the type run such a block, when it ends or is copied, or when
+ * a part of it is: what lies behind a handle is copied where it is read out
+ * (`made().c`). One that is not Iron ends what is its own. */
+static bool runs_blocks(const Run *r, const Iron_Type *t) {
+    const Iron_Node **run = r->blocks && t ? iron_borrow_end_blocks_of(t) : NULL;
+    for (ptrdiff_t i = 0; i < arrlen(run); i++)
+        if (!iron_borrow_decl_is_foreign(run[i]) && reaches_out(r, run[i])) return *r->meets = true;
+    return some_change_copy(r, run);
 }
 static bool has_copy_block(const Run *r, const Iron_Type *t) { return r->blocks && t && iron_borrow_copy_block_in(t); }
 
@@ -1738,7 +1760,7 @@ static int renewed_of(Run *r, const Iron_ObjectDecl *od) {
     for (int i = 0; i < od->field_count && !to.outside; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
         const Iron_Type *t = f && f->resolved_type ? f->resolved_type : f ? f->field_type_cached : NULL;
-        const Iron_Node **run = t ? iron_borrow_operand_blocks_of(t) : NULL;
+        const Iron_Node **run = t ? iron_borrow_copy_blocks_of(t) : NULL;
         for (ptrdiff_t k = 0; k < arrlen(run); k++)
             to.outside |= run[k]->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)run[k])->is_copy && reaches_out(r, run[k]);
     }
@@ -2103,7 +2125,7 @@ static bool use_visit(Iron_Visitor *v, Iron_Node *n) {
     if (u->changes) return false;
     if (u->r->blocks) {
         const Iron_Type *t = type_of(n);
-        const Iron_Node **run = t ? iron_borrow_operand_blocks_of(t) : NULL;
+        const Iron_Node **run = t ? iron_borrow_end_blocks_of(t) : NULL;
         for (ptrdiff_t i = 0; i < arrlen(run); i++) scan_callee(u, run[i]);
     }
     if (n->kind == IRON_NODE_METHOD_CALL && u->lock) {
@@ -3032,6 +3054,9 @@ static void bind(Run *r, const Iron_Node *decl, const char *name, Val v) {
         if (r->bindings[i].decl == decl && strcmp(r->bindings[i].name, name) == 0) {
             if (is_captured(r, decl, name)) (void)stop(r);
             r->bindings[i].v = r->bound = v;
+            r->bindings[i].is_place = r->bindings[i].pointer = false;
+            r->bindings[i].part = NULL;
+            r->bindings[i].own_copy = false;
             r->bindings[i].over = false;
             r->bindings[i].born = ++r->born;
             r->bound_at = (int)i;
@@ -3463,6 +3488,9 @@ static const char *field_name(Run *r, const char *field) {
     return element_name(r, atoi(field));   /* a part of a tuple */
 }
 
+static bool looked_up(const Iron_Node *e);
+static Val read_pointer(Run *r, const Iron_Node *e);
+
 /* The place `e` names; false when it is not followed (the turn is left). */
 static bool place_in(Run *r, const Iron_Node *e, Place *p, Use part) {
     e = without_address(e);
@@ -3477,8 +3505,8 @@ static bool place_in(Run *r, const Iron_Node *e, Place *p, Use part) {
             }
             if (b >= 0) {
                 *p = binding_at(r, b)->is_place ? binding_at(r, b)->place : (Place){ .local = true, .at = b };
-                if (p->at < 0) (void)stop(r);
-                return p->at >= 0;
+                if (p->at < 0 || binding_at(r, b)->pointer) (void)stop(r);   /* (a pointer is no name for what it leads to: pointer_to) */
+                return !r->left;
             }
             if (b == NOT_KNOWN && !is_global(sym->decl_node)) {
                 (void)stop(r);
@@ -3489,7 +3517,7 @@ static bool place_in(Run *r, const Iron_Node *e, Place *p, Use part) {
         }
     } else if (e->kind == IRON_NODE_FIELD_ACCESS && ((const Iron_FieldAccess *)e)->field) {
         const Iron_FieldAccess *f = (const Iron_FieldAccess *)e;
-        Val in = eval_as(r, f->object, part);
+        Val in = is_pointer(type_of(f->object)) ? read_pointer(r, f->object) : eval_as(r, f->object, part);
         if (!r->left && (in.kind == V_REF || in.kind == V_OBJ)) {
             *p = (Place){ .at = in.obj, .name = field_name(r, f->field) };
             return true;
@@ -3569,6 +3597,134 @@ static void lies_there(Run *r, int old, Val v, int depth) {
     }
     arrfree(in);
     arrfree(names);
+}
+
+/* ── Checked pointers ────────────────────────────────────────────────────── */
+
+/* A pointer leads to a place, and who reads through it finds what lies there
+ * then. So one that has a name is a name of that place, as a `var` parameter
+ * is (#4354): a parameter, and a `val` that is given the address of a
+ * variable or of a field. Where it goes otherwise (returned, put in a field
+ * or a list) the turn is left: it is not known there where it leads. */
+
+/* One that leads to a part of a value says where the value is, and which
+ * part: another value that is put there has its own. */
+static bool part_of(Run *r, Binding *to, const Iron_Type *of, const char *name) {
+    Part *part = iron_arena_alloc(r->arena, sizeof(*part), _Alignof(Part));
+    if (!part) (void)stop(r);
+    else *part = (Part){ to->part, of, name }, to->part = part;
+    return !r->left;
+}
+
+/* Where the value is now that `part` leads to. */
+static bool part_now(Run *r, const Binding *b, const Part *part, Place *p) {
+    if (!part) {
+        *p = b->place;
+        return p->at >= 0;
+    }
+    if (!part_now(r, b, part->from, p)) return false;
+    const Val in = read_place(r, *p, part->of);
+    *p = (Place){ .at = in.obj, .name = part->name };
+    return !r->left && in.kind == V_OBJ;
+}
+
+/* The pointer that `e` gives: what it says of a name for it. False: where it
+ * leads is not followed (the turn is left). */
+static bool pointer_to(Run *r, const Iron_Node *e, Binding *to) {
+    e = without_address(e);
+    to->pointer = true;
+    to->v = unknown(0);
+    if (r->left || !e) {
+        (void)stop(r);
+        return false;
+    }
+    if (e->kind == IRON_NODE_NULL_LIT) {
+        to->v = (Val){ .kind = V_NULL };
+        return true;
+    }
+    if (is_pointer(type_of(e))) {
+        const Iron_Symbol *sym = e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
+        const int at = sym && sym->decl_node && sym->name && !is_global(sym->decl_node) ? binding_of(r, sym) : NOT_KNOWN;
+        const Binding *of = at >= 0 ? binding_at(r, at) : NULL;
+        if (!of || !of->pointer || (of->is_place && of->place.at < 0)) {
+            (void)stop(r);
+            return false;
+        }
+        to->is_place = of->is_place;
+        to->place = of->place;
+        to->part = of->part;
+        to->own_copy = of->own_copy;
+        to->v = of->v;
+        return true;
+    }
+    const Iron_FieldAccess *f = e->kind == IRON_NODE_FIELD_ACCESS ? (const Iron_FieldAccess *)e : NULL;
+    const Iron_Type *in = f && f->field && f->object && !named_type(f->object) ? bare(pointed(type_of(f->object))) : NULL;
+    if (in && (in->kind == IRON_TYPE_OBJECT || in->kind == IRON_TYPE_TUPLE))
+        return pointer_to(r, f->object, to) && to->is_place && part_of(r, to, in, field_name(r, f->field));
+    to->is_place = place_of(r, e, &to->place);
+    const Iron_Node *list = e->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)e)->object : NULL;
+    if (to->is_place && list && looked_up(list) && bare(type_of(list)) && bare(type_of(list))->kind == IRON_TYPE_ARRAY) {
+        /* (another list may be put where this one is) */
+        const char *name = to->place.name;
+        return pointer_to(r, list, to) && to->is_place && part_of(r, to, type_of(list), name);
+    }
+    /* (and it is not seen that one is put where another way leads to it) */
+    if (to->is_place && !to->place.local) r->objs[to->place.at].in_call = true;
+    /* A lambda and a task have a `val` and a parameter of the function around them as their own. */
+    const Iron_Symbol *name = e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
+    if (to->is_place && name && name->decl_node && !is_global(name->decl_node) && name->decl_node->kind != IRON_NODE_VAR_DECL) {
+        const int at = binding_of(r, name);
+        to->own_copy = at >= IN_ENV || at < arrlast(r->frames).first;
+    }
+    return to->is_place;
+}
+
+/* The place that the pointer leads to now. */
+static bool place_behind(Run *r, const Binding *b, Place *p) {
+    if (b->is_place && part_now(r, b, b->part, p)) return true;
+    (void)stop(r);
+    return false;
+}
+
+/* What lies where the pointer leads. */
+static Val read_pointer(Run *r, const Iron_Node *e) {
+    Binding b = { .decl = NULL };
+    const Iron_Type *t = pointed(type_of(e));
+    Place p;
+    if (!pointer_to(r, e, &b) || !place_behind(r, &b, &p)) return stop(r);
+    place_read(r, p, t);
+    Val v = read_place(r, p, t);
+    if (v.kind == V_NULL) return stop(r);   /* (the value of an optional is gone, and the program stops) */
+    v.may_be_null = false;
+    return v;
+}
+
+static bool same_part(const Part *a, const Part *b) {
+    for (; a && b; a = a->from, b = b->from)
+        if (strcmp(a->name, b->name) != 0) return false;
+    return a == b;
+}
+
+/* Does the name have a place of its own? That of `self` and that of a
+ * parameter may be the one the caller has. */
+static bool has_own_place(Run *r, Place p) {
+    const Iron_Node *d = p.local ? binding_at(r, p.at)->decl : NULL;
+    return d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL);
+}
+
+/* `p == null`, `p == q`: where they lead is compared, and not what is there. */
+static Val compare_pointers(Run *r, const Iron_BinaryExpr *b) {
+    Binding x = { .decl = NULL }, y = { .decl = NULL };
+    if (!pointer_to(r, b->left, &x) || !pointer_to(r, b->right, &y)) return stop(r);
+    bool same = x.is_place == y.is_place;
+    if (x.is_place && y.is_place) {
+        if (x.own_copy || y.own_copy) return stop(r);
+        const Place a = x.place, c = y.place;
+        const bool one = a.local == c.local && a.at == c.at && (a.local || strcmp(a.name, c.name) == 0);
+        if (!one && !(has_own_place(r, a) && has_own_place(r, c))) return stop(r);
+        same = one && same_part(x.part, y.part);
+    }
+    return truth_of(same == (b->op == (Iron_OpKind)IRON_TOK_EQUALS));
 }
 
 /* Another value is put where the object lies, and in it what it held by
@@ -3911,8 +4067,9 @@ static bool lent_alike(const Iron_Type *a, const Iron_Type *b) {
 
 /* What a call gives: the arguments in the tree, or values that are `made`,
  * which a caller lent (an element, for `xs.map(f)`), or those of the arguments,
- * evaluated for parameters of `types` before it was known what is called. */
-typedef struct { Iron_Node *const *args; const Val *made; Iron_Type *const *types; int count; } Given;
+ * evaluated for parameters of `types` before it was known what is called. `pointers`: where those
+ * of them lead that are pointers. */
+typedef struct { Iron_Node *const *args; const Val *made; const Binding *pointers; Iron_Type *const *types; int count; } Given;
 
 /* The body of `fn` with what it is given: a function, a method (`recv` is
  * the receiver) or a lambda. */
@@ -3949,6 +4106,9 @@ static Val run_given(Run *r, const Iron_Node *call, Val f, const Val *recv, Give
         if (!p->name || p->kind != IRON_NODE_PARAM || (!r->joint && (orders_by_hand(p->resolved_type) || (in.args && orders_by_hand(type_of(in.args[i]))))) ||
             (p->is_var && (in.made || orders(p->resolved_type))) || (in.types && !lent_alike(p->resolved_type, in.types[i]))) {
             (void)stop(r);
+        } else if (is_pointer(p->resolved_type) && !p->is_var && (in.pointers || !in.made)) {
+            if (in.pointers) b.is_place = in.pointers[i].is_place, b.place = in.pointers[i].place, b.part = in.pointers[i].part, b.own_copy = in.pointers[i].own_copy, b.v = in.pointers[i].v, b.pointer = true;
+            else (void)pointer_to(r, in.args[i], &b);
         } else if (in.made) {
             b.v = in.types ? in.made[i] : passed(r, in.made[i], true);
         } else if (p->is_var) {
@@ -5569,10 +5729,12 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     }
     if (orders(type_of(object))) return object == mc->object ? lock_method(r, mc) : stop(r);
     ptrdiff_t temps = arrlen(r->temps);
+    const bool pointer = is_pointer(type_of(object));
     /* `copy` reads an element out of its list, as a name does. */
     bool read = mc->method && strcmp(mc->method, "copy") == 0 && lent_in_list(object);
-    Val recv = eval_as(r, without_address(object), read || mc->moves_binding || mc->moves_payload || mc->moves_match_result ? USE_UNSURE : USE_LENT);
+    Val recv = pointer ? read_pointer(r, object) : eval_as(r, without_address(object), read || mc->moves_binding || mc->moves_payload || mc->moves_match_result ? USE_UNSURE : USE_LENT);
     if (r->left) return unknown(0);
+    if (pointer && !seen && behind(pointed(type_of(object)))->kind != IRON_TYPE_INTERFACE) return stop(r);   /* (a pointer runs the methods of an object) */
     /* `hs.pop()`, `hs.clear()`: what is taken out ends somewhere else, or here. */
     if (arrlen(r->waiting) && has_tasks(type_of(object)) && strcmp(mc->method, "push") != 0 && strcmp(mc->method, "insert") != 0 && strcmp(mc->method, "len") != 0 &&
         !(is_table(behind(type_of(object))) && iron_builtin_receiver_use(behind(type_of(object)), mc->method) == IRON_RECEIVER_READ)) {
@@ -5716,7 +5878,7 @@ static Val eval_method(Run *r, const Iron_Node *e) {
         }
         return is_scalar(type_of(e)) ? unknown(key) : unknown(0);
     }
-    const Iron_Type *in = behind(type_of(object));
+    const Iron_Type *in = behind(pointed(type_of(object)));
     if (in && in->kind == IRON_TYPE_INTERFACE && (recv.kind == V_OBJ || recv.kind == V_REF) && !recv.may_be_null) {
         const Iron_ObjectDecl *is = type_behind(r, recv.obj, in->interface.decl);
         int count = 0;
@@ -5739,7 +5901,13 @@ static Val eval_method(Run *r, const Iron_Node *e) {
         r->handing = false;
         r->objs[of].renews = r->objs[recv.obj].renews = renews;
     }
-    return run_function(r, e, (Val){ .kind = V_FUNC, .func = decl, .frame = -1 }, &recv, args, argc);
+    /* `o.go(set(o, 1))`: `self` is the place, and here the object that lay there.
+     * When another one is put there, what it holds is not known. */
+    const int lent = recv.kind == V_OBJ && !r->objs[recv.obj].shared && !r->objs[recv.obj].in_call ? recv.obj : -1;
+    if (lent >= 0) r->objs[lent].in_call = true;
+    const Val gives = run_function(r, e, (Val){ .kind = V_FUNC, .func = decl, .frame = -1 }, &recv, args, argc);
+    if (lent >= 0) r->objs[lent].in_call = false;
+    return gives;
 }
 
 /* `for x in xs parallel` is `for i in range(len(xs)) parallel { val x = xs[i]`
@@ -5822,8 +5990,8 @@ static bool pointer_argument_visit(Iron_Visitor *v, Iron_Node *n) {
     return !a->changes;
 }
 
-/* Is a pointer on the way to the value of the argument, which no turn is
- * followed through (eval_node), and nothing else but reading? Then the
+/* Is a pointer on the way to the value of the argument, which a turn may not
+ * be followed through (pointer_to), and nothing else but reading? Then the
  * callee, which runs after it, finds all as it is. */
 static bool reads_through_pointer(Run *r, Iron_Node *e, const Iron_Type *to) {
     to = bare(to);
@@ -5831,6 +5999,44 @@ static bool reads_through_pointer(Run *r, Iron_Node *e, const Iron_Type *to) {
     Iron_Visitor v = { &a, pointer_argument_visit, NULL };
     iron_ast_walk(e, &v);
     return a.pointer && !a.changes;
+}
+
+/* What a turn has now, for an argument that may not be followed to its end
+ * (reads_through_pointer): it changes nothing, so there is no more to put
+ * back. */
+typedef struct {
+    ptrdiff_t bindings, frames, held, taken, defers, ends, temps, waiting;
+    int depth;
+    bool left, over_pointers;
+    Val result;
+    const Iron_Type *gives;
+    const Iron_Node *call, *callee;
+} Reached;
+
+static Reached reached(const Run *r) {
+    return (Reached){ arrlen(r->bindings), arrlen(r->frames), arrlen(r->held), arrlen(r->taken), arrlen(r->defers), arrlen(r->ends), arrlen(r->temps),
+                      arrlen(r->waiting), r->depth, r->left, r->over_pointers, r->result, r->gives, r->call, r->callee };
+}
+
+/* The turn goes on from there; false when it may not. */
+static bool goes_on_from(Run *r, const Reached *was) {
+    if (was->left || r->steps > r->steps_max || arrlen(r->waiting) != was->waiting || arrlen(r->taken) != was->taken || arrlen(r->frames) < was->frames ||
+        arrlen(r->bindings) < was->bindings || arrlen(r->held) < was->held || arrlen(r->defers) < was->defers || arrlen(r->ends) < was->ends ||
+        arrlen(r->temps) < was->temps) return false;
+    arrsetlen(r->bindings, was->bindings);
+    arrsetlen(r->frames, was->frames);
+    arrsetlen(r->held, was->held);
+    arrsetlen(r->defers, was->defers);
+    arrsetlen(r->ends, was->ends);
+    arrsetlen(r->temps, was->temps);
+    r->depth = was->depth;
+    r->result = was->result;
+    r->gives = was->gives;
+    r->call = was->call;
+    r->callee = was->callee;
+    r->over_pointers = was->over_pointers;
+    r->left = false;
+    return true;
 }
 
 /* `pick(k)(n)`: the call of a function that is a value. */
@@ -5847,36 +6053,42 @@ static Val call_value(Run *r, const Iron_Node *e) {
     const Iron_Type *type = bare(type_of(ce->callee));
     if (!type || type->kind != IRON_TYPE_FUNC || type->func.param_count != argc) return stop(r);
     Val *given = iron_arena_alloc(r->arena, (size_t)(argc + 1) * sizeof(*given), _Alignof(Val));
-    if (!given) return stop(r);
+    Binding *pointers = iron_arena_alloc(r->arena, (size_t)(argc + 1) * sizeof(*pointers), _Alignof(Binding));
+    if (!given || !pointers) return stop(r);
     const bool over = r->over_pointers;
     const ptrdiff_t pending = arrlen(r->pending);
     bool lost = false;
     for (int i = 0; i < argc; i++) arrput(r->pending, ((Binding){ .v = unknown(0) }));
     for (int i = 0; i < argc; i++) {
         if (!r->joint && orders_by_hand(type_of(ce->args[i]))) return stop(r);
-        const Iron_Type *to = bare(type->func.param_types[i]);
-        if (reads_through_pointer(r, ce->args[i], to)) {
-            lost = true;
-            continue;
-        }
-        if (to && to->kind == IRON_TYPE_PTR) {   /* (`l[next(k)]`: what it does on the way is followed) */
-            lost = true;
-            Place lies;
-            if (!place_of(r, ce->args[i], &lies)) return stop(r);
-            continue;
-        }
+        pointers[i] = (Binding){ .decl = NULL };
+        given[i] = unknown(0);
+        const Iron_Type *to = type->func.param_types[i];
+        const Reached was = reached(r);
         r->over_pointers = true;
-        given[i] = argument(r, ce->args[i], type->func.param_types[i]);
+        if (is_pointer(to)) (void)pointer_to(r, ce->args[i], &pointers[i]);
+        else given[i] = argument(r, ce->args[i], to);
         r->over_pointers = over;
-        if (r->left) return unknown(0);
+        if (r->left) {
+            if (!reads_through_pointer(r, ce->args[i], to) || !goes_on_from(r, &was)) return unknown(0);
+            lost = true;
+            continue;
+        }
+        if (is_pointer(to)) {
+            r->pending[pending + i] = pointers[i];
+            continue;
+        }
         waiting_end(r, given[i]);
         r->pending[pending + i].v = given[i];
     }
     const Val f = eval(r, ce->callee);
-    for (int i = 0; i < argc; i++) given[i] = r->pending[pending + i].v;   /* (as the later ones and the callee left them) */
+    for (int i = 0; i < argc; i++) {   /* (as the later ones and the callee left them) */
+        if (is_pointer(type->func.param_types[i])) pointers[i] = r->pending[pending + i];
+        else given[i] = r->pending[pending + i].v;
+    }
     arrsetlen(r->pending, pending);
     if (r->left || lost || f.kind != V_FUNC || iron_borrow_decl_is_foreign(f.func)) return stop(r);
-    return run_given(r, e, f, NULL, (Given){ .args = ce->args, .made = given, .types = type->func.param_types, .count = argc });
+    return run_given(r, e, f, NULL, (Given){ .args = ce->args, .made = given, .pointers = pointers, .types = type->func.param_types, .count = argc });
 }
 
 static Val eval_call(Run *r, const Iron_Node *e, Use use) {
@@ -6014,6 +6226,19 @@ static bool is_dynamic_list(const Iron_Type *t) {
 
 static bool captured_own(Run *r, const Iron_CaptureEntry *c, int i, Val v, bool copied_now, int *own);
 
+/* May what the task captured end with the task, in a way that others see? It
+ * has no list of its own, and a function that captured nothing that ends
+ * runs no block either, whatever others of its type do. */
+static bool ends_with_task(Run *r, const Iron_CaptureEntry *c) {
+    if (!ends_out(r, c->type) || is_dynamic_list(c->type)) return false;
+    const int at = c->sym && c->sym->decl_node ? binding_of(r, c->sym) : NOT_KNOWN;
+    const Iron_Node *d = at < 0 ? NULL : c->sym->decl_node;
+    const bool stays_so = d && (d->kind == IRON_NODE_VAL_DECL || (d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var));
+    if (!stays_so || binding_at(r, at)->is_place) return true;
+    const Val v = binding_at(r, at)->v;
+    return v.kind != V_FUNC || v.count;
+}
+
 /* `given`: one more than the object that has what it captured, when it was not started at once. */
 static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
     if (!t->body || r->declaring || r->frames == NULL || arrlen(r->frames) >= CALLS_MAX) return stop(r);
@@ -6033,12 +6258,11 @@ static Val task_done(Run *r, const Iron_SpawnStmt *t, int around, int given) {
             if ((name || outer) && copies_capture(&t->captures[i])) copy_made(r, (const Iron_Node *)t, v, t->captures[i].type);
             if (!captured_own(r, &t->captures[i], i, v, name || outer, &own)) return stop(r);
         }
-        if (!ends_out(r, t->captures[i].type)) continue;
+        if (!ends_with_task(r, &t->captures[i])) continue;
         const Iron_Symbol *of = t->captures[i].sym;
         const Iron_Type *is = bare(t->captures[i].type);
         if (is && (is->kind == IRON_TYPE_INTERFACE || (of && of->decl_node && of->decl_node->kind == IRON_NODE_VAR_DECL))) continue;
         int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
-        if (at == OUTSIDE && is_dynamic_list(t->captures[i].type)) continue;
         Val v = at >= 0 && !binding_at(r, at)->is_place ? binding_at(r, at)->v : unknown(0);
         if (at == OUTSIDE && !is_global(of->decl_node)) v = slot_get(r, root_of(r, of, t->captures[i].type), "", t->captures[i].type);
         if (v.kind == V_REF) continue;
@@ -6089,6 +6313,7 @@ static bool takes_along(Run *r, const Iron_SpawnStmt *t, int obj) {
         if (!is_taken_along(r, c)) continue;
         const Iron_Symbol *of = c->sym;
         const int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
+        if (at >= 0 && at < IN_ENV && binding_at(r, at)->pointer) continue;   /* (the pointer is never changed, and the task reads what is there then) */
         if (at != OUTSIDE && (at < 0 || binding_at(r, at)->is_place)) return false;
         const bool block = iron_borrow_copy_block_in(c->type);
         if (at == OUTSIDE && !block) continue;   /* (it is there for as long as the turn) */
@@ -6108,6 +6333,7 @@ static bool handle_outlives(const Run *r, const Iron_SpawnStmt *t, int depth) {
     for (int i = 0; i < t->capture_count; i++) {
         const Iron_Symbol *of = t->captures[i].sym;
         const int at = of && of->decl_node ? binding_of(r, of) : NOT_KNOWN;
+        if (at >= 0 && binding_at((Run *)r, at)->pointer && binding_at((Run *)r, at)->depth > depth) return true;   /* (what it leads to may end, too) */
         if (at < 0 || binding_at((Run *)r, at)->is_place || binding_at((Run *)r, at)->depth <= depth || is_taken_along(r, &t->captures[i])) continue;
         if (of->decl_node->kind == IRON_NODE_VAR_DECL || !goes_along(binding_at((Run *)r, at)->v)) return true;
     }
@@ -6121,7 +6347,7 @@ static bool captured_names(Run *r, const Iron_SpawnStmt *t, OwnName **names) {
         const Iron_Symbol *of = t->captures[i].sym;
         if (!of || !of->decl_node) return false;
         int at = binding_of(r, of);
-        const bool written = of->decl_node->kind == IRON_NODE_VAR_DECL || (of->decl_node->kind == IRON_NODE_PARAM && ((const Iron_Param *)of->decl_node)->is_var);
+        const bool written = of->decl_node->kind == IRON_NODE_VAR_DECL || (of->decl_node->kind == IRON_NODE_PARAM && ((const Iron_Param *)of->decl_node)->is_var) || (at >= 0 && binding_at(r, at)->pointer);
         if (at == OUTSIDE || (at >= 0 && at < IN_ENV && !written)) continue;   /* (it has what goes along: starts_later) */
         for (int k = 0; at >= 0 && at < IN_ENV && r->bindings[at].is_place && k < 8; k++) {
             if (!r->bindings[at].place.local) break;
@@ -6144,7 +6370,7 @@ static bool starts_later(Run *r, const Iron_SpawnStmt *t, int crew, Val *handle)
     if (r->declaring || r->apart.on || r->left || !t->body || !arrlen(r->frames)) return false;
     if (t->pool_expr && crew < 0) return false;
     for (int i = 0; i < t->capture_count; i++)
-        if ((iron_borrow_copy_block_in(t->captures[i].type) && !is_taken_along(r, &t->captures[i])) || ends_out(r, t->captures[i].type)) return false;
+        if ((iron_borrow_copy_block_in(t->captures[i].type) && !is_taken_along(r, &t->captures[i])) || ends_with_task(r, &t->captures[i])) return false;
     /* (A handle that ends waits for its task, also one that `h = spawn(..)` lets go of.) */
     const Iron_Node *by = r->doing;
     const bool alone = by == (const Iron_Node *)t && !t->handle_name;
@@ -7134,8 +7360,8 @@ static Val eval_node(Run *r, const Iron_Node *e) {
     r->how = USE_VALUE;
     if (!e || r->left) return stop(r);
     if (++r->steps > r->steps_max) return stop(r);
-    /* A pointer leads to a place, and what lies there may be replaced. Only
-     * the object that was there when it was made is known here. */
+    /* A pointer leads to a place, and what lies there may be replaced. Who
+     * uses one asks for the place (pointer_to). */
     const Iron_Type *is = bare(type_of(e));
     if (is && is->kind == IRON_TYPE_PTR && e->kind != IRON_NODE_NULL_LIT) return stop(r);
     switch ((int)e->kind) {
@@ -7162,14 +7388,15 @@ static Val eval_node(Run *r, const Iron_Node *e) {
             char text[TEXT_MAX + 1], digits[32];
             size_t n = 0;
             for (int i = 0; i < s->part_count; i++) {
-                if (!is_scalar(type_of(s->parts[i]))) return stop(r);
-                Val v = eval(r, s->parts[i]);
-                const char *part = r->left ? NULL : text_of(r, v, bare(type_of(s->parts[i])), digits, sizeof(digits));
+                const Iron_Type *of = pointed(type_of(s->parts[i]));
+                if (!is_scalar(of)) return stop(r);
+                Val v = is_pointer(type_of(s->parts[i])) ? read_pointer(r, s->parts[i]) : eval(r, s->parts[i]);
+                const char *part = r->left ? NULL : text_of(r, v, bare(of), digits, sizeof(digits));
                 const uint64_t before = key, in = key_of(r, v);
                 key = name_of(28, key, in);
                 term_known(r, v);
                 term_put(r, 27, (Iron_TurnTerm){ .kind = IRON_TERM_CONSTANT, .n = (long long)(iron_turn_text_key("", 0) >> 2), .type = &TEXT_TYPE, .path = "" });
-                if (type_of(s->parts[i])->kind != IRON_TYPE_BOOL) term_call(r, key, IRON_CALL_TEXT, before, in, 0, &TEXT_TYPE);
+                if (of->kind != IRON_TYPE_BOOL) term_call(r, key, IRON_CALL_TEXT, before, in, 0, &TEXT_TYPE);
                 if (!part || n + strlen(part) > TEXT_MAX) n = SIZE_MAX / 2;
                 else memcpy(text + n, part, strlen(part)), n += strlen(part);
             }
@@ -7209,6 +7436,8 @@ static Val eval_node(Run *r, const Iron_Node *e) {
         }
         case IRON_NODE_BINARY: {
             const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
+            if (is_pointer(type_of(b->left)) || is_pointer(type_of(b->right)))
+                return b->op == (Iron_OpKind)IRON_TOK_EQUALS || b->op == (Iron_OpKind)IRON_TOK_NOT_EQUALS ? compare_pointers(r, b) : stop(r);
             ptrdiff_t temps = arrlen(r->temps);
             /* `+` of strings is a call. */
             Use has = !is_scalar(type_of(b->left)) ? USE_UNSURE : b->op == (Iron_OpKind)IRON_TOK_PLUS && is_string(type_of(e)) ? USE_LENT : USE_VALUE;
@@ -7268,9 +7497,10 @@ static Val eval_node(Run *r, const Iron_Node *e) {
             return v;
         }
         case IRON_NODE_CALL: {
-            if (r->over_pointers && is_scalar(type_of(e)) && reads_through_pointer(r, (Iron_Node *)e, NULL)) return unknown(0);
             ptrdiff_t from = arrlen(r->temps);
+            const Reached was = reached(r);
             Val v = eval_call(r, e, use);
+            if (r->left && r->over_pointers && is_scalar(type_of(e)) && reads_through_pointer(r, (Iron_Node *)e, NULL) && goes_on_from(r, &was)) return unknown(0);
             ptrdiff_t to = arrlen(r->temps);
             if (named_type(((const Iron_CallExpr *)e)->callee) || ((const Iron_CallExpr *)e)->desugared) return v;
             if (to > from && v.kind == V_OBJ && temp_of(r, v) >= from) return stop(r);
@@ -7536,7 +7766,7 @@ bool iron_borrow_only_passes(const Iron_BorrowSummaries *table, const Iron_Node 
  * then, as after a lock (take_lock). Where the block may do more than write
  * there, the turn is left. */
 static void others_run(Run *r, int obj, const Iron_Type *t, bool copy) {
-    const Iron_Node **run = r->left ? NULL : iron_borrow_operand_blocks_of(t);
+    const Iron_Node **run = r->left ? NULL : copy ? iron_borrow_copy_blocks_of(t) : iron_borrow_end_blocks_of(t);
     if (!r->left && (r->joint || r->in_main || r->apart.on || (counted_by(r, obj) < 0 && !r->objs[obj].picked))) (void)stop(r);
     for (ptrdiff_t i = 0; !r->left && i < arrlen(run); i++) {
         if (copy && run[i]->kind == IRON_NODE_METHOD_DECL && !((const Iron_MethodDecl *)run[i])->is_copy) continue;
@@ -8039,6 +8269,7 @@ static bool variable_for_numbers(void *run, const Iron_Symbol *sym, const Iron_T
     Place p;
     Val v = unknown(0);
     if (r->left) return false;
+    if (at >= 0 && binding_at(r, at)->pointer) return false;
     if (at >= 0) {
         p = binding_at(r, at)->is_place ? binding_at(r, at)->place : (Place){ .local = true, .at = at };
         if (p.at < 0) return false;
@@ -9055,6 +9286,7 @@ static bool place_now(Run *r, const Iron_Node *e, Place *p, Val *v, int depth) {
         for (int i = (int)arrlen(r->bindings) - 1; i >= arrlast(r->frames).first && p->at < 0; i--)
             if (r->bindings[i].decl == sym->decl_node && strcmp(r->bindings[i].name, sym->name) == 0) p->at = i;
         if (p->at < 0) return false;
+        if (r->bindings[p->at].pointer) return false;
         if (r->bindings[p->at].is_place) *p = r->bindings[p->at].place;
     } else {
         const Iron_FieldAccess *f = e->kind == IRON_NODE_FIELD_ACCESS ? (const Iron_FieldAccess *)e : NULL;
@@ -10298,7 +10530,7 @@ static void put_into(PutInto *p, const Iron_Node *e) {
     if (at >= 0) {
         const Binding *b = binding_at(p->r, at);
         const Place in = b->is_place ? b->place : (Place){ .local = true, .at = at };
-        const Val v = in.at < 0 ? unknown(0) : in.local ? binding_at(p->r, in.at)->v : ((Val){ .kind = V_OBJ, .obj = in.at });
+        const Val v = in.at < 0 || b->pointer ? unknown(0) : in.local ? binding_at(p->r, in.at)->v : ((Val){ .kind = V_OBJ, .obj = in.at });
         if (leads(v) < 0) p->more = true;   /* (`v.slice(n, 3)`: it is not known of what) */
         else arrput(p->in, v);
     } else if (view) {
@@ -10565,6 +10797,14 @@ static Go run_one(Run *r, const Iron_Node *s) {
         case IRON_NODE_VAL_DECL: {
             const Iron_ValDecl *d = (const Iron_ValDecl *)s;
             if (d->binding_count == 0) {
+                if (is_pointer(d->declared_type ? d->declared_type : type_of(d->init))) {
+                    Binding b = { .decl = s };
+                    if (!pointer_to(r, d->init, &b)) return GO_ON;
+                    bind(r, s, d->name, b.v);
+                    Binding *to = &r->bindings[r->bound_at];
+                    to->is_place = b.is_place, to->place = b.place, to->part = b.part, to->own_copy = b.own_copy, to->pointer = true;
+                    return GO_ON;
+                }
                 const Iron_Node *loop = (const Iron_Node *)r->round_of;   /* (a `copy` block that runs here may have loops too) */
                 Val v = kept(r, d->init);
                 if (r->left) return GO_ON;
@@ -13656,7 +13896,7 @@ static bool is_own(Run *r, const Iron_Node *e) {
 static bool plain_visit(Iron_Visitor *v, Iron_Node *n) {
     PlainSteps *s = v->ctx;
     if (!s->plain) return false;
-    const Iron_Node **run = s->r->blocks ? iron_borrow_operand_blocks_of(type_of(n)) : NULL;
+    const Iron_Node **run = s->r->blocks ? iron_borrow_end_blocks_of(type_of(n)) : NULL;
     const Iron_Node *to = NULL;
     switch ((int)n->kind) {
         case IRON_NODE_INT_LIT: case IRON_NODE_BOOL_LIT: case IRON_NODE_STRING_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_NULL_LIT:

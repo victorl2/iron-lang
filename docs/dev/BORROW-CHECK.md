@@ -4019,6 +4019,19 @@ that a lambda or a task captures is borrowed, a payload that an arm views
 subject, and a map lends its values of an interface
 (`iron_type_map_value_lends`).
 
+A function value may hold anything, so `iron_borrow_operand_blocks_of` gives its
+type every block of the program. The pass does not ask that list (#4353): one
+`copy` block that wrote a global, of a type no turn has a value of, made each
+copy of a function value one that is not followed, and the turn was left before
+the call. A copy of a function value or of a handle runs no block, since the
+copies share what is in it (`iron_borrow_copy_blocks_of`), also where it is a
+part of a list, an object or a tuple. The end of one runs the blocks of what
+some lambda of the program captured (`iron_borrow_end_blocks_of`), and that of a
+function that captured nothing runs none, where a task has it too
+(`ends_with_task`). `turn_unused_block_matrix.py` runs each loop with and without
+such a block in the program. The rule that asks no turn still takes the long
+list (#4361).
+
 An object that is a key of a map or a set of the turn is found as the program
 finds it, by its own `equals` and `hash` (`entry_of`). The keys lie in an object
 of their own (`Obj.keys`), under the names of their entries. When the answer of
@@ -6867,12 +6880,34 @@ function is not known yet; one with a `var` parameter is no value (E0395). A
 name comes last there too, unlike in the flow engine, where reading it does
 nothing: `f(swap(f))` calls the function that `swap` put in `f`.
 A `nocopy` argument is read again after the callee, which may have put
-another object where it lies. A turn is not followed through a pointer
-(#4354); in an argument, a call that only reads through one gives a number
-that is not known (`over_pointers`), and a pointer argument is passed over, so
-that what the callee writes after it is still seen.
+another object where it lies. An argument that may not be followed through a
+pointer (below) and only reads gives a number that is not known
+(`over_pointers`, `goes_on_from`), so that what the callee writes after it is
+still seen.
 `tests/integration/turn_callee_matrix.py` runs each loop without `parallel`
 and has every turn print what it writes, which says whether two turns meet.
+
+**A turn is followed through a checked pointer that has a name (#4354).**
+`borrow_turn_run.c` left the turn at every expression of a pointer type, since
+what lies where a pointer leads may be replaced. With the checker off a race
+in a function value with a `*T` parameter was then accepted: no other rule
+sees into a function value there. A `*T` or `?*T` parameter and a `val` of
+such a type are names of a place now (`Binding.pointer`), as a `var` parameter
+is, and what is read through them is what lies there at the time
+(`read_pointer`). One that leads to a field of a value keeps the way to it
+(`Binding.part`), which is walked at each read: after `o = Outer(1)` a pointer
+to `o.c` leads to the new object's `c`, while one through a handle stays with
+the old object. `p == null` and `p == q` compare the places, where the names
+they lead to have a place of their own: a parameter and `self` may lie where
+the caller's value does, and a lambda has a copy of a `val`. `self` is still
+bound to the object that lay there and not to its place; another one that is
+put there while the method runs takes its place (`lies_there`, #4357). A pointer that is returned, or lies in a field, a list or
+a closure that outlives its function, still ends what is known of the turn
+(#4364).
+`tests/integration/turn_pointer_matrix.py` has the ways to read through a
+pointer by what it leads to, how the function is called and when the place is
+changed, with the same oracle; `tests/fuzz/turn_pointer_fuzz.py` makes random
+turns of these parts.
 
 **What a call was given, in the turns of a parallel `for` (#4357).** The
 turns were run as if a call saw the later value of an argument that a later
