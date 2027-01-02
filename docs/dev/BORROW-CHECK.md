@@ -3965,9 +3965,12 @@ does. The order below was measured on compiled programs, and
   compiled program does). Where the lambda runs its copies have the names
   (`bind_own`). What it only borrows, a list or a value of an interface, does
   not end with it. A task has copies in the same way, but reads a `var` and a
-  value of an interface where they are. `turn_capture_matrix.py` holds 27 kinds
-  of capture in 34 uses against the program, and `turn_capture_fuzz.py` random
-  ones.
+  value of an interface where they are; one that has such a copy is only run
+  where it starts (#4378). What lies outside the loop is there for longer than a
+  closure of a turn (`before_loop`). A lambda written in another one that is
+  done finds the names around it as long as no later round has given them a new
+  value (`Env.born`). `turn_capture_matrix.py` holds 27 kinds of capture in 34
+  uses against the program, and `turn_capture_fuzz.py` random ones.
   What a task returns ends with its handle, or belongs to who awaits it.
 
 - `D(1).copy()` hands on the value it was called on, and one end is left. What
