@@ -2,8 +2,9 @@
 // `nocopy` object with a `drop` block is given by value from a global,
 // and the function replaces the global (#2431). What the object owns is
 // kept for the call, and the token is not: there is one of it, so its
-// `drop` block does not run under the callee, which reads a copy of its
-// bytes. The program stops before the block runs (#2390).
+// `drop` block must not run under the callee, which reads a copy of its
+// bytes. The value waits at its place until the call has ended (#2974;
+// the program stopped before, #2390).
 nocopy object Token {
     var n: Int
     init(n: Int) { self.n = n }

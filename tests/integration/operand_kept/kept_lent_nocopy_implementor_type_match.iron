@@ -2,9 +2,9 @@
 // value from a global, and the function replaces the global while a type
 // match reads a part of the parameter (#2431). The caller keeps what the
 // object owns for the call, as for an object whose interface has no
-// `nocopy` implementor: the replacement would free the list of the `Big`
-// the arm reads, and stops at its pin. (An enum given the same way has its
-// place held and goes on: type_match_lent/default_enum_param.iron.)
+// `nocopy` implementor, and holds the place of the value in it: the `Big`
+// the arm reads waits for the end of the call (#2974), as an enum given
+// the same way does (type_match_lent/default_enum_param.iron).
 nocopy object Token {
     var n: Int
     init(n: Int) { self.n = n }

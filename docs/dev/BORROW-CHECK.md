@@ -9467,11 +9467,10 @@ with such a part is built.
   (`place_is_kept_parameter`): handed on to another function it takes no
   second keep. The parameter of a function value is not.
 
-What a program pays: one that replaces such an object while a call reads
+What a program paid: one that replaces such an object while a call reads
 it, and whose callee read nothing of the old value afterwards, ran before
-and now stops at the pin, as the same program without the `nocopy`
-implementor does (`stopped_lent_nocopy_implementor_type_match.iron`, which
-was half of a fixture that ran). Fixtures:
+and stopped at the pin. Since #2974 the place of the interface value is
+held and it runs (`kept_lent_nocopy_implementor_type_match.iron`). Fixtures:
 `operand_kept/{stopped,changed,released,kept}_lent_nocopy_implementor*`,
 the `nocopy_impl_*` kinds of `lent_parts/matrix.py`.
 

@@ -1,5 +1,5 @@
--- The same where the value that is replaced has a `drop` block: it lies in
--- what the call was lent, and the program stops before the block runs.
+-- The same where the value that is replaced has a `drop` block: the call
+-- holds the place of the part (#2974), and the block runs when it returns.
 interface S { readonly func tell() -> String }
 object A impl S { var t: String
     init(n: Int) { self.t = "strategy number {n} long enough for the heap" }

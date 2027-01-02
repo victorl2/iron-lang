@@ -4,7 +4,8 @@
 // Such an object is given as its bytes, and nothing kept what it owns:
 // the callee read the list of the `Big` the assignment had freed. It is
 // kept by what it owns like an object that holds any other interface
-// value (#2027), so the assignment stops at the pin of the list.
+// value (#2027), and the place of the value is held, so the `Big` waits
+// for the end of the call (#2974).
 nocopy object Token {
     var n: Int
     init(n: Int) { self.n = n }

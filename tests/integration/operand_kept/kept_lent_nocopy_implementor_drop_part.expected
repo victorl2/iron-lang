@@ -1,0 +1,5 @@
+before
+area 5 holder number 5 long enough for the heap
+drop 5
+end
+drop 6

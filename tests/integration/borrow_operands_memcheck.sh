@@ -116,10 +116,10 @@
 #       handed_out_guarded_*: the lent element of a list is taken
 #       out with pop() or remove(). released_lent_bounded_shifted: the
 #       element was shifted inside a bounded vector first.
-#       released_lent_large_variant_replaced: the object holds a large
+#       kept_lent_large_variant_replaced: the object holds a large
 #       implementor behind a pointer, and the field is assigned: the cell
-#       is released where nothing parks it (#2891; the `drop` block ran
-#       under the call before).
+#       waits for the end of the call at its place (#2974; the `drop`
+#       block ran under the call before #2891, which stopped there).
 #       *_lent_type_method: the method is written `Type.method(x)`; its
 #       receiver is an operand of the call as that of `x.method()` is
 #       (before, nothing was kept for it and a temporary was not dropped).

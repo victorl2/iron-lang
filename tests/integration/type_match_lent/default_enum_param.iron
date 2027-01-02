@@ -5,8 +5,8 @@
 // until the call returns, so the match is lent the value where the
 // parameter has it, the arm goes on reading what it matched, and a token
 // is dropped once, after the call. (An object given the same way is kept
-// by what it owns, and the replacement stops the program:
-// operand_kept/stopped_lent_nocopy_implementor_type_match.iron.)
+// by what it owns, and the place of the value in it is held, #2974:
+// operand_kept/kept_lent_nocopy_implementor_type_match.iron.)
 var made: Int = 0
 
 nocopy object Token {
