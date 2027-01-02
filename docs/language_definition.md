@@ -7138,7 +7138,15 @@ round, and is accepted when it is not, also in a loop over an array. Without
 the check the program stops where the block would run. A loop over
 a view of such an array or vector (`for s in arr.view()`) walks no copy:
 each round reads its element where it is, so it is held as the loop over a
-list is, by the read of the variable after the call.<!-- /unreleased --> What such a
+list is, by the read of the variable after the call.
+A loop over a list in the variable of an outer loop (`for r in d.items` in
+`for d in ds`) is held in the same way. Where the list is known by two
+names, as when a method loops over `self.rows` and calls a function that
+calls a method through an interface, which changes `g.rows[0]`, the function
+that loops is accepted and the call that gives one object for both
+(`g.show()`) is `E0377`. A function that is given to a callee which runs it
+in such a loop is held in the same way, when the callee reads the variable
+after it ran the function.<!-- /unreleased --> What such a
 call may change:
 
 - a call through an interface, what any method of the program that

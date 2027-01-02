@@ -96,6 +96,12 @@
 #     its builder grows); the three whose builder is given another value
 #     are stopped by the guard of the round, a builder having a `drop`
 #     block (#2382). Until #2539 the eighteen read freed memory.
+#     for_element_by_builder_interface_inner_loop, _builder_interface_self,
+#     for_element_by_interface_other_name and _function_given_list_loop
+#     (#2856): the change is made through an interface under the inner loop
+#     of a nest, or reaches the list the loop is over by another name than
+#     the function that loops has for it. Built without the rule, the two
+#     with a builder stop at its pin and the round keeps the String.
 #     for_element_by_method_loop_handed_*, _method_relay_*,
 #     _method_view_param_loop, _function_relay_method_view,
 #     _static_method_relay_view, _interface_view_param_loop*,
@@ -297,9 +303,8 @@
 #       view kept in a `var`, a view bound to a `val` or a slice, an
 #       element that holds an interface value or is an enum whose
 #       payload has a `drop` block, #2326; an element that holds a
-#       StringBuilder changed by a function value read out of a field
-#       or under the inner loop of a nest, #2344, #2539; an element that
-#       holds a lock, #2381;
+#       StringBuilder changed by a function value read out of a field,
+#       #2344, #2539; an element that holds a lock, #2381;
 #       view_fixed_function_value_holds_interface, _holds_builder: a view
 #       of an array of fixed size behind `self`, #2289, #2539; the first
 #       runs clean since the round of a loop over a view keeps an
@@ -459,11 +464,11 @@ done
 [ "${stopped}" -eq 17 ] || fail "${stopped} fixtures stopped at the pin, expected 17"
 [ "${unkept}" -eq 1 ] || fail "${unkept} fixtures not kept, expected 1"
 [ "${left}" -eq 2 ] || fail "${left} fixtures stopped at the pin of a view whose element left, expected 2"
-[ "${builder}" -eq 21 ] || fail "${builder} fixtures stopped at the pin of a builder, expected 21"
+[ "${builder}" -eq 23 ] || fail "${builder} fixtures stopped at the pin of a builder, expected 23"
 [ "${guarded}" -eq 6 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 6"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
-            for_route_callee_near_misses for_fixed_callee_loop_near_misses \
+            for_route_callee_near_misses for_element_other_name_near_misses for_fixed_callee_loop_near_misses \
             for_optional_array_param_near_misses \
             for_unpinned_near_misses for_view_route_near_misses for_round_keep function_value_field_list \
             for_round_ends_early builder_near_misses builder_lent_near_misses for_round_builder \
@@ -564,7 +569,7 @@ kept_gaps=" function_value_enum_block_payload function_value_holds_interface fun
 # Those the guard of the round stops (#2382).
 guarded_gaps=" "
 # Those the pin of the builder's buffer stops (#2539).
-builder_gaps=" function_value_holds_builder inner_loop_holds_builder view_fixed_function_value_holds_builder "
+builder_gaps=" function_value_holds_builder view_fixed_function_value_holds_builder "
 gaps_builder=0
 gaps_guarded=0
 gaps=0

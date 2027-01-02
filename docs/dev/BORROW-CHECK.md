@@ -8218,7 +8218,7 @@ on one builder with a `finish()`, 58,498,120 before and 58,498,275 after.
 The checker is unchanged: the programs it accepted are accepted, and the
 ones this issue named now stop where they read freed memory. They are
 still to be rejected where the rule for the loop variable can name the
-element (the inner loop of a nest in `note_loop`; a function value behind
+element (the inner loop of a nest, closed by #2856; a function value behind
 `self` is #1740): `borrow_for_element_gaps/inner_loop_holds_builder`,
 `function_value_holds_builder` and
 `view_fixed_function_value_holds_builder` stay there, listed as
@@ -8270,7 +8270,8 @@ stops only when the element is one of those, which an index does not say, and
 (`for r in rows { for s in r.items {`) and a loop whose element owns no memory
 are held against these changes alone (`Hold.ends_only`): a function value
 that is run may make one, and a loop that runs one is not refused for that
-(#4240). What frees memory in the inner loop is #2856.
+(#4240). Since #2856 the inner loop is held against every change, as any
+other loop is, and only the loop whose element owns no memory is `ends_only`.
 
 Of the 8,770 `.iron` files of the repository two are newly refused, in `on`
 and `strict`, both fixtures of a program that stops
@@ -18879,6 +18880,59 @@ any function value (#1772).
 programs: 9 places by 10 routes by 9 changes, with the interface and with
 the object type. The two are given the same errors, and every program that
 stops at the pin without the checker is refused with it.
+
+### The element of a loop changed through an interface under another name (#2856)
+
+Two routes by which a method called through an interface changes the element
+a `for` loop reads were accepted and stopped at a pin.
+
+**The inner loop of a nest.** `note_for` gave the variable of `for r in
+d.items` only the hold of the outer element, which ends where `d` is last
+read. It now has its own (`note_loop` with `over`), as a loop over a view in
+`d` had since #2414.
+
+**Two names.** The loop is over `self.rows`, a `var` parameter or a global, and
+a function the body calls reaches the same list by another name and through an
+interface. The list of what that function changes names the other place, and
+`view_sink` leaves two names the callers can tell apart to the clashes of the
+structural rule. Those did not have it: what is changed through an interface
+is in the routed list, which a loop over a list was not compared with.
+`round_element` gives such a loop a hold for its element alone (`Hold.round`,
+`Clash.round`, `round,` in a stub of format 46), when the variable is read
+after the call in the round (`round_reads`). The caller that gives one object
+for both names is in error, so a call with another object is accepted. When
+the loop itself calls the interface method, the rule for the variable of the
+loop reports it in the function, without asking which object the caller has,
+as it did before; for the inner loop of a nest, which is new, it leaves that to
+the clash (`Hold.inner`). The loop of a callee that runs a function it is given
+(`callee_loop_holds`) is compared with that function's routed changes too,
+also those of a `drop` or `copy` block that the lambda given runs, unless the
+loop is done with its variable when it runs the function (`UnderLoop.unread`,
+asked in the callee with `round_reads_after`; `,unread` in the `loop(...)` of a
+stub). A change the function makes by name does not ask that, as before. A
+loop over a view of the list (`Hold.over`) is held like one over the list. A
+loop over what a parameter is given by value (`for r in d.items` with `d:
+Deep`) is held for a method it calls itself as well: the rule for the variable
+of a loop leaves that one to the caller.
+
+With the checker off nothing changes, but for one program shape: a nest whose
+inner loop is over a view (`for r in d.items.view()`), with the list `d.items`
+replaced through an interface, was an error of every build when the view was
+reported first. The loop is reported first now, as it is when the code names
+the function, and that one is the checker's alone. The build without it stops
+at the change, before anything is read.
+
+**Not followed, on purpose.** The list itself changed through an interface is
+left to the run-time check of the loop (manual 6.9.7), and so is a function
+value read out of a field behind `self` (#1740, decided 2026-12-14). The
+variable of a loop that is lent to a call is another cause (#4331), and some
+functions are not followed into the loop they run in (#4268).
+
+In the repository three programs are newly refused, and each stops when it is
+run: the two fixtures of the gap, now `compile_fail/borrow/
+for_element_by_builder_interface_inner_loop` and `_self`, and
+`for_round_iface_lent/stops_nested_rounds`. `loop_other_name/matrix.py`
+holds the verdict to the run.
 
 ### An element reached through a view is held by the call that borrows it (#2747)
 

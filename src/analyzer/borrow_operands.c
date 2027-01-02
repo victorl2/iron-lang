@@ -5061,10 +5061,15 @@ typedef struct {
     bool             round_copied;
     /* Held against a change that is known to end a value with a `drop`
      * block, which stops the program, and against nothing else: the element
-     * owns no memory, or the loop is over a list of the variable of an outer
-     * one (what frees memory there is #2856). What a function value may do
-     * is not such a change (#4240). */
+     * owns no memory. What a function value may do is not such a change
+     * (#4240). */
     bool             ends_only;
+    /* The loop is over a list or an array in the variable of an outer one
+     * (`for r in d.items` in `for d in self.ds`). A change made through an
+     * interface under another name that the callers of this function can
+     * tell from the list (`g.ds[0].items[0]`) is a clash of the function,
+     * placed where it is called (round_element, #2856). */
+    bool             inner;
     /* The operand is a view of a list, an array or a String that lies
      * behind a `shared` handle (#2674): `path` is that handle, the one
      * nearest to what the view is of, held as the handle itself is when it
@@ -9698,10 +9703,9 @@ static void note_for(Operands *c, const Iron_Node *n) {
      * each of its rounds reads `v` again (ViewMatch.over, #2414). */
     const Iron_Type *it = is_expression(fs->iterable)
                               ? ((const Iron_ExprNode *)fs->iterable)->resolved_type : NULL;
-    if (c->matches[m].loop && it &&
-        (it->kind == IRON_TYPE_VIEW || (it->kind == IRON_TYPE_ARRAY && ends_with_block(it->array.elem))) &&
+    if (c->matches[m].loop && it && (it->kind == IRON_TYPE_VIEW || it->kind == IRON_TYPE_ARRAY) &&
         note_loop(c, n, m)) {
-        if (it->kind == IRON_TYPE_ARRAY) arrlast(c->matches).hold.ends_only = true;
+        arrlast(c->matches).hold.inner = it->kind == IRON_TYPE_ARRAY;
         add_views_of(c, n, fs->var_name, over, m, true);
         add_views_of(c, n, fs->var_name2, over, m, true);
         return;
@@ -10694,7 +10698,7 @@ static void view_sink(void *ctx, const Change *ch) {
              * that gives one place for both. */
             if (ch->kind == IRON_OPW_PARAM && !same_variable(p, &ch->path) &&
                 caller_names(c, p) && caller_names(c, &ch->path) &&
-                (!ch->callee || (!ch->impl && body_is_read(ch->callee))))
+                (!ch->callee || (ch->impl ? vm->hold.inner && !drops : body_is_read(ch->callee))))
                 continue;
             /* With the borrow checker only, whoever makes the change: the
              * body of the loop is read by the rule of #1538, on every
