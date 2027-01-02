@@ -6920,7 +6920,7 @@ program does, measured over every kind of value and followed now:
 |---|---|
 | a number, an object of any size, an interface value, an enum, an optional, a tuple, a fixed array; what a `readonly` method is called on | the value as it was read, whatever a later argument, the callee that is an expression or the function itself writes there |
 | a list that can grow, alone or in such a value | its length from then, and its elements as they are: one that is written is seen, one that is added is not |
-| a `nocopy` object; what a method that may change it is called on | the place: what is written there is seen, also when the whole object is replaced |
+| a `nocopy` object; what a method that may change it is called on; a `var` argument | the place: what is written there is seen, also when the whole object is replaced |
 
 A list that loses an element, moves or is replaced while a call has it, or
 that grows past its capacity, stops the program, so nothing is said of the
