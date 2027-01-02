@@ -15,7 +15,7 @@ the test_quick_budget test.
       a second pass, and the time of the tests that ran against what
       TIMES_FILE records for them. A run over LIMIT_SECONDS is warned
       about and does not fail (#2104). Exit 3 when every test passed but
-      the tests that ran took more than RATIO_LIMIT times their record.
+      the tests took more than RATIO_LIMIT times their adjusted record.
   record  TESTS_JSON RESULT_PREFIX WALL_MS JOBS TIMES_FILE
       Write the measured times of a passing run to TIMES_FILE.
   check   TIMES_FILE CTEST BUILD_DIR
@@ -32,6 +32,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from statistics import median
 
 # The limit of the issue: five minutes for the run of the subset.
 LIMIT_SECONDS = 300
@@ -43,8 +44,8 @@ HOSTED_WORKERS = 4
 RECORD_JOBS = HOSTED_WORKERS
 TEST_SECONDS_LIMIT = LIMIT_SECONDS * HOSTED_WORKERS
 # The one comparison of a live run with a time (operator's decision on
-# #2104): a run fails when the tests that ran took more than this many
-# times what the record has for those same tests. The live wall time only
+# #2104, #2509): a run fails when the tests that ran took more than this
+# many times their record adjusted for machine speed. The live wall time only
 # warns: the speed of a hosted runner is not a property of the change.
 # The number is the operator's; do not raise it to make a run pass.
 RATIO_LIMIT = 2
@@ -281,6 +282,17 @@ def compared_with_record(names, times, skipped, retried, recorded):
     return measured, recorded_total, compared, left_out
 
 
+def time_scale(compared, times, recorded):
+    """Estimate a common change in speed without weighting long tests more.
+
+    A time rounded to zero gives no estimate. Its seconds on both sides
+    still enter the totals, so growth from a zero record counts too.
+    """
+    samples = [times[name] / recorded[name] for name in compared
+               if recorded[name] > 0 and times[name] > 0]
+    return median(samples) if samples else 1.0
+
+
 def read_retried(result_prefix):
     """The tests ctest_with_retry.sh ran a second time; none when the file
     is missing."""
@@ -357,9 +369,12 @@ def cmd_report(argv):
     measured, recorded_total, compared, left_out = compared_with_record(
         names, times, skipped, retried, recorded)
     ratio = measured / recorded_total if recorded_total > 0 else 0.0
+    scale = time_scale(compared, times, recorded)
+    adjusted = recorded_total * scale
     print(f"quick: the {len(compared)} tests that ran took {measured:.1f} s; the "
-          f"record has {recorded_total:.1f} s for them ({ratio:.2f} times; the run "
-          f"fails over {RATIO_LIMIT} times)")
+          f"record has {recorded_total:.1f} s for them ({ratio:.2f} times; "
+          f"median factor {scale:.2f}, adjusted ratio {ratio / scale:.2f}, "
+          f"limit {RATIO_LIMIT})")
     if any(left_out.values()):
         print("quick: not compared with the record: "
               f"{len(left_out['skipped'])} skipped, "
@@ -369,10 +384,10 @@ def cmd_report(argv):
                " (" + ", ".join(left_out["unrecorded"]) + ")"))
     if failed:
         return
-    if recorded_total > 0 and measured > RATIO_LIMIT * recorded_total:
+    if adjusted > 0 and measured > RATIO_LIMIT * adjusted:
         message = (f"every test passed, but the {len(compared)} tests that ran "
-                   f"took {measured:.1f} s, {ratio:.2f} times the {recorded_total:.1f} s "
-                   f"of their record (limit {RATIO_LIMIT} times).")
+                   f"took {measured:.1f} s, {ratio / scale:.2f} times their adjusted "
+                   f"record of {adjusted:.1f} s (limit {RATIO_LIMIT} times).")
         print("quick: " + message, file=sys.stderr)
         annotate("error", "quick over twice the record", message)
         sys.exit(3)

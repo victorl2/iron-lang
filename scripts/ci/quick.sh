@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The quick subset (#1730): builds what the tests labelled `quick` need,
 # runs them, and fails when a test fails or when the tests that ran took
-# more than twice what tests/quick/times.txt records for them (#2104). A run
+# more than twice their record adjusted for machine speed (#2509). A run
 # over five minutes is reported and warned about; it does not fail. This is
 # what runs on every pull request before it merges; docs/dev/quick-tests.md
 # has the rule and how the subset is chosen.
@@ -39,7 +39,7 @@
 # Exit status: 0 every test passed; 1 a test failed, or the branch takes
 # back a merged change; 2 usage, configure or build error, or no readable
 # record; 3 every test passed but the tests that ran took more than twice
-# their recorded time.
+# their adjusted recorded time.
 set -uo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -178,8 +178,8 @@ fi
 "$python_bin" "$script_dir/quick_tools.py" "${report_args[@]}"
 report_rc=$?
 if [ "$report_rc" -eq 3 ]; then
-    echo "quick: every test passed, but the tests that ran took more than twice their recorded time." >&2
-    echo "quick: if the subset or the corpus grew, take tests out of tests/quick/tests.txt or raise IRON_QUICK_SAMPLE; if it did not, the machine is that slow: run it again. Do not raise the factor." >&2
+    echo "quick: every test passed, but the tests that ran took more than twice their adjusted recorded time." >&2
+    echo "quick: check which tests grew against the median change in time. Rerun an unchanged subset if the slowdown was transient. Do not raise the factor." >&2
     exit 3
 elif [ "$report_rc" -ne 0 ]; then
     exit 2
