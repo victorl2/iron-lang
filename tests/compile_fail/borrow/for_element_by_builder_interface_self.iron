@@ -1,13 +1,9 @@
--- #2539: a method of an interface value loops over a list behind `self`,
--- and a function it calls runs another method of the same interface value
--- through the global that holds it, which adds to the builder of an
--- element. `self` inside the implementor is not tied to the global, so
--- the checker accepts the program in every mode. A builder is never
--- copied: the variable of the loop has the address of the buffer the
--- builder had when the round started, the round pins that buffer, and the
--- builder that would move it stops the program instead of leaving the
--- variable with freed memory.
--- Panic: StringBuilder changed while a for loop is reading the element it is in
+-- B3 (#2856, from #2539): a method of an interface value loops over a list
+-- behind `self`, and a function it calls runs another method of the same
+-- value through the global that holds it, which adds to the builder of an
+-- element. The call that runs the method on that global is the error: only
+-- there is it known that the two names are one list. Without the rule the
+-- program stops at the pin of the builder.
 object Row {
     var sb: StringBuilder
     init(i: Int) {
@@ -40,6 +36,7 @@ object Other impl Shown {
 var g: Shown = Imp()
 var h: Shown = Other()
 func touch() { g.grow() }
+//iron:borrow
 func main() {
     h.show()
     g.show()

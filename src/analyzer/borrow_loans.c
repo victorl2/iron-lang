@@ -705,7 +705,7 @@ static bool can_carry(const Iron_Type *t, int depth) {
 /* Can a value of this type hold a pointer, a function value or an
  * interface value, looking inside enums too? (can_carry answers yes for
  * every enum with a payload, in an object too; this is for the operand of
- * `try`, a Result.) */
+ * `try`, a Result, and for the result of a function value.) */
 typedef struct HeldType {
     const Iron_Type *type;
     const struct HeldType *outer;
@@ -964,6 +964,27 @@ static bool is_fn_value_call(const Iron_Node *call) {
                    sym->sym_kind == IRON_SYM_FIELD);
 }
 
+/* `x.f(y)` where `f` is a field of `x` that holds a function value, and no
+ * method of that name. The parser makes it a method call, which
+ * is_fn_value_call() does not see. */
+static bool is_fn_field_call(const Loans *c, const Iron_Node *call) {
+    if (!call || call->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    const Iron_Type *t = mc->object ? strip(expr_type(mc->object)) : NULL;
+    while (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC))
+        t = strip(t->kind == IRON_TYPE_PTR ? t->ptr.pointee : t->rc.inner);
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    if (!od || !od->name || !mc->method || iron_borrow_method_decl(c->summaries, od->name, mc->method))
+        return false;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (!f || f->kind != IRON_NODE_FIELD || !f->name || strcmp(f->name, mc->method) != 0) continue;
+        const Iron_Type *ft = strip(f->resolved_type);
+        return ft && ft->kind == IRON_TYPE_FUNC;
+    }
+    return false;
+}
+
 static bool list_result(const Iron_MethodCallExpr *mc) {
     const Iron_BorrowBuiltin *b = iron_borrow_builtin(IRON_BORROW_BUILTIN_LIST, mc->method);
     return b && strstr(b->summary, "self>result") && b->summary[0] != '&';
@@ -1025,8 +1046,9 @@ static bool copies_object(const Iron_MethodCallExpr *mc) {
  * receiver)? The callee's summary answers. Three operations of the
  * language itself have no declaration: positional construction stores each
  * argument in the new value, and `push` / `insert` store theirs in the
- * list. A function value has no summary either: its result is taken to
- * carry what it was given. Anything else that is not a declaration of the
+ * list. A function value has no summary either, kept in a field or not:
+ * its result is taken to carry what it was given, when a value of its
+ * type can (`Result[Int, String]` cannot, may_hold_borrow). Anything else that is not a declaration of the
  * program has the default, which keeps nothing. */
 static Iron_LoanCallEffect call_effect(Loans *c, const Iron_Node *call, int arg) {
     Iron_LoanCallEffect e;
@@ -1086,7 +1108,8 @@ static Iron_LoanCallEffect call_effect(Loans *c, const Iron_Node *call, int arg)
         return e;
     Callee k = callee_of(c, call);
     if (!k.decl) {
-        if (arg != IRON_LOAN_RECEIVER && is_fn_value_call(call) && can_carry(expr_type(call), 0))
+        if (arg != IRON_LOAN_RECEIVER && (is_fn_value_call(call) || is_fn_field_call(c, call)) &&
+            may_hold_borrow(expr_type(call)))
             e.to_result = e.plain = true;
         return e;
     }
