@@ -409,6 +409,9 @@ tests/integration/operand_kept/released_lent_interface_in_object.iron | E0377 | 
 tests/integration/operand_kept/released_lent_large_variant_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_lock_in_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_stage_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_address_pointer_callee_call.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_address_pointer_callee_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_address_pointer_callee_method_result.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_lent_callee_call.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_lent_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_list_method.iron | E0377 | correct-rejection
