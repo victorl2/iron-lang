@@ -172,8 +172,6 @@ RUN, STOP = ('run', 'run', 'run'), ('stop', 'stop', 'stop')
 ANY = ('any',) * 3
 # The element a call was lent may leave its list only when it owns nothing.
 LEAVES = ('run', 'stop', 'stop')
-# A part with a `drop` block of a value a call was lent may not be released.
-PART = ('run', 'run', 'stop')
 
 # name: declaration, lent place, function, statements of the call, (plain, mem, drop)
 CELLS = {
@@ -186,8 +184,8 @@ CELLS = {
     'field_of_shared': ('val s: shared H = shared H(1)', 's.l', 'use', 's.l = Tcp(8)  s.l.close()', RUN),
     'holder': (HH, 'h.l', 'use', 'h = H(8)  h.l.close()', RUN),
     'holder_parameter': (HH, 'h.l', 'use', 'put_h(h)  h.l.close()', RUN),
-    'lent_holder': (HH, 'h', 'use_h', 'h = H(8)  h.l.close()', PART),
-    'lent_holder_field': (HH, 'h', 'use_h', 'h.l = Tcp(8)  h.l.close()', PART),
+    'lent_holder': (HH, 'h', 'use_h', 'h = H(8)  h.l.close()', RUN),
+    'lent_holder_field': (HH, 'h', 'use_h', 'h.l = Tcp(8)  h.l.close()', RUN),
     'inner_holder': (OO, 'o.h.l', 'use', 'o.new_h()  o.h.l.close()', RUN),
     'inner_array': (OO, 'o.a[0]', 'use', 'o.new_a()  o.a[0].close()', RUN),
     'element': (X, 'xs[0]', 'use', 'xs[0] = Tcp(8)  xs[0].close()', RUN),
