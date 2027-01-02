@@ -2830,7 +2830,12 @@ intentionally never freed; both are described in section 6.2.
 ### 4.12 Expression statements
 
 A call, method call or `spawn` expression may stand as a statement. Any
-other expression on its own is accepted by the parser but has no effect.
+other expression on its own is accepted by the parser but has no effect.<!-- unreleased --> It
+warns (`W0621`): `position == target` on a line of its own compares and does
+not assign. A comparison warns whatever its operands are; any other expression
+warns when nothing in it calls, constructs, allocates or waits. An element, a
+slice, a read through a pointer and a division that stand alone do not warn,
+because each can stop the program.<!-- /unreleased -->
 
 A statement whose value is a `Result` warns (`W0620`): the `Err` it may
 carry would be dropped without a trace. This holds for a call, a method
@@ -18313,6 +18318,7 @@ codes cited in this manual:
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
 | W0620 | a `Result` used as a statement<!-- unreleased -->, returned by a task that nothing awaits or held by a name that is never read<!-- /unreleased -->, so that its `Err` is dropped (4.12) |
+| <!-- unreleased -->W0621<!-- /unreleased --> |<!-- unreleased --> a statement that is an expression with no effect, such as `x == y` (4.12)<!-- /unreleased --> |
 | W0625 | `iron.borrow` is out of date, under `iron build`, `run` and `test` (6.9.17) |
 | W0631 | `//iron:inline` cannot be honored because the function is recursive |
 
