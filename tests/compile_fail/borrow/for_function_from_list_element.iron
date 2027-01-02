@@ -1,0 +1,19 @@
+-- B3 (#2582): the callee loops over a global and runs the function it is
+-- given out of a list it put it in. The list is a `val`, so what its element
+-- holds is the parameter, and the function that is given for it changes the
+-- list under the loop (the pinned gap of #1763).
+var items: [Int] = [1, 2]
+func wipe(x: Int) {
+    items = []
+}
+func each(f: func(Int) -> Void) {
+    val fs = [f]
+    for it in items {
+        fs[0](it)
+    }
+}
+//iron:borrow
+func main() {
+    each(wipe)
+    println("{items.len()}")
+}

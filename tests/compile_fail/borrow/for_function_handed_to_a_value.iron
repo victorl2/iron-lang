@@ -1,0 +1,13 @@
+-- B3 (#2582): the loop hands the function it was given to another function it
+-- was given, which runs it.
+var items: [Int] = [1, 2]
+func wipe() { items = [] }
+func each(f: func() -> Void, run: func(func() -> Void) -> Void) {
+    for it in items {
+        println("{it}")
+        run(f)
+    }
+}
+func now(k: func() -> Void) { k() }
+//iron:borrow
+func main() { each(wipe, now) }

@@ -6707,7 +6707,11 @@ bool Iron_music_is_playing(struct Iron_Music music) {
 
 void Iron_music_update(struct Iron_Music music) {
     RL_USE(Music, music, rl, &music, "Music.update");
+    /* play_lock also orders what moves the decoder of a music: update, stop,
+     * seek and the time it played. raylib locks only part of that (#4177). */
+    lock_audio_registry(&play_lock);
     UpdateMusicStream(rl);
+    iron_mutex_unlock(&play_lock);
 }
 
 /* Phase 81 AUDIO-02: Music.stop releases the registry slot BEFORE
@@ -6785,7 +6789,9 @@ void Iron_music_seek(struct Iron_Music music, float position) {
     RL_USE(Music, music, rl, &music, "Music.seek");
     /* A music stream that did not load has no buffer to seek in. */
     if (!rl.stream.buffer) return;
+    lock_audio_registry(&play_lock);
     SeekMusicStream(rl, position);
+    iron_mutex_unlock(&play_lock);
 }
 
 void Iron_music_set_volume(struct Iron_Music music, float volume) {
@@ -6810,7 +6816,10 @@ float Iron_music_get_time_length(struct Iron_Music music) {
 
 float Iron_music_get_time_played(struct Iron_Music music) {
     RL_USE(Music, music, rl, &music, "Music.get_time_played");
-    return GetMusicTimePlayed(rl);
+    lock_audio_registry(&play_lock);
+    float played = GetMusicTimePlayed(rl);
+    iron_mutex_unlock(&play_lock);
+    return played;
 }
 
 /* ── AUDIO-12 AudioStream standard (14 shims; 5 callback shims below) ─ */

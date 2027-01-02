@@ -130,7 +130,7 @@ def iron_name(symbol, type_names):
 def main():
     root, cc = Path(sys.argv[1]), sys.argv[2]
     iron = (root / "src/stdlib/raylib.iron").read_text()
-    type_names = {m.lower(): m for m in re.findall(r"^(?:nocopy\s+)?object\s+(\w+)", iron, re.M)}
+    type_names = {m.lower(): m for m in re.findall(r"^(?:(?:threadsafe|nocopy)\s+)*object\s+(\w+)", iron, re.M)}
     exceptions = {}
     for line in (root / "tests/raylib/window_guard_exceptions.txt").read_text().splitlines():
         line = line.strip()

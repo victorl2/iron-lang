@@ -87,10 +87,10 @@ KNOWN = {
     # A change made by a method called through an interface, under a loop
     # whose list the method reaches by a global: the loop is not compared
     # with it (the same without any interface value on the way to the
-    # list), and the pin of the loop stops the program. #2856.
-    'ints__loop__iface_routed': '#2856',
-    'objs__loop__iface_routed': '#2856',
-    'nested__loop__iface_routed': '#2856',
+    # list), and the pin of the loop stops the program: manual 6.9.7.
+    'ints__loop__iface_routed': 'the list itself is left to the pin of the loop',
+    'objs__loop__iface_routed': 'the list itself is left to the pin of the loop',
+    'nested__loop__iface_routed': 'the list itself is left to the pin of the loop',
     # A narrowed local given to a `var` parameter of the interface type
     # whose callee stores another implementor: the run-time check of the
     # call (#1101) stops the program. The loop over an array of numbers

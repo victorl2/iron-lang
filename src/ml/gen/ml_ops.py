@@ -383,6 +383,8 @@ class Policy:
     rename: Dict[str, str] = field(default_factory=dict)
     handwritten: Dict[str, str] = field(default_factory=dict)
     checks: Dict[str, str] = field(default_factory=dict)   # id -> bridge check
+    fresh: List[str] = field(default_factory=list)         # composite, and the result is a new storage
+    alias: List[str] = field(default_factory=list)         # the result may be an argument's, which the schema omits
 
 
 def read_policy(path: str = POLICY) -> Policy:
@@ -414,6 +416,10 @@ def read_policy(path: str = POLICY) -> Policy:
             elif word == "check":
                 sid, name = rest.split()
                 p.checks[sid] = name
+            elif word == "fresh":
+                p.fresh.extend(rest.split())
+            elif word == "alias":
+                p.alias.extend(rest.split())
             else:
                 raise GenError("policy.txt:%d: unknown word '%s'" % (n, word))
     return p
@@ -1126,6 +1132,51 @@ def native_slots(op: Op):
     return slots
 
 
+# Operators that update running statistics their schema does not mark.
+UPDATES_STATS = re.compile(r"^(?!.*(_backward|_no_update|_no_training|_functional)).*(batch_norm|instance_norm)")
+
+
+def tensor_slots(op: Op) -> dict:
+    """The tensor arguments of the schema by name, with the parameter of the
+    native entry that is given the number of each."""
+    slots = {}
+    for a, (base, lo, e) in zip(op.schema.args, native_slots(op)):
+        if a.type.base == "Tensor":
+            slots[a.name] = (a, base + lo.stub[0][0])
+    return slots
+
+
+def storage_facts(op: Op, policy: Policy) -> str:
+    """What the thread rule is told of the entry's storages (#4184), as the
+    items of its `//iron:summary` line: the arguments it writes, and those
+    whose storage its result may share. "none": it only reads, and what it
+    returns is new. An alias the schema does not state is assumed for a
+    composite operator, which may return what it was given (`type_as`,
+    `dropout` in evaluation), unless policy.txt says `fresh`."""
+    sid = op.schema.id
+    slots = tensor_slots(op)
+    letter = lambda ty: re.split(r"[ !-]", ty.alias.strip())[0]
+    results = {letter(r.type) for r in op.schema.rets if r.type.alias}
+    tensors_out = any(r.type.base == "Tensor" for r in op.schema.rets)
+    listed = matches(sid, policy.alias)
+    may = tensors_out and (listed or
+                           (op.row.get("grad", "").startswith("composite") and not matches(sid, policy.fresh)))
+    items = []
+    for name, (a, slot) in slots.items():
+        if a.type.mutable:
+            items.append("writes-within(%s)" % slot)
+        elif name in ("running_mean", "running_var") and UPDATES_STATS.match(op.schema.name):
+            items.append("updates(%s)" % slot)
+        if tensors_out and ((a.type.alias and letter(a.type) in results) or (may and (listed or not results))):
+            items.append("hands-part(%s>result)" % slot)
+    # `set_` and `set_data` make one tensor another name of the second.
+    if op.schema.name in ("set_", "set_data") and "self" in slots:
+        for other in ("source", "new_data"):
+            if other in slots:
+                items.append("hands-part(%s>%s)" % (slots[other][1], slots["self"][1]))
+    return ", ".join(items) or "none"
+
+
 def cname(n: str) -> str:
     return n + "_" if n in ("self", "out", "default", "int", "float", "bool", "char", "double", "long",
                             "short", "signed", "unsigned", "register", "auto", "const", "static",
@@ -1137,7 +1188,7 @@ def cname(n: str) -> str:
                             "catch", "throw", "typename", "message") else n
 
 
-def emit_iron(ops: List[Op]) -> str:
+def emit_iron(ops: List[Op], policy: Policy) -> str:
     out = ["// ml_ops.iron -- the LibTorch operators of the ml module (#1100).",
            "// " + GENERATED_NOTE + ".",
            "//",
@@ -1362,6 +1413,8 @@ def emit_iron(ops: List[Op]) -> str:
     for op in ops:
         if RANDOM_OP.match(c_ident(op)):
             out.append("    //iron:caps random")
+        if any(a.type.base == "Tensor" for a in op.schema.args):
+            out.append("    //iron:summary " + storage_facts(op, policy))
         ps = []
         for base, lo, e in native_slots(op):
             for suffix, ty in lo.stub:
@@ -1587,7 +1640,7 @@ def build_all(rows: List[Dict[str, str]]) -> Dict[str, str]:
         raise GenError(str(e))
     apply_evidence(rows, cases)
     files = {
-        OUT_IRON: emit_iron(ops),
+        OUT_IRON: emit_iron(ops, policy),
         OUT_ABI: emit_abi(bridge_ops),
         OUT_GLUE: emit_glue(ops),
         os.path.relpath(INVENTORY, ROOT): write_inventory_text(rows),

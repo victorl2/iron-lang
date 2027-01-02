@@ -67,7 +67,7 @@ group (`object_`) writes one program for every combination of
 
   kind    what the object owns: a list of numbers, of lists, of objects,
           a list kept in columns, of Strings, an object that owns a list,
-          an array of such objects (copied for the call: it runs), a Box,
+          an array of such objects (lent with them, #2430), a Box,
           a list of objects that own a list, of `Box`es, of interface
           values, a map that lends its values (a `Box`, a list of them, a
           map of them, an object, an enum or a `nocopy` object that owns
@@ -1415,10 +1415,6 @@ OBJECT_KINDS = {
                  "var b: Box[Row]", "self.b = Box[Row](Row(r))",
                  "self.b.unwrap().m.get(0).unwrap().a", "@.b.unwrap().m.get(0).unwrap().a = 70", None),
 }
-# An array of fixed size of objects that own a list is copied whole for a
-# by-value parameter, lists included: the callee reads the value as it was
-# whatever is written, and nothing stops.
-OBJECT_COPIED = {"array"}
 # The kinds with a map (the cells `table_`).
 TABLE_KINDS = [k for k in OBJECT_KINDS if k.startswith("map")] + ["listofmaps", "boxofmap"]
 OBJECT_PLACES = {
@@ -1571,8 +1567,6 @@ def object_program(kind, place, way):
         pre = "    %s\n" % w("@.change()")
     else:
         raise ValueError(way)
-    if kind in OBJECT_COPIED:
-        want = "run"
     text = (head + top + extra + "func main() {\n" + pre + direct + "    val got = " + call +
             '\n    println("callee {got}")\n' + post + '    println("end")\n}\n')
     return text, want

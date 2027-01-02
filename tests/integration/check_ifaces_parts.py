@@ -110,11 +110,12 @@ CASES = [
           "    }\n}\n"),
     ("a type of the library stops being of an interface of the library",
      {"a": "pub func rest() {}\n",
-      "b": "import io\nimport json\n\npatch object FileInfo impl JsonEncodable {\n"
+      "b": "import regex\nimport json\n\npatch object RegexMatch impl JsonEncodable {\n"
            "    pub readonly func write_json(w: JsonWriter) { w.null() }\n}\n",
-      "c": "import io\nimport json\n\npub func says() -> String {\n"
-           "    val i = IO.file_info(\"a\").expect(\"a file\")\n    return Json.encode(i)\n}\n"},
-     "b", "import io\nimport json\n\npatch object FileInfo {\n"
+      "c": "import regex\nimport json\n\npub func says() -> String {\n"
+           "    val i = Regex.compile(\"a\").expect(\"a pattern\").find_all(\"banana\".bytes())[0]\n"
+           "    return Json.encode(i)\n}\n"},
+     "b", "import regex\nimport json\n\npatch object RegexMatch {\n"
           "    pub readonly func write_json(w: JsonWriter) { w.null() }\n}\n"),
     ("the body of a generic ends another type",
      {"a": NAMES + LOUD.replace("    val n", "    pub val n").replace("init", "pub init"),
