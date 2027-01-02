@@ -6811,8 +6811,8 @@ has no `var` parameter).
 `operand_kept/stopped_address_pointer_callee_*` (the result of a call, of
 a method, an element of a list of functions whose index makes the change)
 and `stopped_address_lent_callee_call` (a `nocopy` element) stop at the
-pin after printing "before", and read freed memory before. The checker
-accepts the three pointer programs in every mode (#2807).
+pin after printing "before", and read freed memory before; with the
+checker on they are `E0377` ("The callee that is an expression", #2807).
 `kept_address_pointer_operands` goes on running: the handle on the way
 replaced by a later argument or by the callee expression (the callee
 reads the object named first), another element assigned, the list grown
@@ -6833,6 +6833,30 @@ the form (`pointer`: the element of a local or a global list given to a
 `*String` parameter, with the near misses of the call form; an element
 replaced where it lies is read through the pointer and is no break),
 from a copy of the stream.
+
+**The callee that is an expression (#2807).** The checker read it before
+the arguments, as the syntax tree has it. Three rules were wrong for it:
+the operands of a call held no argument while the callee ran; the flow
+engine, and so every rule built on it (loans, views, handles, takes), saw
+a change the callee makes before the borrow an argument takes, and
+`pick(xs)(xs.view(), 1)`, where `pick` grows the local list, read freed
+memory in every mode; and the type checker let the callee rely on a null
+check an argument had ended (`fs[show(n)](clear(n))` printed 0 for a null).
+The order is now said in one place, `iron_flow_callee_last`
+(`borrow_flow.h`), which must agree with the CALL arm of `hir_to_lir.c`: a
+callee that is no name and no field is evaluated after the arguments
+(`make().f.copy()` is lowered as the field). The
+flow engine and `operand_at` (`borrow_operands.c`) follow it. The type
+checker cannot: the type of the callee decides those of the arguments. It
+asks afterwards whether the callee reads what a test found and an argument
+ended (`check_callee_keeps_narrowing`, `E0377` on every build); a test the
+callee makes itself runs after the arguments too and holds. In
+exchange `fs[0](grow(fs))` is accepted: the element is read when the list
+has grown. `tests/integration/callee_expression_matrix.py` compares each
+program with the one that has the callee's work as an argument, written
+where it is evaluated. Not done: the turns of a `parallel` loop are still
+run with the callee first (#4336), and the lowering reads a function in an
+optional field that a null check found after the arguments (#4337).
 
 **The value of an optional place given by address (#2336).** A null
 check narrows a `var` parameter of type `T?` and a path of fields, and a
@@ -8267,7 +8291,7 @@ on one builder with a `finish()`, 58,498,120 before and 58,498,275 after.
 The checker is unchanged: the programs it accepted are accepted, and the
 ones this issue named now stop where they read freed memory. They are
 still to be rejected where the rule for the loop variable can name the
-element (the inner loop of a nest in `note_loop`; a function value behind
+element (the inner loop of a nest, closed by #2856; a function value behind
 `self` is #1740): `borrow_for_element_gaps/inner_loop_holds_builder`,
 `function_value_holds_builder` and
 `view_fixed_function_value_holds_builder` stay there, listed as
@@ -8319,7 +8343,8 @@ stops only when the element is one of those, which an index does not say, and
 (`for r in rows { for s in r.items {`) and a loop whose element owns no memory
 are held against these changes alone (`Hold.ends_only`): a function value
 that is run may make one, and a loop that runs one is not refused for that
-(#4240). What frees memory in the inner loop is #2856.
+(#4240). Since #2856 the inner loop is held against every change, as any
+other loop is, and only the loop whose element owns no memory is `ends_only`.
 
 Of the 8,770 `.iron` files of the repository two are newly refused, in `on`
 and `strict`, both fixtures of a program that stops
@@ -10634,8 +10659,9 @@ Found by a fourth probe (11 more):
   call of a function value.
 - An element of a list of interface values given to a `var` parameter
   (`operand_interface_element_var_argument`): an element given by address
-  is held for the callee's own changes too; the older part of B3 does not
-  follow a change of the list that is made through an interface call.
+  is held for the callee's own changes too. A change of the list made
+  through an interface call is compared with the element by the older part
+  of B3 since #2788, and is reported there.
 
 Four probes found 30, 27, 20 and 11 accepted programs that read freed
 memory, each time in forms the one before had not tried. The rule is a
@@ -11963,8 +11989,7 @@ More keeps stay than before, and with them the record that stops a method
 which writes inside a list of a lent value (#2384). A `var` parameter
 given the receiver counted as such a write whatever the function did, so
 `add(xs[i], self)` with `func add(s: Shape, var q: Square) { q.s += ... }`
-stopped for a number. `emit_fn_change_scan` now looks at that function with
-the parameter for its receiver, as it did for a parameter given by value.
+stopped for a number. Only the statement that writes asks now (#2878).
 
 **Across a library boundary (#2546).** A library and the program that
 links it are two builds, and each emits the struct and the helpers of a
@@ -12877,59 +12902,37 @@ it was and the row as it is now: `73` for a value that was `6` and is
   one of #2391: it ends with the guards of its key and counts while the
   hold is armed, so a value assigned whole under the call (parked) is not
   watched any more.
-- **Who asks.** A method that changes its receiver, of an object type
-  that is an implementor of an interface or is held by value by one
-  (`emit_type_lent_change_listed`) and is or holds such a part. Not at its
-  head: before each statement that may write inside such a part
-  (`emit_fn_change_sites`, `IRON_LENT_LIST_CHANGE_AT`). The released
-  manual says a method that changes the value under the call is read as it
-  was (#2088), and the fixtures of #2032 change a String, an enum, a
-  handle beside a list: asking at the head stopped them, and stopped a
-  method on a path that writes nothing (`grow(0)`). `emit_fn_change_sites`
-  says "no" only for uses of the receiver it knows to be harmless (the
-  list is in its comment): reads, stores into the method's own variables,
-  assignments of fields of the receiver and of objects it holds by value
-  (what is replaced is kept for the call or stopped by the pin, #2032),
-  elements of an array of fixed size or a bounded vector on that path,
-  `$drop` of what is replaced, a method of a list, a map or a set that
-  only reads it (`emit_name_reads_collection`), a method of an object on
-  the path that holds such a part (which asks for
-  itself: its receiver lies in the recorded bytes), a method of an
-  interface value on the path whose implementors with such a part all lie
-  in its bytes, a readonly method of an interface value (every
-  implementor's is looked at, `emit_iface_method_writes`; also for a
-  value given by value to a method of another interface value), the
-  method's own pins and holds, a type test, a stage over a list of
-  values that share nothing, a number of an optional part once a null
-  test narrowed it (the optional lies in the bytes of its owner), and a
-  call given a part on the path that owns no such collection and holds
-  no pointer. Every other use of a value derived from the receiver is a
-  statement that asks, and so is a call that gives a number read from a
-  list of the receiver to a `var` parameter (the number is written back
-  where the list keeps it).
-  A value given **by value** to a function of the program, or the
-  receiver of a readonly method, cannot be assigned there, but it is not
-  harmless as it stands: `unwrap()` of a `Box` in it and `Ptr.of` hand
-  out a pointer that can be written through, or the value is such a
-  pointer. So the callee is scanned the same way with that parameter as
-  the root (`emit_param_writes`), and the call asks when the scan finds
-  a write, a store into a global, or anything it does not know. The
-  answer is kept per function and parameter. A function that is being
-  scanned (it calls itself, or two call each other) is taken to write
-  nothing, since it writes only where one of its statements does and
-  those are seen by the scan that is running; what was concluded on that
-  assumption is kept only if the outermost scan finds no write (then the
-  assumption held for every function on the way), and dropped
-  otherwise.
-  A derived value whose type shares nothing with what it was read from
-  (`emit_type_shares_nothing`: a number, a `String`, an enum, an
-  optional, an array of fixed size or an object made of those) is two
-  things: a place when it is written through (`self.pts[0].a = 70`
-  writes inside the list) and a plain copy when it is given away
-  (`self.pt = self.pts[0]`, `val l = [self.pt]`, a by-value argument),
-  which is no use of the receiver. The result of `copy()` is not derived
-  for a list, a map or a set of numbers, Bools, Strings or lists of them
-  (one of objects or pointers is: a pointer in it names the same cell).
+- **Who asks.** The statement that writes, by the address it writes to
+  (#2876, below). Until #2878 the method asked as well, by its receiver,
+  before every statement the emitter could not show to be harmless. That
+  was written before the address was asked about, and the approximation
+  stopped correct programs: a list the method had copied and then changed,
+  a part given to a `var` parameter that only replaces a number of it, a
+  stage over a list of lists, a method of a large interface value in the
+  receiver, a read-only view. The receiver is asked about only where no
+  statement of the build writes: a part of it is handed to a function of C
+  (`extern func`) or of a library built on its own
+  (`emit_fn_change_sites`, `IRON_LENT_LIST_CHANGE_AT`). A program that
+  calls no such code has no such question (`emit_outside_code`).
+  `emit_fn_change_scan` follows what is derived from the receiver (a
+  pointer `Ptr.of` makes of a number read from one of its lists too)
+  through the functions of the program, the methods of every implementor of
+  an interface, and function values: if no function value the program makes
+  hands a parameter of its own to C, none does
+  (`emit_function_values_outside`). A derived value that is stored in a
+  global or returned asks as well, in such a program. The answer is kept per
+  function and parameter. A function that is being scanned (it calls
+  itself, or two call each other) is taken to hand nothing on, since it
+  does only where one of its statements does and those are seen by the scan
+  that is running; what was concluded on that assumption is kept only if
+  the outermost scan finds nothing, and dropped otherwise. C that only
+  reads is stopped too: nothing says which it does (#4334, where the same
+  write under a call that reads a plain object is not seen at all).
+  A pointer that is put away by a native (`push`, `put`, `send`) makes the
+  container derived; put where it outlives the function, it asks.
+  A native of the runtime that is given a place by its address (`update` of
+  a `Timer`) or a writable view (`read_into` of a file) writes there, and
+  the statement asks by that address (`emit_lent_write_checks`).
   A statement that is not written out as one in C (a block nothing
   reaches, an expression kind this does not name) makes the method ask
   at its head.
@@ -12973,30 +12976,27 @@ it was and the row as it is now: `73` for a value that was `6` and is
   name outside the implementor's methods; the variable of a loop over an
   array of fixed size or a bounded vector; what `Map.get` hands out.
   A concrete object converted at the call is recorded by
-  the place it was read from (#2572, below). Some
-  statements ask where they need not (#2878): a part that holds a list
-  given to a `var` parameter of a function that only replaces a number
-  in it, a copy of an object that owns a list which a reader returned
-  and the method then changes (`get` on a list of lists does share the
-  inner list, #1982), a method of an interface value in the receiver
-  whose list-owning implementor is large, a list a stage, a slice,
-  `keys()` or `values()` made that is then changed, a stage that reads
-  over a list of lists or of objects that own one, a number, an enum or a
-  tuple that is optional or a field of the receiver given to a `var`
-  parameter, `push` on a bounded vector of parts that own a list, a
-  read-only view of a list of the receiver.
+  the place it was read from (#2572, below).
+- **An element of a list of interface values (#4333).** Its hold walks the
+  copy of the element under `iron_lent_walk_key` like every other hold.
+  Until #2878 it did so only where the operation is given copies, so the
+  element's lists were not recorded, and the question of the receiver hid
+  it for the methods that change the element: a readonly method that wrote
+  through `unwrap()` left the callee with a mix.
 - **The gate.** `tests/integration/lent_list_changed/matrix.py`
   (`test_lent_list_changed_matrix` runs one program in thirteen of the
   first group and all of the others): size of the implementor by what it
   owns by where the value is kept by the route of the change by the
   change (2,808 programs); the ways a method reaches the write or only
-  reads, for a global and an element of a list (`WAYS`, 188); a method
-  that starts the lend itself (`SELF_LENDS`, 10); the cells that were
-  known gaps until #2876 (15) and its own group (886, below).
-  Each prints a direct read before the call and what the callee read:
-  1,141 must stop with the message, 54 stop at the pin of a `Box` as
-  before, 2,711 run and the callee reads what the direct read gave, three
-  are held as known gaps (3,909 programs). With main's compiler 432 of the 540
+  reads, for a global and an element of a list (`WAYS`); a method
+  that starts the lend itself (`SELF_LENDS`); the cells that were
+  known gaps until #2876 and the groups below. Each prints a direct read
+  before the call and what the callee read. `writes.py` beside it
+  (`test_lent_list_writes`) holds every statement in one program and runs
+  the one its argument names: 135 statements by 8 places, what is given to
+  C, and the writes of an element that no method of it makes (#4333),
+  1,248 runs; with the compiler before #2878 450 of them fail. With the
+  compiler before #2384 432 of the 540
   must-stop programs of the first group read a mix. Run the whole matrix
   after a change to the hold of an interface value, to
   `emit_fn_change_scan` or to the record. The generator knows the stop
@@ -18893,6 +18893,94 @@ calls a function and a slice of a slice as views, and
 `compile_fail/borrow/view_read_by_function_value_loop_slice.iron` is
 that first one, still rejected.
 
+### An element a call holds, changed through an interface (#2788)
+
+What a function changes through a method called through an interface is
+kept apart from what it changes by itself (`EffectSlot.routed`, #2376), and
+only held views were compared with it. `job.take(xs[0])`, with an
+implementation of `take` that adds to `xs`, was accepted in the checked
+modes and stopped at the pin, where the same call on an object is E0377.
+`routed_held` now says which holds are compared with a routed change: a
+view, a pointer to an element (`HOLD_ELEMENT`), and the loops of
+`round_held`. It is asked in `routed_changes`, for the blocks of
+`block_list_changes`, and in `note_clashes` (with `routed_at` set), so that
+a function that holds an element of a parameter while it makes such a call
+has a clash its callers place. The errors are those of a function the code
+names; a program built without the checker is not refused for them.
+
+Not compared: a loop over a growable list (the manual leaves it to the
+loop's run-time check, 6.9.7), and a change behind a handle without a name
+(`ROOT_BEHIND`) or through a `weak` one, which an element is not held to
+when the code names the function either.
+
+In the loan rules, `x.f(y)` with `f` a field that holds a function value is
+a method call in the tree, and `call_effect` took only the call of a name or
+an element for a call of a function value: the result of `x.f(xs[0])` was
+taken to hold nothing. `is_fn_field_call` closes that. The result of any
+function value is asked with `may_hold_borrow`, which looks into the payloads
+of an enum: a `Result[Int, String]` holds no pointer, and was refused for a
+value bound to a `val`. That such a function
+keeps the pointer in a global, or changes the list, is not followed, as for
+any function value (#1772).
+
+`tests/integration/lent_element_iface/matrix.py` writes 810 pairs of
+programs: 9 places by 10 routes by 9 changes, with the interface and with
+the object type. The two are given the same errors, and every program that
+stops at the pin without the checker is refused with it.
+
+### The element of a loop changed through an interface under another name (#2856)
+
+Two routes by which a method called through an interface changes the element
+a `for` loop reads were accepted and stopped at a pin.
+
+**The inner loop of a nest.** `note_for` gave the variable of `for r in
+d.items` only the hold of the outer element, which ends where `d` is last
+read. It now has its own (`note_loop` with `over`), as a loop over a view in
+`d` had since #2414.
+
+**Two names.** The loop is over `self.rows`, a `var` parameter or a global, and
+a function the body calls reaches the same list by another name and through an
+interface. The list of what that function changes names the other place, and
+`view_sink` leaves two names the callers can tell apart to the clashes of the
+structural rule. Those did not have it: what is changed through an interface
+is in the routed list, which a loop over a list was not compared with.
+`round_element` gives such a loop a hold for its element alone (`Hold.round`,
+`Clash.round`, `round,` in a stub of format 46), when the variable is read
+after the call in the round (`round_reads`). The caller that gives one object
+for both names is in error, so a call with another object is accepted. When
+the loop itself calls the interface method, the rule for the variable of the
+loop reports it in the function, without asking which object the caller has,
+as it did before; for the inner loop of a nest, which is new, it leaves that to
+the clash (`Hold.inner`). The loop of a callee that runs a function it is given
+(`callee_loop_holds`) is compared with that function's routed changes too,
+also those of a `drop` or `copy` block that the lambda given runs, unless the
+loop is done with its variable when it runs the function (`UnderLoop.unread`,
+asked in the callee with `round_reads_after`; `,unread` in the `loop(...)` of a
+stub). A change the function makes by name does not ask that, as before. A
+loop over a view of the list (`Hold.over`) is held like one over the list. A
+loop over what a parameter is given by value (`for r in d.items` with `d:
+Deep`) is held for a method it calls itself as well: the rule for the variable
+of a loop leaves that one to the caller.
+
+With the checker off nothing changes, but for one program shape: a nest whose
+inner loop is over a view (`for r in d.items.view()`), with the list `d.items`
+replaced through an interface, was an error of every build when the view was
+reported first. The loop is reported first now, as it is when the code names
+the function, and that one is the checker's alone. The build without it stops
+at the change, before anything is read.
+
+**Not followed, on purpose.** The list itself changed through an interface is
+left to the run-time check of the loop (manual 6.9.7), and so is a function
+value read out of a field behind `self` (#1740, decided 2026-12-14). The
+variable of a loop that is lent to a call is another cause (#4331), and some
+functions are not followed into the loop they run in (#4268).
+
+In the repository three programs are newly refused, and each stops when it is
+run: the two fixtures of the gap, now `compile_fail/borrow/
+for_element_by_builder_interface_inner_loop` and `_self`, and
+`for_round_iface_lent/stops_nested_rounds`. `loop_other_name/matrix.py`
+holds the verdict to the run.
+
 ### An element reached through a view is held by the call that borrows it (#2747)
 
 A call that is given the address of an element of a growable list (a `*T`
@@ -18959,9 +19047,9 @@ two statements `val s = e`, `m[0].note = s` (a method called on something
 rooted at the name of the source counts as a change of it).
 
 **What is stricter than the list by its name.** A callee that changes the
-list through an interface under a pointer to an element is accepted with
-the list named and stopped by the pin (`routed_changes` asks views only).
-Through a view it is E0377: there is no pin to stop it. An object that
+list through an interface under a pointer to an element is E0377 either way
+since #2788; through a view it is one of every build, since there is no pin
+to stop it. An object that
 keeps the pointer and is used as an operand (`use(mk(xs[0]).p)`) is E0376
 with the list named (#2754) and through a view.
 
