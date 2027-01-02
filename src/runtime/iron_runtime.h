@@ -1396,6 +1396,38 @@ void   iron_lent_guard_span(const void *span, const void *addr, size_t size, siz
 void   iron_lent_guard_span_held(const void *span, const void *addr, size_t size, size_t count,
                                  const void *slot, size_t slot_size);
 void   iron_lent_guard_span_next(const void *span, size_t index, const void *key);
+/* The same three for a value that may hold no object with a `drop` block,
+ * or several (#2659): an optional that is null, an enum in a variant
+ * without one, an interface value with another implementor. Replacing
+ * what holds none runs no block under the round, and what is stored there
+ * after the round has begun is no value it reads. So only the objects that
+ * are in the value when the round begins are guarded, each where it lies:
+ * `live`, written for the type (`<T>_round_live`), names them. `own`: the
+ * bytes are such an object, and not the interface value it lies in a cell
+ * of. A loop over an array is asked for its elements at the first change
+ * that touches one. iron_lent_round_settle is that question for a change
+ * no other check comes before: elements of a bounded vector that is, or
+ * lies in, such an element are about to move, or a slot to be filled, or
+ * an array to be released with all that is in it. */
+typedef void (*IronLentLivePart)(void *to, const void *at, size_t size, bool own);
+typedef void (*IronLentLive)(const void *value, IronLentLivePart part, void *to);
+void   iron_lent_guard_round_live(const void *key, const void *addr, size_t size,
+                                  const void *slot, size_t slot_size, IronLentLive live);
+/* One member of an element that has a `drop` block itself and is kept in
+ * columns: the member is released with the element, or assigned alone,
+ * which runs no block of the element. */
+void   iron_lent_guard_round_own(const void *key, const void *addr, size_t size,
+                                 const void *slot, size_t slot_size);
+void   iron_lent_guard_span_live(const void *span, const void *addr, size_t size, size_t count,
+                                 const void *slot, size_t slot_size, IronLentLive live);
+void   iron_lent_guard_cell_live(const void *key, const void *addr, size_t size, int how,
+                                 const void *owner, IronLentLive live);
+void   iron_lent_round_settle(const void *place, size_t size);
+#define IRON_LENT_ROUND_SETTLE(place, size)                                         \
+    do {                                                                            \
+        if (IRON_LENT_GUARDS())                                                     \
+            iron_lent_round_settle((const void *)(place), (size_t)(size));          \
+    } while (0)
 #define IRON_LENT_GUARD_SPAN_NEXT(span, index, key)                                 \
     do {                                                                            \
         if (IRON_LENT_GUARDS())                                                     \
@@ -4459,16 +4491,20 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         } \
         return l; \
     } \
+    /* The growth is apart so that a push is small enough to go into its \
+     * caller, where the element is written in its place from where it was \
+     * made, without a copy for the call (#3666). */ \
+    static __attribute__((noinline)) void Iron_List_##suffix##_push_grow(Iron_List_##suffix *self) { \
+        int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
+            "Iron_List_" #suffix "_push: capacity overflow"); \
+        T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
+        if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
+        self->items = new_items; \
+        self->capacity = new_cap; \
+    } \
     void Iron_List_##suffix##_push(Iron_List_##suffix *self, T item) { \
         IRON_LIST_CANCEL_SPARE(self); \
-        if (self->count >= self->capacity) { \
-            int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
-                "Iron_List_" #suffix "_push: capacity overflow"); \
-            T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
-            if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
-            self->items = new_items; \
-            self->capacity = new_cap; \
-        } \
+        if (self->count >= self->capacity) Iron_List_##suffix##_push_grow(self); \
         self->items[self->count++] = item; \
     } \
     T Iron_List_##suffix##_get(const Iron_List_##suffix *self, int64_t index) { \
@@ -4604,16 +4640,18 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         } \
         return dst; \
     } \
+    /* (as in IRON_LIST_IMPL_CORE) */ \
+    static __attribute__((noinline)) void Iron_List_##suffix##_push_grow(Iron_List_##suffix *self) { \
+        int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
+            "Iron_List_" #suffix "_push: capacity overflow"); \
+        T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
+        if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
+        self->items = new_items; \
+        self->capacity = new_cap; \
+    } \
     void Iron_List_##suffix##_push(Iron_List_##suffix *self, T item) { \
         IRON_LIST_CANCEL_SPARE(self); \
-        if (self->count >= self->capacity) { \
-            int64_t new_cap = iron_list_growth_capacity(self->capacity, sizeof(T), \
-                "Iron_List_" #suffix "_push: capacity overflow"); \
-            T *new_items = (T *)IRON_LIST_REALLOC(T, self->storage_align, self->items, (size_t)self->capacity * sizeof(T), (size_t)new_cap * sizeof(T)); \
-            if (!new_items) iron_oom_abort("Iron_List_" #suffix "_push"); \
-            self->items = new_items; \
-            self->capacity = new_cap; \
-        } \
+        if (self->count >= self->capacity) Iron_List_##suffix##_push_grow(self); \
         self->items[self->count++] = item; \
     } \
     T Iron_List_##suffix##_get(const Iron_List_##suffix *self, int64_t index) { \

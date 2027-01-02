@@ -182,7 +182,23 @@ func nested(v: Int, b: Bool) -> Int {
     return 0
 }
 
+-- Between a signed and an unsigned type (#2460): a value that is not
+-- negative, and one that the largest Int bounds.
+func sign_known(v: Int, u: UInt64, small: Int8, xs: [Int], text: String) -> Int {
+    var sum = UInt64(xs.len()) + UInt64(text.len()) + UInt64(200)
+    if v >= 0 { sum = sum + UInt64(v) }
+    if small >= 0 { sum = sum + UInt64(small) + UInt64(UInt8(small)) }
+    if u <= 9223372036854775807 { sum = sum + UInt64(Int(u)) }
+    if u < 1000 { sum = sum + UInt64(Int64(u)) }
+    val half = u >> 1
+    val top: UInt64 = 18446744073709551615
+    val minus = Int.from_bits((-5).to_bits())
+    if top > 0 and minus == -5 { sum = sum + 1 }
+    return Int(sum % 1000003) + Int(half % 10) + Int(u % 7)
+}
+
 func main() {
+    println("{sign_known(40, 90, 3, [1, 2], "abc")}")
     println("{constants()} {guarded(-7)} {guarded(5000)} {after_exit(123456)} {after_exit(5000000000)}")
     println("{after_not(-99)} {after_not(101)} {after_chain(7)} {after_chain(300)} {in_condition(9)} {in_condition(300)}")
     println("{bounded_by(200, 256)} {bounded_by(400, 300)} {arithmetic(987654, 30, 18446744073709551615, 4294967295)}")

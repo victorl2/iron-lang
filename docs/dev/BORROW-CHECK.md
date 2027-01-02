@@ -1465,6 +1465,17 @@ reason in `check_ifaces.c` to check the whole program. The tests are
 `check_ifaces_edits.py` and `check_ifaces_parts.py`, which has a program for
 each thing the slices stand on.
 
+Whether the facts about handles are inferred at all
+(`iron_borrow_handles_matter`) is such a question: a global, a `drop` block or
+`main` in a file the slice does not have decides it. Each kept file says what
+it adds to the answer, a slice is analyzed with the answer of the program
+before the edit, and when the edit changes it the whole program is checked
+(#4272). Without that the interface of a function said `hands-part(f>self.f)`
+or not by which files were in the slice. A template with a `drop` or `copy`
+block counts, made or not, since the file that makes the first value of it is
+another one. No report depended on it: only the thread rule reads these facts,
+and a program with a task is never checked as a slice.
+
 A type hashed for a key is followed 256 levels deep, well past what any
 rule follows; a program with a deeper one is not cached at all rather
 than keyed on part of a type.
@@ -5926,16 +5937,62 @@ now E0377 (`for_iface_list_nested_cleared`, `for_iface_list_get_cleared`,
 (`for_iface_list_pin_ok.iron`) was the only program of the corpus that the
 rule newly rejected and that is correct. Accepted since #3283, below.
 
-**Not closed.** A loop over a list or a map that `Map.get` lends
-(`for s in m.get(k) { m.remove(k) }`, with values that are lent and not
-copied): a map's `put` replaces a value and is no change in B3's sense, so
-the hold would need a fact of its own (#1775).
+A loop over what `Map.get` lends was left open here and is closed below
+(#1627).
 
 **With the rule for two names of one list (#1765).** A clash carries the
 change as an effect, with the same paths and the `shrinks` fact, so a
 function that loops over `p.ins[0].list` and pops `go.ins` is reported at
 `drain(go)` (`structural_element_path_clash`), and one that only grows
 `go.ins` is not.
+
+### A map that lends to a loop (#1627)
+
+`for s in m.get("k") { m.remove("k") }` was accepted and stopped at the pin
+of the table: `m.get("k")` had no place, so the loop held nothing. And a
+`put` is no change of a map in B3's sense, so `for (k, t) in ms[0] {
+ms[0].put(..) }` was accepted where `remove` was not.
+
+**Which maps.** One whose values are lent where they lie
+(`iron_type_map_value_lends`: they hold an interface value or a `nocopy`
+part; `table_lends` here). Any other map hands out a copy, and its table is
+free to change under a loop over that copy.
+
+**The place.** For what a loop reads, and for nothing else (`loop_place`,
+`g_map_values`), `m.get(k)` is an element step of `m`, in the buffer of the
+table. The place a statement changes is never reached through a `get` of a
+map (E0235), and a value lent to a call or to a `match` is the rule of the
+operands' (`map_get_lends`, `borrow_operands.c`), which had both already.
+The key is no part of the place: the pin is of the table, so a change of
+any entry stops the program.
+
+**The change.** `put` of such a map is a change like `remove` (`changes`),
+whether the key is there or not: both stop at the pin. A change of a map
+is a hit on what the loop reads through an element of it, whatever the
+method; a list on the way has to lose an element for that. No new fact is
+carried: an effect of a callee, a clash and a line of a stub say it with the
+path and `is_table`, as for `remove`.
+
+**Every build or not.** An array in a value that is lent
+(`m.get(k).cells`) is held also when its elements own nothing, and is an
+error of the checker alone, since the pin stops the program without it
+(`Hold.pinned`).
+
+**Two maps of a list** with constant indices (`ms[0]`, `ms[1]`) are told
+apart as two lists are (next section), when the list is a local.
+
+**Tests.** `map_lends_loop_matrix.py`: five kinds of value, five places of
+the map, nine statements, six ways to make them, with what must happen
+derived from the four and each program run without the checker.
+`compile_fail/borrow/structural_map_lends_*` (10) and
+`borrow_accept/structural_map_lends_near_misses`. Four fixtures of the trap
+corpus are E0377 now.
+
+**Not closed.** What was open for a list in a list is open here: a method
+that runs the function it is given in a loop under its receiver, called
+through a `shared` handle (`under_place`); a map behind a handle in a field;
+a map of a generic function whose value is a type parameter. Each stops at
+the pin.
 
 ### Two elements of one list with constant indices (#3283)
 
@@ -12913,8 +12970,8 @@ that is the element, or lies in its bytes, has one owner: replaced by
 code the round runs, its block ran under the round (and a `nocopy`
 element, which has no keep, was read after it was freed). So the keep
 has a guard as well: `$round_guard(element, slot)`, written as
-`iron_lent_guard_round(key, addr, size)` on the element where the list or
-the view keeps it (`Iron_List_<T>_guard` for a list that may be kept in
+`iron_lent_guard_round_live` on the element where the list or
+the view keeps it (`Iron_List_<T>_round_guard` for a list that may be kept in
 columns: member by member, and `_moved` takes the guards to the copy an
 assignment releases the element from), ended by `$round_unguard`
 (`IRON_LENT_UNGUARD`). Both carry the number of the keep, so the guard
@@ -12951,7 +13008,7 @@ A round that holds the places of the enums and interface values in its
 element (`$parts_hold`, `iron_match_hold_round`, #2326) parks what is
 released there until its keep ends, so nothing of it is dropped under
 that round. Its guard is made with the slot of its keep
-(`iron_lent_guard_round_held`; `$round_guard` has the slot as a third
+(`$round_guard` has the slot as a third
 operand), in which the keys of its holds lie, and does not count for an
 enum or an interface value released at a place the round itself holds
 (`guard_round_holds`: the checks `IRON_LENT_HELD_CHECK` at an assigned
@@ -12981,8 +13038,37 @@ where `$parts_hold` of the same slot is written in the function.
 them, a loop over a view has no pin, and the element went to an owner
 that dropped it under the round
 (`borrow_for_element_drops/element_view_pop.iron`, `element_view_remove.iron`).
-Stops the rule still makes where no `drop` block would run under a
-reading round: #2659.
+The guard is on what is in the element, and not on all of its bytes
+(#2659). `$round_guard` is written as `iron_lent_guard_round_live(key,
+addr, size, slot, slot_size, <T>_round_live)`: the walk `<T>_round_live`
+(`emit_round_live_fn`) finds in a value what `emit_type_drop_part` finds in
+its type, every object with a `drop` block that is there when the round
+begins, and each has an entry of its own. So a null optional, an enum in
+an empty variant or an implementor without such an object is replaced
+freely, and so is what was stored there under the round, which the
+variable, a copy of the element's bytes, does not read. An object in the
+cell of a large implementor is guarded by the bytes of the interface value,
+which is what is released or assigned, and in the cell itself where the
+round copied it (`iron_lent_guard_cell_live`; the `hollow` entry only names
+the cell for the round that takes it over).
+An entry of such an object (`own`) answers for a release of all of its
+bytes: an object inside it has an entry too. Where the object has one field,
+the bytes of both are the same, and an assignment of the field moved the
+guard to the copy the old value is released from: the element could then be
+replaced, and its `drop` block ran under the round
+(`borrow_for_element_drops/element_only_field_replaced.iron`). The entry now
+stays and the copy gets one as well (`moved_to_be_released`).
+`round_guard_value_matrix.py` runs random changes of 20 element shapes under
+six kinds of loop against a model of which object is where, and compares what
+each round reads with what its variable was given.
+
+A part of the variable that is lent by address is a part of the variable
+(#2388) where the argument is the keep of a value too (`$lent_pin(slot,
+value)`, a recursive enum): copy propagation leaves that read of the variable
+alone (`lir_keep_load_of_for_variable`), as the promotion of the slot does.
+Forwarded, the callee was given the part of whatever the list held there by
+then, beside fields the round read from the variable. The guard of all bytes
+stopped most such programs before they read it.
 Fixtures: `tests/integration/borrow_for_element_drops/*.iron`,
 `borrow_accept/for_round_drop_parts.iron`,
 `borrow_accept/for_round_parked_*.iron`,
@@ -13011,11 +13097,16 @@ replacement before the pins of the loop are asked. The guard has two parts, lowe
 by `loop_guard_start` and `loop_guard_round` in `hir_to_lir.c`:
 
 - `$loop_guard(array, span)` where the loop took its copy:
-  `iron_lent_guard_span(span, data, size, len)`, one entry of the guard
+  `iron_lent_guard_span_live(span, data, size, len, .., <T>_round_live)`, one entry of the guard
   table for all the elements the copy has (`count` elements of `size`
   bytes, the first with the index `first`), a guard of a round in every
   other respect. `span` is a slot of the loop. Ended on every way out of
-  the loop by `$loop_unguard(span)`.
+  the loop by `$loop_unguard(span)`. The elements are not walked when the
+  loop starts, which may be many: an element is walked at the first change
+  that touches it, before its bytes change (`rounds_settle`, asked by every
+  check of a release and by every move; `IRON_LENT_ROUND_SETTLE` where
+  neither comes first: a bounded vector that gains or shifts elements, an
+  array that is released), or when its round takes it over.
 - `$loop_guard_take(key)` and `$loop_guard_skip(span, index, key)` at the
   start of each round: `IRON_LENT_GUARD_SPAN_NEXT` takes the element of
   the round out of the entry of the loop and guards it under `key`, a
@@ -13089,10 +13180,9 @@ Where the loop also holds the places of the interface values and enums
 in its elements (`LOOP_COPY_HOLDS`, #2728: the keys of those holds are
 the same parts in the loop's copy), the guard carries the slot of the
 copy: `$loop_guard(array, span, copy)` is
-`iron_lent_guard_span_held(span, data, size, len, &copy, sizeof copy)`,
+`iron_lent_guard_span_live(span, data, size, len, &copy, sizeof copy, ..)`,
 and the guard of each round taken out of it keeps the slot. It is then
-what the guard of a round over a list that holds its element is
-(`iron_lent_guard_round_held`): a value released at a place the loop
+what the guard of a round over a list that holds its element is: a value released at a place the loop
 holds is parked for the loop and is not stopped, a value at a place
 whose value was parked is another value, and a value whose objects with
 a `drop` block all lie in held parts ends the guard of the element it is

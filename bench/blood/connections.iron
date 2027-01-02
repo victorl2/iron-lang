@@ -387,7 +387,7 @@ object Conn {
 -- ---- what the shards share ----
 
 object Shared {
-    val pollers: [NetPoller]
+    val pollers: [NetPoller; 8]     -- one for each shard, then the first again
     val open: AtomicInt
     val peak: AtomicInt
     val released: AtomicBool
@@ -414,10 +414,15 @@ object Shared {
     }
 }
 
-func shared_of(shards: Int) -> shared Shared {
-    var pollers: [NetPoller] = []
-    for s in range(shards) { pollers.push(Net.poller().expect("a poller for shard {s}")) }
-    return shared Shared(pollers.take(), AtomicInt.new(0), AtomicInt.new(0), AtomicBool.new(false), AtomicBool.new(false))
+func shared_of(shards: Int) -> Shared {
+    if shards > 8 {
+        println("at most 8 shards")
+        OS.exit(2)
+    }
+    val first = Net.poller().expect("a poller for shard 0")
+    var pollers: [NetPoller; 8] = [first, first, first, first, first, first, first, first]
+    for s in range(shards - 1) { pollers[s + 1] = Net.poller().expect("a poller for shard {s + 1}") }
+    return Shared(pollers, AtomicInt.new(0), AtomicInt.new(0), AtomicBool.new(false), AtomicBool.new(false))
 }
 
 object Done {
@@ -492,7 +497,7 @@ object Table {
         return at
     }
 
-    func close(at: Int, all: shared Shared) {
+    func close(at: Int, all: Shared) {
         TcpSocket.close(self.conns[at].socket)
         if self.conns[at].counted { all.leave() }
         self.conns[at].counted = false
@@ -530,7 +535,7 @@ func accept_all(listener: TcpListener, poller: NetPoller, var table: Table) -> B
 }
 
 -- Sends the answer. False when the connection is over, well or not.
-func answer(var c: Conn, poller: NetPoller, o: Options, all: shared Shared, var done: Done) -> Bool {
+func answer(var c: Conn, poller: NetPoller, o: Options, all: Shared, var done: Done) -> Bool {
     var text = OK_CLOSE
     if o.active { text = OK_KEEP }
     c.phase = WRITING
@@ -542,7 +547,7 @@ func answer(var c: Conn, poller: NetPoller, o: Options, all: shared Shared, var 
     return answered(c, o, all, done)
 }
 
-func answered(var c: Conn, o: Options, all: shared Shared, var done: Done) -> Bool {
+func answered(var c: Conn, o: Options, all: Shared, var done: Done) -> Bool {
     done.completed += 1
     if not o.active { return false }
     c.phase = READING
@@ -551,7 +556,7 @@ func answered(var c: Conn, o: Options, all: shared Shared, var done: Done) -> Bo
     return true
 }
 
-func http_shard(s: Int, listener: TcpListener, o: Options, all: shared Shared) -> Done {
+func http_shard(s: Int, listener: TcpListener, o: Options, all: Shared) -> Done {
     val poller = all.pollers[s]
     var done = Done()
     var table = Table()
@@ -665,7 +670,7 @@ func serve_frames(var c: Conn, poller: NetPoller, text: String, start: Int, var 
     return true
 }
 
-func ws_shard(s: Int, listener: TcpListener, o: Options, all: shared Shared) -> Done {
+func ws_shard(s: Int, listener: TcpListener, o: Options, all: Shared) -> Done {
     val poller = all.pollers[s]
     var done = Done()
     var table = Table()
@@ -782,7 +787,7 @@ object Client {
         self.done = Done()
     }
 
-    func close(at: Int, all: shared Shared) {
+    func close(at: Int, all: Shared) {
         TcpSocket.close(self.conns[at].socket)
         if self.conns[at].counted { all.leave() }
         self.conns[at].phase = FREE
@@ -791,13 +796,13 @@ object Client {
         self.active -= 1
     }
 
-    func fail(at: Int, all: shared Shared) {
+    func fail(at: Int, all: Shared) {
         self.done.failed += 1
         self.close(at, all)
     }
 
     -- Opens connection `id` and sends its first request.
-    func open(id: Int, o: Options, all: shared Shared) {
+    func open(id: Int, o: Options, all: Shared) {
         match Net.tcp_dial(self.host, o.port, o.timeout) {
             Result.Ok(socket) -> {
                 val at = self.conns.len()
@@ -821,7 +826,7 @@ object Client {
         }
     }
 
-    func http(at: Int, text: String, o: Options, all: shared Shared, now: Int) {
+    func http(at: Int, text: String, o: Options, all: Shared, now: Int) {
         val stop = head_end(text, 0)
         if stop < 0 or text.byte_len() < stop + 2 {
             if text.byte_len() > MOST_HEAD {
@@ -850,7 +855,7 @@ object Client {
     }
 
     -- Sends the next message, or the close after the last one.
-    func next(at: Int, o: Options, all: shared Shared, now: Int) {
+    func next(at: Int, o: Options, all: Shared, now: Int) {
         val id = self.conns[at].id
         if self.conns[at].round == o.rounds {
             self.conns[at].phase = CLOSING
@@ -867,12 +872,12 @@ object Client {
         if not self.conns[at].send(self.poller, client_frame(TEXT, "p-{id}-{round}", id, round)) { self.fail(at, all) }
     }
 
-    func closed(at: Int, all: shared Shared) {
+    func closed(at: Int, all: Shared) {
         self.done.completed += 1
         self.close(at, all)
     }
 
-    func messages(at: Int, text: String, start: Int, o: Options, all: shared Shared, now: Int) {
+    func messages(at: Int, text: String, start: Int, o: Options, all: Shared, now: Int) {
         var from = start
         while from < text.byte_len() and self.conns[at].phase == READING {
             match frame_at(text, from, false) {
@@ -901,7 +906,7 @@ object Client {
         if self.conns[at].phase == READING { self.conns[at].keep(text, from) }
     }
 
-    func ready(at: Int, o: Options, all: shared Shared, now: Int) {
+    func ready(at: Int, o: Options, all: Shared, now: Int) {
         if self.conns[at].tx != "" {
             if not self.conns[at].flush(self.poller) {
                 self.fail(at, all)
@@ -949,7 +954,7 @@ object Client {
         }
     }
 
-    func run(o: Options, all: shared Shared) {
+    func run(o: Options, all: Shared) {
         val count = share(o.target, o.shards, self.s)
         val end = Time.now_ms() + o.timeout
         var started = 0
@@ -985,7 +990,7 @@ object Client {
     }
 }
 
-func client_shard(s: Int, ws: Bool, o: Options, all: shared Shared) -> Done {
+func client_shard(s: Int, ws: Bool, o: Options, all: Shared) -> Done {
     var c = Client(s, ws, o, all.pollers[s])
     c.run(o, all)
     var done = Done()
