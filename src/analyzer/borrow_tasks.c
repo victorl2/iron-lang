@@ -56,6 +56,7 @@ typedef struct {
     const Iron_Node **values;
     size_t bytes;
     unsigned char *reaching;
+    Iron_DefinitionReads **reads;   /* every read of the binding, too (NULL: `use` alone) */
 } Definitions;
 
 static const Iron_Node *definition(Definitions *d, Iron_Node *n) {
@@ -111,6 +112,19 @@ static void defs_declare(Iron_Flow *f, void *state, Iron_FlowBinding binding, co
 static void defs_node(Iron_Flow *f, void *state, Iron_Node *n) {
     Definitions *d = iron_flow_ctx(f);
     if (n == d->use && iron_flow_final(f)) defs_join(f, d->reaching, state);
+    if (d->reads && iron_flow_final(f) &&
+        (n == d->use || (n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == d->binding))) {
+        const unsigned char *in = state;
+        ptrdiff_t at = hmgeti(*d->reads, n);
+        int *values = at >= 0 ? (*d->reads)[at].value : NULL;
+        for (int i = 0; i < (int)arrlen(d->values); i++) {
+            if (!(in[i / 8] & (1u << (i % 8)))) continue;
+            bool have = false;
+            for (int k = 0; at >= 0 && k < (int)arrlen(values) && !have; k++) have = values[k] == i;
+            if (!have) arrput(values, i);
+        }
+        hmput(*d->reads, n, values);
+    }
     const Iron_Node *value = definition(d, n);
     if (value && n->kind == IRON_NODE_ASSIGN) defs_store(d, state, value);
 }
@@ -144,6 +158,30 @@ static const Iron_Node **reaching_values(const Iron_Node *root, const Iron_Node 
     }
     arrfree(d.values);
     return out;
+}
+
+void iron_borrow_definition_reads(const Iron_Node *root, const Iron_Node *binding,
+                                  const Iron_Node *also, const Iron_Node ***values,
+                                  Iron_DefinitionReads **reads) {
+    Definitions d = { .binding = binding, .use = also, .reads = reads };
+    Iron_Visitor collect = { &d, collect_definitions, NULL };
+    iron_ast_walk((Iron_Node *)root, &collect);
+    if (arrlen(d.values)) {
+        d.bytes = ((size_t)arrlen(d.values) + 7) / 8;
+        Iron_Arena scratch = iron_arena_create(4096);
+        d.reaching = iron_arena_alloc(&scratch, d.bytes, 1);
+        if (!d.reaching) iron_oom_abort("value definitions");
+        memset(d.reaching, 0, d.bytes);
+        Iron_FlowClient flow = { &d, d.bytes, defs_init, defs_copy, defs_join, defs_declare,
+                                 defs_node, defs_node, NULL, defs_closure, NULL, NULL, NULL };
+        if (!iron_flow_run(&flow, (Iron_Node *)root, &scratch, NULL)) {
+            for (int i = 0; i < (int)hmlen(*reads); i++) arrfree((*reads)[i].value);
+            hmfree(*reads);
+            *reads = NULL;
+        }
+        iron_arena_free(&scratch);
+    }
+    *values = d.values;
 }
 
 static void given_value(TaskWalk *w, const Iron_Node *arg, Iron_Span at, unsigned depth);
@@ -276,6 +314,23 @@ static void match_task_type(TaskWalk *w, const Iron_Node *formal, const Iron_Nod
         match_task_type(w, f->generic_args[i], a->generic_args[i], fact);
 }
 
+/* The object is written only through an interface or a function value it
+ * holds, and the function and the tasks it starts read its other fields only:
+ * those are never written, whatever the caller does (#4169). `slot` is the
+ * parameter's place in the summary, where a receiver comes first. */
+static bool task_reads_plainly(const Iron_BorrowSummaries *table, const Iron_BorrowSummary *s,
+                               const Iron_Node *callee, const Iron_Node *arg, int slot) {
+    if (!iron_thread_written_by_value(((const Iron_ExprNode *)arg)->resolved_type)) return false;
+    bool func = callee->kind == IRON_NODE_FUNC_DECL;
+    if (!func && callee->kind != IRON_NODE_METHOD_DECL) return false;
+    int count = func ? ((const Iron_FuncDecl *)callee)->param_count : ((const Iron_MethodDecl *)callee)->param_count;
+    Iron_Node **params = func ? ((const Iron_FuncDecl *)callee)->params : ((const Iron_MethodDecl *)callee)->params;
+    for (int k = 0; k < count; k++)
+        if (iron_borrow_summary_slot(s, callee, k) == slot)
+            return iron_borrow_param_plainly_read(table, callee, params[k]);
+    return false;
+}
+
 static void task_call(TaskWalk *w, Iron_Node *node, Iron_Node *recv, Iron_Node **args, int count) {
     const Iron_Node *callee = iron_borrow_call_target(w->table, node);
     const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(w->table, callee) : NULL;
@@ -290,7 +345,7 @@ static void task_call(TaskWalk *w, Iron_Node *node, Iron_Node *recv, Iron_Node *
         if (w->own) given_value(w, arg, p->task, 0);
         else {
             char why[400];
-            if (unsafe_argument(w, arg, why, sizeof(why), 0)) {
+            if (unsafe_argument(w, arg, why, sizeof(why), 0) && !task_reads_plainly(w->table, s, callee, arg, i)) {
                 report_arg(w, arg, p->name, callee, p->task, why);
                 reported_arg = true;
             }
@@ -375,7 +430,8 @@ bool iron_borrow_task_arg_refused(const Iron_BorrowSummaries *table, const Iron_
         int j = i - (s->has_self ? 1 : 0);
         const Iron_Node *arg = j < 0 ? recv : j < count ? args[j] : NULL;
         Iron_ThreadPart part;
-        if (arg && iron_thread_unsafe_type(((const Iron_ExprNode *)arg)->resolved_type, false, false, &part))
+        if (arg && iron_thread_unsafe_type(((const Iron_ExprNode *)arg)->resolved_type, false, false, &part) &&
+            !task_reads_plainly(table, s, callee, arg, i))
             return true;
     }
     return false;

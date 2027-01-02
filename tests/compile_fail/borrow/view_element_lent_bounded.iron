@@ -1,0 +1,15 @@
+-- B3 (#3160, #3214): an element of a bounded vector is given to a call through
+-- a view, and an element is inserted before it while the call runs: the call
+-- would add to another number.
+var sizes: [Int; <=4] = [3, 1, 2]
+func shift() { sizes.insert(0, 9) }
+func add(var n: Int, f: func() -> Void) {
+    f()
+    n += 100
+}
+//iron:borrow
+func main() {
+    var v = sizes.view_mut()
+    add(v[0], shift)
+    println("{sizes[0]} {sizes[1]}")
+}

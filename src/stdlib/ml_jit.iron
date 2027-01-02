@@ -698,35 +698,59 @@ object MlJitSupport {
 }
 
 patch object MlNative {
+    //iron:summary hands-part(t>result)
     static func ivalue_new(kind: Int, i: Int, f: Float, s: String, t: Int) -> (Int, Int, String) {}
+    //iron:summary hands-part(items>result)
     static func ivalue_new_sequence(kind: Int, items: [Int]) -> (Int, Int, String) {}
+    //iron:summary hands-part(keys>result), hands-part(values>result)
     static func ivalue_new_dict(keys: [Int], values: [Int]) -> (Int, Int, String) {}
+    //iron:summary none
     static func ivalue_release(v: Int) {}
+    //iron:summary none
     static func ivalue_kind(v: Int) -> Int {}
+    //iron:summary none
     static func ivalue_describe(v: Int, what: Int) -> String {}
+    //iron:summary none
     static func ivalue_scalar(v: Int, want: Int) -> (Int, Float, String, Int, String) {}
+    //iron:summary hands-part(v>result)
     static func ivalue_tensor(v: Int) -> (Int, Int, String) {}
+    //iron:summary hands-part(v>result)
     static func ivalue_elements(v: Int) -> ([Int], Int, String) {}
+    //iron:summary hands-part(v>result)
     static func ivalue_dict_items(v: Int) -> ([Int], [Int], Int, String) {}
     //iron:caps io
     static func script_load(path: String, device_type: Int, device_index: Int) -> (Int, Int, String) {}
+    //iron:summary none
     static func script_release(m: Int) {}
+    //iron:summary writes-within(m), writes-within(inputs), hands-part(m>result), hands-part(inputs>result), hands-part(inputs>m)
     static func script_run_method(m: Int, name: String, inputs: [Int]) -> (Int, Int, String) {}
+    //iron:summary none
     static func script_method_names(m: Int) -> (String, Int, String) {}
+    //iron:summary hands-part(m>result)
     static func script_attr(m: Int, name: String, try_: Bool) -> (Int, Int, String) {}
+    //iron:summary writes-within(m), hands-part(v>m)
     static func script_setattr(m: Int, name: String, v: Int) -> (Int, String) {}
+    //iron:summary hands-part(m>result)
     static func script_named_tensors(m: Int, buffers: Bool, recurse: Bool) -> ([Int], String, Int, String) {}
+    //iron:summary hands-part(m>result)
     static func script_named_children(m: Int, recurse: Bool) -> ([Int], String, Int, String) {}
+    //iron:summary writes-within(m)
     static func script_train(m: Int, on: Bool) -> (Int, String) {}
+    //iron:summary none
     static func script_is_training(m: Int) -> Bool {}
+    //iron:summary writes-within(m)
     static func script_to(m: Int, has_device: Bool, device_type: Int, device_index: Int, has_dtype: Bool, dtype: Int) -> (Int, String) {}
     //iron:caps io
+    //iron:summary none
     static func script_save(m: Int, path: String) -> (Int, String) {}
     //iron:caps io
     static func pickle_load(path: String, device_type: Int, device_index: Int) -> (Int, Int, String) {}
     //iron:caps io
+    //iron:summary none
     static func pickle_save(v: Int, path: String) -> (Int, String) {}
+    //iron:summary none
     static func script_transform(m: Int, what: Int) -> (Int, Int, String) {}
+    //iron:summary none
     static func script_type_name(m: Int) -> String {}
     static func graph_executor_optimize() -> Bool {}
     static func set_graph_executor_optimize(on: Bool) {}

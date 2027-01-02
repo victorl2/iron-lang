@@ -20,6 +20,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/scope.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/borrow_tensors.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_turn_locks.h"
 #include "hir/stdlib_origin.h"
@@ -377,6 +378,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
             iron_borrow_handle_replacement(x.nodes[i].decl, s);
             s->calls_field = iron_borrow_forwarded_field(x.nodes[i].decl, table);
             iron_borrow_list_operations(x.nodes[i].decl, s, table);
+            iron_borrow_own_fields_infer(x.nodes[i].decl, program, table, s, arena, true);
         }
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
         if (!x.nodes[i].visited) post_order(&x, i, &order);
@@ -428,6 +430,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
      * the worklist. Each revisit follows growth in a finite set of facts. */
     for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
     bool handles = iron_borrow_handles_matter(program);
+    const bool tensors = handles && iron_tensors_in(program);
     if (handles) steady_natives(program, table);
     while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
@@ -437,6 +440,9 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         iron_borrow_summaries_set_caller(table, x.nodes[at].decl);
         bool changed = !x.nodes[at].symbolic && iron_borrow_loans_infer(x.nodes[at].decl, program, table, arena, &scratch,
                                                cancel_flag);
+        if (!x.nodes[at].symbolic)
+            changed |= iron_borrow_own_fields_infer(x.nodes[at].decl, program, table,
+                                                    iron_borrow_summary_mut(table, x.nodes[at].decl), arena, false);
         if (handles && !x.nodes[at].symbolic)
             changed |= iron_borrow_handles_infer(x.nodes[at].decl, table,
                                                  iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
@@ -446,7 +452,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         changed |= iron_borrow_task_infer(x.nodes[at].decl, x.nodes[at].body, program, table, arena,
                                           x.nodes[at].symbolic, cancel_flag);
         if (!x.nodes[at].symbolic)
-            changed |= iron_borrow_task_objects_infer(x.nodes[at].decl, program, table, arena, cancel_flag);
+            changed |= iron_borrow_task_objects_infer(x.nodes[at].decl, program, table, arena, cancel_flag, tensors);
         iron_arena_free(&scratch);
         iron_borrow_summaries_set_caller(table, NULL);
         if (!changed) continue;

@@ -1,0 +1,45 @@
+-- B3 (#2582): a function value the code shows is held against the loops it runs
+-- in, and nothing else is refused. Each of these runs to its end.
+var items: [Int] = [1, 2]
+var log: [Int] = []
+func wipe() { items = [] }
+func note() { log.push(items.len()) }
+func first() { items[0] = items[0] + 1 }
+func each(f: func() -> Void) {
+    for it in items {
+        println("{it}")
+        f()
+    }
+}
+val noting: func() -> Void = note
+val table: [func() -> Void] = [note, wipe]
+val first_of: func() -> Void = first
+func pick() -> func() -> Void { return func() { note() } }
+func never(k: func() -> Void) { println("kept out") }
+func through(f: func() -> Void, run: func(func() -> Void) -> Void) {
+    for it in items {
+        println("{it}")
+        run(f)
+    }
+}
+func later(f: func() -> Void) {
+    val l = [f]
+    for it in items { println("{it}") }
+    l[0]()
+}
+func no_turn(f: func() -> Void) {
+    val l = [f]
+    for i in range(0) { l[0]() }
+    for it in items { println("{it}") }
+}
+//iron:borrow
+func main() {
+    each(noting)
+    each(table[0])
+    each(pick())
+    each(first_of)
+    through(wipe, never)
+    no_turn(wipe)
+    later(wipe)
+    println("{items.len()} {log.len()}")
+}
