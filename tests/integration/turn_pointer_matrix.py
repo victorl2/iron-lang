@@ -16,7 +16,8 @@ a pointer:
 The oracle is the program itself: all loops are built once without `parallel`, and each turn
 prints the pages it writes. Two turns that write one page are a race, which is refused with
 E0380 or E0379 with the checker off and on; the other loops are correct, and accepted with it
-off. A turn that reads through a pointer to what is gone stops, and writes nothing (ENDED).
+off. The programs of ENDED
+read through a pointer to a name of a block that is done: they stop there, and write no page.
 
   turn_pointer_matrix.py IRONC [--only TEXT] [--part K/N] [--verdicts]
 """
@@ -62,6 +63,14 @@ object Cell impl Shown {
         val q: *Cell = self
         return p == q
     }
+    readonly func reads_it(p: *Cell) -> Bool {
+        val q: *Cell = self
+        return p == q
+    }
+    func has_it(p: *Int) -> Bool {
+        val q: *Int = self.n
+        return p == q
+    }
 }
 object Outer {
     var c: Cell
@@ -74,6 +83,14 @@ object Deep {
 nocopy object Only {
     var c: Cell
     init(n: Int) { self.c = Cell(n) }
+    func is_it(p: *Only) -> Bool {
+        val q: *Only = self
+        return p == q
+    }
+    readonly func reads_it(p: *Only) -> Bool {
+        val q: *Only = self
+        return p == q
+    }
 }
 object Keep {
     val p: *Cell
@@ -84,6 +101,20 @@ object Late {
     init() { self.p = null }
 }
 enum Has { One(*Cell), None }
+interface Num { readonly func num() -> Int }
+object KeepNum impl Num {
+    val p: *Cell
+    init(p: *Cell) { self.p = p }
+    readonly func num() -> Int { return self.p.n }
+}
+object Link {
+    val p: *Cell
+    val next: ?*Link
+    init(p: *Cell, next: ?*Link) {
+        self.p = p
+        self.next = next
+    }
+}
 object Named {
     val f: func(*Cell, Int) -> Int
     init(f: func(*Cell, Int) -> Int) { self.f = f }
@@ -130,6 +161,27 @@ func if_any(p: *Cell, y: Bool) -> ?*Cell {
     return null
 }
 func wrapped(p: *Cell) -> Keep { return Keep(p) }
+func ok_of(p: *Cell) -> Result[*Cell, String] { return Result.Ok(p) }
+func tried(p: *Cell) -> Result[*Cell, String] {
+    val q = try ok_of(p)
+    return Result.Ok(q)
+}
+func of_result(p: *Cell) -> ?*Cell {
+    match tried(p) {
+        Result.Ok(q) -> { return q }
+        Result.Err(e) -> { return null }
+    }
+}
+func swap(var a: Late, var b: Late) {
+    val p = a.p
+    a.p = b.p
+    b.p = p
+}
+func last_of(p: *Link) -> Int {
+    val q = p.next
+    if q != null { return last_of(q) }
+    return p.p.n
+}
 func keep_n(k: Keep) -> Int { return k.p.n }
 func in_late(var l: Late, p: *Cell) { l.p = p }
 '''
@@ -184,6 +236,12 @@ BODIES = {
     'in_tuple': ('val (q, u) = (through(p), 1)', 'q.n'),
     'in_enum': ('var s = 0\n    val e = Has.One(p)\n    match e {\n        Has.One(q) -> { s = q.n }\n        Has.None -> { }\n    }', 's'),
     'in_var': ('val o = Cell(9)\n    var q: *Cell = o\n    q = p', 'q.n'),
+    'in_result': ('val q = of_result(p)\n    if q == null { return 0 }', 'q.n'),
+    'in_channel': ('val ch = Channel[*Cell](1)\n    ch.send(p)\n    val q = ch.recv()\n    if q == null { return 0 }', 'q.n'),
+    'in_interface': ('val w: Num = KeepNum(p)', 'w.num()'),
+    'mapped': ('val ps: [*Cell] = [p]\n    val ns = ps.map(func(q: *Cell) -> Int { return q.n })', 'ns[0]'),
+    'swapped': ('val o = Cell(9)\n    var w = Late()\n    var v = Late()\n    w.p = o\n    v.p = p\n    swap(w, v)\n    val q = w.p\n    if q == null { return 0 }', 'q.n'),
+    'chained': ('val n1 = Link(p, null)\n    val n2 = Link(p, n1)', 'last_of(n2)'),
     'from_task': ('val h = spawn("t") { return through(p) }\n    val q = await h', 'q.n'),
 }
 for _b, (_first, _read) in BODIES.items():
@@ -304,11 +362,57 @@ EQUAL = {
     'captured': (['val o = Cell(1)', 'val q: *Cell = o', 'val g = func() -> Bool {\n            val p: *Cell = o\n            return p != q\n        }'], 'g()'),
     'task': (['val o = Cell(1)', 'val q: *Cell = o', 'val h = spawn("t") {\n            val p: *Cell = o\n            return p != q\n        }', 'val g = await h'], 'g'),
     'self': (['var o = Cell(1)'], 'o.is_it(o)'),
+    'self_other': (['var o = Cell(1)', 'var u = Cell(1)'], 'not o.is_it(u)'),
+    'self_part': (['var o = Outer(1)'], 'o.c.is_it(o.c)'),
+    'self_part_other': (['var o = Outer(1)', 'var u = Outer(1)'], 'not o.c.is_it(u.c)'),
+    'self_handle': (['val o = shared Outer(1)'], 'o.c.is_it(o.c)'),
+    'self_read': (['var o = Cell(1)'], 'not o.reads_it(o)'),
+    'self_only': (['var o = Only(1)'], 'o.is_it(o)'),
+    'self_only_read': (['var o = Only(1)'], 'o.reads_it(o)'),
     'nocopy': (['val o = Only(1)'], 'only_is(o, o)'),
+    'nocopy_other': (['val o = Only(1)', 'val u = Only(1)'], 'not only_is(o, u)'),
+    'nocopy_part': (['val o = Only(1)'], 'only_part(o, o.c)'),
+    'value': (['val o = Cell(1)'], 'not cell_is(o, o)'),
+    'value_var': (['var o = Cell(1)'], 'var_is(o, o)'),
+    'value_var_other': (['var o = Cell(1)', 'var u = Cell(1)'], 'not var_is(o, u)'),
+    'number': (['val o = Cell(1)', 'val p: *Int = o.n', 'val q: *Int = o.n'], 'p == q'),
+    'number_self': (['var o = Cell(1)'], 'o.has_it(o.n)'),
+    'captured_var': (['var o = Cell(1)', 'val q: *Cell = o', 'val g = func() -> Bool {\n            val p: *Cell = o\n            return p == q\n        }'], 'g()'),
+    'captured_twice': (['val o = Cell(1)', 'val g = func() -> Bool {\n            val p: *Cell = o\n            val q: *Cell = o\n            return p == q\n        }'], 'g()'),
+    'captured_only': (['val o = Only(1)', 'val q: *Only = o', 'val h = spawn("t") {\n            val p: *Only = o\n            return p == q\n        }', 'val g = await h'], 'g'),
+    'captured_list': (['val o = [Cell(1)]', 'val q = through(o[0])', 'val h = spawn("t") { return q == through(o[0]) }', 'val g = await h'], 'g'),
+    'captured_part': (['val o = Outer(1)', 'val q: *Cell = o.c', 'val g = func() -> Bool {\n            val p: *Cell = o.c\n            return p != q\n        }'], 'g()'),
+    'returned': (['val o = Cell(1)', 'val u = Cell(1)'], 'second(u, o, true) == through(o)'),
+    'stored': (['val o = Cell(1)', 'val w = Keep(o)', 'val v = Keep(o)'], 'w.p == v.p'),
+    'stored_other': (['val o = Cell(1)', 'val u = Cell(1)', 'val w = Keep(o)', 'val v = Keep(u)'], 'w.p != v.p'),
 }
 
 
-HEAD += '''func only_is(x: Only, p: *Only) -> Bool {
+# What `w.p`, `ps[0]` or `q` leads to is gone when it is read.
+ENDED = {
+    'block': ['val fs = [hit]', 'var w = Late()', 'if i >= 0 {\n            val o = Cell(0)\n            w.p = o\n        }', 'val u = Cell(0)', 'val q = w.p', 'if q != null { val z = fs[0](q.n) }'],
+    'round': ['val fs = [hit]', 'var w = Late()', 'for k in range(2) {\n            val o = Cell(0)\n            val q = w.p\n            if q != null { val z = fs[0](q.n) }\n            w.p = o\n        }'],
+    'call': ['val fs = [hit]', 'var w = Late()', 'val s = in_own(w)', 'val q = w.p', 'if q != null { val z = fs[0](q.n) }'],
+}
+
+HEAD += '''func in_own(var w: Late) -> Int {
+    val o = Cell(0)
+    w.p = o
+    return 0
+}
+func only_part(x: Only, p: *Cell) -> Bool {
+    val q: *Cell = x.c
+    return p == q
+}
+func cell_is(x: Cell, p: *Cell) -> Bool {
+    val q: *Cell = x
+    return p == q
+}
+func var_is(var x: Cell, p: *Cell) -> Bool {
+    val q: *Cell = x
+    return p == q
+}
+func only_is(x: Only, p: *Only) -> Bool {
     val q: *Only = x
     return p == q
 }
@@ -324,8 +428,8 @@ func b_shown(p: *Shown) -> Int { return hit(p.num()) }
 '''
 
 
-# A copy and a parameter may lie where another name does.
-GAPS = {'equal-captured-one', 'equal-self-one', 'equal-nocopy-one'}
+# Has a task a list that it captured where it lies?
+GAPS = {'equal-captured_list-own'}
 
 
 GROUP = 12   # loops in one program that is checked
@@ -443,6 +547,21 @@ def main():
         if bad and not a.verdicts:
             print(text)
         failed += bool(bad)
+    with tempfile.TemporaryDirectory() as folder:
+        for name, lines in ENDED.items() if part == 0 and not a.only else ():
+            path = os.path.join(folder, name + '.iron')
+            with open(path, 'w') as f:
+                f.write(head('') + 'func main() {\n%s    println("{pages[0].n}")\n}\n' % body(lines, True))
+            check = subprocess.run([ironc, 'check', '--no-cache', '--borrow-check=off', path], capture_output=True, text=True, timeout=120)
+            if check.returncode:
+                print('ended-%s: refused, or the check ended with %d\n%s' % (name, check.returncode, (check.stdout + check.stderr)[-800:]))
+                failed += 1
+                continue
+            subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', path[:-5]], capture_output=True, timeout=300, check=True)
+            ran = subprocess.run([path[:-5]], capture_output=True, text=True, timeout=60)
+            if not ran.returncode or not re.search('dangling|stale', ran.stderr):
+                print('ended-%s: does not stop: %s' % (name, ran.stdout + ran.stderr))
+                failed += 1
     races = sum(r[1] for r in rows)
     print('turn_pointer_matrix %s: %d races, %d correct loops, %d gaps, %d wrong' % (
         'FAILED' if failed or not rows else 'OK', races, len(rows) - races, sum(r[4] for r in rows), failed))

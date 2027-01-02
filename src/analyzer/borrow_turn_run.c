@@ -3123,7 +3123,7 @@ static void keep_frame(Run *r, int frame) {
             arrlast(e.bindings).v = p.at < 0 ? unknown(0) : p.local ? binding_at(r, p.at)->v : in ? in->v : unknown(0);
         }
         /* (the place of a `var` parameter may be a binding that is gone) */
-        if (arrlast(e.bindings).is_place && arrlast(e.bindings).place.local && !(arrlast(e.bindings).pointer && arrlast(e.bindings).place.at >= IN_ENV)) arrlast(e.bindings).place.at = -1;
+        if (arrlast(e.bindings).is_place && arrlast(e.bindings).place.local) arrlast(e.bindings).place.at = -1;
     }
     arrput(r->envs, e);
 }
@@ -3741,9 +3741,10 @@ static bool pointer_to(Run *r, const Iron_Node *e, Binding *to) {
     }
     /* (and it is not seen that one is put where another way leads to it) */
     if (to->is_place && !to->place.local) r->objs[to->place.at].in_call = true;
-    /* A lambda and a task have a `val` and a parameter of the function around them as their own. */
+    /* A lambda and a task have a `val` and a parameter of the function around them as their own,
+     * but for a `nocopy` one, which they borrow. */
     const Iron_Symbol *name = e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
-    if (to->is_place && name && name->decl_node && !is_global(name->decl_node) && name->decl_node->kind != IRON_NODE_VAR_DECL) {
+    if (to->is_place && name && name->decl_node && !is_global(name->decl_node) && name->decl_node->kind != IRON_NODE_VAR_DECL && !iron_type_nocopy_part(type_of(e))) {
         const int at = binding_of(r, name);
         to->own_copy = at >= IN_ENV || at < arrlast(r->frames).first ? arrlast(r->frames).id : 0;
     }
@@ -3784,17 +3785,54 @@ static bool has_own_place(Run *r, Place p) {
     return d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL);
 }
 
+/* Do two pointers lead to one place, where one of the names may be that of a
+ * place of the caller? A value that lies in a place is one object, which `self`
+ * of a method that may change it and a parameter of a `nocopy` type have as well;
+ * a parameter of another type and `self` of a `readonly` method have a copy,
+ * which is an object of its own. 1, 0; -1: that is not told. */
+static int one_place(Run *r, const Binding *x, const Binding *y) {
+    const Binding *const both[2] = { x, y };
+    Place p[2];
+    Val v[2];
+    for (int i = 0; i < 2; i++) {
+        const Iron_Node *d = both[i]->place.local ? binding_at(r, both[i]->place.at)->decl : NULL;
+        if (both[i]->place.local && (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL && d->kind != IRON_NODE_PARAM && d->kind != IRON_NODE_METHOD_DECL))) return -1;
+        if (!place_behind(r, both[i], &p[i])) return -1;
+        if (!p[i].local && (r->objs[p[i].at].shared || r->objs[p[i].at].either || r->objs[p[i].at].lost)) return -1;
+        v[i] = p[i].local ? binding_at(r, p[i].at)->v : slot_get(r, p[i].at, p[i].name, NULL);
+        if (r->left || (v[i].kind == V_OBJ && (r->objs[v[i].obj].shared || r->objs[v[i].obj].either))) return -1;
+    }
+    if (v[0].kind == V_OBJ && v[1].kind == V_OBJ) return v[0].obj == v[1].obj;
+    return p[0].local || p[1].local ? -1 : p[0].at == p[1].at && strcmp(p[0].name, p[1].name) == 0;
+}
+
+/* Has who captured the value that the part is of (NULL: one of the type `t`) a copy of it? */
+static bool is_copied(const Part *part, const Iron_Type *t) {
+    while (part) t = part->of, part = part->from;
+    t = bare(t);
+    return t && (t->kind != IRON_TYPE_ARRAY || t->array.size >= 0) && !iron_type_holds_interface(t) && !iron_type_nocopy_part(t);
+}
+
 /* `p == null`, `p == q`: where they lead is compared, and not what is there. */
 static Val compare_pointers(Run *r, const Iron_BinaryExpr *b) {
     Binding x = { .decl = NULL }, y = { .decl = NULL };
     if (!pointer_to(r, b->left, &x) || !pointer_to(r, b->right, &y)) return stop(r);
     bool same = x.is_place == y.is_place;
     if (x.is_place && y.is_place) {
-        if (x.own_copy || y.own_copy || !still_lies(r, &x) || !still_lies(r, &y)) return stop(r);
+        if (!still_lies(r, &x) || !still_lies(r, &y)) return stop(r);
+        if (x.own_copy != y.own_copy) {   /* the value, and the copy that a lambda or a task has of one */
+            const Binding *own = x.own_copy ? &x : &y;
+            if ((x.own_copy && y.own_copy) || !is_copied(own->part, pointed(type_of(x.own_copy ? b->left : b->right)))) return stop(r);
+            return truth_of(b->op != (Iron_OpKind)IRON_TOK_EQUALS);
+        }
         const Place a = x.place, c = y.place;
         const bool one = a.local == c.local && a.at == c.at && (a.local || strcmp(a.name, c.name) == 0);
-        if (!one && !(has_own_place(r, a) && has_own_place(r, c))) return stop(r);
         same = one && same_part(x.part, y.part);
+        if (!one && !(has_own_place(r, a) && has_own_place(r, c))) {
+            const int is = one_place(r, &x, &y);
+            if (is < 0) return stop(r);
+            same = is;
+        }
     }
     return truth_of(same == (b->op == (Iron_OpKind)IRON_TOK_EQUALS));
 }
@@ -10016,21 +10054,6 @@ static void name_behind(Run *r, Val v, const char *path, const Iron_Node *decl, 
     }
 }
 
-/* The names are kept under other numbers now (keep_frame), and the pointers lead there. */
-static void name_kept_at(Run *r, Place *p, int born) {
-    if (!p->local || p->at < 0 || p->at >= arrlen(r->bindings) || r->bindings[p->at].born != born || r->bindings[p->at].gone) return;
-    int frame = (int)arrlen(r->frames) - 1;
-    while (frame > 0 && p->at < r->frames[frame].first) frame--;
-    p->at = (int)(arrlen(r->envs) + arrlen(r->frames) - frame) * IN_ENV + p->at - r->frames[frame].first;
-}
-
-static void pointers_kept(Run *r) {
-    for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++)
-        if (r->bindings[i].pointer && r->bindings[i].is_place) name_kept_at(r, &r->bindings[i].place, r->bindings[i].place_born);
-    for (ptrdiff_t i = 0; r->points && i < arrlen(r->objs); i++)
-        if (r->objs[i].points) name_kept_at(r, &r->objs[i].place, r->objs[i].place_born);
-}
-
 static void keep_start(Run *r) {
     if ((arrlen(r->held) && !r->ahead) || r->declaring || r->apart.on) return;   /* (`work(m.lock().get())` has it until it is done) */
     ptrdiff_t made = arrlen(r->objs);
@@ -10038,7 +10061,6 @@ static void keep_start(Run *r) {
     if (made > (r->ahead ? PATH_OBJS : START_MAX)) return;
     /* The names that the function of the loop has, those around it, and those
      * of its callers: a lambda it was given reads them. */
-    pointers_kept(r);
     for (int frame = (int)arrlen(r->frames) - 1; frame >= 0; frame--) keep_frame(r, frame);
     ptrdiff_t count = arrlen(r->objs);
     for (ptrdiff_t i = 0; i < count; i++) {

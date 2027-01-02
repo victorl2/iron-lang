@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Random turns that read through checked pointers, held against their run (#4354).
+"""Random turns that read through checked pointers, held against their run (#4354, #4364).
 
 Each program has six functions with a `*Cell` and a `*Leg` parameter and twelve loops of four
 turns. A turn makes objects, pointers to them and to their parts, and pointers out of pointers,
+also ones that a function returns or that lie in an object, a list, a map or a `var`,
 changes or replaces what these lead to (also under a running lambda, and behind a handle), and
 writes pages whose numbers it reads through the pointers. The loops are built once without
 `parallel`, and every turn prints the pages it writes: a loop where two turns write one page is a
@@ -55,6 +56,22 @@ func hit(n: Int) -> Int {
     HIT
     return n
 }
+object Keep {
+    var p: *Cell
+    var q: *Cell
+    init(p: *Cell, q: *Cell) {
+        self.p = p
+        self.q = q
+    }
+    readonly func num() -> Int { return self.p.n }
+}
+func same_cell(p: *Cell) -> *Cell { return p }
+func one_cell(p: *Cell, q: *Cell, n: Int) -> *Cell {
+    if n % 2 == 0 { return p }
+    return q
+}
+func kept(p: *Cell, q: *Cell) -> Keep { return Keep(q, p) }
+func put_in(var k: Keep, p: *Cell) { k.q = p }
 func set_c(var x: Cell, to: Int) -> Int {
     x = Cell(to)
     return to
@@ -64,7 +81,8 @@ func set_n(var x: Int, to: Int) -> Int {
     return to
 }
 '''
-KINDS = ('ints', 'cells', 'outs', 'pc', 'pl', 'clos', 'fs', 'handles')
+# `safe`: a name or a pointer that is there as long as the function is.
+KINDS = ('safe', 'ints', 'cells', 'outs', 'pc', 'pl', 'clos', 'fs', 'handles', 'keeps', 'plists', 'pvars')
 
 
 def scope(**has):
@@ -86,7 +104,18 @@ class Generator:
 
     def cell(self, e):   # a pointer to a Cell, or the place of one
         place = self.cell_place(e)
-        return self.r.choice(e['pc'] * 2 + ([place] * 2 if place else []))
+        named = e['pc'] * 2 + ([place] * 2 if place else [])
+        return self.r.choice(named + self.held(e))
+
+    def held(self, e):   # a pointer that has no name
+        r = self.r
+        all_ = [x + r.choice(('.p', '.q')) for x in e['keeps']] + ['%s[%d]' % (x, r.randrange(2)) for x in e['plists']] + e['pvars']
+        if r.random() < 0.25:
+            place = self.cell_place(e)
+            known = e['pc'] + all_ + ([place] if place else [])
+            if known:
+                all_.append('same_cell(%s)' % r.choice(known) if r.random() < 0.5 else 'one_cell(%s, %s, %s)' % (r.choice(known), r.choice(known), r.choice(e['ints'] + ['0', '1'])))
+        return all_
 
     def leg(self, e):
         return self.r.choice(e['pl'] * 2 + [self.cell(e) + '.leg'])
@@ -126,12 +155,13 @@ class Generator:
         e = {k: list(v) for k, v in e.items()}
         inner = indent + '    '
         for _ in range(count):
-            k = r.randrange(16)
+            k = r.randrange(23)
             place = self.cell_place(e)
             if k < 2:
                 x = self.new('q')
                 lines.append('val %s: *Cell = %s' % (x, self.cell(e)))
                 e['pc'].append(x)
+                e['safe'] += [x] * (depth == 0)
             elif k == 2:
                 x = self.new('l')
                 lines.append('val %s: *Leg = %s' % (x, self.leg(e)))
@@ -144,6 +174,7 @@ class Generator:
                 x = self.new('c')
                 lines.append('var %s = Cell(%s)' % (x, self.number(e)))
                 e['cells'].append(x)
+                e['safe'] += [x] * (depth == 0)
             elif k == 5:
                 x, handle = self.new('o'), r.random() < 0.4
                 lines.append('var %s = %sOuter(%s)' % (x, 'shared ' if handle else '', self.number(e)))
@@ -165,9 +196,39 @@ class Generator:
                 lines.append('for %s in range(%d) {\n%s\n%s}' % (x, r.choice([2, 3]), self.block(dict(e, ints=e['ints'] + [x]), r.randrange(1, 4), inner, depth + 1), indent))
             elif k == 12 and place and depth == 0:
                 x = self.new('g')
-                does = r.choice(['%s = Cell(%s)', '%s.n = %s']) % (place, self.number(e)) if r.random() < 0.7 else 'val w = 0'
-                lines.append('val %s = func() -> Int {\n%s%s\n%sreturn %s\n%s}' % (x, inner, does, inner, self.number(e), indent))
+                seen = dict(e, plists=[y for y in e['plists'] if y.startswith('pa')])   # (a lambda may not keep a list that grows)
+                does = r.choice(['%s = Cell(%s)', '%s.n = %s']) % (place, self.number(seen)) if r.random() < 0.7 else 'val w = 0'
+                lines.append('val %s = func() -> Int {\n%s%s\n%sreturn %s\n%s}' % (x, inner, does, inner, self.number(seen), indent))
                 e['clos'].append(x)
+            elif k == 16:
+                made = r.choice(['Keep', 'Keep', 'kept', 'shared Keep'])
+                x = self.new('ks' if made == 'shared Keep' else 'k')
+                lines.append('var %s = %s(%s, %s)' % (x, made, self.cell(e), self.cell(e)))
+                e['keeps'].append(x)
+            elif k == 17:
+                fixed = r.random() < 0.5
+                x = self.new('pa' if fixed else 'ps')
+                lines.append('var %s: [*Cell%s] = [%s, %s]' % (x, '; 2' if fixed else '', self.cell(e), self.cell(e)))
+                e['plists'].append(x)
+            elif k == 18:
+                x = self.new('pv')
+                lines.append('var %s: *Cell = %s' % (x, self.cell(e)))
+                e['pvars'].append(x)
+            elif k in (19, 20) and e['keeps'] + e['plists'] + e['pvars']:
+                # (one of a block that is done would stop the program: only what was there before the block)
+                safe = [c for c in e['safe'] if c]
+                to = r.choice([x + '.q' for x in e['keeps']] + ['%s[%d]' % (x, r.randrange(2)) for x in e['plists']] + e['pvars'])
+                own = [x for x in e['keeps'] if not x.startswith('ks')]
+                lines.append('%s = %s' % (to, r.choice(safe)) if r.random() < 0.7 or not own else 'put_in(%s, %s)' % (r.choice(own), r.choice(safe)))
+            elif k == 21 and e['keeps']:
+                of = r.choice(e['keeps'])
+                x = self.new('ks' if of.startswith('ks') else 'k')
+                lines.append('var %s = %s' % (x, of))
+                e['keeps'].append(x)
+            elif k == 22 and e['plists']:
+                x = self.new('w')
+                lines.append('var %s = 0\n%sfor u in %s { %s = u.n }' % (x, indent, r.choice(e['plists']), x))
+                e['ints'].append(x)
             elif k == 13 and e['clos']:
                 lines.append('val %s = %s()' % (self.new('z'), r.choice(e['clos'])))
             else:
@@ -184,12 +245,12 @@ def program(seed):
     g = Generator(r)
     functions, names = '', []
     for i in range(6):
-        e = scope(ints=['n'], pc=['p'], pl=['l'], fs=names)
+        e = scope(ints=['n'], pc=['p'], pl=['l'], fs=names, safe=['p'])
         body = g.block(e, r.randrange(1, 4), '    ', 1)
         gives = 'hit(%s)' % g.page(e) if r.random() < 0.34 else g.number(e)
         functions += 'func f%d(p: *Cell, l: *Leg, n: Int) -> Int {\n%s\n    return %s\n}\n' % (i, body, gives)
         names.append('f%d' % i)
-    loops = [g.block(scope(ints=['i'], cells=['c0'], fs=names), r.randrange(2, 8), '        ', 0) +
+    loops = [g.block(scope(ints=['i'], cells=['c0'], fs=names, safe=['c0']), r.randrange(2, 8), '        ', 0) +
              '\n        val last = hit(%s)' % r.choice(['c0.n', 'c0.leg.k']) for _ in range(LOOPS)]
     return functions, loops
 
