@@ -10423,6 +10423,15 @@ OLEND_METHODS = {
     # numbers: one replaced where it is frees nothing
     'counts': '    func run(f: func() -> Void) -> Int {\n        return o_after_n(self.counts, f)\n    }\n',
 }
+# `alias`: the statement that puts the parameter somewhere, and what is given
+OLEND_WAYS = {
+    'val': ('val g = f', 'g'),
+    'var': ('var g = f', 'g'),
+    'assigned': ('var g = f\n        g = f', 'g'),
+    'list': ('val g = [f]', 'g[0]'),
+    'field': ('val g = OKeep(f)', 'g.cb'),
+    'result': ('val g = o_same(f)', 'g'),
+}
 OLEND_FREE = {
     # the object behind a handle, and a `var` parameter
     'handle': 'func o_lend(b: shared OL, f: func() -> Void) -> Int {\n    return o_after(b.items, f)\n}',
@@ -10538,7 +10547,20 @@ def area_operandlent(g):
         g.tag('near_' + near)
     # `called`: the parameter is the function the method calls, with the place
     called = '    func run(f: func([String]) -> Int) -> Int {\n        return f(self.items)\n    }\n'
-    top(g, OLEND_OBJECT % (OLEND_METHODS[shape] if where == 'method' else called if where == 'called' else ''))
+    method = OLEND_METHODS.get(shape, '')
+    if shape == 'alias':
+        # what the parameter was put in (#2148), on a stream of its own
+        side = random.Random()
+        side.setstate(g.rng.getstate())
+        way = side.choice(sorted(OLEND_WAYS))
+        setup, value = OLEND_WAYS[way]
+        g.tag('way_' + way)
+        if way == 'field':
+            top(g, 'object OKeep {\n    val cb: func() -> Void\n}')
+        elif way == 'result':
+            top(g, 'func o_same(f: func() -> Void) -> func() -> Void {\n    return f\n}')
+        method = method.replace('val g = f', setup).replace('self.items, g', 'self.items, ' + value)
+    top(g, OLEND_OBJECT % (method if where == 'method' else called if where == 'called' else ''))
     if where not in ('method', 'called'):
         top(g, OLEND_FREE[where])
     make = {'local': 'var s = OL()', 'handle': 'val s = shared OL()', 'global': None}[holder]

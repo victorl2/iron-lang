@@ -1,9 +1,12 @@
--- Known gap of "operands in use" (#1534, BORROW-CHECK.md "Not followed"):
+-- Known gap of "operands in use" (#2148, BORROW-CHECK.md "Not followed"):
 -- `run` lends `b.items` to `after` while a function value runs that the
--- checker does not follow back to the parameter `f`: it is read out of a field the parameter was put in.
+-- checker does not follow back to the parameter `f`: it is read out of an
+-- object behind a handle, which anything that holds the handle may assign.
 -- The caller gives a plain lambda and is not told. Accepted; the list is
 -- pinned for the call, so the program stops instead of reading freed memory.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func nop() {
+}
 func after(xs: [String], f: func() -> Void) -> Int {
     f()
     return xs[0].upper().len() + xs.len()
@@ -12,15 +15,15 @@ object Bag {
     var items: [String]
     init() { self.items = [name(1), name(2)] }
 }
+object Holder {
+    var cb: func() -> Void
+    init(cb: func() -> Void) { self.cb = cb }
+}
 func main() {
     val h = shared Bag()
     println("{run(h, func() { h.items = [name(7)] })}")
 }
-object Holder {
-    var cb: func() -> Void
-    init(f: func() -> Void) { self.cb = f }
-}
 func run(b: shared Bag, f: func() -> Void) -> Int {
-    val k = Holder(f)
+    val k = shared Holder(f)
     return after(b.items, k.cb)
 }

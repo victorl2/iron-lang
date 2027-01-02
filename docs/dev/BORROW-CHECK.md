@@ -6771,14 +6771,53 @@ call of mine holds the place `base` + steps, by value or by address".
   accepted, and is the same lambda as one written at the call. It holds
   too where such a `val` is given to a callee that runs its parameter
   (`callee_changes`: `apply(cb)` inside a lambda given to the call).
-- *Not followed:* the parameter after it went through a `var`, a list, a
-  field or the result of a function. (The parameter of a lambda kept in a
-  `val` is followed since #2991, "A function that gives views, given as a
-  value".) The callee then runs "a function value" and the caller is not
-  told; pinned in `tests/integration/borrow_operand_gaps/parameter_*`.
-  Rejecting there means taking every function value in a function that
-  has a function parameter for that parameter, which is part of the
-  question left open on #1522.
+- *Which function value is the parameter (#2148).* `borrow_origins.c`
+  answers it for every reader of these lists: which parameters of the
+  function a function value may be, which lambdas, and whether it may be
+  something else. Followed are
+  - a `val`, and a `var` by the assignments that reach the read
+    (`iron_borrow_definition_reads`, one flow for all reads of a `var`),
+    so that `g(); g = other; after(xs, g)` lends while `other` runs and
+    not while the parameter does. A `var` read inside a lambda is read at
+    the call the lambda is given to. A `var` that a lambda or a task
+    assigns is a parameter when all it is ever given are some;
+  - an element, a field or a part of a tuple of a local `val` that was
+    built from a literal or by a construction: nothing can change it
+    (E0234, E0235) but a `copy` block, so an object of a type that may run
+    one is not followed. A computed index, and the variable of a loop over such
+    a list, stand for each of the elements. An `init` counts when it
+    mentions the field once, in `self.field = parameter`, and uses `self`
+    only to name fields: a method it calls may store another function;
+  - the result of a call whose summary says `f>result`;
+  - a lambda, kept or built into any of these, for what it runs.
+
+  A value that may be the parameter on some paths is, as in the same
+  program with the call written once on each path. The same answer makes
+  `runs(N)` out of `runs`, and tells which function is given views
+  (`GIVES`, `PASSES`): `var h = g; h(l.view(), l.view_mut())` is judged at
+  the call that gives `g`, as `g(l.view(), l.view_mut())` is.
+- *Coarse:* `f>result` says that the result holds the function, not that it
+  runs it: a caller of `after(b.items, sub(f))`, where `sub` returns a lambda
+  that stores `f` and does not run it, is rejected when `f` changes the list.
+  The lambda written in place is read, and accepted.
+- *Not followed:* the parameter read back out of storage that something
+  else could have written, or that the text does not show whole: a `var`
+  list or object, an object behind a handle, an enum payload, an object or
+  a list that a call returns or `copy()` makes, a `var` that a lambda or a
+  `var` parameter gives the parameter beside another function, a lambda
+  with a function parameter that is itself called out of a `var`. The callee
+  then runs "a function value" and the caller is not told; pinned in
+  `tests/integration/borrow_operand_gaps/parameter_pushed_to_list` and
+  `parameter_kept_behind_handle` (the pin of the list stops the program).
+  Taking every function value in a function that has a function parameter
+  for that parameter would reject the caller of a function that runs
+  another one while it holds the place (decided on #1534).
+- *Tests:* `tests/integration/lent_param_origin/matrix.py`
+  (`test_lent_param_origin_matrix`): 40 ways by 4 lending calls, each given
+  a function that replaces the list (E0377) and one that leaves it alone
+  (accepted, runs), 15 near misses where another function runs meanwhile,
+  and 7 of the gaps. The compiler before the change accepts 156 of the 160
+  cells of the ways that must be rejected.
 - *Rejected and correct:* `s.run(f)` where `f` is a parameter of the
   function that makes the call and `s` is a local that a closure shares:
   `f` is a function value, and a function value counts as reaching every
@@ -22205,6 +22244,12 @@ Of row B7, the write through a handle read out of a global (`touch(g)`,
 `val c = g; c.v = 1`, #1731) is found since #3664: the function counts as
 writing the global. What is left there is a write made by a function value
 that a global holds or that is a parameter (`hook(g)`, `f(g)`, #3673).
+
+Of the row "B3, operands in use", a function parameter that went through a
+`var`, a value built in a `val` or a function's result is followed since
+#2148. What is left there is one pushed to a list or read out of other
+storage the text does not show whole (`parameter_*` in
+`tests/integration/borrow_operand_gaps/`).
 
 ## What closing the remaining gaps would take
 

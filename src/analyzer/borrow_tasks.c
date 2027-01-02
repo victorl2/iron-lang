@@ -56,6 +56,7 @@ typedef struct {
     const Iron_Node **values;
     size_t bytes;
     unsigned char *reaching;
+    Iron_DefinitionReads **reads;   /* every read of the binding, too (NULL: `use` alone) */
 } Definitions;
 
 static const Iron_Node *definition(Definitions *d, Iron_Node *n) {
@@ -111,6 +112,19 @@ static void defs_declare(Iron_Flow *f, void *state, Iron_FlowBinding binding, co
 static void defs_node(Iron_Flow *f, void *state, Iron_Node *n) {
     Definitions *d = iron_flow_ctx(f);
     if (n == d->use && iron_flow_final(f)) defs_join(f, d->reaching, state);
+    if (d->reads && iron_flow_final(f) &&
+        (n == d->use || (n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == d->binding))) {
+        const unsigned char *in = state;
+        ptrdiff_t at = hmgeti(*d->reads, n);
+        int *values = at >= 0 ? (*d->reads)[at].value : NULL;
+        for (int i = 0; i < (int)arrlen(d->values); i++) {
+            if (!(in[i / 8] & (1u << (i % 8)))) continue;
+            bool have = false;
+            for (int k = 0; at >= 0 && k < (int)arrlen(values) && !have; k++) have = values[k] == i;
+            if (!have) arrput(values, i);
+        }
+        hmput(*d->reads, n, values);
+    }
     const Iron_Node *value = definition(d, n);
     if (value && n->kind == IRON_NODE_ASSIGN) defs_store(d, state, value);
 }
@@ -144,6 +158,30 @@ static const Iron_Node **reaching_values(const Iron_Node *root, const Iron_Node 
     }
     arrfree(d.values);
     return out;
+}
+
+void iron_borrow_definition_reads(const Iron_Node *root, const Iron_Node *binding,
+                                  const Iron_Node *also, const Iron_Node ***values,
+                                  Iron_DefinitionReads **reads) {
+    Definitions d = { .binding = binding, .use = also, .reads = reads };
+    Iron_Visitor collect = { &d, collect_definitions, NULL };
+    iron_ast_walk((Iron_Node *)root, &collect);
+    if (arrlen(d.values)) {
+        d.bytes = ((size_t)arrlen(d.values) + 7) / 8;
+        Iron_Arena scratch = iron_arena_create(4096);
+        d.reaching = iron_arena_alloc(&scratch, d.bytes, 1);
+        if (!d.reaching) iron_oom_abort("value definitions");
+        memset(d.reaching, 0, d.bytes);
+        Iron_FlowClient flow = { &d, d.bytes, defs_init, defs_copy, defs_join, defs_declare,
+                                 defs_node, defs_node, NULL, defs_closure, NULL, NULL, NULL };
+        if (!iron_flow_run(&flow, (Iron_Node *)root, &scratch, NULL)) {
+            for (int i = 0; i < (int)hmlen(*reads); i++) arrfree((*reads)[i].value);
+            hmfree(*reads);
+            *reads = NULL;
+        }
+        iron_arena_free(&scratch);
+    }
+    *values = d.values;
 }
 
 static void given_value(TaskWalk *w, const Iron_Node *arg, Iron_Span at, unsigned depth);
