@@ -5061,10 +5061,15 @@ typedef struct {
     bool             round_copied;
     /* Held against a change that is known to end a value with a `drop`
      * block, which stops the program, and against nothing else: the element
-     * owns no memory, or the loop is over a list of the variable of an outer
-     * one (what frees memory there is #2856). What a function value may do
-     * is not such a change (#4240). */
+     * owns no memory. What a function value may do is not such a change
+     * (#4240). */
     bool             ends_only;
+    /* The loop is over a list or an array in the variable of an outer one
+     * (`for r in d.items` in `for d in self.ds`). A change made through an
+     * interface under another name that the callers of this function can
+     * tell from the list (`g.ds[0].items[0]`) is a clash of the function,
+     * placed where it is called (round_element, #2856). */
+    bool             inner;
     /* The operand is a view of a list, an array or a String that lies
      * behind a `shared` handle (#2674): `path` is that handle, the one
      * nearest to what the view is of, held as the handle itself is when it
@@ -6197,8 +6202,19 @@ static void hold_source(Operands *c, const Iron_Node *op, Hold *h) {
     h->how = HELD_VALUE;
 }
 
-/* The operands of `op` in program order, `address[i]` when operand i is
- * taken by address: each is held while those after it are evaluated. */
+/* Which of the `count` operands is evaluated `k`th. call_operands() puts
+ * the function value first, where the call holds it; one that is an
+ * expression is evaluated after the arguments (#2807). `op`: the call, or
+ * NULL for another operation. */
+static int operand_at(const Iron_Node *op, Iron_Node **operands, int count, int k) {
+    if (!op || op->kind != IRON_NODE_CALL || operands[0] != ((const Iron_CallExpr *)op)->callee ||
+        !iron_flow_callee_last((const Iron_CallExpr *)op))
+        return k;
+    return k + 1 < count ? k + 1 : 0;
+}
+
+/* The operands of `op`, `address[i]` when operand i is taken by address:
+ * each is held while those evaluated after it are. */
 static void check_operands(Operands *c, const Iron_Node *op, Iron_Node **operands,
                            const bool *address, const bool *stored, int count) {
     Hold few[OPERANDS_FEW];
@@ -6206,7 +6222,8 @@ static void check_operands(Operands *c, const Iron_Node *op, Iron_Node **operand
     int held = 0, n = 0;
     if (!holds) { c->fn->incomplete = true; return; }
     bool view_call = may_hand_out_view(op, address, count);
-    for (int i = 0; i < count; i++) {
+    for (int k = 0; k < count; k++) {
+        int i = operand_at(op, operands, count, k);
         Iron_Node *e = operands[i];
         if (!e) continue;
         if (held > 0 && (!trivial(e) || runs_blocks(e)) && !SETTLED(c, op)) {
@@ -6322,7 +6339,8 @@ static int call_operands(const Iron_BorrowSummaries *table, Iron_Node *n, CallSc
         const Iron_Symbol *sym = ce->callee && ce->callee->kind == IRON_NODE_IDENT
                                      ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
         if (sym && sym->sym_kind == IRON_SYM_TYPE && !ce->desugared) positional = true;
-        /* A function value is read before its arguments. */
+        /* The function value first, where the call holds it; when it is
+         * evaluated is for operand_at() to say. */
         if (!sym && ce->callee && ce->callee->kind != IRON_NODE_IDENT) operands[count++] = ce->callee;
         else if (sym && (sym->sym_kind == IRON_SYM_VARIABLE || sym->sym_kind == IRON_SYM_PARAM)) {
             /* A closure called through a local binding is kept for the
@@ -6397,8 +6415,8 @@ static int call_holds(Operands *c, const Iron_BorrowSummaries *table, CallScratc
                        : hold_of(c, table, operands[i], address[i] && !function, true);
         holds[i].during = true;
         /* By address: the receiver of a method, and an element given to a
-         * `var` parameter (the older part of this rule does not follow a
-         * change of the list that is made through an interface call). A
+         * `var` parameter (a change of the list around the element is
+         * reported by borrow_structural.c first, and not twice). A
          * `var` argument or a receiver behind a handle keeps the object
          * alive for the call (#544), and an interface value in a variable
          * or a field that is replaced while one of its methods runs stops
@@ -8469,7 +8487,7 @@ static bool held_later_visit(Iron_Visitor *v, Iron_Node *n) {
 /* The operands of an operation of the body of `decl`, in program order:
  * each is held while those after it are evaluated (check_operands). */
 static void held_operands(const Iron_BorrowSummaries *table, const Iron_Node *decl,
-                          Iron_Node **operands, const bool *address, const bool *stored,
+                          const Iron_Node *op, Iron_Node **operands, const bool *address, const bool *stored,
                           int count, Iron_OperandWrite **found) {
     Hold few[OPERANDS_FEW];
     Hold *holds = count > OPERANDS_FEW ? (Hold *)malloc(sizeof(Hold) * (size_t)count) : few;
@@ -8478,7 +8496,8 @@ static void held_operands(const Iron_BorrowSummaries *table, const Iron_Node *de
         add_unknown_held(found);
         return;
     }
-    for (int i = 0; i < count; i++) {
+    for (int k = 0; k < count; k++) {
+        int i = operand_at(op, operands, count, k);
         Iron_Node *e = operands[i];
         if (!e) continue;
         if (held > 0 && (!trivial(e) || runs_blocks(e))) {
@@ -8576,7 +8595,7 @@ static void held_call(const Iron_BorrowSummaries *table, const Iron_Node *decl, 
         const Iron_Node *callee;
         int count = call_operands(table, n, &x, &base, &kept, &callee);
         if (views && count >= 2)
-            held_operands(table, decl, x.operands, x.address, x.stored, count, found);
+            held_operands(table, decl, n, x.operands, x.address, x.stored, count, found);
         if (views && count > 0 && call_holds(NULL, table, &x, count, base, kept) > 0) {
             HeldAt k = { NULL, n, decl, found, x.holds, count, true, false, false };
             own_changes(NULL, table, n, callee, args, argc, held_meet, &k);
@@ -8626,26 +8645,26 @@ static void held_site(void *ctx, Iron_Node *n) {
             Iron_BinaryExpr *b = (Iron_BinaryExpr *)n;
             Iron_Node *ops[2] = { b->left, b->right };
             if (b->left && b->right && !trivial(b->right))
-                held_operands(s->table, s->decl, ops, NULL, NULL, 2, s->found);
+                held_operands(s->table, s->decl, NULL, ops, NULL, NULL, 2, s->found);
             break;
         }
         case IRON_NODE_INTERP_STRING: {
             Iron_InterpString *is = (Iron_InterpString *)n;
             if (is->part_count >= 2)
-                held_operands(s->table, s->decl, is->parts, NULL, NULL, is->part_count, s->found);
+                held_operands(s->table, s->decl, NULL, is->parts, NULL, NULL, is->part_count, s->found);
             break;
         }
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *ix = (Iron_IndexExpr *)n;
             Iron_Node *ops[2] = { ix->object, ix->index };
             if (ix->object && ix->index && ix->type_arg_count == 0 && !trivial(ix->index))
-                held_operands(s->table, s->decl, ops, NULL, NULL, 2, s->found);
+                held_operands(s->table, s->decl, NULL, ops, NULL, NULL, 2, s->found);
             break;
         }
         case IRON_NODE_SLICE: {
             Iron_SliceExpr *sl = (Iron_SliceExpr *)n;
             Iron_Node *ops[3] = { sl->object, sl->start, sl->end };
-            held_operands(s->table, s->decl, ops, NULL, NULL, 3, s->found);
+            held_operands(s->table, s->decl, NULL, ops, NULL, NULL, 3, s->found);
             break;
         }
         case IRON_NODE_ASSIGN: {
@@ -8655,7 +8674,7 @@ static void held_site(void *ctx, Iron_Node *n) {
             Path p;
             bool by_address = !path_of(NULL, s->table, as->target, &p) || !owns_memory(p.type, 0);
             bool address[2] = { by_address, false };
-            held_operands(s->table, s->decl, ops, address, NULL, 2, s->found);
+            held_operands(s->table, s->decl, NULL, ops, address, NULL, 2, s->found);
             break;
         }
         default:
@@ -9698,10 +9717,9 @@ static void note_for(Operands *c, const Iron_Node *n) {
      * each of its rounds reads `v` again (ViewMatch.over, #2414). */
     const Iron_Type *it = is_expression(fs->iterable)
                               ? ((const Iron_ExprNode *)fs->iterable)->resolved_type : NULL;
-    if (c->matches[m].loop && it &&
-        (it->kind == IRON_TYPE_VIEW || (it->kind == IRON_TYPE_ARRAY && ends_with_block(it->array.elem))) &&
+    if (c->matches[m].loop && it && (it->kind == IRON_TYPE_VIEW || it->kind == IRON_TYPE_ARRAY) &&
         note_loop(c, n, m)) {
-        if (it->kind == IRON_TYPE_ARRAY) arrlast(c->matches).hold.ends_only = true;
+        arrlast(c->matches).hold.inner = it->kind == IRON_TYPE_ARRAY;
         add_views_of(c, n, fs->var_name, over, m, true);
         add_views_of(c, n, fs->var_name2, over, m, true);
         return;
@@ -10694,7 +10712,7 @@ static void view_sink(void *ctx, const Change *ch) {
              * that gives one place for both. */
             if (ch->kind == IRON_OPW_PARAM && !same_variable(p, &ch->path) &&
                 caller_names(c, p) && caller_names(c, &ch->path) &&
-                (!ch->callee || (!ch->impl && body_is_read(ch->callee))))
+                (!ch->callee || (ch->impl ? vm->hold.inner && !drops : body_is_read(ch->callee))))
                 continue;
             /* With the borrow checker only, whoever makes the change: the
              * body of the loop is read by the rule of #1538, on every

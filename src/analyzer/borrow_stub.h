@@ -107,7 +107,12 @@
  * line does none of that. It adds the function `__iron_changes_code_<name>`
  * under the line of what the functions a public global holds start (#3673).
  * In a stub of an older format a block may write what its value reaches,
- * and starts nothing. */
+ * and starts nothing.
+ *
+ * Format 46 marks with `round,` a clash of a loop that is held for its
+ * element alone, against a change made through an interface, and with
+ * `,unread` a loop that is done with its variable when it runs the function
+ * it is given (#2856). */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -120,7 +125,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 27
+#define IRON_STUB_BORROW_VERSION 46
 /* The first format that states what a `drop` or `copy` block touches. */
 #define IRON_STUB_BLOCKS_FORMAT 27
 
