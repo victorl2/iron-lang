@@ -135,7 +135,7 @@ def cells():
 def check(ironc, cell, tmp):
     text, wrong = program(*cell)
     name = os.path.join(tmp, "_".join(cell).replace(" ", "-"))
-    src = name + ".iron"
+    src, exe = name + ".iron", name + (".exe" if os.name == "nt" else "")
     with open(src, "w") as f:
         f.write(text)
     errors = []
@@ -145,17 +145,17 @@ def check(ironc, cell, tmp):
         want = ["E0377"] if wrong else []
         if codes != want or (r.returncode != 0) != wrong:
             errors.append("%s: %s, not %s" % (mode, codes or r.returncode, want or "accepted"))
-    r = subprocess.run([ironc, "build", "--borrow-check=off", src, "-o", name], capture_output=True, text=True)
+    r = subprocess.run([ironc, "build", "--borrow-check=off", src, "-o", exe], capture_output=True, text=True)
     if r.returncode:
         return cell, errors + ["off does not build: " + (r.stdout + r.stderr)[:400]]
-    r = subprocess.run([name], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
     ran = r.returncode == 0 and r.stdout.endswith("end\n")
     stopped = r.returncode != 0 and "list changed while a pointer to one of its elements is in use" in r.stderr + r.stdout
     if wrong and not stopped:
         errors.append("off: exit %d, not a stop at the pin" % r.returncode)
     if not wrong and not ran:
         errors.append("off: exit %d %s" % (r.returncode, r.stderr[-200:]))
-    os.remove(name)
+    os.remove(exe)
     return cell, errors
 
 
