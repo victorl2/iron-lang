@@ -3758,9 +3758,66 @@ accepted, 608 and 110. `tests/integration/lent_names_matrix.py` holds
 each form and each near miss in the three modes, and under ThreadSanitizer
 with `--tsan`.
 
-One fixture of the tree changed its verdict: `ptr_iface_payload_task_reads`
-(#2339), which stops at a stale pointer on every run. The rule does not ask
+One fixture of the tree changed its verdict: `ptr_iface_payload_task_reads`,
+which stops at a stale pointer on every run (`E0376` from B1 since #2339, next
+section). The rule does not ask
 whether a channel puts the write before the read, as for a captured `var`.
+
+### Storage that ends while a task reads it (#2339)
+
+`free world` is no write, so the rule above does not compare it with a task
+that reads `p.seed`, and B2 knows only the names a task uses, not what they
+point to. Nothing else looked: `free`, `reset()` and `restore()` of an arena
+(also for a value of the arena the task names itself) and the last `shared`
+handle replaced were accepted beside a task that reads the storage later, and
+stopped at run time.
+
+It is a question about loans, so B1 answers it (`borrow_loans.c`). The handle
+of a task is a holder, as a closure is: `can_carry` is true of a `Task`, and
+its row takes the loans of each use of a local in the body (`task_visit`, with
+the question `read_row` that a use in the function asks: `r.n` of an object
+that holds pointers reads none of them, `r.b` only its own). `take()` carries
+the loans to the new handle, a call that returns a handle to its caller says
+so in its summary (`to_result`), and an object or a list that is given the
+handle holds them. `await` empties the row: the handle, the field with a row of
+its own, or the object nothing else in which holds a borrow.
+
+A handle whose row is dangling is reported when it is used, and every task
+that reads a local is awaited or is `E0379` already, so there is such a use on
+every way out. The report is at what ended the storage, where the mistake is
+(`report_task`), once for all the tasks that were running, and not where B2
+said it. B7 is quiet at a place where B1 spoke: a new value for an interface
+place a task points into is `E0376`, not `E0379`.
+
+What the body reads only under a condition the function tests too (`if c {
+return p.seed }` in the task, `if not c { free w }` beside it) is borrowed
+only where the condition holds (`task_conditions`, as in "Conditions
+of a path"): a `val` or a parameter that is not `var`, also where the
+body leaves first (`if not c { return 0 }`). The loan of a last `shared`
+handle is kept at a join only when it is definite, and here it is definite
+where the literal holds (`task_loans_kept`).
+
+**Not taken into account.** A channel, a lock or an atomic that orders the
+task's last read before the end: the storage ends after the `await`, as B2
+asks for a value the task names. A pointer the task *returns* (`val q = await
+t`) or stores in an outer `var` is not followed after the `await` (#4227).
+
+**Tests.** `tests/integration/task_pointer_matrix.py`: twelve ends by
+thirteen ways the task has the pointer or its handle is kept, each refused
+with one message and stopped at the read without the checker, and each
+accepted when the storage ends after the `await`; then the shapes that fit no
+table. Two cells are `KNOWN`: B1 does not follow a pointer into a `shared`
+object in a list, with a task or without.
+`borrow_model.py` has the rule too (`task_uses`): `return ts[i].take()` is
+`ts>result`. `tests/fuzz/task_loans_fuzz.py` draws programs from heap values, arenas and
+handles, pointers to them (copies, fields, a `var` given another on one path),
+tasks with and without a condition, `take()`, `await` and ends at the top, on
+one path and in a loop. It knows what each task reads on each path and asks for
+exactly the wrong ends, at their lines: 9,900 programs, 3,786 refused, none
+judged wrong. It leaves out a `var` that may point into the object of a
+`shared` handle: B1 does not follow that one, with a task or without (#4228). A
+read under the condition that says the storage is still there is refused when
+the end came before the `spawn` (#4229), so it is left out too.
 
 ### The object of a global under another name (#3664, #1731)
 
@@ -18886,12 +18943,11 @@ called where it is written (#4122). An element assigned through a view that
 is not bound (`_view_unbound`) is an assignment of that element since #2427,
 and a `defer` of the callee that assigns its `var` parameter after the result
 was made (`_callee_defer`) and the initializer of a global
-(`_global_initializer`) are read since #2340 (the next two sections). One that is not of this rule
-is open for every pointer: a task that reads the pointer after the
-function freed what it points into (#2339; a place assigned beside the
-task is `E0379` since #3494, `_task_reads`). A closure made before the
-pointer is stored in the `var` it captures is followed since #2338
-(`_closure_stored_later`). And one of B3: a loop over a list behind the pointer
+(`_global_initializer`) are read since #2340 (the next two sections). Two that are not of this rule were open for every
+pointer: a task that reads the pointer after the function freed what it
+points into or gave the place another value is followed since #2339
+(`_task_reads`), and a closure made before the pointer is stored in the `var`
+it captures is followed since #2338 (`_closure_stored_later`). And one of B3: a loop over a list behind the pointer
 whose body calls a method of the value that replaces the object the list
 is in (#2341, `for_list_behind_iface_pointer_replaced_inside`). A receiver replaced while its own method
 runs is the B3 gap of the table below (the four `receiver_*` programs of

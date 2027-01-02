@@ -1,0 +1,15 @@
+-- B1 (#2339): `take()` gives the new handle what the task uses.
+object World {
+    var seed: Int
+    init(seed: Int) { self.seed = seed }
+}
+
+//iron:borrow
+func main() {
+    val world = heap World(42)
+    val p: *World = world
+    val t = spawn("report") { println("{p.seed}") }
+    val u = t.take()
+    free world
+    await u
+}

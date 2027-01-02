@@ -171,7 +171,7 @@ tests/integration/v4/regressions/ptr_iface_payload_nested.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_payload_replaced.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_payload_replaced_by_function.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_payload_shared_holder.iron | stale | E0376
-tests/integration/v4/regressions/ptr_iface_payload_task_reads.iron | stale | E0379
+tests/integration/v4/regressions/ptr_iface_payload_task_reads.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_payload_view_callee.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_payload_view_unbound.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_aos_auto_addr_kept.iron | stale | E0376
