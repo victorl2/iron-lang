@@ -2028,6 +2028,60 @@ void iron_list_pinned_panic(const void *buf) {
     abort();
 }
 
+/* The `Box` whose contents an operation was given the address of
+ * (`g.unwrap().add(f())`, `f(p, g())` with a pointer into it) was about to be
+ * freed by a later operand (#4363): the operation would read and write freed
+ * memory. */
+static IRON_NORETURN void cell_freed_panic(int owner, const char *text) {
+    static const char *const said[] = {
+        [IRON_OWNER_BOX] = "a Box was freed while a pointer into it is in use",
+        [IRON_OWNER_LIST] = "list changed while a pointer to one of its elements is in use",
+        [IRON_OWNER_SHARED] = "a shared object was released while a pointer into it is in use",
+        [IRON_OWNER_BLOCK] = "memory was freed while a pointer into it is in use",
+        [IRON_OWNER_VECTOR] = "an element left its bounded vector while a pointer to it is in use",
+    };
+    static const char *const keys[] = {
+        [IRON_OWNER_BOX] = "box_in_use", [IRON_OWNER_LIST] = "list_borrowed",
+        [IRON_OWNER_SHARED] = "object_in_use", [IRON_OWNER_BLOCK] = "memory_in_use",
+        [IRON_OWNER_VECTOR] = "element_in_use",
+    };
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) iron_destructor_panic_rule(said[owner], NULL, 0, "B3");
+    if (s_iron_panic_format == 1) {
+        fprintf(stderr, "{\"panic\":\"%s\"}\n", keys[owner]);
+    } else {
+        fprintf(stderr, "iron: %s\n", said[owner]);
+        fputs(text, stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+void iron_cell_in_use_panic(int owner) {
+    if (owner == IRON_OWNER_BOX)
+        cell_freed_panic(owner, "  a call or an assignment was given what unwrap() of the Box leads to, or a\n"
+                                "  pointer into it, and one of its later arguments, its index or its value\n"
+                                "  replaces or frees the Box (evaluate that first and bind it to a name)\n");
+    cell_freed_panic(owner, "  a call or an assignment was given an address Ptr.of made there, and one of its\n"
+                            "  later arguments, its index or its value moves, removes or frees what is at\n"
+                            "  that address (evaluate that first and bind it to a name)\n");
+}
+
+/* The same for a function whose receiver, or `var` or `nocopy` parameter, lay in the memory,
+ * and which uses it after it, or what it called, freed it (#4368, #4372). */
+void iron_cell_gone_panic(int owner) {
+    if (owner == IRON_OWNER_BOX)
+        cell_freed_panic(owner, "  a method, or a function given it by address, was called on what unwrap()\n"
+                                "  of the Box leads to, and replaced or freed the Box before it was done with\n"
+                                "  it (do that last, or read what is still needed into a variable first)\n");
+    cell_freed_panic(owner, "  a method, or a function given it by address, was called through a pointer\n"
+                            "  Ptr.of made, and moved, removed or freed what is at that address before it\n"
+                            "  was done with it (do that last, or read what is still needed into a variable\n"
+                            "  first)\n");
+}
+
 /* take() of an optional place (#1473) while an operation in progress reads
  * the value in it: the value would go to a new owner, which may release it
  * before the operation is done. A value that is assigned over is parked for

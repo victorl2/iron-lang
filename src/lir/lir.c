@@ -116,6 +116,7 @@ void iron_lir_func_destroy(IronLIR_Func *fn) {
 
     arrfree(fn->blocks);
     arrfree(fn->value_table);
+    arrfree(fn->watched);
     hmfree(fn->value_names);
     hmfree(fn->val_scopes);
     hmfree(fn->flat_scopes);

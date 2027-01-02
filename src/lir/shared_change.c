@@ -89,7 +89,8 @@ typedef struct {
     bool bytes;                           /* also look for what type_owns_bytes looks for */
     bool tasks;                           /* look for what type_waits_at_end looks for instead */
     const Iron_ObjectDecl *rows;          /* also look for a list of these (type_owns_rows) */
-    IronLIR_SharedChangeEntry *drops;     /* with `rows`: which functions change one, a `drop` block too */
+    const IronLIR_CellAsk *in_cell;       /* also look for memory of its own an address may lie in */
+    IronLIR_SharedChangeEntry *drops;     /* with `rows`, `in_cell`: which functions change one, a `drop` block too */
 } GlueWalk;
 
 static GlueWalk glue_walk(IronLIR_Module *module) {
@@ -99,6 +100,7 @@ static GlueWalk glue_walk(IronLIR_Module *module) {
     w.bytes = false;
     w.tasks = false;
     w.rows = NULL;
+    w.in_cell = NULL;
     w.drops = NULL;
     iron_seen_init(&w.seen);
     return w;
@@ -129,6 +131,14 @@ static bool drop_block_changes(IronLIR_SharedChangeEntry *map, const Iron_Object
     return iron_lir_shared_change_lookup(map, name);
 }
 
+/* Whether one of the types `Ptr.of` gave addresses of may lie in the bytes of
+ * a value of type `t` (#4372). */
+static bool holds_pointed(const IronLIR_CellAsk *ask, const Iron_Type *t) {
+    for (int i = 0; i < ask->pointed_count; i++)
+        if (iron_lir_type_holds_in_place(t, ask->pointed[i])) return true;
+    return false;
+}
+
 /* Whether dropping (or, with `copy`, copying) a value of type `t` may run
  * code of the program, or code whose effect is not known here: a `drop` or
  * `copy` block, the drop of an interface value or of what a function value
@@ -150,7 +160,8 @@ static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy) {
          * that lay in. */
         return w->bytes && glue_runs_code(w, t->weak_rc.inner, false);
     case IRON_TYPE_RC:
-        return copy ? false : glue_runs_code(w, t->rc.inner, false);
+        if (copy) return false;
+        return (w->in_cell && holds_pointed(w->in_cell, t->rc.inner)) || glue_runs_code(w, t->rc.inner, false);
     case IRON_TYPE_NULLABLE:
         return glue_runs_code(w, t->nullable.inner, copy);
     case IRON_TYPE_TUPLE:
@@ -160,6 +171,8 @@ static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy) {
         return false;
     case IRON_TYPE_ARRAY:
         if (w->bytes && type_is_byte(t->array.elem)) return true;
+        if (w->in_cell && t->array.size < 0 && !t->array.is_bounded && holds_pointed(w->in_cell, t->array.elem))
+            return true;
         if (w->rows && t->array.size < 0 && !t->array.is_bounded && is_row(t->array.elem, w->rows)) return true;
         return glue_runs_code(w, t->array.elem, copy);
     case IRON_TYPE_ENUM: {
@@ -194,6 +207,10 @@ static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy) {
                 return true;
             return false;
         }
+        if (w->in_cell && strcmp(od->name, "Box") == 0 && t->object.elem)
+            return iron_lir_type_holds_in_place(t->object.elem, w->in_cell->part) ||
+                   holds_pointed(w->in_cell, t->object.elem) ||
+                   glue_runs_code(w, t->object.elem, copy);
         if (w->tasks && (strncmp(od->name, "IronTask", 8) == 0 || strcmp(od->name, "Pool") == 0 ||
                          strcmp(od->name, "TaskGroup") == 0))
             return true;
@@ -204,7 +221,7 @@ static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy) {
         if (!w->module || !w->module->user_glue_known) return true;
         ptrdiff_t gi = shgeti(w->module->user_glue, od->name);
         if (!w->tasks && gi >= 0 && (w->module->user_glue[gi].value & (copy ? GLUE_COPY : GLUE_DROP)) &&
-            (copy || !w->rows || drop_block_changes(w->drops, od)))
+            (copy || !(w->rows || w->in_cell) || drop_block_changes(w->drops, od)))
             return true;
         if (!iron_type_enter(&w->seen, t)) return false;
         bool runs = false;
@@ -263,6 +280,89 @@ static bool type_owns_rows(IronLIR_Module *module, const Iron_Type *t, const Iro
     w.rows = rows;
     w.drops = map;
     bool owns = !rows || glue_runs_code(&w, t, false);
+    iron_seen_free(&w.seen);
+    return owns;
+}
+
+/* Whether two types may be the same one. Names decide, and what has none is
+ * taken for any other: two instances of a generic object are one. */
+static bool type_may_be(const Iron_Type *a, const Iron_Type *b) {
+    if (!a || !b) return true;
+    if (a->kind == IRON_TYPE_GENERIC_PARAM || b->kind == IRON_TYPE_GENERIC_PARAM) return true;
+    if (a->kind != b->kind) return false;
+    if (a->kind == IRON_TYPE_OBJECT && a->object.decl && b->object.decl && a->object.decl->name &&
+        b->object.decl->name)
+        return strcmp(a->object.decl->name, b->object.decl->name) == 0;
+    if (a->kind == IRON_TYPE_ENUM && a->enu.decl && b->enu.decl && a->enu.decl->name && b->enu.decl->name)
+        return strcmp(a->enu.decl->name, b->enu.decl->name) == 0;
+    return true;
+}
+
+static bool holds_in_place(const Iron_Type *t, const Iron_Type *part, Iron_TypeSeen *seen) {
+    if (type_may_be(t, part)) return true;
+    /* (A parameter of interface type may be given an object where it is.) */
+    if (part->kind == IRON_TYPE_INTERFACE && t->kind == IRON_TYPE_OBJECT && !t->object.elem) return true;
+    switch ((int)t->kind) {
+    case IRON_TYPE_INTERFACE:
+        /* (A small implementor lies in the value, and any object may be one.) */
+        return true;
+    case IRON_TYPE_NULLABLE:
+        return holds_in_place(t->nullable.inner, part, seen);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!t->tuple.elem_types || holds_in_place(t->tuple.elem_types[i], part, seen)) return true;
+        return false;
+    case IRON_TYPE_ARRAY:
+        return (t->array.size >= 0 || t->array.is_bounded) && holds_in_place(t->array.elem, part, seen);
+    case IRON_TYPE_ENUM: {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed) return true;
+        if (!ed->has_payloads) return false;
+        if (!t->enu.variant_payload_types) return true;
+        if (!iron_type_enter(seen, t)) return false;
+        for (int j = 0; j < ed->variant_count; j++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+            if (!ev || (ev->payload_count > 0 && !t->enu.variant_payload_types[j])) return true;
+            for (int k = 0; k < ev->payload_count; k++)
+                if (holds_in_place(t->enu.variant_payload_types[j][k], part, seen)) return true;
+        }
+        return false;
+    }
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od) return true;
+        /* (`Box`, `Map`, a lock: what one holds lies elsewhere.) */
+        if (!object_is_plain_decl(od) || t->object.elem || t->object.elem2) return false;
+        if (!iron_type_enter(seen, t)) return false;
+        for (int i = 0; i < od->field_count; i++)
+            if (holds_in_place(field_type(od->fields[i]), part, seen)) return true;
+        return false;
+    }
+    default:
+        return false;
+    }
+}
+
+bool iron_lir_type_holds_in_place(const Iron_Type *t, const Iron_Type *part) {
+    Iron_TypeSeen seen;
+    iron_seen_init(&seen);
+    bool holds = holds_in_place(t, part, &seen);
+    iron_seen_free(&seen);
+    return holds;
+}
+
+/* Whether a value of type `t` is, or owns at any depth, memory the address
+ * `ask` is about may lie in: a `Box` whose cell may hold a value of the type
+ * in its own bytes (#4368), a growable list or a `shared` object that may
+ * hold what `Ptr.of` gave the address of (#4372), and what cannot be told (an
+ * interface value, a function value; of a `drop` block the table `map`
+ * tells). */
+static bool type_owns_cell(IronLIR_Module *module, const Iron_Type *t, const IronLIR_CellAsk *ask,
+                           IronLIR_SharedChangeEntry *map) {
+    GlueWalk w = glue_walk(module);
+    w.in_cell = ask;
+    w.drops = map;
+    bool owns = !ask || glue_runs_code(&w, t, false);
     iron_seen_free(&w.seen);
     return owns;
 }
@@ -537,20 +637,29 @@ enum { CHANGE_OWNED = 0, CHANGE_WRITES = 1, CHANGE_OPTIONALS = 2, CHANGE_SHARED_
        /* the release, the replacement or the growth of a growable list of
         * the objects `rows_asked`, or of what owns one (type_owns_rows,
         * #3648) */
-       CHANGE_ROWS = 9 };
+       CHANGE_ROWS = 9,
+       /* the release of memory the address `cell_asked` is about may lie
+        * in, or of what owns some (type_owns_cell, #4368), and an operation
+        * of such a list that may move its buffer or give up elements (#4372).
+        * A store alone releases nothing: the end of the value that was there
+        * is an instruction of its own */
+       CHANGE_CELLS = 10 };
 
 /* The objects CHANGE_ROWS asks about and its table, for as long as that is made. */
 static const Iron_ObjectDecl *rows_asked = NULL;
 static IronLIR_SharedChangeEntry *rows_table = NULL;
+static const IronLIR_CellAsk *cell_asked = NULL;      /* the same for CHANGE_CELLS */
+static IronLIR_SharedChangeEntry *cell_table = NULL;
 
 /* Whether the question `what` is about the type of what a place holds. */
-static bool asks_type(int what) { return what == CHANGE_PARTS || what == CHANGE_BYTES || what == CHANGE_ROWS; }
+static bool asks_type(int what) { return what == CHANGE_PARTS || what == CHANGE_BYTES || what == CHANGE_ROWS || what == CHANGE_CELLS; }
 
 /* The type `t` as the question `what` asks about it. */
 static bool type_matters(IronLIR_Module *module, const Iron_Type *t, int what) {
     return what == CHANGE_PARTS ? type_holds_part(module, t)
          : what == CHANGE_BYTES ? type_owns_bytes(module, t)
-         : what == CHANGE_ROWS ? type_owns_rows(module, t, rows_asked, rows_table) : true;
+         : what == CHANGE_ROWS ? type_owns_rows(module, t, rows_asked, rows_table)
+         : what == CHANGE_CELLS ? type_owns_cell(module, t, cell_asked, cell_table) : true;
 }
 
 /* A native of net.iron given values only: numbers, strings, and objects made of
@@ -701,7 +810,7 @@ static bool store_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Valu
     /* Asked whether anything is written at all (#2319): a number is. */
     /* (CHANGE_PARTS, CHANGE_ROWS: the place holds what is asked about,
      * place_matters.) */
-    if (what == CHANGE_WRITES || what == CHANGE_PARTS || what == CHANGE_ROWS) return true;
+    if (what == CHANGE_WRITES || what == CHANGE_PARTS || what == CHANGE_ROWS || what == CHANGE_CELLS) return true;
     /* Asked whether memory a lent value shares may be written (#2876): a
      * number stored in a variable is not, anything else that is written
      * is. */
@@ -797,6 +906,7 @@ static bool place_matters(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
 
 static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                           IronLIR_SharedChangeEntry *map, bool own_locals, int what) {
+    if (what == CHANGE_CELLS && (in->kind == IRON_LIR_STORE || in->kind == IRON_LIR_SET_FIELD)) return false;
     if (asks_type(what) &&
         (in->kind == IRON_LIR_STORE || in->kind == IRON_LIR_PTR_STORE ||
          in->kind == IRON_LIR_SET_FIELD || in->kind == IRON_LIR_SET_INDEX) &&
@@ -831,7 +941,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             return true;
         if (what == CHANGE_IMPLEMENTOR && write_reaches_implementor(module, fn, in->ptr_store.fp, false))
             return true;
-        return what == CHANGE_WRITES || what == CHANGE_PARTS || what == CHANGE_ROWS || what == CHANGE_SHARED_BYTES ||
+        return what == CHANGE_WRITES || what == CHANGE_PARTS || what == CHANGE_ROWS || what == CHANGE_CELLS || what == CHANGE_SHARED_BYTES ||
                what == CHANGE_SHARED_BYTES_CALLEE ||
                (what == CHANGE_VIEWED && iron_type_stores_bounded(value_type(fn, in->ptr_store.value))) ||
                type_may_own(value_type(fn, in->ptr_store.value));
@@ -843,7 +953,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
          * handle was read out of, and that is what changes a place. */
         if (in->view_handle != 0) return false;
         Iron_Type *t = value_type(fn, in->rc_release.target);
-        if (what == CHANGE_PARTS || what == CHANGE_ROWS) return type_matters(module, t, what);
+        if (what == CHANGE_PARTS || what == CHANGE_ROWS || what == CHANGE_CELLS) return type_matters(module, t, what);
         if (what == CHANGE_BYTES && !type_owns_bytes(module, t)) return false;
         if (!own_locals || !own_handle(fn, in->rc_release.target)) return true;
         return type_glue_runs_code(module, t, false);
@@ -851,6 +961,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
     case IRON_LIR_WEAK_RC_RELEASE:
         if (what == CHANGE_BYTES && !type_owns_bytes(module, value_type(fn, in->weak_rc_release.target)))
             return false;
+        if (what == CHANGE_CELLS) return false;     /* (runs no drop) */
         return !own_locals || !own_handle(fn, in->weak_rc_release.target);
 
     case IRON_LIR_FREE:
@@ -879,7 +990,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             if (strcmp(name, "$iter_pin") == 0 || strcmp(name, "$iter_unpin") == 0 ||
                 strcmp(name, "$hold_pin") == 0 || strcmp(name, "$hold_unpin") == 0 ||
                 strcmp(name, "$hold_elem") == 0 || strcmp(name, "$hold_elem_end") == 0 ||
-                strcmp(name, "$cell_new") == 0 || strncmp(name, "$is:", 4) == 0)
+                strcmp(name, "$cell_new") == 0 || strncmp(name, "$cell_watch", 11) == 0 || strncmp(name, "$is:", 4) == 0)
                 return false;
             /* Keeping what a lent value owns, and letting it go (#2027).
              * The end releases exactly what the start retained: a part is
@@ -903,7 +1014,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             /* A handed-over value's lists are trimmed to their elements
              * (#2315): no count moves and nothing the program wrote runs. */
             if (strcmp(name, "$adopt") == 0)
-                return what == CHANGE_ROWS &&
+                return (what == CHANGE_ROWS || what == CHANGE_CELLS) &&
                        (in->call.arg_count != 1 || type_matters(module, value_type(fn, in->call.args[0]), what));
             /* Holding a place and ending the hold (#1994, #2023). The end
              * releases a value only when it was parked, and a value is
@@ -944,7 +1055,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             if ((!drop && strcmp(name, "$copy") != 0) || in->call.arg_count != 1) return true;
             IronLIR_ValueId slot = in->call.args[0];
             Iron_Type *t = value_type(fn, slot);
-            if (drop && what == CHANGE_ROWS) return type_matters(module, t, what);
+            if (drop && (what == CHANGE_ROWS || what == CHANGE_CELLS)) return type_matters(module, t, what);
             if (type_glue_runs_code(module, t, !drop)) return true;
             if (!drop) return false;       /* a copy without a block retains what the slot holds */
             if (!own_local_slot(fn, slot)) return type_matters(module, t, what);
@@ -955,6 +1066,14 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
                             t->nullable.inner->kind == IRON_TYPE_STRING)));
         }
         IronLIR_Func *cf = find_func(module, name);
+        /* The functions of a `Box` (emit_ensure_box): only the end of one
+         * releases its cell. */
+        if (what == CHANGE_CELLS && !cf && strncmp(name, "Iron_Box_", 9) == 0) {
+            if (!has_suffix(name, "_free") || in->call.arg_count != 1) return !has_suffix(name, "_new") &&
+                !has_suffix(name, "_unwrap") && !has_suffix(name, "_is_null") && !has_suffix(name, "_null_val");
+            const Iron_Type *bt = value_type(fn, in->call.args[0]);
+            return type_matters(module, bt && bt->kind == IRON_TYPE_PTR ? bt->ptr.pointee : bt, what);
+        }
         /* A method of a list whose elements and arguments hold nothing of the
          * kind writes that list and runs nothing. */
         if (asks_type(what) && iron_lir_list_call_runs_no_code(module, fn, in)) {
@@ -989,7 +1108,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             return false;
         /* A number appended to a bounded vector is written after the last
          * element: nothing moves and nothing is released. */
-        if ((what == CHANGE_OWNED || what == CHANGE_PARTS || what == CHANGE_ROWS) && bounded_push_of_plain(fn, in, name, cf)) return false;
+        if ((what == CHANGE_OWNED || what == CHANGE_PARTS || what == CHANGE_ROWS || what == CHANGE_CELLS) && bounded_push_of_plain(fn, in, name, cf)) return false;
         if (!cf || cf->is_extern || cf->block_count == 0)
             return !runtime_reads_values(module, fn, in, name, cf, own_locals);
         if (iron_lir_shared_change_lookup(map, name)) return true;
@@ -1174,6 +1293,24 @@ IronLIR_SharedChangeEntry *iron_lir_rows_change_compute(IronLIR_Module *module, 
     return map;
 }
 
+IronLIR_SharedChangeEntry *iron_lir_cells_change_compute(IronLIR_Module *module, const IronLIR_CellAsk *ask) {
+    cell_asked = ask;
+    IronLIR_SharedChangeEntry *map = shared_compute(module, CHANGE_CELLS);
+    cell_asked = NULL;
+    cell_table = NULL;
+    return map;
+}
+
+bool iron_lir_instr_releases_cell(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                  const IronLIR_CellAsk *ask, IronLIR_SharedChangeEntry *map) {
+    cell_asked = ask;
+    cell_table = map;
+    bool releases = instr_changes(module, fn, in, map, false, CHANGE_CELLS);
+    cell_asked = NULL;
+    cell_table = NULL;
+    return releases;
+}
+
 IronLIR_SharedChangeEntry *iron_lir_implementor_write_compute(IronLIR_Module *module) {
     return shared_compute(module, CHANGE_IMPLEMENTOR);
 }
@@ -1189,6 +1326,7 @@ static IronLIR_SharedChangeEntry *shared_compute(IronLIR_Module *module, int wha
         shput(map, (char *)fn->name, false);
     }
     if (what == CHANGE_ROWS) rows_table = map;
+    if (what == CHANGE_CELLS) cell_table = map;
     bool changed = true;
     for (int round = 0; changed && round <= module->func_count + 1; round++) {
         changed = false;
@@ -1251,7 +1389,7 @@ static bool call_gives_function(IronLIR_Func *fn, IronLIR_Instr *in) {
  * A native of the standard library is a stub of the runtime, but for those
  * of a `Pool` and of a `TaskGroup`, which concurrency.iron declares the same
  * way. */
-static bool func_is_foreign(const IronLIR_Func *cf) {
+bool iron_lir_func_is_foreign(const IronLIR_Func *cf) {
     return cf && cf->is_extern && !cf->is_runtime_stub &&
            !(cf->name && (name_starts(cf->name, "iron_worker_pool_") || name_starts(cf->name, "iron_task_")));
 }
@@ -1304,7 +1442,7 @@ static bool native_ends_element(const char *name, IronLIR_Instr *in, IronLIR_Fun
 
 static OrderKind native_order(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                               const char *name, IronLIR_Func *cf, const IronLIR_OrderTable *table) {
-    if (func_is_foreign(cf)) return ORDER_UNSEEN;
+    if (iron_lir_func_is_foreign(cf)) return ORDER_UNSEEN;
     if ((name_starts(name, "Iron_MutexGuard_") && has_suffix(name, "_lock")) ||
         (name_starts(name, "Iron_RWReadGuard_") && has_suffix(name, "_read")) ||
         (name_starts(name, "Iron_RWWriteGuard_") && has_suffix(name, "_write")))
@@ -1497,7 +1635,7 @@ static void program_orders_unseen(IronLIR_Module *module, IronLIR_OrderTable *ta
                 order_reach(module, &r, name);
                 if (strcmp(name, "pool_init") == 0 || strcmp(name, "taskgroup_init") == 0) pools = true;
                 IronLIR_Func *cf = find_func(module, name);
-                if (func_is_foreign(cf)) {
+                if (iron_lir_func_is_foreign(cf)) {
                     foreign = true;
                     /* (one that is given a function value may run it on a
                      * thread of its own) */
@@ -1583,7 +1721,7 @@ static const Iron_Type *lent_block_of(IronLIR_Module *module, IronLIR_Func *fn, 
              * its receiver (`unwrap`, `get`, `view`). */
             const char *name = order_callee(module, fn, d);
             IronLIR_Func *cf = name ? find_func(module, name) : NULL;
-            if (!name || d->call.arg_count < 1 || func_is_foreign(cf) ||
+            if (!name || d->call.arg_count < 1 || iron_lir_func_is_foreign(cf) ||
                 (cf && !cf->from_stdlib && !cf->is_runtime_stub && cf->block_count > 0))
                 return NULL;
             v = d->call.args[0];
@@ -1666,7 +1804,7 @@ static bool pointer_written(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Va
                     if (pointer_written(module, fn, in->id, seen)) return true;
                     continue;
                 }
-                if (!cf || func_is_foreign(cf)) return true;
+                if (!cf || iron_lir_func_is_foreign(cf)) return true;
                 for (int i = 0; i < in->call.arg_count; i++) {
                     if (in->call.args[i] != v) continue;
                     if (i >= cf->param_count) return true;
@@ -1709,7 +1847,7 @@ static IronLIR_LentWrite *lent_blocks_written(IronLIR_Module *module, IronLIR_Re
                 if (!name) continue;
                 bool box = name_starts(name, "Iron_Box_") && has_suffix(name, "_unwrap");
                 bool address = strcmp(name, "iron_ptr_of") == 0;
-                bool foreign = func_is_foreign(find_func(module, name));
+                bool foreign = iron_lir_func_is_foreign(find_func(module, name));
                 if (!box && !address && !foreign) continue;
                 for (int i = 0; i < in->call.arg_count; i++) {
                     const Iron_Type *block = NULL;
@@ -1841,7 +1979,7 @@ static bool lent_use_reaches(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_I
     IronLIR_Func *cf = find_func(module, name);
     order_reach(module, r, name);
     if (in->kind != IRON_LIR_CALL || (cf && !cf->is_extern && cf->block_count > 0)) return false;
-    if (func_is_foreign(cf) || call_gives_function(fn, in)) return true;
+    if (iron_lir_func_is_foreign(cf) || call_gives_function(fn, in)) return true;
     const Iron_Type *t = n > 0 ? value_type(fn, given[0]) : NULL;
     while (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_NULLABLE))
         t = t->kind == IRON_TYPE_PTR ? t->ptr.pointee : t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;

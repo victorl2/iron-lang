@@ -81,6 +81,10 @@ IronLIR_SharedChangeEntry *iron_lir_shared_write_compute(IronLIR_Module *module)
 bool iron_lir_instr_writes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                                   IronLIR_SharedChangeEntry *map, bool own_locals);
 
+/* A function of the program's `extern` declarations: its code is C the
+ * program links, not Iron's and not the runtime's. */
+bool iron_lir_func_is_foreign(const IronLIR_Func *cf);
+
 /* The same for a write that may land in memory a lent value shares with
  * the place it was read from, the elements of a list or the cell of a
  * `Box` (#2876): every write of the table above but a store to a variable
@@ -128,6 +132,35 @@ bool iron_lir_instr_releases_part(IronLIR_Module *module, IronLIR_Func *fn, Iron
  * counts. A call that is lent an element of such a list needs to pin the
  * list only where its callee is `true` here (#3648). */
 IronLIR_SharedChangeEntry *iron_lir_rows_change_compute(IronLIR_Module *module, const Iron_ObjectDecl *rows);
+
+/* Whether a value of type `part` may lie in the bytes of a value of type `t`:
+ * as the value, a field, an element of an array of fixed size or a bounded
+ * vector, a payload. Errs towards `true`. */
+bool iron_lir_type_holds_in_place(const Iron_Type *t, const Iron_Type *part);
+
+/* An address a function was given, as the question whether the memory it lies
+ * in may go: of a value of type `part`, which may lie in the cell of a `Box`
+ * (#4368), and may be, or be a part of, one of the `pointed` values `Ptr.of`
+ * was given in the program, each in the buffer of a list, in a `shared`
+ * object or in the cell of a `Box` (#4372). A NULL type is any type. */
+typedef struct {
+    const Iron_Type *part;
+    const Iron_Type **pointed;
+    int pointed_count;
+} IronLIR_CellAsk;
+
+/* The same for that memory: whether calling a function may release or move
+ * it, or release something that owns some. What starts or waits for a task, runs code that is not known
+ * here, or releases a value whose end cannot be told counts.
+ * `iron_lir_instr_releases_cell` asks it of one instruction; the end of a
+ * local counts as any other. Used by cell_watch.c. */
+IronLIR_SharedChangeEntry *iron_lir_cells_change_compute(IronLIR_Module *module, const IronLIR_CellAsk *ask);
+bool iron_lir_instr_releases_cell(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                  const IronLIR_CellAsk *ask, IronLIR_SharedChangeEntry *map);
+
+/* Insert the questions whether the `Box` (or the list, or the `shared` object) the receiver or a `var` parameter of
+ * a function lies in was freed while the function ran (cell_watch.c, #4368). */
+void iron_lir_watch_cells(IronLIR_Module *module);
 
 /* The table of `iron_lir_viewed_change_compute` for a view of bytes (`Bytes`,
  * #3508): only what may release, replace or move something that owns the

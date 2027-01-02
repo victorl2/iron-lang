@@ -326,6 +326,7 @@ static inline void *iron_list_alloc_bytes(size_t bytes, size_t align) {
 void *iron_list_grow_slow(void *p, size_t old_bytes, size_t bytes, size_t align, uint16_t *stored);
 static inline bool iron_list_grows_watched(void *p) {
     return p && __builtin_expect((atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) |
+                                  atomic_load_explicit(&iron_cell_watch_count, memory_order_relaxed) |
                                   atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed)) != 0, 0);
 }
 static inline void *iron_list_grow_bytes(void *p, size_t old_bytes, size_t bytes, size_t align) {
