@@ -12603,7 +12603,10 @@ apart from the check the error is about (6.9.14).
 - the operands of a binary operator from left to right (`and` and `or`
   evaluate the right operand only when it decides the result);
 - a call's arguments from left to right, then the call; a method call's
-  receiver first, then its arguments; the arguments of a construction
+  receiver first, then its arguments;<!-- unreleased --> a function in a
+  field (`o.f(x)`), or one that a null check found in an optional field or
+  variable, is read before the arguments, and is the one that is called even
+  if an argument assigns the field or the variable;<!-- /unreleased --> the arguments of a construction
   (`T(a, b)`), the elements of a list or tuple literal and the parts of a
   string interpolation from left to right;
 - `xs[i]`: the list, then the index, then the bounds check;
