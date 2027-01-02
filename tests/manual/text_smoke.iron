@@ -22,7 +22,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     -- Prerequisite: Window.init (Pitfall 1 — default font bootstrap).
     Window.init(Int32(800), Int32(600), "Phase 67 text_smoke").expect("Window.init")
 
@@ -171,5 +171,4 @@ func main() -> Int32 {
     val _k37 = camel
 
     print("PHASE 67 SMOKE: ALL TEXT-01..13 CALL SITES EXERCISED")
-    return Int32(0)
 }

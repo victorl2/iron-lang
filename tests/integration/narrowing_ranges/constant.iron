@@ -14,5 +14,8 @@ func main() {
     val i = UInt8(-1)                        -- E0311
     val j = Int32(1 << 31)                   -- E0311
     val k = Int32((1 << 31) - 1)
-    println("{a} {b} {c} {d} {e} {f} {g} {h} {i} {j} {k}")
+    val l = UInt64(-1)                       -- E0311
+    val m = UInt64(3 - 4)                    -- E0311
+    val n = UInt64(4 - 3)
+    println("{a} {b} {c} {d} {e} {f} {g} {h} {i} {j} {k} {l} {m} {n}")
 }
