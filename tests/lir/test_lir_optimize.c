@@ -445,6 +445,54 @@ void test_fixpoint_copy_prop_then_dce(void) {
     iron_arena_free(&ir_arena);
 }
 
+/* ── A value carried from round to round by slots nothing reads (#3533) ── */
+
+/* Three slots of a loop, each stored in the next one in every round; with
+ * `read` the function returns the last. The number of slots left. */
+static int slots_left_of_cycle(bool read) {
+    Iron_Arena ir_arena = iron_arena_create(65536);
+    iron_types_init(&ir_arena);
+    IronLIR_Module *mod = iron_lir_module_create(&ir_arena, "test_cycle");
+    Iron_Span sp = test_span();
+    Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Type *bool_type = iron_type_make_primitive(IRON_TYPE_BOOL);
+    IronLIR_Param *params = (IronLIR_Param *)iron_arena_alloc(&ir_arena, sizeof(IronLIR_Param), _Alignof(IronLIR_Param));
+    params[0].name = "again";
+    params[0].type = bool_type;
+    IronLIR_Func *fn = iron_lir_func_create(mod, "Iron_cycle", params, 1, int_type);
+    fn->next_value_id = 2;
+    while (arrlen(fn->value_table) < 2) arrput(fn->value_table, NULL);
+    IronLIR_Block *entry = iron_lir_block_create(fn, "entry");
+    IronLIR_Block *loop = iron_lir_block_create(fn, "loop");
+    IronLIR_Block *done = iron_lir_block_create(fn, "done");
+    IronLIR_ValueId slot[3];
+    for (int i = 0; i < 3; i++) slot[i] = iron_lir_alloca(fn, entry, int_type, "s", sp)->id;
+    IronLIR_ValueId first = iron_lir_const_int(fn, entry, 7, int_type, sp)->id;
+    for (int i = 0; i < 3; i++) iron_lir_store(fn, entry, slot[i], first, sp);
+    iron_lir_jump(fn, entry, loop->id, sp);
+    IronLIR_ValueId held[3];
+    for (int i = 0; i < 3; i++) held[i] = iron_lir_load(fn, loop, slot[i], int_type, sp)->id;
+    for (int i = 0; i < 3; i++) iron_lir_store(fn, loop, slot[(i + 1) % 3], held[i], sp);
+    iron_lir_branch(fn, loop, 1, loop->id, done->id, sp);
+    IronLIR_ValueId result = read ? iron_lir_load(fn, done, slot[2], int_type, sp)->id
+                                  : iron_lir_const_int(fn, done, 0, int_type, sp)->id;
+    iron_lir_return(fn, done, result, false, int_type, sp);
+
+    IronLIR_OptimizeInfo info;
+    iron_lir_optimize(mod, &info, &ir_arena, false, false, false);
+    int slots = 0;
+    for (int bi = 0; bi < fn->block_count; bi++) slots += count_kind_in_block(fn->blocks[bi], IRON_LIR_ALLOCA);
+    iron_lir_optimize_info_free(&info);
+    iron_lir_module_destroy(mod);
+    iron_arena_free(&ir_arena);
+    return slots;
+}
+
+void test_slots_that_only_feed_each_other_are_removed(void) {
+    TEST_ASSERT_EQUAL_INT(0, slots_left_of_cycle(false));
+    TEST_ASSERT_EQUAL_INT(3, slots_left_of_cycle(true));
+}
+
 /* ── Test 9: Empty function — no crash ──────────────────────────────────── */
 
 void test_optimize_empty_function(void) {
@@ -1473,6 +1521,7 @@ int main(void) {
     RUN_TEST(test_constant_folding_div_by_zero_skipped);
     RUN_TEST(test_fixpoint_copy_prop_then_dce);
     RUN_TEST(test_optimize_empty_function);
+    RUN_TEST(test_slots_that_only_feed_each_other_are_removed);
     RUN_TEST(test_optimize_extern_function_skipped);
     RUN_TEST(test_use_count_single_use);
     RUN_TEST(test_inline_eligible_multi_use_excluded);
