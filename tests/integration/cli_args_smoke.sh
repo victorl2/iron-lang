@@ -74,34 +74,40 @@ if ! (cd "${FMT_DIR}" && "${IRON}" fmt --check src/main.iron >/dev/null 2>&1); t
     exit 1
 fi
 
-# IRON_WORKERS sizes the task pool (#547): 8 tasks that each sleep 200 ms
-# overlap with 8 workers and run one after another with 1.
+# Rendezvous on the first wave of tasks. With eight workers none can
+# leave until all eight have started. With one worker check every entry.
 cat > "${SANDBOX}/workers.iron" <<'IRONEOF'
 import atomic
 import time
 
-func nap(done: AtomicInt) -> Int {
-    Time.sleep(200)
-    done.add(1)
-    return 0
-}
-
-func main() {
+func main(args: [String]) {
+    val active = AtomicInt.new(0)
+    val entered = AtomicInt.new(0)
     val done = AtomicInt.new(0)
-    val t0 = Time.now_ms()
+    val overlap = AtomicBool.new(false)
+    val many = args[0] == "many"
     for i in range(8) {
-        spawn("nap") {
-            return nap(done)
+        spawn("worker") {
+            if active.add(1) > 1 {
+                overlap.set(true)
+            }
+            entered.add(1)
+            while many and entered.get() < 8 {
+                Time.sleep(1)
+            }
+            active.add(-1)
+            done.add(1)
+            return 0
         }
     }
     while done.get() < 8 {
-        Time.sleep(5)
+        Time.sleep(1)
     }
-    println("{Time.now_ms() - t0 < 700}")
+    println("{overlap.get()}")
 }
 IRONEOF
-"${IRONC}" build "${SANDBOX}/workers.iron" -o "${SANDBOX}/workers" >/dev/null 2>&1 || fail "build workers.iron"
-[ "$(IRON_WORKERS=8 "${SANDBOX}/workers")" = "true" ] || fail "IRON_WORKERS=8 did not run 8 tasks at once"
-[ "$(IRON_WORKERS=1 "${SANDBOX}/workers")" = "false" ] || fail "IRON_WORKERS=1 did not serialize the tasks"
+"${IRONC}" build "${SANDBOX}/workers.iron" -o "${SANDBOX}/workers" >/dev/null || fail "build workers.iron"
+[ "$(IRON_WORKERS=8 "${SANDBOX}/workers" many)" = "true" ] || fail "IRON_WORKERS=8 did not run 8 tasks at once"
+[ "$(IRON_WORKERS=1 "${SANDBOX}/workers" one)" = "false" ] || fail "IRON_WORKERS=1 did not serialize the tasks"
 
 echo "cli_args_smoke OK"

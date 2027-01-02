@@ -25,9 +25,9 @@ from request_timeout import REQUEST_TIMEOUT_SECONDS
 _BAD = "func main() {\n    val bad: Int = undefined_thing\n}\n"
 _BAD2 = "func main() {\n    val bad: Int = other_undefined\n}\n"
 
-# Comfortably longer than the server's compile debounce (150 ms): a push
-# would have arrived by then.
-_QUIET_S = 1.0
+# The two pulls below can both beat the server's compile debounce.
+# test_publish_only_without_pull runs the compile paths synchronously
+# and joins the writer before asserting that nothing was published.
 
 
 def _pull_init_params(with_pull: bool) -> types.InitializeParams:
@@ -84,7 +84,6 @@ async def test_pull_client_gets_no_push(raw_client, tmp_path):
     assert len(items) == 1, f"expected one diagnostic, got {items!r}"
     assert "undefined_thing" in items[0].message
 
-    await asyncio.sleep(_QUIET_S)
     assert uri not in raw_client.diagnostics, (
         "server pushed publishDiagnostics to a client that pulls: "
         f"{raw_client.diagnostics.get(uri)!r}")
@@ -98,7 +97,6 @@ async def test_pull_client_gets_no_push(raw_client, tmp_path):
     )
     items = await _pull(raw_client, uri)
     assert len(items) == 1 and "other_undefined" in items[0].message, items
-    await asyncio.sleep(_QUIET_S)
     assert uri not in raw_client.diagnostics, (
         "server pushed publishDiagnostics after didChange to a client that pulls")
 
