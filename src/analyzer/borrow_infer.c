@@ -443,7 +443,8 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         if (x.nodes[at].template)
             changed |= iron_borrow_summary_join(iron_borrow_summary_mut(table, x.nodes[at].decl),
                                                 iron_borrow_summary_of(table, x.nodes[at].template), arena);
-        changed |= iron_borrow_task_infer(x.nodes[at].decl, x.nodes[at].body, table, arena, x.nodes[at].symbolic);
+        changed |= iron_borrow_task_infer(x.nodes[at].decl, x.nodes[at].body, program, table, arena,
+                                          x.nodes[at].symbolic, cancel_flag);
         if (!x.nodes[at].symbolic)
             changed |= iron_borrow_task_objects_infer(x.nodes[at].decl, program, table, arena, cancel_flag);
         iron_arena_free(&scratch);
