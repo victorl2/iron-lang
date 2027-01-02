@@ -17,9 +17,9 @@ the call is a mix whatever part it is in.
   pin    `list changed while a pointer to one of its elements is in use`
 
 The second group (OUTSIDE) gives a part of the value to a function of C
-(`extern func`). What C writes is asked about by nobody, so the method asks
-before it hands the part over (emit_fn_change_scan); a part that is not the
-value's, or a number of the value itself, is given freely. It is built with
+(`extern func`). What C wrote is seen when it returns (#4334, outside.py);
+C that only reads, a part that is not the value's, or a number of the value
+itself, stops nothing. It is built with
 a C compiler (--cc; left out without one).
 
 The third (UNASKED) writes inside an element of a list of interface values
@@ -417,8 +417,8 @@ OUTSIDE = [
     ("self.p.hand()", "stop"),
     ("self.ps[0].hand()", "stop"),
     ("self.h.hand()", "stop"),
-    # (C that only reads: nobody can tell, and it stops as before #2878.)
-    ("sink(creadp(Ptr.of(self.xs[0])))", "stop"),
+    # (C that only reads, #4334; outside.py has more ways to give C a part.)
+    ("sink(creadp(Ptr.of(self.xs[0])))", "run"),
     # Nothing of the value reaches C.
     ("var c = self.xs.copy()\ncsetp(Ptr.of(c[0]))", "run"),
     ("csetp(Ptr.of(self.r))", "run"),

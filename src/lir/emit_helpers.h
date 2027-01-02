@@ -109,10 +109,6 @@ typedef struct {
                                          * "<Iface>:take" for _lent_take / _lent_untake (#2088) */
     struct { char *key; int value; } *lent_takes;  /* emit_iface_lent_takes, by interface:
                                                     * 0 no, 1 yes, 2 being looked at */
-    struct { void *key; bool value; } *lent_part_decls;  /* emit_type_lent_change_listed: the object
-                                                          * types a copy of an interface value
-                                                          * holds the bytes of (#2384) */
-    bool          lent_parts_walked;
     /* The guarded place of a `$lent_guard` that names a round, while it is
      * written: its bytes are those the round read (`_rv`, emit_c.c). */
     IronLIR_ValueId round_bytes_of;
@@ -127,21 +123,8 @@ typedef struct {
      * the C of the `how` argument written where emit_lent_stmt takes an
      * interface value, IRON_LENT_CELL_OPERATION when NULL. */
     const char   *lent_take_how;
-    /* The statements of the method being written that may hand a list, a
-     * map, a set or a `Box` of its receiver to code this build does not
-     * write, and whether each was written with its question (#2384, #2878,
-     * emit_fn_change_sites); where the
-     * head of the method is in its buffer; whether the method read once,
-     * at its head, that something is lent. */
-    struct { struct IronLIR_Instr *key; bool value; } *lent_change_sites;
-    size_t        lent_change_head_pos;
-    bool          lent_change_cached;
-    /* emit_param_writes: per function and parameter, 0 while it is being
-     * looked at, 1 "hands nothing of it on", 2 "may", 3 "nothing, as
-     * long as the functions that were being looked at hand nothing on". */
-    struct { uintptr_t key; int value; } *lent_param_scans;
-    int           lent_outside;         /* emit_outside_code: 0 not asked, 1 no, 2 yes */
-    int           lent_values_outside;  /* emit_function_values_outside: the same */
+    int           lent_foreign;         /* emit_foreign_code: 0 not asked, 1 no, 2 yes */
+    int           lent_hides;           /* emit_pointers_hide: the same */
     char        **emitted_adopt;        /* <T>_adopt already emitted (#2315) */
     /* The types a place of which can lie in bytes an operation reads
      * through a copy of their owner (#2876, emit_lent_ranges_note): the
@@ -644,9 +627,6 @@ bool emit_impl_lent_single(EmitCtx *ctx, const Iron_IfaceImpl *im);
  * it is kept while the operation runs. An interface whose values cross a
  * library boundary counts: its implementors are not all known here.
  * emit_impl_lent_listed: the same for one implementor of an interface.
- * emit_type_lent_change_listed: for the receiver of a method, an object
- * type of that kind that is an implementor of an interface or is held by
- * value by one: the types the recorded bytes can be of.
  * emit_ensure_iface_lent_cells: see emit_helpers.c. */
 bool emit_type_lent_listed(EmitCtx *ctx, const Iron_Type *t);
 /* May a value of type `t` reach the cell of a `Box` (emit_helpers.c)? */
@@ -656,7 +636,6 @@ bool emit_type_holds_pointer(EmitCtx *ctx, const Iron_Type *t);
 /* Does a value of type `t` share nothing with what it was read from? */
 bool emit_type_shares_nothing(const Iron_Type *t);
 bool emit_impl_lent_listed(EmitCtx *ctx, const Iron_IfaceImpl *im);
-bool emit_type_lent_change_listed(EmitCtx *ctx, const Iron_Type *t);
 bool emit_ensure_iface_lent_cells(EmitCtx *ctx, const Iron_Type *it);
 /* The same walk for a value of any type lent to an operation (#2027):
  * appends to `sb` the statements that retain and pin (`pin`), or let go,

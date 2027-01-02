@@ -3003,6 +3003,16 @@ _Thread_local uint32_t  iron_lent_range_count;
 _Thread_local uintptr_t iron_lent_range_lo;
 _Thread_local uintptr_t iron_lent_range_span;
 #endif
+/* What a recorded block held before the first function of C was given an
+ * address in it (#4334). The keeps of one thread that record the same block
+ * share one, and so do the threads that were told of a block and run while
+ * its keep lasts: hence the atomics. */
+typedef struct {
+    atomic_uint refs;
+    atomic_uint whole;                      /* how often all of it was compared */
+    atomic_size_t earned;                   /* bytes compared since in part */
+    unsigned char bytes[];
+} IronLentCopy;
 /* The entries of one keep, as other threads are told of them (#3029,
  * #3088): made when a task is started or a message is sent while they are
  * in force, and never changed. Who knows of the group holds a reference, so
@@ -3014,13 +3024,14 @@ typedef struct {
     const void *owner;                      /* the thread, by the address of a variable of its own */
     uint32_t base;                          /* and s_known.base there */
     uint32_t n;
-    struct { uintptr_t lo, hi; } r[];       /* sorted, none meets the next */
+    struct { uintptr_t lo, hi; _Atomic(IronLentCopy *) copy; } r[];     /* sorted, none meets the next */
 } IronLentGroup;
 typedef struct {
     const void *key;
     uintptr_t lo;
     size_t size;
     IronLentGroup *group;                   /* NULL until another thread is told */
+    IronLentCopy *copy;                     /* NULL until C is given an address in it */
 } IronLentRange;
 #define IRON_LENT_RANGES_INLINE 8
 #ifdef IRON_TASKS_VIRTUAL
@@ -3098,8 +3109,14 @@ uint64_t iron_lent_self(void) {
     return s_known.self;
 }
 
+static void lent_copy_release(IronLentCopy *c) {
+    if (c && atomic_fetch_sub_explicit(&c->refs, 1, memory_order_acq_rel) == 1) free(c);
+}
+
 static void lent_group_release(IronLentGroup *g) {
-    if (atomic_fetch_sub_explicit(&g->refs, 1, memory_order_acq_rel) == 1) free(g);
+    if (atomic_fetch_sub_explicit(&g->refs, 1, memory_order_acq_rel) != 1) return;
+    for (uint32_t i = 0; i < g->n; i++) lent_copy_release(atomic_load_explicit(&g->r[i].copy, memory_order_relaxed));
+    free(g);
 }
 
 static bool lent_group_ended(IronLentGroup *g) {
@@ -3200,6 +3217,7 @@ void iron_lent_range_pin(const void *key, const void *addr, size_t size) {
     r->lo = (uintptr_t)addr;
     r->size = size;
     r->group = NULL;
+    r->copy = NULL;
     iron_lent_range_count = n + 1;
     /* (the bounds only widen here: one entry, not a pass over all) */
     uintptr_t lo = iron_lent_range_span ? iron_lent_range_lo : UINTPTR_MAX;
@@ -3211,6 +3229,7 @@ void iron_lent_range_pin(const void *key, const void *addr, size_t size) {
 }
 
 static void lent_range_over(IronLentRange *r) {
+    lent_copy_release(r->copy);
     if (!r->group) return;
     atomic_store_explicit(&r->group->ended, true, memory_order_relaxed);
     lent_group_release(r->group);
@@ -3297,6 +3316,220 @@ bool iron_lent_range_hit(const void *addr) {
     return stop;
 }
 
+/* ── What a function of C writes into recorded bytes (#4334) ──────────── */
+IRON_NORETURN static void lent_c_stop(void) {
+    iron_lent_written_by = IRON_LENT_BY_C;
+    iron_lent_list_changed_panic();
+}
+
+/* A block of another keep: the thread that lent it is another one. */
+typedef struct LentCTold {
+    struct LentCTold *next;
+    IronLentGroup *g;
+    uintptr_t lo;
+    size_t size;
+    unsigned char bytes[];
+} LentCTold;
+
+static IronLentCopy *lent_c_copied(uintptr_t lo, size_t size) {
+    IronLentCopy *c = malloc(sizeof(*c) + size);
+    if (!c) iron_oom_abort("iron_heap_track.c:lent_c_copied");
+    atomic_init(&c->refs, 1);
+    atomic_init(&c->whole, 0);
+    atomic_init(&c->earned, 0);
+    memcpy(c->bytes, (const void *)lo, size);
+    return c;
+}
+
+/* The block of a keep of another thread that lasts for as long as what runs
+ * here (IronLentFact.stop): one copy for every thread. Who writes the block
+ * was given an address in it first, so the copy is older than the write. */
+static void lent_c_fact_copy(IronLentGroup *g, uint32_t k) {
+    if (atomic_load_explicit(&g->r[k].copy, memory_order_acquire)) return;
+    IronLentCopy *c = lent_c_copied(g->r[k].lo, g->r[k].hi - g->r[k].lo), *was = NULL;
+    if (!atomic_compare_exchange_strong_explicit(&g->r[k].copy, &was, c, memory_order_acq_rel,
+                                                 memory_order_acquire))
+        free(c);
+}
+
+/* Is all of [lo, lo + size) in such a block? Its copy answers for it then. */
+static bool lent_c_in_fact(uintptr_t lo, size_t size) {
+    for (uint32_t i = 0; i < s_known.n; i++) {
+        const IronLentGroup *g = s_known.facts[i].g;
+        if (!s_known.facts[i].stop) continue;
+        for (uint32_t k = 0; k < g->n; k++)
+            if (lo >= g->r[k].lo && lo + size <= g->r[k].hi) return true;
+    }
+    return false;
+}
+
+static void lent_c_copy(uint32_t i) {
+    IronLentRange *r = lent_range_slot(i);
+    if (r->copy || (s_known.n && lent_c_in_fact(r->lo, r->size))) return;
+    /* A value that is lent on is recorded again by each keep. One copy is
+     * good for all of them, and the keep outside holds it, so that a loop
+     * that lends the value on does not copy it each time. */
+    bool nested = lent_range_slot(s_known.base)->key != lent_range_slot(iron_lent_range_count - 1)->key;
+    IronLentCopy *c = NULL;
+    for (uint32_t k = s_known.base; nested && !c && k < iron_lent_range_count; k++) {
+        const IronLentRange *o = lent_range_slot(k);
+        if (o->copy && o->lo == r->lo && o->size == r->size) c = o->copy;
+    }
+    if (!c) {
+        r->copy = c = lent_c_copied(r->lo, r->size);
+    } else {
+        atomic_fetch_add_explicit(&c->refs, 1, memory_order_relaxed);
+        r->copy = c;
+    }
+    for (uint32_t k = s_known.base; nested && k < iron_lent_range_count; k++) {
+        IronLentRange *o = lent_range_slot(k);
+        if (o->copy || o->lo != r->lo || o->size != r->size) continue;
+        atomic_fetch_add_explicit(&c->refs, 1, memory_order_relaxed);
+        o->copy = c;
+    }
+}
+
+static void lent_c_whole(const IronLentCopy *c, uintptr_t lo, size_t size) {
+    if (memcmp(c->bytes, (const void *)lo, size) != 0) lent_c_stop();
+}
+
+/* C was given the address `at` in the block, or 0 for none that is known. */
+static void lent_c_compare(IronLentCopy *c, uintptr_t lo, size_t size, uintptr_t at) {
+    if (size <= IRON_LENT_C_WHOLE || atomic_load_explicit(&c->whole, memory_order_relaxed) < 16 ||
+        atomic_load_explicit(&c->earned, memory_order_relaxed) >= size) {
+        atomic_fetch_add_explicit(&c->whole, atomic_load_explicit(&c->whole, memory_order_relaxed) < 16,
+                                  memory_order_relaxed);
+        atomic_store_explicit(&c->earned, 0, memory_order_relaxed);
+        lent_c_whole(c, lo, size);
+        return;
+    }
+    if (at) {
+        size_t from = at - lo;
+        from = from > IRON_LENT_C_WHOLE / 8 ? from - IRON_LENT_C_WHOLE / 8 : 0;
+        size_t n = size - from < IRON_LENT_C_WHOLE ? size - from : IRON_LENT_C_WHOLE;
+        if (memcmp(c->bytes + from, (const void *)(lo + from), n) != 0) lent_c_stop();
+    }
+    atomic_fetch_add_explicit(&c->earned, IRON_LENT_C_WHOLE, memory_order_relaxed);
+}
+
+/* A keep this thread may outlive: what C writes is noted, not stopped, and
+ * another task may write there meanwhile, so the block is copied for the
+ * one call. */
+static void lent_c_told(IronLentC *c, IronLentGroup *g, uint32_t k) {
+    size_t size = g->r[k].hi - g->r[k].lo;
+    LentCTold *t = malloc(sizeof(*t) + size);
+    if (!t) iron_oom_abort("iron_heap_track.c:lent_c_told");
+    atomic_fetch_add_explicit(&g->refs, 1, memory_order_relaxed);
+    t->g = g;
+    t->lo = g->r[k].lo;
+    t->size = size;
+    memcpy(t->bytes, (const void *)t->lo, size);
+    t->next = c->told;
+    c->told = t;
+    c->any = true;
+}
+
+void iron_lent_c_given(IronLentC *c, const void *addr, bool deep) {
+    uintptr_t at = (uintptr_t)addr;
+    bool in = false;
+    for (uint32_t i = s_known.base; !c->all && i < iron_lent_range_count; i++) {
+        const IronLentRange *r = lent_range_slot(i);
+        if (at - r->lo >= r->size) continue;
+        lent_c_copy(i);
+        in = true;
+    }
+    for (uint32_t i = 0; i < s_known.n; i++) {
+        IronLentGroup *g = s_known.facts[i].g;
+        bool stop = s_known.facts[i].stop;
+        if (lent_group_ended(g) || (stop && c->all)) continue;
+        for (uint32_t k = 0; k < g->n; k++) {
+            if (at - g->r[k].lo >= g->r[k].hi - g->r[k].lo) continue;
+            if (stop) { lent_c_fact_copy(g, k); in = true; }
+            else lent_c_told(c, g, k);
+            break;
+        }
+    }
+    if (!in) return;
+    c->any = true;
+    if (deep || c->n == IRON_LENT_C_ADDRS) iron_lent_c_reaches(c);
+    else c->at[c->n++] = at;
+}
+
+/* Every block that cannot be let go while C runs: those of this thread and
+ * those of keeps that outlast what runs here. */
+void iron_lent_c_reaches(IronLentC *c) {
+    if (c->all) return;
+    c->all = true;
+    for (uint32_t i = s_known.base; i < iron_lent_range_count; i++) {
+        c->any = true;
+        lent_c_copy(i);
+    }
+    for (uint32_t i = 0; i < s_known.n; i++) {
+        IronLentGroup *g = s_known.facts[i].g;
+        if (!s_known.facts[i].stop || lent_group_ended(g)) continue;
+        c->any = true;
+        for (uint32_t k = 0; k < g->n; k++) lent_c_fact_copy(g, k);
+    }
+}
+
+static void lent_c_block(const IronLentC *c, IronLentCopy *copy, uintptr_t lo, size_t size) {
+    if (!copy) return;
+    bool at = false;
+    for (uint32_t k = 0; k < c->n; k++) {
+        if (c->at[k] - lo >= size) continue;
+        lent_c_compare(copy, lo, size, c->at[k]);
+        at = true;
+    }
+    if (c->all && !at) lent_c_compare(copy, lo, size, 0);
+}
+
+void iron_lent_c_done(IronLentC *c) {
+    if (c->all || c->n) {
+        for (uint32_t i = s_known.base; i < iron_lent_range_count; i++) {
+            const IronLentRange *r = lent_range_slot(i);
+            lent_c_block(c, r->copy, r->lo, r->size);
+        }
+        for (uint32_t i = 0; i < s_known.n; i++) {
+            IronLentGroup *g = s_known.facts[i].g;
+            if (!s_known.facts[i].stop || lent_group_ended(g)) continue;
+            for (uint32_t k = 0; k < g->n; k++)
+                lent_c_block(c, atomic_load_explicit(&g->r[k].copy, memory_order_acquire), g->r[k].lo,
+                             g->r[k].hi - g->r[k].lo);
+        }
+    }
+    for (LentCTold *t = c->told, *next; t; t = next) {
+        next = t->next;
+        const unsigned char *now = (const unsigned char *)t->lo;
+        if (!lent_group_ended(t->g) && memcmp(t->bytes, now, t->size) != 0) {
+            size_t k = 0;
+            while (t->bytes[k] == now[k]) k++;
+            /* noted for the thread that lent it, as a write of Iron is */
+            if (iron_lent_range_hit(now + k)) lent_c_stop();
+        }
+        lent_group_release(t->g);
+        free(t);
+    }
+}
+
+/* The keep of `key` is about to end: all of each block that C was given is
+ * compared, unless a keep outside it reads the block too and will. */
+void iron_lent_c_end(const void *key) {
+    const IronLentGroup *last = NULL;
+    for (uint32_t i = iron_lent_range_count; i-- > s_known.base;) {
+        const IronLentRange *r = lent_range_slot(i);
+        if (r->key != key) continue;
+        if (r->copy && atomic_load_explicit(&r->copy->refs, memory_order_relaxed) == 1)
+            lent_c_whole(r->copy, r->lo, r->size);
+        IronLentGroup *g = r->group;
+        if (!g || g == last) continue;
+        last = g;
+        for (uint32_t k = 0; k < g->n; k++) {
+            const IronLentCopy *c = atomic_load_explicit(&g->r[k].copy, memory_order_acquire);
+            if (c) lent_c_whole(c, g->r[k].lo, g->r[k].hi - g->r[k].lo);
+        }
+    }
+}
+
 static int lent_by_address(const void *a, const void *b) {
     uintptr_t x = ((const uintptr_t *)a)[0], y = ((const uintptr_t *)b)[0];
     return x < y ? -1 : x > y;
@@ -3329,6 +3562,7 @@ static void lent_group_make(uint32_t i) {
         }
         g->n = n + 1;
     }
+    for (uint32_t k = 0; k < g->n; k++) atomic_init(&g->r[k].copy, NULL);
 }
 
 void *iron_lent_tell(void) {

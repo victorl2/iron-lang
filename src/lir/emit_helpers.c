@@ -5855,74 +5855,6 @@ bool emit_impl_lent_listed(EmitCtx *ctx, const Iron_IfaceImpl *im) {
     return lent_fields_single(ctx, im->decl, NULL, true);
 }
 
-/* The object types a copy of an interface value holds the bytes of: every
- * implementor of an interface, and every object one holds by value
- * (through a field, an array of fixed size, a bounded vector, an
- * optional, a tuple, the payload of an enum kept inline). An implementor
- * nothing in this build makes is among them: a library is built without
- * the program that makes its values. */
-static void lent_part_walk(EmitCtx *ctx, const Iron_Type *t);
-
-static void lent_part_walk_decl(EmitCtx *ctx, struct Iron_ObjectDecl *od) {
-    if (!od || hmgeti(ctx->lent_part_decls, (void *)od) >= 0) return;
-    hmput(ctx->lent_part_decls, (void *)od, true);
-    for (int i = 0; i < od->field_count; i++) {
-        Iron_Field *f = (Iron_Field *)od->fields[i];
-        lent_part_walk(ctx, emit_field_type(f));
-    }
-}
-
-static void lent_part_walk(EmitCtx *ctx, const Iron_Type *t) {
-    if (!t) return;
-    if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || emit_type_is_rc_like(t) ||
-        t->kind == IRON_TYPE_STRING || emit_type_is_string_like(t) || t->kind == IRON_TYPE_FUNC ||
-        emit_field_is_owned_list(t))
-        return;
-    if (emit_type_is_bvec(t) || t->kind == IRON_TYPE_ARRAY) {
-        lent_part_walk(ctx, t->array.elem);
-    } else if (t->kind == IRON_TYPE_NULLABLE) {
-        lent_part_walk(ctx, t->nullable.inner);
-    } else if (t->kind == IRON_TYPE_TUPLE) {
-        for (int i = 0; t->tuple.elem_types && i < t->tuple.elem_count; i++)
-            lent_part_walk(ctx, t->tuple.elem_types[i]);
-    } else if (t->kind == IRON_TYPE_ENUM) {
-        Iron_EnumDecl *ed = t->enu.decl;
-        if (!ed || !ed->has_payloads) return;
-        for (int j = 0; j < ed->variant_count; j++) {
-            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
-            for (int k = 0; k < ev->payload_count; k++) {
-                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
-                    t->enu.payload_is_boxed[j][k])
-                    continue;
-                Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
-                                ? t->enu.variant_payload_types[j][k] : NULL;
-                if (pt && pt->kind != IRON_TYPE_VOID) lent_part_walk(ctx, pt);
-            }
-        }
-    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
-        struct Iron_ObjectDecl *od = t->object.decl;
-        if (od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0)) return;
-        if (emit_field_is_box(t) || emit_resource_field_kind(t)) return;
-        lent_part_walk_decl(ctx, od);
-    }
-    /* (An interface value held by value: its implementors are walked for
-     * their own interface.) */
-}
-
-bool emit_type_lent_change_listed(EmitCtx *ctx, const Iron_Type *t) {
-    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !ctx->iface_reg) return false;
-    if (!ctx->lent_parts_walked) {
-        ctx->lent_parts_walked = true;
-        for (int i = 0; i < (int)shlen(ctx->iface_reg->map); i++) {
-            Iron_IfaceEntry *e = &ctx->iface_reg->map[i].value;
-            for (int j = 0; j < e->impl_count; j++)
-                if (e->impls[j].decl) lent_part_walk_decl(ctx, e->impls[j].decl);
-        }
-    }
-    if (hmgeti(ctx->lent_part_decls, (void *)t->object.decl) < 0) return false;
-    return emit_type_lent_listed(ctx, t);
-}
-
 /* `<Iface>_lent_cells(key, self, how)` (#2384): records, for the hold with
  * `key`, the cell of a large implementor that `_lent_take` is about to
  * copy for the operation, when the implementor is or holds a list, a map,
@@ -7482,8 +7414,6 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     arrfree(ctx->emitted_copy_fixups);
     arrfree(ctx->emitted_lent);
     shfree(ctx->lent_takes);
-    hmfree(ctx->lent_part_decls);
-    ctx->lent_parts_walked = false;
     arrfree(ctx->emitted_adopt);
     arrfree(ctx->emitted_rc_lists);
     arrfree(ctx->emitted_boxes);  /* Phase 25 UNCK-01/02 (Plan 25-02) */
@@ -7499,9 +7429,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     shfree(ctx->emitted_unions);
     shfree(ctx->emitted_split_structs);
     shfree(ctx->emitted_mono_list_types);
-    hmfree(ctx->lent_change_sites);
-    hmfree(ctx->lent_param_scans);
-    ctx->lent_outside = ctx->lent_values_outside = 0;
+    ctx->lent_foreign = ctx->lent_hides = 0;
     shfree(ctx->lent_range_types);
     hmfree(ctx->capture_alias_map);
     hmfree(ctx->assert_texts);

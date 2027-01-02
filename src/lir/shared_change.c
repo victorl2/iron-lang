@@ -1251,7 +1251,7 @@ static bool call_gives_function(IronLIR_Func *fn, IronLIR_Instr *in) {
  * A native of the standard library is a stub of the runtime, but for those
  * of a `Pool` and of a `TaskGroup`, which concurrency.iron declares the same
  * way. */
-bool iron_lir_func_is_foreign(const IronLIR_Func *cf) {
+static bool func_is_foreign(const IronLIR_Func *cf) {
     return cf && cf->is_extern && !cf->is_runtime_stub &&
            !(cf->name && (name_starts(cf->name, "iron_worker_pool_") || name_starts(cf->name, "iron_task_")));
 }
@@ -1304,7 +1304,7 @@ static bool native_ends_element(const char *name, IronLIR_Instr *in, IronLIR_Fun
 
 static OrderKind native_order(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                               const char *name, IronLIR_Func *cf, const IronLIR_OrderTable *table) {
-    if (iron_lir_func_is_foreign(cf)) return ORDER_UNSEEN;
+    if (func_is_foreign(cf)) return ORDER_UNSEEN;
     if ((name_starts(name, "Iron_MutexGuard_") && has_suffix(name, "_lock")) ||
         (name_starts(name, "Iron_RWReadGuard_") && has_suffix(name, "_read")) ||
         (name_starts(name, "Iron_RWWriteGuard_") && has_suffix(name, "_write")))
@@ -1497,7 +1497,7 @@ static void program_orders_unseen(IronLIR_Module *module, IronLIR_OrderTable *ta
                 order_reach(module, &r, name);
                 if (strcmp(name, "pool_init") == 0 || strcmp(name, "taskgroup_init") == 0) pools = true;
                 IronLIR_Func *cf = find_func(module, name);
-                if (iron_lir_func_is_foreign(cf)) {
+                if (func_is_foreign(cf)) {
                     foreign = true;
                     /* (one that is given a function value may run it on a
                      * thread of its own) */
@@ -1583,7 +1583,7 @@ static const Iron_Type *lent_block_of(IronLIR_Module *module, IronLIR_Func *fn, 
              * its receiver (`unwrap`, `get`, `view`). */
             const char *name = order_callee(module, fn, d);
             IronLIR_Func *cf = name ? find_func(module, name) : NULL;
-            if (!name || d->call.arg_count < 1 || iron_lir_func_is_foreign(cf) ||
+            if (!name || d->call.arg_count < 1 || func_is_foreign(cf) ||
                 (cf && !cf->from_stdlib && !cf->is_runtime_stub && cf->block_count > 0))
                 return NULL;
             v = d->call.args[0];
@@ -1666,7 +1666,7 @@ static bool pointer_written(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Va
                     if (pointer_written(module, fn, in->id, seen)) return true;
                     continue;
                 }
-                if (!cf || iron_lir_func_is_foreign(cf)) return true;
+                if (!cf || func_is_foreign(cf)) return true;
                 for (int i = 0; i < in->call.arg_count; i++) {
                     if (in->call.args[i] != v) continue;
                     if (i >= cf->param_count) return true;
@@ -1709,7 +1709,7 @@ static IronLIR_LentWrite *lent_blocks_written(IronLIR_Module *module, IronLIR_Re
                 if (!name) continue;
                 bool box = name_starts(name, "Iron_Box_") && has_suffix(name, "_unwrap");
                 bool address = strcmp(name, "iron_ptr_of") == 0;
-                bool foreign = iron_lir_func_is_foreign(find_func(module, name));
+                bool foreign = func_is_foreign(find_func(module, name));
                 if (!box && !address && !foreign) continue;
                 for (int i = 0; i < in->call.arg_count; i++) {
                     const Iron_Type *block = NULL;
@@ -1841,7 +1841,7 @@ static bool lent_use_reaches(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_I
     IronLIR_Func *cf = find_func(module, name);
     order_reach(module, r, name);
     if (in->kind != IRON_LIR_CALL || (cf && !cf->is_extern && cf->block_count > 0)) return false;
-    if (iron_lir_func_is_foreign(cf) || call_gives_function(fn, in)) return true;
+    if (func_is_foreign(cf) || call_gives_function(fn, in)) return true;
     const Iron_Type *t = n > 0 ? value_type(fn, given[0]) : NULL;
     while (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_NULLABLE))
         t = t->kind == IRON_TYPE_PTR ? t->ptr.pointee : t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
