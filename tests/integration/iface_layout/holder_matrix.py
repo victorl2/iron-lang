@@ -23,9 +23,10 @@ method called on a value with a `nocopy` object under a loop or a stage,
 which stops.
 
 Part two: what a function does with the `var` parameter it is given while
-the value is read. A copy does not copy a list, so one that writes inside a
-list, a map or a part that holds one stops the program; one that changes a
-number, itself or through what it calls, does not. (The reader looks a key
+the value is read. A copy does not copy a list, so one that writes an element
+of a list, or changes a map, stops the program; one that changes a number, or
+adds to a list within its capacity (the reader has the count of the call,
+#2878), itself or through what it calls, does not. (The reader looks a key
 up, so the keep of the value is there on every row.)
 
   holder_matrix.py IRONC WORK [--flags F] [-j N] [--vg] [--all]
@@ -126,24 +127,26 @@ func read(s: Shape) -> Int {{
 
 STOP = 'iron: a value that is in use was changed'
 PINNED = 'iron: list changed while a pointer to one of its elements'
-# what the function does with `q`: (statement, None: it goes on, or how it stops)
+# a number added within the capacity: the reader has the count of the call
+RUNS = '11111 1'
+# what the function does with `q`: (statement, None: it changes the number and goes on, or what it prints)
 CHANGES = {
     'number': ('q.s = 101', None),
     'number_function': ('put(q)', None),
     'number_method': ('q.set()', None),
     'number_twice_removed': ('put2(q)', None),
-    'push': ('q.hist.push(3)', STOP),
+    'push': ('q.hist.push(3)', RUNS),
     'element': ('q.hist[0] = 9', STOP),
-    'clear': ('q.hist.clear()', STOP),
+    'clear': ('q.hist.clear()', PINNED),
     'loop': ('for i in range(q.hist.len()) { q.hist[i] = 5 }', STOP),
     'element_given': ('inc(q.hist[0])', STOP),
-    'function': ('grow(q)', STOP),
-    'recursion': ('rec(q, 3)', STOP),
-    'method': ('q.more()', STOP),
-    'part_push': ('q.part.hist.push(4)', STOP),
+    'function': ('grow(q)', RUNS),
+    'recursion': ('rec(q, 3)', RUNS),
+    'method': ('q.more()', RUNS),
+    'part_push': ('q.part.hist.push(4)', RUNS),
     'part_element': ('q.part.hist[0] = 4', STOP),
-    'row_push': ('q.rows[1].push(8)', STOP),
-    'map_put': ('q.m.put(1, 99)', STOP),
+    'row_push': ('q.rows[1].push(8)', RUNS),
+    'map_put': ('q.m.put(1, 99)', PINNED),
     'view_mut': ('val v = q.hist.view_mut()\n    v[0] = 77', STOP),
     'list_replaced': ('q.hist = [7, 8, 9]', PINNED),
     'object_replaced': ('q = Square(50)', PINNED),

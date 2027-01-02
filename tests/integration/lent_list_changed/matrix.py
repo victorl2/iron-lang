@@ -44,8 +44,7 @@ that is not taken), and for a method that starts the lend itself
 and holds each program to this. Each prints what a direct read gives just
 before the call, then what the callee read.
 
-  - the implementor owns a list, a map or a set, and a method that writes
-    inside it runs on the value under the call (`change`, also reached
+  - the implementor owns a list, and a method that writes inside it runs on the value under the call (`change`, also reached
     through `bump`, through a method of the part that owns the list,
     through an element of an array of fixed size): the program stops with
     the message above, having printed nothing of the callee (must_stop);
@@ -54,8 +53,8 @@ before the call, then what the callee read.
     never a mix (must_run). Among them a method that only replaces a part
     of its receiver, which is not asked: a number (`number`, and
     `bump_number`, which calls it), a String (`text`);
-  - a method that replaces the Box of its receiver is not asked either,
-    and stops at the pin of the cell, as before (must_pin).
+  - a method that replaces the Box of its receiver, or puts into its map or
+    its set, stops at the pin of the cell or of the table (must_pin).
 
 The same mix was reached where no such method is asked (#2876): an object
 of a concrete type given by value, whose fields are assigned by name
@@ -306,8 +305,9 @@ func with_number(s: Shape, n: Int) -> Int { return s.total() + n }
 def expectation(owns, route, change):
     # `change()` of an implementor with a Box replaces the Box: no method
     # writes inside the cell, and the pin of the cell stops the
-    # replacement, as it did before.
-    if owns == "box" and change == "contents":
+    # replacement, as it did before. So does the pin of a map or a set
+    # whatever is put into it.
+    if owns in ("box", "map", "set") and change == "contents":
         return "pin"
     if owns in OWNERS and change == "contents":
         return "stop"
@@ -321,13 +321,24 @@ WAYS = {
     # A write inside a list, a map, a set of the receiver: the program stops.
     "var_number": ("incr(self.xs[0])", "stop"),
     "var_list": ("refill(self.xs)", "stop"),
-    "push": ("self.xs.push(70)", "stop"),
+    # (within the capacity: the call reads the count it was given)
+    "push": ("self.xs.push(70)", "run"),
     "branch_taken": ("if self.r > 0 { self.xs[0] = 70 }", "stop"),
     "loop": ("var i = 0\n        while i < 3 {\n            self.xs[i] = 70\n            i += 1\n        }", "stop"),
-    "map_put": ("self.m.put(0, 70)", "stop"),
+    "map_put": ("self.m.put(0, 70)", "pin"),
     "optional_set": ("if self.o != null { self.o[0] = 70 }", "stop"),
     "part_list": ("self.p.ys[0] = 70", "stop"),
     "part_method": ("self.p.fill()", "stop"),
+    "part_to_var": ("set_ys(self.p)", "stop"),
+    # A part given to a `var` parameter that only replaces a number of it, and
+    # a list of the method's own that a reading call made (#2878; writes.py
+    # has the rest).
+    "part_to_var_number": ("set_k(self.p)\n        self.r += 100", "run"),
+    "mapped_changed": ("var c = self.xs.map(func(x: Int) -> Int { return x * 2 })\n        c[0] = 70\n"
+                       "        self.r += c[0]", "run"),
+    "slice_changed": ("var c = self.xs[0..2]\n        c[0] = 70\n        self.r += c[0]", "run"),
+    "values_changed": ("var c = self.m.values()\n        c[0] = 70\n        self.r += c[0]", "run"),
+    "part_copy_changed": ("var c = self.p.copy()\n        c.fill()\n        self.r += c.ys[0]", "run"),
     # A read of one, beside a number that is replaced: the program runs.
     "len_index": ("self.r += self.xs.len() + self.xs[1]", "run"),
     "sum": ("self.r += self.xs.sum()", "run"),
@@ -456,6 +467,8 @@ object Dot impl Shape {
 func nothing() {}
 func incr(var n: Int) { n = 70 }
 func refill(var l: [Int]) { l[0] = 70 }
+func set_k(var p: Part) { p.k = 70 }
+func set_ys(var p: Part) { p.ys[0] = 70 }
 func count(l: [Int]) -> Int { return l.len() }
 func poke(var c: Circle) -> Int {
     c.r += 100

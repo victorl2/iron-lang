@@ -1216,46 +1216,21 @@ bool   iron_lent_copy_holds_of(const void *place, size_t size, const char *type)
  * (#2384). The bytes an operation is given a copy of do not copy those:
  * the operation reads the plain fields as they were at the call and what
  * the list holds as it is when it reads, two answers in one value once a
- * method has changed the value where it is kept. The bytes the copy was
- * made from are recorded as above (also the cell of a large implementor
- * that is copied for the operation), and a method that changes its
- * receiver, of an implementor of an interface or of an object one holds
- * by value that is or holds such a part, asks before each statement that
- * may write inside one (emit_fn_change_sites in emit_c.c), or at its head
- * where that statement cannot be told. A method that only replaces parts
- * of its receiver is not asked: what it releases is kept for the
- * operation, which goes on reading the whole value as it was (#2088). */
+ * statement has changed the value where it is kept. So nothing writes what
+ * such a part holds while the operation runs: a statement of Iron asks by
+ * the address it writes to (IRON_LENT_WRITE_CHECK, #2876), what a function
+ * of C wrote is seen after its call (IRON_LENT_C_DONE, #4334), and a
+ * library built on its own asks in the same two ways. */
 IRON_NORETURN void iron_lent_list_changed_panic(void);
-#define IRON_LENT_LIST_CHANGE_CHECK(place, size)                                    \
-    do {                                                                            \
-        if (IRON_LENT_GUARDS() &&                                                   \
-            iron_lent_copy_holds((const void *)(place), (size)))                    \
-            iron_lent_list_changed_panic();                                         \
-    } while (0)
-/* The same question asked once, at the head of a method, for the
- * statements of the method that may write inside such a part (#2384):
- * each of them tests the answer. Whatever is lent while a statement of
- * the method runs was lent when the method was entered, since a call that
- * was lent the value after that has returned before the method goes on;
- * and the value is not assigned whole while a method runs on it (the pin
- * of its receiver). */
-#define IRON_LENT_HIT(place, size)                                                  \
-    (IRON_LENT_GUARDS() &&                                                          \
-     iron_lent_copy_holds((const void *)(place), (size)))
-#define IRON_LENT_LIST_CHANGE_AT(hit)                                               \
-    do {                                                                            \
-        if (__builtin_expect((hit), 0)) iron_lent_list_changed_panic();             \
-    } while (0)
 /* The lists a call reads through a copy of the value that owns them
  * (#2876). A value that owns a list, a map, a set or a `Box` and is given
  * by value is read from a copy of its bytes: the plain fields as they
  * were at the call, the elements of the list where the owner keeps them.
- * The stop of #2384 is asked by the methods of the value, by where its
- * bytes lie; a write that reaches the elements another way (a plain
- * object whose fields are assigned by name, a list handed to a `var`
- * parameter before the call, a place narrowed by `is`, a value lent from
- * a copy of where it is kept, a pointer `unwrap()` gave) is not seen by
- * that key. So the bytes the call reads without a copy of its own are
+ * A write reaches the elements in many ways (a method of the value, a
+ * field assigned by name, a list handed to a `var` parameter before the
+ * call, a place narrowed by `is`, a pointer `unwrap()` gave), and where the
+ * value itself lies says nothing of most of them. So the bytes the call
+ * reads without a copy of its own are
  * recorded for as long as its keep lasts: the elements of each list of
  * the value and the cell of each `Box` (IRON_LENT_RANGE_PIN, written by
  * emit_lent_stmt beside each pin). The walk that pins is shared with the
@@ -1266,7 +1241,7 @@ IRON_NORETURN void iron_lent_list_changed_panic(void);
  * keep that recorded nothing finds none). A statement that writes into
  * memory that may be such bytes asks first (IRON_LENT_WRITE_CHECK, the
  * address it writes to; emit_lent_write_checks in emit_c.c) and stops the
- * program as the method of #2384 does. A push that fits the capacity is
+ * program. A push that fits the capacity is
  * not asked: the call reads the count it was given.
  * The record is that of the thread: a keep ends on the thread it started
  * on and a check reads only what its own thread lent. What another thread
@@ -1374,6 +1349,55 @@ void iron_lent_loop_done(void *loop);
  * check). */
 #define IRON_LENT_WRITE_CHECK_AT(items, index)                                      \
     IRON_LENT_WRITE_CHECK((uintptr_t)(items) + (uintptr_t)(index) * sizeof(*(items)))
+/* What a function of C writes there (#4334). No statement of Iron makes
+ * such a write, so the call of the function asks: an address it is given
+ * that lies in a recorded block may be written through, and the block is
+ * compared with what it was before the call. IRON_LENT_C_GIVEN is written
+ * for each address the C function is given; IRON_LENT_C_REACHES where it is
+ * given a value that can lead to other memory (an object with a pointer or
+ * a list in it), and then every recorded block is compared. `deep` says
+ * that what lies at the address leads on (an element that owns a list, or
+ * a `Void`): every block is compared if the address is in one.
+ * Nothing may write a recorded block while its keep lasts, so a block is
+ * copied once, before the first such call, and each later call compares
+ * with that copy. To compare all of a long block for each of its elements
+ * would cost the square of its length: a block over IRON_LENT_C_WHOLE bytes
+ * is compared whole at the first calls, and then by the bytes around the
+ * address, and whole again only when as many bytes were compared that way
+ * as the block is long, and at the end of the keep (IRON_LENT_C_END, before
+ * what the keep holds is let go). So a write away from the address in a
+ * long block stops the program later than the call, but never after the
+ * outermost operation that was given the block is done.
+ * The turns of a parallel `for`, and a task its block always waits for, share
+ * the copy of a block their starter lent. A block of a keep that a task may
+ * outlive is copied for the one call.
+ * C that kept an address from an earlier call and writes through it in one
+ * that is given none is seen at the end of the keep if it was given the
+ * address during the keep, and not at all otherwise. */
+#define IRON_LENT_C_WHOLE 4096
+#define IRON_LENT_C_ADDRS 4
+typedef struct {
+    bool any, all;                          /* something to compare; every block */
+    uint32_t n;
+    uintptr_t at[IRON_LENT_C_ADDRS];        /* the addresses that lie in blocks */
+    void *told;                             /* copies of blocks of keeps this task may outlive */
+} IronLentC;
+void iron_lent_c_given(IronLentC *c, const void *addr, bool deep);
+void iron_lent_c_reaches(IronLentC *c);
+void iron_lent_c_done(IronLentC *c);
+void iron_lent_c_end(const void *key);
+#define IRON_LENT_BY_C "written by a function of C that was given its address"
+#define IRON_LENT_C_GIVEN(c, addr, deep)                                            \
+    do {                                                                            \
+        if (__builtin_expect((uintptr_t)(addr) - iron_lent_range_lo < iron_lent_range_span, 0)) \
+            iron_lent_c_given(&(c), (const void *)(addr), (deep));                  \
+    } while (0)
+#define IRON_LENT_C_REACHES(c)                                                      \
+    do { if (__builtin_expect(iron_lent_range_span != 0, 0)) iron_lent_c_reaches(&(c)); } while (0)
+#define IRON_LENT_C_DONE(c)                                                         \
+    do { if (__builtin_expect((c).any, 0)) iron_lent_c_done(&(c)); } while (0)
+#define IRON_LENT_C_END(key)                                                        \
+    do { if (iron_lent_range_count) iron_lent_c_end((const void *)(key)); } while (0)
 /* The guard for the element the variable of a `for` loop is the bytes of,
  * while the round keeps it (#2382): an object with a `drop` block that
  * lies in the element is not released there under the round, which would
