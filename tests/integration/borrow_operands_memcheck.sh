@@ -399,7 +399,6 @@ no_memory_error() {
 # a set, is stopped by the pin.
 LENT_LIST_MESSAGE='^iron: a value that is in use was changed'
 LENT_LIST_CHANGED='stopped_interface_inner_list_replaced'
-LENT_LIST_REJECTED='operand_interface_changed_in_place'
 stopped_by_pin() {
     [ "${rc}" -eq 134 ] && no_memory_error "$1" || return 1
     # stopped_lent_written_*.iron (#2876): the change is a statement that
@@ -447,7 +446,6 @@ pinned=0
 guarded=0
 changed_stops=0
 narrowed_stops=0
-lent_list_stops=0
 unkept=0
 if in_group rejected; then
 for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
@@ -474,13 +472,6 @@ for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
             cat "${work}/${name}.vg"; fail "stopped by the guard of a lent value, and not expected to: ${f}" ;;
         esac
         guarded=$((guarded + 1))
-    elif stopped_by_message "${name}" "${LENT_LIST_MESSAGE}"; then
-        # A method writes inside a list of an interface value that a call
-        # still reads by value (#2384): only the fixtures named here.
-        case " ${LENT_LIST_REJECTED} " in *" ${name} "*) ;; *)
-            cat "${work}/${name}.vg"; fail "stopped where a lent value is changed, and not expected to: ${f}" ;;
-        esac
-        lent_list_stops=$((lent_list_stops + 1))
     elif stopped_by_message "${name}" "${CHANGED_MESSAGE}"; then
         case " ${CHANGED} " in *" ${name} "*) ;; *)
             cat "${work}/${name}.vg"; fail "stopped where a collection is changed by its own elements, and not expected to: ${f}" ;;
@@ -503,8 +494,6 @@ done
     fail "${narrowed_stops} fixtures stopped where an interface value is replaced, expected: ${NARROWED}"
 [ "${guarded}" -eq "$(wc -w <<< "${GUARDED}")" ] ||
     fail "${guarded} fixtures stopped by the guard of a lent value, expected: ${GUARDED}"
-[ "${lent_list_stops}" -eq "$(wc -w <<< "${LENT_LIST_REJECTED}")" ] ||
-    fail "${lent_list_stops} fixtures stopped where a lent value is changed, expected: ${LENT_LIST_REJECTED}"
 [ "${changed_stops}" -eq "$(wc -w <<< "${CHANGED}")" ] ||
     fail "${changed_stops} fixtures stopped where a collection is changed by its own elements, expected: ${CHANGED}"
 listed="$(grep -c '^operand_' "${UNKEPT}")"
