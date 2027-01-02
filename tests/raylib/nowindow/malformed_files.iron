@@ -77,7 +77,7 @@ func module(name: String) {
     println("{name}: {music_frames(Music.load_from_memory(".{parts[1]}", bytes))} {music_frames(Music.load("tests/raylib/assets/{name}"))}")
 }
 
-func main() -> Int32 {
+func main() {
     -- The three programs of the issue.
     val four: [UInt8] = [UInt8(0), UInt8(1), UInt8(0), UInt8(0)]
     val none: [Int32] = []
@@ -120,5 +120,4 @@ func main() -> Int32 {
         module(name)
     }
     Audio.close()
-    return Int32(0)
 }

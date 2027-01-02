@@ -65,7 +65,7 @@ func read(kind: String, record: Bytes, at: Int) -> String {
 func bits_of(text: String) -> UInt64 {
     var bits = UInt64(0)
     for i in range(text.byte_len()) {
-        bits = bits * 10 + UInt64(text.byte_at(i) - 48)
+        bits = bits * 10 + UInt64((text.byte_at(i) - 48).to_bits())
     }
     return bits
 }

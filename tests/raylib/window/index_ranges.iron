@@ -16,7 +16,7 @@ func uniform(shader: Shader, name: String) -> Int32 {
     return at
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.ERROR)
     -- Before a window the default font is empty.
     val bad = Font.default()
@@ -150,5 +150,4 @@ func main() -> Int32 {
     bad.unload()
     Window.close()
     println("done")
-    return Int32(0)
 }

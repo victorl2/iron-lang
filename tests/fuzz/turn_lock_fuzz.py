@@ -229,7 +229,8 @@ def races(body):
     ix = {c: k for k, c in enumerate(cells)}
     out, seen, work = set(), set(), []
     asked = {op[1] for code in codes for op in code if op[0] == "read"}
-    for start in itertools.product(*((0, 1, 2) if l in asked else (0,) for l in LOCKS)):
+    claimed = {op[1] for code in codes for op in code if op[0] == "claim"}      # (a program may declare it as taken)
+    for start in itertools.product(*((0, 1, 2) if l in asked else (0, 1) if l in claimed else (0,) for l in LOCKS)):
         work.append(((0,) * TURNS, (0,) * TURNS, start + (0,) * len(LOCKS), (0,) * len(LOCKS)))
     seen.update(work)
     while work:
@@ -259,7 +260,7 @@ def races(body):
             elif op[0] in ("set", "claim"):
                 k = ix[op[1]]
                 reg = m[k]
-                new = op[2] if op[0] == "set" else 1
+                new = op[2] if op[0] == "set" else reg or 1
                 m = m[:k] + (new,) + m[k + 1:]
             elif op[0] == "unless":
                 if reg != op[1]:

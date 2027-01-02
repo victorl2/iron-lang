@@ -15,7 +15,7 @@ func show_codepoint(read: (Int32, Int32)) {
     println("{codepoint} {size}")
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.NONE)
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
     val far = Int32(100000000)
@@ -70,5 +70,4 @@ func main() -> Int32 {
         show("a letter", Text.codepoint_to_utf8(Int32(65)))
         show("no glyphs", Font.default().get_glyph_index(Int32(65)))
     }
-    return Int32(0)
 }

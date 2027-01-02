@@ -28,9 +28,10 @@ typedef struct {
  * of them make of one place to `out` (stb_ds), one for each global. False: that
  * nothing was found says little, since no turn was followed to its end whatever
  * it asked, or one asked more than whether a value holds anything. `quiet` (stb_ds, or NULL): the copies in
- * the loop of a value whose blocks are known to do nothing there. */
+ * the loop of a value whose blocks are known to do nothing there. `all` (or NULL, which costs
+ * less): what each turn writes and reads is told, so that no two of them race when nothing was found. */
 bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
-                          Iron_Arena *arena, Iron_TurnClash **out, const Iron_Node ***quiet);
+                          Iron_Arena *arena, Iron_TurnClash **out, const Iron_Node ***quiet, bool *all);
 
 /* Does the `copy` or `drop` block the same whenever it is given the same, but
  * for what a clock, a random number or the log gives (Iron_BorrowSummary.passes)? */

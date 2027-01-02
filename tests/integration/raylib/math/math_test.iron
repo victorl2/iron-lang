@@ -6,7 +6,7 @@
 
 import raylib
 
-func main() -> Int32 {
+func main() {
     -- Scalar helpers
     val lerped = RMath.lerp(Float32(0.0), Float32(10.0), Float32(0.5))
     val clamped = RMath.clamp(Float32(-3.0), Float32(0.0), Float32(5.0))
@@ -79,6 +79,4 @@ func main() -> Int32 {
     val _k22 = d_trans
     val _k23 = d_rot
     val _k24 = d_scale
-
-    return Int32(0)
 }

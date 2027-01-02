@@ -14,7 +14,7 @@ func heard(what: String, frames: AtomicInt) {
     println("{what}: {frames.get() > 0}")
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.ERROR)
     Audio.init().expect("Audio.init")
     val first = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1)).expect("AudioStream.load")
@@ -39,5 +39,4 @@ func main() -> Int32 {
     first.unload()
     second.unload()
     Audio.close()
-    return Int32(0)
 }
