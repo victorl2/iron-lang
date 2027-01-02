@@ -46,6 +46,54 @@ ok   MlRNN output, tf32 on: within 5e-3
 ok   scaled_dot_product_attention, tf32 on: within 5e-3
 ok   cudnn_affine_grid_generator, tf32 on: within 5e-3
 ok   cudnn_grid_sampler, tf32 on: within 5e-3
+ok   add_relu, z of the output's size, after a full summand: within 5e-3
+ok   add_relu, one image, after a full summand: within 5e-3
+ok   relu, packed bias, after a full summand: within 5e-3
+ok   add_relu, z 1x4x1x1, after a full summand: within 5e-3
+ok   add_relu, z 2x4x1x1, after a full summand: within 5e-3
+ok   add_relu, z 1x4x8x8, after a full summand: within 5e-3
+ok   add_relu, z 2x4x8x1, after a full summand: within 5e-3
+ok   add_relu, z 4x1x1, after a full summand: within 5e-3
+ok   add_relu, z 1, after a full summand: within 5e-3
+ok   add_relu, z larger than the output, after a full summand: within 5e-3
+ok   add_relu, z in Float16, after a full summand: within 5e-3
+ok   add_relu, z in Float64, after a full summand: within 5e-3
+ok   add_relu, bias with a stride, after a full summand: within 5e-3
+ok   relu, bias with a stride, after a full summand: within 5e-3
+ok   relu, bias repeated, after a full summand: within 5e-3
+relu, weight in Float16, after a full summand: refused, should be the same: true
+relu, channels of two groups in one, after a full summand: refused, to have 2 channels: true
+ok   add_relu, z 1x4x1x1, no plan yet: within 5e-5
+ok   add_relu, z 2x4x1x1, no plan yet: within 5e-5
+ok   add_relu, z 1x4x7x8, no plan yet: within 5e-5
+ok   add_relu, z 2x4x7x1, no plan yet: within 5e-5
+ok   add_relu, z 4x1x1, no plan yet: within 5e-5
+ok   add_relu, z 1, no plan yet: within 5e-5
+ok   add_relu, z larger than the output, no plan yet: within 5e-5
+ok   add_relu, z in Float16, no plan yet: within 5e-5
+ok   add_relu, z in Float64, no plan yet: within 5e-5
+ok   add_relu, bias with a stride, no plan yet: within 5e-5
+ok   relu, bias with a stride, no plan yet: within 5e-5
+ok   relu, bias repeated, no plan yet: within 5e-5
+relu, weight in Float16, no plan yet: refused, should be the same: true
+relu, channels of two groups in one, no plan yet: refused, to have 2 channels: true
+ok   add_relu, z of the output's size, after a full summand: within 5e-5
+ok   add_relu, one image, after a full summand: within 5e-5
+ok   relu, packed bias, after a full summand: within 5e-5
+ok   add_relu, z 1x4x1x1, after a full summand: within 5e-5
+ok   add_relu, z 2x4x1x1, after a full summand: within 5e-5
+ok   add_relu, z 1x4x8x8, after a full summand: within 5e-5
+ok   add_relu, z 2x4x8x1, after a full summand: within 5e-5
+ok   add_relu, z 4x1x1, after a full summand: within 5e-5
+ok   add_relu, z 1, after a full summand: within 5e-5
+ok   add_relu, z larger than the output, after a full summand: within 5e-5
+ok   add_relu, z in Float16, after a full summand: within 5e-5
+ok   add_relu, z in Float64, after a full summand: within 5e-5
+ok   add_relu, bias with a stride, after a full summand: within 5e-5
+ok   relu, bias with a stride, after a full summand: within 5e-5
+ok   relu, bias repeated, after a full summand: within 5e-5
+relu, weight in Float16, after a full summand: refused, should be the same: true
+relu, channels of two groups in one, after a full summand: refused, to have 2 channels: true
 conv2d in Float16: result Half
 ok   conv2d in Float16: within 5e-3
 ok   scaled_dot_product_attention in Float16: within 5e-3

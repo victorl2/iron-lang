@@ -3,7 +3,7 @@
 -- hexadecimal literal must fit in 64 bits. Literals above the largest Int
 -- were rejected even where they took UInt64 or UInt.
 func pk(n: Int) -> UInt64 {
-    return UInt64(n)
+    return UInt64(n.to_bits())
 }
 
 func main() {

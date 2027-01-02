@@ -32,6 +32,5 @@ patch object _Phase70Probe {
     }
 }
 
-func main() -> Int32 {
-    return Int32(0)
+func main() {
 }

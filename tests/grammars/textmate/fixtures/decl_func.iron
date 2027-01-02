@@ -1,5 +1,5 @@
 // SYNTAX TEST "source.iron" "decl_func.iron"
-func main() -> int {
+func size() -> int {
 // <- keyword.declaration.iron
 //   ^ entity.name.function.iron
     return 0

@@ -148,11 +148,11 @@ static const char *kSrc =
     "    val tag: Int\n"
     "}\n"
     "func consume(w: weak Counter) -> Int { return 0 }\n"
-    "func main() -> Int {\n"
+    "func main() {\n"
     "    val original = shared Counter(99)\n"
     "    val observer = original.weak()\n"
     "    val show = func() -> Int { return consume(observer) }\n"
-    "    return show()\n"
+    "    val _ = show()\n"
     "}\n";
 
 /* ── Case 1: count(weak_rc_retain) >= 1 ─────────────────────────────── */
