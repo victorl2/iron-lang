@@ -1,0 +1,91 @@
+// A library that holds model code (#4206): a model of its own, a training
+// step, a loader, and the kinds of value of `ml` that cross to the program.
+import ml
+
+pub func seed(n: Int) {
+    Ml.manual_seed(n)
+}
+
+func stop(at: String, e: MlError) {
+    println("library: {at}: {e.to_string()}")
+}
+
+pub func row(values: [Float]) -> Tensor? {
+    match Ml.from_floats(values, [values.len(), 1], MlDevice.cpu()) {
+        MlResult.Ok(t) -> {
+            match t.to_dtype(MlDtype.Float32) {
+                MlResult.Ok(f) -> return f
+                MlResult.Err(e) -> stop("dtype", e)
+            }
+        }
+        MlResult.Err(e) -> stop("row", e)
+    }
+    return null
+}
+
+pub func total(t: Tensor) -> Float {
+    match t.sum() {
+        MlResult.Ok(s) -> {
+            match s.item() {
+                MlResult.Ok(v) -> return v.to_float()
+                MlResult.Err(e) -> stop("item", e)
+            }
+        }
+        MlResult.Err(e) -> stop("sum", e)
+    }
+    return 0.0 - 1.0
+}
+
+pub object Model {
+    val first: MlLinear
+    val second: MlLinear
+    pub init(first: MlLinear, second: MlLinear) {
+        self.first = first
+        self.second = second
+    }
+
+    pub readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        match self.first.forward(x) {
+            MlResult.Ok(h) -> return self.second.forward(h)
+            MlResult.Err(e) -> {
+                val err: MlResult[Tensor] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+}
+
+// A value of an interface of `ml` made in the library, and one made in the
+// program and used in the library.
+pub func linear_layer(n: Int, out: Int) -> MlLayer? {
+    match MlLinear.new(n, out) {
+        MlResult.Ok(l) -> return l
+        MlResult.Err(e) -> stop("layer", e)
+    }
+    return null
+}
+
+pub func run_layer(layer: MlLayer, x: Tensor) -> Float {
+    match layer.forward(x) {
+        MlResult.Ok(y) -> return total(y)
+        MlResult.Err(e) -> stop("run_layer", e)
+    }
+    return 0.0 - 1.0
+}
+
+// The rows a loader with workers gives of the library's own dataset.
+pub func loaded(t: Tensor, n: Int) -> Float {
+    var seen = 0.0
+    match MlSampler.sequential(n) {
+        MlResult.Ok(s) -> {
+            var loader = MlDataLoader.new(MlTensorDataset(t, t), s, MlDataLoaderOptions(2, 2, null, true, false))
+            var b = loader.next()
+            while b != null {
+                seen += 1.0
+                b = loader.next()
+            }
+        }
+        MlResult.Err(e) -> stop("loaded", e)
+    }
+    return seen
+}
