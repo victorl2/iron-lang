@@ -1,0 +1,22 @@
+-- Each RaylibError as the one line Raylib.describe makes of it (#2099).
+-- tests/integration/describe_errors checks that no variant is missing.
+
+import raylib
+
+func main() {
+    for e in [RaylibError.File(IOError.NotFound("hero.png")), RaylibError.Unsupported("hero.xyz", ".xyz"),
+              RaylibError.Decode("hero.png", "not a valid image"), RaylibError.Decode("", "not a valid image"),
+              RaylibError.Empty, RaylibError.Gpu("the texture was refused"), RaylibError.ShaderCompile("vertex", "0:1: syntax error"),
+              RaylibError.ShaderLink("no main"), RaylibError.Platform(65550, "no display", "GLFW"), RaylibError.Platform(0, "", "GLFW"),
+              RaylibError.Rejected("a render texture has at least one pixel"), RaylibError.AudioDeviceNotReady,
+              RaylibError.AudioDeviceInit("opening the device", -2), RaylibError.AudioBuffer("no buffer"), RaylibError.NoFreeSlot] {
+        println(Raylib.describe(e))
+    }
+    println(match Image.load("no/such.png") {
+        Result.Ok(image) -> {
+            image.unload()
+            "loaded"
+        }
+        Result.Err(e) -> Raylib.describe(e)
+    })
+}

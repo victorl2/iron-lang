@@ -1,0 +1,104 @@
+-- Every error of the standard library as the one line its module makes of
+-- it (#2099). describe_errors.py compares the lines with modules.expected
+-- and checks that no variant is missing here.
+import binary
+import crypto
+import decimal
+import encoding
+import http
+import io
+import math
+import mysql
+import net
+import time
+import url
+import websocket
+
+func main() {
+    println("-- IO")
+    for e in [IOError.NotFound("a.txt"), IOError.PermissionDenied("a.txt"), IOError.IsDirectory("a"),
+              IOError.NotDirectory("a.txt/b"), IOError.AlreadyExists("a.txt"), IOError.InvalidPath(""),
+              IOError.TooLarge("a.txt", 10), IOError.DiskFull("a.txt", 3), IOError.Closed("a.txt"),
+              IOError.Changed("a.txt"), IOError.Unsupported("a.txt"), IOError.Other("a.txt", 5, "Input/output error")] {
+        println(IO.describe(e))
+    }
+    println(IO.describe_replace(ReplaceError.NotReplaced(IOError.NotFound("a.txt"))))
+    println(IO.describe_replace(ReplaceError.Uncertain(IOError.Other("a", 5, "Input/output error"))))
+    println("-- Net")
+    for e in [NetError.InvalidArgument("port"), NetError.BadAddress("1.2.3"), NetError.Resolve("no.such", -2, "Name or service not known"),
+              NetError.Refused("127.0.0.1:1", 111), NetError.Unreachable("10.0.0.1:1", 113), NetError.AddressInUse("127.0.0.1:80", 98),
+              NetError.AddressNotAvailable("1.2.3.4:80", 99), NetError.PermissionDenied("0.0.0.0:80", 13),
+              NetError.Reset("127.0.0.1:1", 104, 7), NetError.TimedOut("127.0.0.1:1", 50, 0), NetError.TimedOut("", 50, 0),
+              NetError.Cancelled("127.0.0.1:1", 4), NetError.MessageTooLarge("127.0.0.1:1", 70000), NetError.OutOfMemory,
+              NetError.Closed, NetError.Other("", 24, "Too many open files")] {
+        println(Net.describe(e))
+    }
+    println("-- Tls")
+    for e in [TlsError.Unavailable, TlsError.InvalidArgument("host"), TlsError.Context(1, "no context"),
+              TlsError.TrustStore("", 2, "no roots"), TlsError.TrustStore("ca.pem", 2, "no start line"),
+              TlsError.Certificate("cert.pem", 2, "no start line"), TlsError.PrivateKey("key.pem", 2, "key values mismatch"),
+              TlsError.Handshake(3, "wrong version number", 0), TlsError.Verify("", 10, "certificate has expired"),
+              TlsError.Verify("localhost", 62, "hostname mismatch"), TlsError.Read(4, "bad record mac", 0),
+              TlsError.Write(0, "Broken pipe", 32), TlsError.ClosedByPeer("handshake"), TlsError.TimedOut("read"),
+              TlsError.OutOfMemory] {
+        println(Tls.describe(e))
+    }
+    println("-- Http")
+    for e in [HttpError.InvalidArgument("timeout"), HttpError.BadUrl("http://", 7), HttpError.UnsupportedScheme("ftp"),
+              HttpError.Resolve("no.such", -2, "Name or service not known"), HttpError.Connect("127.0.0.1", 1, 111, "Connection refused"),
+              HttpError.Tls(TlsError.ClosedByPeer("handshake")), HttpError.Send(32, "Broken pipe", 12),
+              HttpError.Receive(200, 104, "Connection reset by peer"), HttpError.TimedOut("connect", 0, 50),
+              HttpError.Cancelled("receive", 200), HttpError.Truncated(200, 9), HttpError.Malformed(0, "status line"),
+              HttpError.UnsupportedTransfer(200), HttpError.HeadersTooLarge(1024), HttpError.BodyTooLarge(200, 10, 11),
+              HttpError.File("a.txt", 2, "No such file or directory"), HttpError.Closed, HttpError.OutOfMemory] {
+        println(Http.describe(e))
+    }
+    println("-- WebSocket")
+    for e in [WebSocketError.InvalidArgument("code"), WebSocketError.BadUrl("ws:/", 4),
+              WebSocketError.Connect(NetError.Refused("127.0.0.1:1", 111)), WebSocketError.Tls(TlsError.Unavailable),
+              WebSocketError.Handshake(404, "status"), WebSocketError.Handshake(0, "key"), WebSocketError.Protocol("masking", 1002),
+              WebSocketError.MessageTooLarge(10, 11), WebSocketError.InvalidUtf8, WebSocketError.ClosedByPeer(1000, ""),
+              WebSocketError.ClosedByPeer(1001, "going away"), WebSocketError.Closed, WebSocketError.Transport(0, "end of stream", false),
+              WebSocketError.TimedOut(true), WebSocketError.Cancelled(false), WebSocketError.Failed, WebSocketError.OutOfMemory] {
+        println(WebSocket.describe(e))
+    }
+    println("-- Mysql")
+    for e in [MysqlError.Server(1062, "23000", "Duplicate entry"), MysqlError.Network(1001, 111, "connection refused", true),
+              MysqlError.Cancelled(true), MysqlError.Tls(TlsError.TimedOut("handshake"), true), MysqlError.Protocol("a short packet"),
+              MysqlError.PacketTooLarge(20, 10), MysqlError.StatementTooLarge(20, 10), MysqlError.Closed, MysqlError.StatementClosed,
+              MysqlError.Auth("the plugin is not supported"), MysqlError.InsecureAuth("the password would travel unprotected"),
+              MysqlError.TlsRequired, MysqlError.ParamCount(2, 1), MysqlError.InvalidArgument("max is below min"),
+              MysqlError.BadUrl("no host"), MysqlError.PoolTimeout(50, 4), MysqlError.PoolClosed, MysqlError.ResultTooLarge,
+              MysqlError.LocalInfile, MysqlError.OutOfMemory, MysqlError.Unavailable] {
+        println(Mysql.describe(e))
+    }
+    println(Mysql.describe_read(MysqlReadError.Conversion("VARCHAR", "Int")))
+    println("-- Url")
+    for e in [UrlError.Empty, UrlError.TooLong(9000), UrlError.BadHost(7), UrlError.BadIpv6(7), UrlError.BadPort(12), UrlError.BadPercent(9)] {
+        println(Url.describe(e))
+    }
+    println("-- Time")
+    for e in [TimeError.Invalid(4), TimeError.OutOfRange, TimeError.UnknownZone("Mars/Base"),
+              TimeError.Ambiguous(Instant(0), Instant(3600000000000)), TimeError.Skipped(Instant(0))] {
+        println(Time.describe(e))
+    }
+    println("-- Crypto")
+    for e in [CryptoError.KeySize(32, 5), CryptoError.NonceSize(12, 5), CryptoError.OutputLength(0, 1, 8160), CryptoError.InputTooLong(300, 190),
+              CryptoError.EmptyKey, CryptoError.CostParameter("log_n", 99), CryptoError.UnsupportedAlgorithm("SHA3-256"),
+              CryptoError.InvalidKey("RSA public key"), CryptoError.MessageTooShort(3, 28), CryptoError.AuthenticationFailed,
+              CryptoError.MalformedHash(1), CryptoError.Library("digest", 5, "unsupported"), CryptoError.Unavailable] {
+        println(Crypto.describe(e))
+    }
+    println("-- Encoding")
+    for e in [DecodeError.InvalidCharacter(2), DecodeError.Truncated(3), DecodeError.InvalidPadding(4)] {
+        println("{Hex.describe(e)} {Hex.describe(e) == Base64.describe(e)}")
+    }
+    println("-- Binary, Decimal, Math")
+    println(Binary.describe(BinaryError.Truncated(6, 4, 2)))
+    println(Binary.describe(BinaryError.NegativeOffset(-1, 4)))
+    for e in [DecimalError.Overflow, DecimalError.NotFinite, DecimalError.DivisionByZero] { println(Decimal.describe(e)) }
+    println(Math.describe_cholesky(CholeskyError.Dimensions(5, 2)))
+    println(Math.describe_cholesky(CholeskyError.Pivot(1, -2.5)))
+    println(Math.describe_random_state(RandomStateError.UnknownVersion("v9")))
+    println(Math.describe_random_state(RandomStateError.Invalid))
+}

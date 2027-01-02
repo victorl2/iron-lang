@@ -80,7 +80,7 @@ pointer was taken from has not ended".
 | reached through a checked pointer, a heap or arena handle | the pointer's or handle's own gen |
 | a field of a shared object | the object's (`iron_rc_ptr_gen`) |
 | `self` or a field of it in a pointer-receiver method | the receiver's, handed over by the caller in `iron_self_gen` (the method's own scope when no caller handed one over, which only ends the pointer early); see "The receiver's generation" below |
-| a growable list element (call argument only, E0330) | a generation made for the call and ended when it returns; the list is pinned meanwhile |
+| a growable list element (call argument only, E0330) | a generation made for the call and ended when it returns; the list is pinned meanwhile. Neither where the callee makes no pointer from the place and can release, replace, grow or reorder no list of such elements (`iron_lir_rows_change_compute`, asked by type; #3648) |
 | an element reached through a view, or a place inside one (call argument only, E0330; #2998) | where the function shows that the view is one of a fixed array or a bounded vector in a variable of its own, in `self` or in a field of one (`iron_lir_view_inline_source`): that of the element by the name of the array. For any other view (of a list, a parameter): a generation made for the call and ended when it returns, when the callee may keep the pointer. Nothing is pinned: a view has no list to pin, and a change under the call is E0377 on every build (#2821) |
 
 | the payload of a narrowed `T?` or interface `var` that is assigned again, closure-shared or global (call argument only, E0270) | a generation made for the call and ended when it returns |

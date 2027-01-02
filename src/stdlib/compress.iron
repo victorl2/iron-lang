@@ -78,7 +78,7 @@ patch object Compress {
             CompressError.Unsupported(what) -> { return "the archive is not supported: {what}" }
             CompressError.TooLarge(limit) -> { return "the result is larger than {limit} bytes" }
             CompressError.OutOfMemory -> { return "out of memory" }
-            CompressError.Io(inner) -> { return "file error: {inner}" }
+            CompressError.Io(inner) -> { return "file error: " + __io_error_text(inner) }
         }
         return ""
     }

@@ -1,0 +1,176 @@
+-- What a function makes is the element of the list it is pushed to (#3666):
+-- an object, a Result, an optional, a tuple and an interface value, with
+-- and without code that runs when it is dropped. The capacity of each list
+-- grows several times, so the element is written in old and in new storage.
+object Plain {
+    val id: Int
+    val a: Int
+    val b: Float
+    val c: Int
+    val name: String
+    val cells: [Int]
+}
+
+object Loud {
+    val id: Int
+    val a: Int
+    val b: Int
+    val cells: [Int]
+
+    drop {
+        println("drop loud {self.id}")
+    }
+}
+
+nocopy object Ticket {
+    val id: Int
+    val a: Int
+    val b: Int
+    val c: Int
+
+    drop {
+        println("drop ticket {self.id}")
+    }
+}
+
+object Cell {
+    val id: Int
+
+    drop {
+        println("drop cell {self.id}")
+    }
+}
+
+object Holder {
+    val h: shared Cell
+    val a: Int
+    val b: Int
+    val c: Int
+}
+
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Small impl Shape {
+    val side: Int
+
+    readonly func area() -> Int { return self.side * self.side }
+}
+
+object Large impl Shape {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val cells: [Int]
+
+    readonly func area() -> Int { return self.a + self.e + self.cells.len() }
+}
+
+func plain(i: Int) -> Plain {
+    val p = Plain(i, i + 1, Float(i), i + 2, "row {i}", [i, i + 1])
+    return p
+}
+
+func loud(i: Int) -> Loud { return Loud(i, i + 1, i + 2, [i]) }
+
+func ticket(i: Int) -> Ticket { return Ticket(i, i + 1, i + 2, i + 3) }
+
+func holder(h: shared Cell, i: Int) -> Holder { return Holder(h, i, i + 1, i + 2) }
+
+func plain_or(i: Int) -> Result[Plain, String] {
+    if i % 4 == 3 { return Result.Err("no plain {i}") }
+    return Result.Ok(plain(i))
+}
+
+func loud_or_null(i: Int) -> Loud? {
+    if i % 3 == 2 { return null }
+    return loud(i)
+}
+
+func pair(i: Int) -> (Plain, Int) { return (plain(i), i * 2) }
+
+func shape(i: Int) -> Shape {
+    if i % 2 == 0 { return Small(i) }
+    return Large(i, i, i, i, i, [i, i])
+}
+
+func plains() {
+    var xs: [Plain] = []
+    for i in range(11) { xs.push(plain(i)) }
+    var s = 0
+    for x in xs { s += x.id + x.a + x.c + x.cells[1] + x.name.len() }
+    println("plains {xs.len()} {s} {xs[10].name}")
+}
+
+func louds() {
+    var xs: [Loud] = []
+    for i in range(5) { xs.push(loud(i)) }
+    println("louds {xs.len()} {xs[4].cells[0]}")
+}
+
+func tickets() {
+    var xs: [Ticket] = []
+    for i in range(5) { xs.push(ticket(i)) }
+    println("tickets {xs.len()} {xs[4].c}")
+}
+
+func holders() {
+    var xs: [Holder] = []
+    val cell = shared Cell(70)
+    for i in range(5) { xs.push(holder(cell, i)) }
+    println("holders {xs.len()} {xs[4].h.id} {xs[4].c}")
+}
+
+func results() {
+    var xs: [Result[Plain, String]] = []
+    for i in range(9) { xs.push(plain_or(i)) }
+    var s = 0
+    for x in xs {
+        match x {
+            Result.Ok(p) -> { s += p.id + p.cells.len() }
+            Result.Err(e) -> { s += e.len() }
+        }
+    }
+    println("results {xs.len()} {s}")
+}
+
+func optionals() {
+    var xs: [Loud?] = []
+    for i in range(6) { xs.push(loud_or_null(i)) }
+    var full = 0
+    for x in xs { if x != null { full += 1 } }
+    println("optionals {xs.len()} {full}")
+}
+
+func pairs() {
+    var xs: [Plain] = []
+    var s = 0
+    for i in range(6) {
+        val (p, twice) = pair(i)
+        s += twice
+        xs.push(p.copy())
+    }
+    println("pairs {xs.len()} {xs[5].name} {s}")
+}
+
+func shapes() {
+    var xs: [Shape] = []
+    for i in range(7) { xs.push(shape(i)) }
+    var s = 0
+    for x in xs { s += x.area() }
+    println("shapes {xs.len()} {s}")
+}
+
+func main() {
+    plains()
+    louds()
+    tickets()
+    holders()
+    results()
+    optionals()
+    pairs()
+    shapes()
+}
