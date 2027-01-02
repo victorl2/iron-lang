@@ -6901,9 +6901,9 @@ the old object. `p == null` and `p == q` compare the places, where the names
 they lead to have a place of their own: a parameter and `self` may lie where
 the caller's value does, and a lambda has a copy of a `val`. `self` is still
 bound to the object that lay there and not to its place; another one that is
-put there while the method runs takes its place (`lies_there`, #4357). A pointer that is returned, or lies in a field, a list or
-a closure that outlives its function, still ends what is known of the turn
-(#4364).
+put there while the method runs takes its place (`lies_there`, #4357). A
+pointer that is returned, or lies in a field, a list or a closure that outlives
+its function, still ends what is known of the turn (#4364).
 `tests/integration/turn_pointer_matrix.py` has the ways to read through a
 pointer by what it leads to, how the function is called and when the place is
 changed, with the same oracle; `tests/fuzz/turn_pointer_fuzz.py` makes random
@@ -6934,7 +6934,7 @@ parameters in `Run.bindings` and the lists in copies that are `handed`) a view
 of its old length, `V_VIEW` with `as_given`. `lies_there` gives a call that has
 an object where it lies the one that replaced it. `Run.pending` holds the
 arguments that wait for the later ones. A `for` loop over a list that grows in
-its own rounds is still not followed.
+its own rounds is still not followed (#4370).
 
 `tests/integration/turn_kept_matrix.py` runs each loop without `parallel` and
 compares; `tests/fuzz/turn_kept_fuzz.py` does the same with random calls.
