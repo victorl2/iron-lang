@@ -6805,9 +6805,24 @@ callee makes itself runs after the arguments too and holds. In
 exchange `fs[0](grow(fs))` is accepted: the element is read when the list
 has grown. `tests/integration/callee_expression_matrix.py` compares each
 program with the one that has the callee's work as an argument, written
-where it is evaluated. Not done: the turns of a `parallel` loop are still
-run with the callee first (#4336), and the lowering reads a function in an
+where it is evaluated. Not done: the lowering reads a function in an
 optional field that a null check found after the arguments (#4337).
+
+**The same order in the turns of a parallel `for` (#4336).**
+`borrow_turn_run.c` runs the turns on its own, and ran the callee first: with
+the checker off a race was accepted (`pick(k)(zero(k))`, where `zero` sets
+`k` to 0 and `pick(k)` writes the page `k`), and the reverse was refused.
+`call_value` evaluates the arguments first now (`callee_first` says for
+which callees), for parameters as the type of the callee has them, since the
+function is not known yet; one with a `var` parameter is no value (E0395). A
+name comes last there too, unlike in the flow engine, where reading it does
+nothing: `f(swap(f))` calls the function that `swap` put in `f`.
+A `nocopy` argument is read again after the callee, which may have put
+another object where it lies, and a turn that cannot follow an argument since
+it reads through a pointer (#4354) still sees what the callee writes, when the
+argument changes nothing (`reads_through_pointer`).
+`tests/integration/turn_callee_matrix.py` runs each loop without `parallel`
+and has every turn print what it writes, which says whether two turns meet.
 
 **The value of an optional place given by address (#2336).** A null
 check narrows a `var` parameter of type `T?` and a path of fields, and a
